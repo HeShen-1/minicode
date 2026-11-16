@@ -3,12 +3,14 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"iter"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -109,5 +111,85 @@ func TestAnthropicStreamToolCall(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("事件序列不符:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+// thinking 流(#18 默认关,opts 显式开;渲染只留占位不展开,#11):thinking_delta
+// → ThinkingDelta 事件,signature_delta 静默丢弃,正文照常 TextDelta。
+func TestAnthropicStreamThinking(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeSSE(w, []sseEvent{
+			{"message_start", `{"type":"message_start","message":{"id":"msg_s3","type":"message","role":"assistant","model":"glm-5.3-flash","content":[],"stop_reason":null,"usage":{"input_tokens":10,"output_tokens":1}}}`},
+			{"content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`},
+			{"content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"让我想想"}}`},
+			{"content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig-abc"}}`},
+			{"content_block_stop", `{"type":"content_block_stop","index":0}`},
+			{"content_block_start", `{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}`},
+			{"content_block_delta", `{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"答案"}}`},
+			{"content_block_stop", `{"type":"content_block_stop","index":1}`},
+			{"message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"input_tokens":10,"output_tokens":88}}`},
+			{"message_stop", `{"type":"message_stop"}`},
+		})
+	}))
+	defer srv.Close()
+
+	m := NewAnthropicWithBaseURL("glm-5.3-flash", srv.URL)
+	msgs := []Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}
+	seq, err := m.GenerateStream(context.Background(), "sys", nil, msgs, map[string]any{"thinking": true})
+	if err != nil {
+		t.Fatalf("generate stream: %v", err)
+	}
+	got := collectStream(t, seq)
+
+	want := []StreamEvent{
+		{Kind: EventThinkingDelta, Text: "让我想想"},
+		{Kind: EventTextDelta, Text: "答案"},
+		{Kind: EventUsage, Usage: Usage{Input: 10, Output: 88}},
+		{Kind: EventDone, StopReason: "end_turn"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("事件序列不符:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+// 流式下的请求级失败:非 200(NewStreaming 即刻暴露)走返回值 error,错误形状
+// 双兼容(#4:业务错误走 anthropic 信封)。流中途 error 事件块 → EventError 事件。
+func TestAnthropicStreamRequestError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"模型不存在"}}`))
+	}))
+	defer srv.Close()
+
+	m := NewAnthropicWithBaseURL("glm-5.3-flash", srv.URL)
+	msgs := []Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}
+	seq, err := m.GenerateStream(context.Background(), "sys", nil, msgs, nil)
+	if err == nil {
+		collectStream(t, seq) // 消费完也不该有事件
+		t.Fatal("请求级失败必须走返回值 error")
+	}
+	if !strings.Contains(err.Error(), "模型不存在") {
+		t.Fatalf("错误信息必须可定位(anthropic 信封), got %v", err)
+	}
+}
+
+// 取消语义与 Generate 对齐:请求未发出即取消 → 返回值 error 且 errors.Is 可判定
+// (agent loop 靠它区分「人按 Ctrl-C」和「模型调用失败」)。
+func TestAnthropicStreamContextCancel(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeSSE(w, []sseEvent{
+			{"message_start", `{"type":"message_start","message":{"id":"m","type":"message","role":"assistant","content":[],"usage":{"input_tokens":1,"output_tokens":0}}}`},
+			{"message_stop", `{"type":"message_stop"}`},
+		})
+	}))
+	defer srv.Close()
+
+	m := NewAnthropicWithBaseURL("glm-5.3-flash", srv.URL)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := m.GenerateStream(ctx, "sys", nil,
+		[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("取消必须 errors.Is(err, context.Canceled), got %v", err)
 	}
 }
