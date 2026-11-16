@@ -8,9 +8,11 @@ package sessions
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -96,8 +98,7 @@ func (r *Recorder) Open(meta Meta, firstQuestion string) {
 		r.failLocked(err)
 		return
 	}
-	path := filepath.Join(dir, FileName(meta.StartedAt, firstQuestion))
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, path, err := r.openExclusive(dir, FileName(meta.StartedAt, firstQuestion))
 	if err != nil {
 		r.failLocked(err)
 		return
@@ -113,6 +114,26 @@ func (r *Recorder) Open(meta Meta, firstQuestion string) {
 		Model:           meta.Model,
 		ParentSessionID: meta.ParentSessionID,
 	})
+}
+
+// openExclusive 以 O_EXCL 抢一个全新的会话文件:文件名 = 秒级时间戳 + 摘要,
+// 同秒同摘要的碰撞(另一场会话,或崩溃残留)绝不能 O_APPEND 续写进别人的
+// JSONL(列表并成一条,resume 重放交错乱流,Review #8)——改为加 -N 后缀
+// 找空位,-2/-3… 时间戳前缀不变,sessions 列表与 resume 前缀匹配照常工作。
+func (r *Recorder) openExclusive(dir, base string) (*os.File, string, error) {
+	path := filepath.Join(dir, base)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND, 0o600)
+	if !errors.Is(err, os.ErrExist) {
+		return f, path, err
+	}
+	stem := strings.TrimSuffix(base, ".jsonl")
+	for i := 2; ; i++ {
+		path = filepath.Join(dir, fmt.Sprintf("%s-%d.jsonl", stem, i))
+		f, err = os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND, 0o600)
+		if !errors.Is(err, os.ErrExist) {
+			return f, path, err
+		}
+	}
 }
 
 // writeLocked 序列化一行 JSON 事件、追加、fsync:进程崩溃不丢已写入历史。

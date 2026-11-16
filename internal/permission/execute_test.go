@@ -68,6 +68,32 @@ func TestDecideExecuteModes(t *testing.T) {
 		}
 	})
 
+	t.Run("plan 档拒破坏性删除:find -delete 与 git branch -D(Review #1)", func(t *testing.T) {
+		for _, cmd := range []string{
+			"find . -delete",
+			"find . -name tmp -delete",
+			"git branch -D feat-x",
+			"git branch --delete --force feat-x",
+			"git branch --force --delete feat-x",
+			"ls; find . -delete", // 拼接段同样要拒
+		} {
+			if d, reason := DecideDetail(ModePlan, Rules{}, req(cmd)); d != Deny {
+				t.Fatalf("plan 档 %q 应直接拒(一切写直接拒), got %s(%s)", cmd, d, reason)
+			}
+		}
+		// 对照:探查/非强制形态照常只读放行
+		for _, cmd := range []string{
+			"find . -name tmp",
+			"git branch -a",
+			"git branch --show-current",
+			"git branch -d merged-branch",
+		} {
+			if d, reason := DecideDetail(ModePlan, Rules{}, req(cmd)); d != Allow {
+				t.Fatalf("plan 档 %q 只读形态应放行, got %s(%s)", cmd, d, reason)
+			}
+		}
+	})
+
 	t.Run("yolo 档全自动", func(t *testing.T) {
 		for _, cmd := range []string{"anything", "go build && go vet ./..."} {
 			if d, _ := DecideDetail(ModeYolo, Rules{}, req(cmd)); d != Allow {

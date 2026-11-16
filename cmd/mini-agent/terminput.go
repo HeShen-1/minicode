@@ -117,12 +117,53 @@ func (p *inputParser) step() (int, *inputEvent) {
 		return 1, nil
 	default: // 可见字节:按 rune 解码(跨块半截留到下次)
 		r, size := utf8.DecodeRune(p.pend)
-		if r == utf8.RuneError && size == 1 && b >= 0xC0 {
-			return 0, nil // 多字节 rune 的开头字节,后半截还没到
+		if r == utf8.RuneError && size == 1 {
+			if runePrefixIncomplete(p.pend) {
+				return 0, nil // 合法首字节、后半截还没到:等下一块
+			}
+			// 非法字节(0xC0/0xC1/0xF5-0xFF 或续字节已坏):丢一个字节重同步。
+			// 单个坏字节绝不永久挂起解析器(Review #4)。
+			return 1, nil
 		}
 		p.runes = append(p.runes, r)
 		return size, &inputEvent{Kind: evEcho, Text: string(r)}
 	}
+}
+
+// utf8SeqLen 报告以 b 为首字节的 UTF-8 序列总长;非合法首字节返回 -1
+// (0x80-0xBF 续字节、0xC0/0xC1 过长编码、0xF5-0xFF 超出 Unicode 范围)。
+func utf8SeqLen(b byte) int {
+	switch {
+	case b < 0x80:
+		return 1
+	case b < 0xC2:
+		return -1
+	case b < 0xE0:
+		return 2
+	case b < 0xF0:
+		return 3
+	case b < 0xF5:
+		return 4
+	default:
+		return -1
+	}
+}
+
+// runePrefixIncomplete 报告 pend 开头是否「合法 rune 的未完前缀」:
+// 首字节是合法 lead、序列还没攒够、且已到达的后续字节都还是合法续字节。
+// 三者齐备才值得跨块等待;否则等待没有意义,调用方直接重同步——
+// 这保证等待是有界的,坏字节流不会把解析器挂死。
+func runePrefixIncomplete(pend []byte) bool {
+	n := utf8SeqLen(pend[0])
+	if n <= 1 || len(pend) >= n {
+		return false // 非 lead / 可判定 / 已可证非法
+	}
+	for _, c := range pend[1:] {
+		if c < 0x80 || c > 0xBF {
+			return false // 续字节位置已非法:不用等后续了
+		}
+	}
+	return true
 }
 
 // stepPaste 处理粘贴态:找到完整结束标记则整块收编并退出粘贴;没找到则

@@ -83,6 +83,32 @@ func TestOpenIsIdempotent(t *testing.T) {
 	}
 }
 
+// 同秒同首问 → 同名文件(Review #8):第二场会话必须换名字落盘,
+// 绝不能 O_APPEND 续写进另一场会话的 JSONL(列表显示一条,resume 重放交错乱流)。
+func TestOpenSameSecondCollisionDisambiguates(t *testing.T) {
+	root := t.TempDir()
+	meta := Meta{Cwd: "/tmp/proj", StartedAt: ts, Profile: "default", Model: "m"}
+	r1 := New(root)
+	r1.Open(meta, "same question")
+	r2 := New(root)
+	r2.Open(meta, "same question")
+	defer r1.Close()
+	defer r2.Close()
+
+	if r1.Path() == "" || r2.Path() == "" {
+		t.Fatalf("两场会话都必须落盘, got %q / %q", r1.Path(), r2.Path())
+	}
+	if r1.Path() == r2.Path() {
+		t.Fatalf("文件名碰撞必须消歧成两个文件, 两场共用 %q", r1.Path())
+	}
+	// 各文件只装自己的 session_meta,没有第二场会话的事件交错进来
+	for _, rec := range []*Recorder{r1, r2} {
+		if evs := readLines(t, rec.Path()); len(evs) != 1 || evs[0]["type"] != "session_meta" {
+			t.Fatalf("每个会话文件应恰好一条自己的 session_meta, %q got %d events", rec.Path(), len(evs))
+		}
+	}
+}
+
 func TestOpenFailureDisablesRecorderSilently(t *testing.T) {
 	// root 是一个普通文件:MkdirAll 必败,Recorder 转入停用,后续调用不得 panic
 	blocked := filepath.Join(t.TempDir(), "not-a-dir")

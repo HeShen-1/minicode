@@ -193,10 +193,22 @@ func (a *anthropicStreamAcc) consume(ev anthropic.MessageStreamEventUnion) []Str
 			return []StreamEvent{{Kind: EventToolCall, Call: ToolCall{ID: acc.id, Name: acc.name, Input: input}}}
 		}
 	case anthropic.MessageDeltaEvent:
-		a.usage = Usage{Input: int(v.Usage.InputTokens), Output: int(v.Usage.OutputTokens)}
+		// 合并而非整体覆盖(Review #6):官方 wire 形状的 message_delta 常常只带
+		// output_tokens,整体覆盖会把 message_start 的 input_tokens 清零,而
+		// usageEmitted 又挡住重发,整轮 input 计数就丢了。零值字段一律不抹旧值,
+		// 非零字段按"最后一条为准"(官方 output_tokens 是累计口径);数值有更新
+		// 时重发 Usage,消费端取最后一条即得最终计数。
+		in, out := int(v.Usage.InputTokens), int(v.Usage.OutputTokens)
+		changed := (in > 0 && in != a.usage.Input) || (out > 0 && out != a.usage.Output)
+		if in > 0 {
+			a.usage.Input = in
+		}
+		if out > 0 {
+			a.usage.Output = out
+		}
 		a.usageSeen = true
 		a.stop = string(v.Delta.StopReason)
-		if !a.usageEmitted {
+		if !a.usageEmitted || changed {
 			a.usageEmitted = true
 			return []StreamEvent{{Kind: EventUsage, Usage: a.usage}}
 		}

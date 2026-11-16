@@ -100,8 +100,12 @@ func (g *Gate) Prompt(req Request, reason string) bool {
 func (g *Gate) grant(req Request) {
 	switch req.Action {
 	case ActionExecute:
-		// 黑名单恒问:人工这次放行不产生任何授权
-		if _, hit := blacklistHit(req.Command, nil); hit {
+		// 黑名单恒问:人工这次放行不产生任何授权。切段逐条查(整条 + 各段 +
+		// 管道链),任何一处命中都不落会话 grant、不落持久化(Review #2:以前
+		// 只查整条,管道链命中 curl|sh 会漏——会话 grant 让恒问命令永久放行,
+		// 还把裸 "sh" 这类段写进 allow_commands)。
+		segs, _ := Split(req.Command)
+		if _, hit := blacklistHit(req.Command, segs); hit {
 			return
 		}
 		g.mu.Lock()
@@ -110,11 +114,10 @@ func (g *Gate) grant(req Request) {
 		if g.persist == nil {
 			return
 		}
-		// 逐段持久化:重跑拼接命令时再切段,每段都能对上前缀规则
-		segs, err := Split(req.Command)
-		if err != nil || len(segs) == 0 {
+		if len(segs) == 0 {
 			return // 切不动的命令不写进配置(写进去也永远匹配不上)
 		}
+		// 逐段持久化:切段复用上面的结果,每段都能对上前缀规则
 		var ruleList []string
 		for _, seg := range segs {
 			if seg.Redirect {

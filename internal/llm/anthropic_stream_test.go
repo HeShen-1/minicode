@@ -152,6 +152,43 @@ func TestAnthropicStreamThinking(t *testing.T) {
 	}
 }
 
+// usage 合并(Review #6):官方 wire 形状的 message_delta 只带 output_tokens、
+// 缺 input_tokens——整体覆盖会把 message_start 的 input 清零。合并后零值字段
+// 不得抹掉先前计数;后续 delta 带更高 output 时重发 Usage,消费方"最后一条
+// 为准"才能拿到最终计数。
+func TestAnthropicStreamUsageMergesAcrossDeltas(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeSSE(w, []sseEvent{
+			{"message_start", `{"type":"message_start","message":{"id":"msg_s6","type":"message","role":"assistant","model":"glm-5.3-flash","content":[],"stop_reason":null,"usage":{"input_tokens":17,"output_tokens":1}}}`},
+			{"content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`},
+			{"content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}`},
+			{"content_block_stop", `{"type":"content_block_stop","index":0}`},
+			{"message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":28}}`},
+			{"message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":35}}`},
+			{"message_stop", `{"type":"message_stop"}`},
+		})
+	}))
+	defer srv.Close()
+
+	m := NewAnthropicWithBaseURL("glm-5.3-flash", srv.URL)
+	msgs := []Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}
+	seq, err := m.GenerateStream(context.Background(), "sys", nil, msgs, nil)
+	if err != nil {
+		t.Fatalf("generate stream: %v", err)
+	}
+	got := collectStream(t, seq)
+
+	want := []StreamEvent{
+		{Kind: EventTextDelta, Text: "hi"},
+		{Kind: EventUsage, Usage: Usage{Input: 17, Output: 28}}, // input 从 message_start 合并而来
+		{Kind: EventUsage, Usage: Usage{Input: 17, Output: 35}}, // 更高的最终计数重发
+		{Kind: EventDone, StopReason: "end_turn"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("事件序列不符:\n got %+v\nwant %+v", got, want)
+	}
+}
+
 // 流式下的请求级失败:非 200(NewStreaming 即刻暴露)走返回值 error,错误形状
 // 双兼容(#4:业务错误走 anthropic 信封)。流中途 error 事件块 → EventError 事件。
 func TestAnthropicStreamRequestError(t *testing.T) {

@@ -78,6 +78,12 @@ func ResolvePath(root, cwd, id string) (string, error) {
 	if name == "" {
 		return "", fmt.Errorf("会话 id 为空")
 	}
+	// 路径成分一律拒绝(Review #11):合法 stem 是"时间戳_摘要",永不含
+	// 路径分隔符或 "..";direct 分支的 stat 会顺着 ../ 逃出 slug 目录,
+	// 这条路必须在任何 stat/枚举之前封死。
+	if strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") {
+		return "", fmt.Errorf("会话 id %q 含路径分隔符或 ..,拒绝解析(fail-safe)", id)
+	}
 	direct := filepath.Join(dir, name+".jsonl")
 	if st, err := os.Stat(direct); err == nil && !st.IsDir() {
 		return direct, nil

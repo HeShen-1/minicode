@@ -284,8 +284,14 @@ func ignoredByScopes(scopes []ignoreScope, path string, isDir bool) bool {
 			}
 			var m bool
 			if r.anchored {
-				// 锚定模式只相对该 scope 目录:精确或目录前缀
-				m = rel == r.pattern || strings.HasPrefix(rel, r.pattern+"/")
+				// 锚定模式相对该 scope 目录根定,通配符走同一 glob 匹配器
+				// (Review #5):精确臂 GlobMatch(pattern, rel) 对含 "/" 的模式
+				// 本就是全路径对齐;不含 "/" 的锚定模式只允许 rel 单段——
+				// GlobMatch 的无斜杠基名后缀规则会把 /dist 误中 node/dist。
+				// 目录臂 pattern+"/**" 覆盖"命中目录则其内容整体忽略"。
+				rooted := !strings.Contains(rel, "/") || strings.Contains(r.pattern, "/")
+				m = (rooted && permission.GlobMatch(r.pattern, rel)) ||
+					permission.GlobMatch(r.pattern+"/**", rel)
 			} else {
 				m = permission.GlobMatch(r.pattern, rel)
 			}

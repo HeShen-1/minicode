@@ -191,6 +191,48 @@ func TestEditFileRequiresReadFirst(t *testing.T) {
 	}
 }
 
+// 编辑不得动文件权限(Review #9):0755 脚本不掉执行位,0600 密钥不放大。
+// 写回前 stat 保住原 mode;读写间隙文件被删的极端情况下按收紧口径重建。
+func TestEditFilePreservesFileMode(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "run.sh")
+	secret := filepath.Join(dir, "secret.env")
+	if err := os.WriteFile(script, []byte("echo hi\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(secret, []byte("TOKEN=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gate := permission.NewGate(permission.ModeDefault, permission.Rules{}, nil, nil)
+	reads := NewReadTracker()
+	rf := NewReadFileTracked(dir, gate, reads)
+	for _, p := range []string{"run.sh", "secret.env"} {
+		if _, isErr := rf.Run(context.Background(), map[string]any{"path": p}); isErr {
+			t.Fatalf("前置 read_file %s 失败", p)
+		}
+	}
+	ef := NewEditFile(dir, gate, reads)
+	for _, c := range []struct{ path, old, new string }{
+		{"run.sh", "echo hi", "echo bye"},
+		{"secret.env", "TOKEN=1", "TOKEN=2"},
+	} {
+		if _, isErr := ef.Run(context.Background(), map[string]any{
+			"path": c.path, "old_string": c.old, "new_string": c.new,
+		}); isErr {
+			t.Fatalf("编辑 %s 不应失败", c.path)
+		}
+	}
+	for name, want := range map[string]os.FileMode{"run.sh": 0o755, "secret.env": 0o600} {
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Fatalf("%s 编辑后权限应保持 %o, got %o", name, want, got)
+		}
+	}
+}
+
 // edit_file 过权限门(#20,Action=write):plan 档一切写直接拒;
 // protect_paths 命中任何档位含 yolo 都拒——禁写在 permission.Decide 一处生效,
 // 工具不复制权限逻辑。拒绝文案对模型可执行(说明怎么解除)。

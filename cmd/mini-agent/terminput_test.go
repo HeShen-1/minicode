@@ -168,6 +168,40 @@ func TestParserCtrlD(t *testing.T) {
 	}
 }
 
+// 坏字节不得永久挂起解析器(Review #4):0xC0/0xC1/0xF5-0xFF 根本开不出合法
+// UTF-8 序列,老逻辑把它们当「半截 rune 等下一块」,一个坏字节永久卡死输入;
+// 修后必须丢弃重同步,后续输入照常提交。
+func TestParserBadLeadByteRecovers(t *testing.T) {
+	for _, bad := range []byte{0xF5, 0xC0, 0xC1, 0xFF, 0xFE} {
+		p := newInputParser()
+		var line string
+		for _, chunk := range [][]byte{{bad}, {'a'}, {'\r'}} {
+			for _, ev := range p.feed(chunk) {
+				if ev.Kind == evLine {
+					line = ev.Text
+				}
+			}
+		}
+		if line != "a" {
+			t.Fatalf("坏首字节 %#x 后喂 a/Enter 必须提交整行 %q(不得永久挂起), got %q", bad, "a", line)
+		}
+	}
+}
+
+// 合法首字节 + 坏续字节:整段按坏字节重同步,不吞掉后续正常输入。
+func TestParserBadContinuationResyncs(t *testing.T) {
+	p := newInputParser()
+	if got := lines(feedAll(t, p, "\xe0\x80ok\r")); !reflect.DeepEqual(got, []string{"ok"}) {
+		t.Fatalf("坏续字节应重同步并提交 ok, got %v", got)
+	}
+	// 合法两字节 rune 拆块到达:仍要等齐,不误丢
+	p2 := newInputParser()
+	evs := feedAll(t, p2, "\xc3", "\xa9\r") // é 拆两块
+	if got := lines(evs); !reflect.DeepEqual(got, []string{"é"}) {
+		t.Fatalf("跨块合法 rune 不得被重同步误删, got %v", got)
+	}
+}
+
 // 半个多字节 rune 跨块:等下一块拼完整,不产生乱码。
 func TestParserSplitRune(t *testing.T) {
 	p := newInputParser()

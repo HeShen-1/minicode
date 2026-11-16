@@ -96,3 +96,17 @@ func TestListSessionsEmptyProject(t *testing.T) {
 		t.Fatalf("empty project must print guidance, got %q", out.String())
 	}
 }
+
+// 提示行单一事实来源(Review #12/#13):空缓冲时与历史提示逐字节一致
+// (非交互/评测路径零变化);有预打内容时重绘必须带出缓冲,不再"看不见
+// 但还在缓冲里"。
+func TestReplPromptRedrawsBuffer(t *testing.T) {
+	if got := replPrompt(&lineSource{parser: newInputParser()}); got != "\n你> " {
+		t.Fatalf("空缓冲提示行必须逐字节等于历史形态, got %q", got)
+	}
+	ls := &lineSource{parser: newInputParser()}
+	ls.parser.feed([]byte("预打的字"))
+	if got := replPrompt(ls); got != "\n你> 预打的字" {
+		t.Fatalf("重绘应带出编辑缓冲, got %q", got)
+	}
+}
