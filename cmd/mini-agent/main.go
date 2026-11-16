@@ -17,6 +17,7 @@ import (
 	"github.com/HeShen-1/mini-agent/internal/eval"
 	"github.com/HeShen-1/mini-agent/internal/history"
 	"github.com/HeShen-1/mini-agent/internal/llm"
+	"github.com/HeShen-1/mini-agent/internal/sessions"
 	"github.com/HeShen-1/mini-agent/internal/tools"
 )
 
@@ -73,11 +74,17 @@ func repl() {
 		tools.NewWriteFile(base),
 		tools.NewRunCommand(base, ask),
 	)
+	// 会话事件流(#16):首问落盘,一会话一 JSONL,append-only。
+	// 每个事件都 fsync,进程崩溃不丢已写入历史;落盘失败只停用记录,不影响会话。
+	rec := sessions.New(sessions.Dir())
+	defer rec.Close()
+	meta := sessions.CollectMeta()
 	ag := &agent.Agent{
 		Model:  model,
 		System: config.SystemPrompt(config.Profile()),
 		Tools:  reg,
 		Out:    os.Stdout,
+		Events: rec, // agent loop 的 turn/message 事件走同一记录器
 	}
 	fmt.Printf("mini-agent 已启动 (model=%s, profile=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。\n",
 		config.Model(), config.Profile(), base)
@@ -104,13 +111,16 @@ func repl() {
 		if q == "exit" || q == "quit" {
 			return
 		}
-		messages = append(messages, llm.Message{
+		rec.Open(meta, q) // 首问定文件名并写 session_meta;后续调用是 no-op
+		userMsg := llm.Message{
 			Role:   "user",
 			Blocks: []llm.Block{{Type: llm.BlockText, Text: q}},
-		})
+		}
+		messages = append(messages, userMsg)
+		rec.Message(userMsg) // IR 消息原样内嵌进事件行
 
 		// 对话边界压缩:动手前先瘦身(切点安全,见 history.MaybeCompact)
-		history.MaybeCompact(context.Background(), model, &messages, os.Stdout, nil)
+		history.MaybeCompact(context.Background(), model, &messages, os.Stdout, rec)
 
 		runCtx, cancel := context.WithCancel(context.Background())
 		done := make(chan agent.RunResult, 1)
