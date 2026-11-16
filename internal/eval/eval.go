@@ -103,7 +103,7 @@ func Run(out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("provider 配置: %w", err)
 	}
-	model, err := llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL)
+	model, err := llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL, sel.APIKeyEnv)
 	if err != nil {
 		return fmt.Errorf("provider 构造: %w", err)
 	}

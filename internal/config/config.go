@@ -40,6 +40,7 @@ func BaseDir() string {
 		}
 		return d
 	}
+
 	d, err := os.Getwd()
 	if err != nil {
 		return "."
@@ -96,6 +97,18 @@ func Profile() string {
 	return "default"
 }
 
+// GenerateOpts 是发给 LanguageModel.Generate 的逃生舱参数(#18)。
+// 默认 nil = 全默认(anthropic 适配器里 GLM thinking 显式关);
+// MINI_AGENT_THINKING=1/on/true/yes 时显式开 thinking(吃 max_tokens 与延迟,想清楚再开)。
+func GenerateOpts() map[string]any {
+	switch strings.ToLower(os.Getenv("MINI_AGENT_THINKING")) {
+	case "1", "true", "on", "yes":
+		return map[string]any{"thinking": true}
+	default:
+		return nil
+	}
+}
+
 // SystemPrompt 五段骨架:身份 / 环境事实 / 工具策略 / 输出风格 / 约束。
 // 想改 agent 行为,第一杠杆是这里,不是改代码。
 func SystemPrompt(profile string) string {
@@ -120,7 +133,7 @@ func SystemPrompt(profile string) string {
 	}
 }
 
-// ===== provider 路由(#15)=====
+// ===== provider 路由(#15/#18)=====
 
 // configFileName 是项目配置文件名,放工作目录(与 secret.env 同层)。
 const configFileName = ".mini-agent.toml"
@@ -133,24 +146,26 @@ const defaultProviderName = "default"
 // 密钥永不进这里——配置里只出现环境变量名,值启动时才从环境解析(密钥不落盘)。
 type Selection struct {
 	Name       string // provider 名(toml 段名 key;内置为 "default")
-	Protocol   string // 协议名,决定用哪个适配器(当前仅 anthropic)
+	Protocol   string // 协议名,决定用哪个适配器(anthropic / openai-compat)
 	BaseURLEnv string // toml 原样引用的环境变量名;空 = 用 SDK 默认
 	BaseURL    string // 启动时从 BaseURLEnv 解析出的值;BaseURLEnv 为空时它也为空
+	APIKeyEnv  string // 密钥的环境变量名(openai-compat 用;空 = 匿名后端如 ollama)
 	Model      string // 已解析的模型 id("[1M]" 类客户端后缀已剥)
 }
 
-// fileConfig 是 .mini-agent.toml 的解码目标。schema 收敛在三个字段 × N 个 provider;
+// fileConfig 是 .mini-agent.toml 的解码目标。schema 收敛在四个字段 × N 个 provider;
 // 未知字段经 md.Undecoded() 直接报错列出,绝不静默吞。
 type fileConfig struct {
 	DefaultProvider string                  `toml:"default_provider"`
 	Providers       map[string]providerSpec `toml:"provider"`
 }
 
-// providerSpec 是一段 provider 配置。密钥只以环境变量名出现(base_url_env),
-// 值永远从环境/secret.env 读,不落盘。
+// providerSpec 是一段 provider 配置。密钥只以环境变量名出现(base_url_env /
+// api_key_env),值永远从环境/secret.env 读,不落盘。
 type providerSpec struct {
 	Protocol   string `toml:"protocol"`
 	BaseURLEnv string `toml:"base_url_env"`
+	APIKeyEnv  string `toml:"api_key_env"`
 	Model      string `toml:"model"`
 }
 
@@ -164,7 +179,7 @@ func ConfigPath() string {
 //   - 有 toml → default_provider 选出后端;未知字段/缺段显式报错或安全默认,绝不静默吞
 //
 // env 与 secret.env 仍是兜底:toml 未写 model 时回落 MINI_AGENT_MODEL / ANTHROPIC_MODEL 链;
-// base_url_env 只存环境变量名,值启动时才解析(密钥不落盘)。
+// base_url_env / api_key_env 只存环境变量名,值启动时才解析(密钥不落盘)。
 func Load() (Selection, error) {
 	data, err := os.ReadFile(ConfigPath())
 	if errors.Is(err, os.ErrNotExist) {
@@ -184,7 +199,7 @@ func Load() (Selection, error) {
 			keys = append(keys, k.String())
 		}
 		return Selection{}, fmt.Errorf(
-			"%s: 未知配置字段: %s(合法字段: default_provider / provider.<name>.protocol|base_url_env|model)",
+			"%s: 未知配置字段: %s(合法字段: default_provider / provider.<name>.protocol|base_url_env|api_key_env|model)",
 			ConfigPath(), strings.Join(keys, ", "))
 	}
 	return fc.resolve()
@@ -206,7 +221,8 @@ func builtinSelection() Selection {
 //     指向 "default" 且无显式 [provider.default] 段 → 内置 GLM/anthropic(始终可解析)
 //   - [provider.<name>] 缺 protocol → 显式必填校验
 //   - model 缺省回落 env 链(与今日相同);toml 显式 model 优先于 env(显式配置 > env 兜底)
-//   - base_url_env 指向的环境变量为空 → 显式报错;SDK 默认仅限未声明 base_url_env 时使用
+//   - base_url_env / api_key_env 指向的环境变量为空 → 显式报错;
+//     SDK 默认(anthropic)与匿名端点(openai-compat 的 ollama)仅限未声明时使用
 func (fc fileConfig) resolve() (Selection, error) {
 	name := fc.DefaultProvider
 	if name == "" {
@@ -230,9 +246,10 @@ func (fc fileConfig) resolve() (Selection, error) {
 		return Selection{}, fmt.Errorf("default_provider %q 没有对应的 [provider.%s] 段", name, name)
 	}
 	if spec.Protocol == "" {
-		return Selection{}, fmt.Errorf("[provider.%s] 缺少 protocol 字段(当前仅支持 \"anthropic\")", name)
+		return Selection{}, fmt.Errorf("[provider.%s] 缺少 protocol 字段(支持 \"anthropic\" / \"openai-compat\")", name)
 	}
-	sel := Selection{Name: name, Protocol: spec.Protocol, BaseURLEnv: spec.BaseURLEnv, Model: stripModelSuffix(spec.Model)}
+	sel := Selection{Name: name, Protocol: spec.Protocol, BaseURLEnv: spec.BaseURLEnv,
+		APIKeyEnv: spec.APIKeyEnv, Model: stripModelSuffix(spec.Model)}
 	if sel.Model == "" {
 		sel.Model = Model() // env 兜底链,与今日一致
 	}
@@ -243,6 +260,12 @@ func (fc fileConfig) resolve() (Selection, error) {
 				name, spec.BaseURLEnv)
 		}
 		sel.BaseURL = v
+	}
+	if spec.APIKeyEnv != "" {
+		if os.Getenv(spec.APIKeyEnv) == "" {
+			return Selection{}, fmt.Errorf("[provider.%s] api_key_env=%q 指向的环境变量为空(检查终端 env 或 secret.env)",
+				name, spec.APIKeyEnv)
+		}
 	}
 	return sel, nil
 }
