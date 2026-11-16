@@ -1,0 +1,108 @@
+package sessions
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/HeShen-1/mini-agent/internal/llm"
+)
+
+// SessionInfo 一行列表:ID 是 --resume 的 id(文件名 stem),
+// StartedAt/Summary 两列以文件内真值为准(session_meta.started_at 与
+// 首条带文本的 user 消息),文件名只做兜底——文件名摘要被消毒过,
+// 时间戳只有秒级,人眼可辨靠真值列。
+type SessionInfo struct {
+	ID        string
+	StartedAt time.Time
+	Summary   string
+}
+
+// List 列出 cwd 对应项目的历史会话,新 → 旧。
+// 项目隔离靠 slug 目录(全路径小写、分隔符压 '-')。
+func List(root, cwd string) ([]SessionInfo, error) {
+	dir := filepath.Join(root, ProjectSlug(cwd))
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil // 本项目还没有会话:空列表,不是错误
+	}
+	if err != nil {
+		return nil, fmt.Errorf("读会话目录: %w", err)
+	}
+	rows := make([]SessionInfo, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+			continue
+		}
+		rows = append(rows, readHead(filepath.Join(dir, entry.Name())))
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if !rows[i].StartedAt.Equal(rows[j].StartedAt) {
+			return rows[i].StartedAt.After(rows[j].StartedAt)
+		}
+		return rows[i].ID > rows[j].ID
+	})
+	return rows, nil
+}
+
+// readHead 只读文件头:session_meta 行给 started_at,其后第一条带文本的
+// user 消息给首问。拿到首问即停,大文件不整读。
+func readHead(path string) SessionInfo {
+	stem := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	info := SessionInfo{ID: stem, StartedAt: timestampFromStem(stem), Summary: summaryFromStem(stem)}
+	f, err := os.Open(path)
+	if err != nil {
+		return info
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	for sc.Scan() {
+		var ev event
+		err = json.Unmarshal(sc.Bytes(), &ev)
+		if err != nil {
+			break // 损坏头:回落文件名,列表永不因一个坏文件而失败
+		}
+		if ev.Type == "session_meta" && ev.StartedAt != nil {
+			info.StartedAt = *ev.StartedAt
+			continue
+		}
+		// 首条带文本的 user 消息 = 首问真值。tool_result 虽然也住 user 角色,
+		// 但那是 BlockToolResult 不是 BlockText,天然不会误判。
+		if ev.Type == "message" && ev.Message != nil && ev.Message.Role == "user" {
+			for _, b := range ev.Message.Blocks {
+				if b.Type == llm.BlockText && strings.TrimSpace(b.Text) != "" {
+					info.Summary = strings.TrimSpace(b.Text)
+					return info
+				}
+			}
+		}
+	}
+	return info
+}
+
+// timestampFromStem 解析文件名前缀 "20060102-150405"(写入时按本地时区格式化)。
+func timestampFromStem(stem string) time.Time {
+	if len(stem) < 15 {
+		return time.Time{}
+	}
+	t, err := time.ParseInLocation("20060102-150405", stem[:15], time.Local)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
+// summaryFromStem 文件名兜底摘要:stem 去掉 "20060102-150405_" 前缀。
+func summaryFromStem(stem string) string {
+	if len(stem) > 16 && stem[15] == '_' {
+		return stem[16:]
+	}
+	return stem
+}
