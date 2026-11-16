@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -133,5 +134,82 @@ func TestTaskMissingPromptIsError(t *testing.T) {
 	out, isErr := runTask(t, testDeps(&fakeModel{}), map[string]any{})
 	if !isErr || !strings.Contains(out, "prompt") {
 		t.Fatalf("missing prompt must be an error naming the param, got %q (%v)", out, isErr)
+	}
+}
+
+// 禁止嵌套 spawn(#22):子代理工具集里没有 task,子模型调 task 收到未知工具错误。
+func TestTaskChildCannotSpawnNested(t *testing.T) {
+	model := &fakeModel{results: []llm.Result{
+		{ToolCalls: []llm.ToolCall{{ID: "t1", Name: "task", Input: map[string]any{"prompt": "嵌套派生"}}}},
+		{ToolCalls: []llm.ToolCall{{ID: "e1", Name: "echo", Input: map[string]any{}}}},
+		{Text: "done"},
+	}}
+	out, isErr := runTask(t, testDeps(model), map[string]any{"prompt": "外层任务"})
+	if isErr || out != "done" {
+		t.Fatalf("child must survive a nested-spawn attempt, got %q isErr=%v", out, isErr)
+	}
+	model.mu.Lock()
+	defer model.mu.Unlock()
+	var taskResult *llm.Block
+	for _, b := range model.messages[1][2].Blocks {
+		if b.Type == llm.BlockToolResult && b.ID == "t1" {
+			bc := b
+			taskResult = &bc
+		}
+	}
+	if taskResult == nil {
+		t.Fatalf("task tool_result missing from child history: %+v", model.messages[1])
+	}
+	if !taskResult.IsError || !strings.Contains(taskResult.Text, "未知工具 task") {
+		t.Fatalf("nested spawn must be rejected as unknown tool, got %+v", taskResult)
+	}
+}
+
+// 纵深防御:工厂误配了 task 工具也照样剔除,嵌套禁令不靠工厂自觉。
+func TestTaskStripsTaskEvenIfFactoryMisconfigured(t *testing.T) {
+	deps := testDeps(&fakeModel{})
+	deps.Toolset = func(*permission.Gate) []tools.Tool {
+		return []tools.Tool{echoTool(), NewTool(deps)} // 故意把 task 塞回工厂
+	}
+	model := deps.MainModel.(*fakeModel)
+	model.results = []llm.Result{
+		{ToolCalls: []llm.ToolCall{{ID: "t1", Name: "task", Input: map[string]any{"prompt": "x"}}}},
+		{Text: "done"},
+	}
+	out, isErr := runTask(t, deps, map[string]any{"prompt": "外层"})
+	if isErr || out != "done" {
+		t.Fatalf("child must survive misconfigured factory, got %q isErr=%v", out, isErr)
+	}
+	model.mu.Lock()
+	defer model.mu.Unlock()
+	b := model.messages[1][2].Blocks[0]
+	if b.Text == "" || !strings.Contains(b.Text, "未知工具 task") {
+		t.Fatalf("stripped task must yield unknown-tool result, got %+v", b)
+	}
+}
+
+// alwaysToolModel 每轮都调工具:钉死 maxTurns=15 停止。
+type alwaysToolModel struct{ calls int }
+
+func (m *alwaysToolModel) Generate(_ context.Context, _ string, _ []llm.ToolInfo, _ []llm.Message, _ map[string]any) (llm.Result, error) {
+	m.calls++
+	return llm.Result{ToolCalls: []llm.ToolCall{
+		{ID: fmt.Sprintf("c%d", m.calls), Name: "echo", Input: map[string]any{}},
+	}}, nil
+}
+
+// 15 轮上限(#22):子代理永不收敛时,第 15 次 Generate 后强制停止,
+// 报告说明撞限(is_error=false:部分结果也是结果)。
+func TestTaskChildStopsAtMaxTurns(t *testing.T) {
+	model := &alwaysToolModel{}
+	out, isErr := runTask(t, testDeps(model), map[string]any{"prompt": "永不收敛的任务"})
+	if isErr {
+		t.Fatalf("turn-limit stop is a report, not an error, got %q", out)
+	}
+	if model.calls != ChildMaxTurns {
+		t.Fatalf("child must stop after %d Generate calls, got %d", ChildMaxTurns, model.calls)
+	}
+	if !strings.Contains(out, "15") || !strings.Contains(out, "上限") {
+		t.Fatalf("report must explain the turn-limit stop, got %q", out)
 	}
 }
