@@ -76,3 +76,38 @@ func TestAnthropicStreamText(t *testing.T) {
 		t.Fatalf("GenerateStream 必须发 stream:true, got %v", captured["stream"])
 	}
 }
+
+// 流式 tool calling(#4 实测全链路可用):content_block_start(tool_use)给
+// id/name,input_json_delta 逐段拼参数 JSON,content_block_stop 时解析成完整
+// ToolCall;stop_reason=tool_use 原文透传。id 是中转的 call_* 风格,不做前缀校验。
+func TestAnthropicStreamToolCall(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeSSE(w, []sseEvent{
+			{"message_start", `{"type":"message_start","message":{"id":"msg_s2","type":"message","role":"assistant","model":"glm-5.3-flash","content":[],"stop_reason":null,"usage":{"input_tokens":176,"output_tokens":1}}}`},
+			{"content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_6e7d2b0e","name":"read_file","input":{}}}`},
+			{"content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":"}}`},
+			{"content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"\"a.txt\"}"}}`},
+			{"content_block_stop", `{"type":"content_block_stop","index":0}`},
+			{"message_delta", `{"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"input_tokens":176,"output_tokens":42}}`},
+			{"message_stop", `{"type":"message_stop"}`},
+		})
+	}))
+	defer srv.Close()
+
+	m := NewAnthropicWithBaseURL("glm-5.3-flash", srv.URL)
+	msgs := []Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "读 a.txt"}}}}
+	seq, err := m.GenerateStream(context.Background(), "sys", nil, msgs, nil)
+	if err != nil {
+		t.Fatalf("generate stream: %v", err)
+	}
+	got := collectStream(t, seq)
+
+	want := []StreamEvent{
+		{Kind: EventToolCall, Call: ToolCall{ID: "call_6e7d2b0e", Name: "read_file", Input: map[string]any{"path": "a.txt"}}},
+		{Kind: EventUsage, Usage: Usage{Input: 176, Output: 42}},
+		{Kind: EventDone, StopReason: "tool_use"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("事件序列不符:\n got %+v\nwant %+v", got, want)
+	}
+}
