@@ -368,3 +368,23 @@ model = "deepseek-chat"
 		t.Fatalf("api_key_env 空值必须报错并点名变量, got %v", err)
 	}
 }
+
+// GenerateOpts:默认 nil(thinking 关,吃 max_tokens 与延迟,#4);
+// MINI_AGENT_THINKING 显式开;乱值按关处理(逃生舱不误伤默认路径)。
+func TestGenerateOptsThinkingSwitch(t *testing.T) {
+	t.Setenv("MINI_AGENT_THINKING", "")
+	if opts := GenerateOpts(); opts != nil {
+		t.Fatalf("默认必须 nil, got %v", opts)
+	}
+	for _, on := range []string{"1", "true", "ON", "yes"} {
+		t.Setenv("MINI_AGENT_THINKING", on)
+		opts := GenerateOpts()
+		if opts == nil || opts["thinking"] != true {
+			t.Fatalf("MINI_AGENT_THINKING=%s 必须开 thinking, got %v", on, opts)
+		}
+	}
+	t.Setenv("MINI_AGENT_THINKING", "0")
+	if opts := GenerateOpts(); opts != nil {
+		t.Fatalf("乱值/0 必须按关处理(nil), got %v", opts)
+	}
+}
