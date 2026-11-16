@@ -109,3 +109,147 @@ func TestOpenAICompatTrailingSlashBaseURL(t *testing.T) {
 		t.Fatalf("want 单斜杠路径 /chat/completions, got %q", cap.Path)
 	}
 }
+
+// 响应带 tool_calls → IR ToolCalls:id/name 原样,arguments JSON 字符串解析成
+// Input map;content 为 null 时 Text 为空;usage 照收。这是 agent loop 驱动
+// 工具执行的那半个 roundtrip。
+func TestOpenAICompatParsesToolCalls(t *testing.T) {
+	srv, _ := newFakeOpenAI(t, `{"id":"chatcmpl-2","object":"chat.completion","created":1,"model":"deepseek-chat",
+		"choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,
+			"tool_calls":[{"id":"call_abc","type":"function",
+				"function":{"name":"read_file","arguments":"{\"path\":\"a.txt\"}"}}]}}],
+		"usage":{"prompt_tokens":30,"completion_tokens":15}}`)
+	m := NewOpenAICompat("deepseek-chat", srv.URL, "")
+	res, err := m.Generate(context.Background(), "sys", nil,
+		[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "读 a.txt"}}}}, nil)
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if len(res.ToolCalls) != 1 {
+		t.Fatalf("want 1 tool_call, got %+v", res.ToolCalls)
+	}
+	tc := res.ToolCalls[0]
+	if tc.ID != "call_abc" || tc.Name != "read_file" {
+		t.Fatalf("want call_abc/read_file, got %q/%q", tc.ID, tc.Name)
+	}
+	if tc.Input["path"] != "a.txt" {
+		t.Fatalf("arguments JSON 必须解析成 Input map, got %v", tc.Input)
+	}
+	if res.Text != "" {
+		t.Fatalf("content=null 不得产生文本, got %q", res.Text)
+	}
+	if res.Usage.Input != 30 || res.Usage.Output != 15 {
+		t.Fatalf("want usage 30/15, got %+v", res.Usage)
+	}
+}
+
+// 空 arguments(无参工具调用)不得炸解析:Input 是空 map,不是 nil。
+func TestOpenAICompatEmptyArguments(t *testing.T) {
+	srv, _ := newFakeOpenAI(t, `{"choices":[{"message":{"role":"assistant","content":"",
+		"tool_calls":[{"id":"c1","type":"function","function":{"name":"ls","arguments":""}}]}}],
+		"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
+	m := NewOpenAICompat("m", srv.URL, "")
+	res, err := m.Generate(context.Background(), "sys", nil,
+		[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}, nil)
+	if err != nil {
+		t.Fatalf("empty arguments 必须可解析: %v", err)
+	}
+	if res.ToolCalls[0].Name != "ls" || res.ToolCalls[0].Input == nil || len(res.ToolCalls[0].Input) != 0 {
+		t.Fatalf("want 空参工具调用 ls, got %+v", res.ToolCalls)
+	}
+}
+
+// IR 历史里的完整 agent 轮次(assistant text+tool_call、user tool_result)
+// 映射成 OpenAI 形状:assistant 一条消息(text 与 tool_calls 共存),
+// tool_result 是独立 role=tool 消息,tool_call_id 对应;工具说明书进 tools[]。
+func TestOpenAICompatToolHistoryRoundtrip(t *testing.T) {
+	srv, cap := newFakeOpenAI(t, textResponse)
+	m := NewOpenAICompat("deepseek-chat", srv.URL, "")
+	toolInfo := ToolInfo{
+		Name:        "read_file",
+		Description: "读文件",
+		Properties:  map[string]any{"path": map[string]any{"type": "string"}},
+		Required:    []string{"path"},
+	}
+	msgs := []Message{
+		{Role: "user", Blocks: []Block{{Type: BlockText, Text: "列一下文件"}}},
+		{Role: "assistant", Blocks: []Block{
+			{Type: BlockText, Text: "我看一下"},
+			{Type: BlockToolCall, ID: "call_1", Name: "read_file", Input: map[string]any{"path": "a.txt"}},
+		}},
+		{Role: "user", Blocks: []Block{
+			{Type: BlockToolResult, ID: "call_1", Text: "file contents", IsError: false},
+		}},
+	}
+	if _, err := m.Generate(context.Background(), "sys", []ToolInfo{toolInfo}, msgs, nil); err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+
+	tools, _ := cap.Body["tools"].([]any)
+	if len(tools) != 1 {
+		t.Fatalf("want tools[1](function 说明书), got %v", cap.Body["tools"])
+	}
+	tool0, _ := tools[0].(map[string]any)
+	if tool0["type"] != "function" {
+		t.Fatalf("want type=function, got %v", tool0["type"])
+	}
+	fn, _ := tool0["function"].(map[string]any)
+	if fn["name"] != "read_file" || fn["description"] != "读文件" {
+		t.Fatalf("want 说明书 name/description 透传, got %v", fn)
+	}
+	if _, ok := fn["parameters"].(map[string]any); !ok {
+		t.Fatalf("want parameters(JSON Schema)透传, got %v", fn["parameters"])
+	}
+
+	msgList, _ := cap.Body["messages"].([]any)
+	if len(msgList) != 4 { // system + user + assistant + tool
+		t.Fatalf("want 4 messages, got %d: %v", len(msgList), msgList)
+	}
+	asst, _ := msgList[2].(map[string]any)
+	if asst["role"] != "assistant" || asst["content"] != "我看一下" {
+		t.Fatalf("assistant text 必须在 content, got %v", asst)
+	}
+	calls, _ := asst["tool_calls"].([]any)
+	if len(calls) != 1 {
+		t.Fatalf("want 1 tool_call on the assistant message, got %v", asst["tool_calls"])
+	}
+	call, _ := calls[0].(map[string]any)
+	if call["id"] != "call_1" || call["type"] != "function" {
+		t.Fatalf("want id/type 原样, got %v", call)
+	}
+	cfn, _ := call["function"].(map[string]any)
+	if cfn["name"] != "read_file" {
+		t.Fatalf("want function.name=read_file, got %v", cfn["name"])
+	}
+	// arguments 是 JSON 字符串,不是对象——OpenAI 协议的关键形状
+	if cfn["arguments"] != `{"path":"a.txt"}` {
+		t.Fatalf("want arguments 为 JSON 字符串 {\"path\":\"a.txt\"}, got %v (%T)", cfn["arguments"], cfn["arguments"])
+	}
+	toolMsg, _ := msgList[3].(map[string]any)
+	if toolMsg["role"] != "tool" || toolMsg["tool_call_id"] != "call_1" || toolMsg["content"] != "file contents" {
+		t.Fatalf("tool_result 必须是独立 role=tool 消息且 id 对应, got %v", toolMsg)
+	}
+}
+
+// is_error 的 tool_result:OpenAI 协议没有错误标记位,内容原样回传
+// (错误即模型输入,由模型从文本里读出失败)。
+func TestOpenAICompatErroredToolResultPassesThrough(t *testing.T) {
+	srv, cap := newFakeOpenAI(t, textResponse)
+	m := NewOpenAICompat("m", srv.URL, "")
+	msgs := []Message{
+		{Role: "assistant", Blocks: []Block{
+			{Type: BlockToolCall, ID: "c9", Name: "read_file", Input: map[string]any{}},
+		}},
+		{Role: "user", Blocks: []Block{
+			{Type: BlockToolResult, ID: "c9", Text: "错误: 文件不存在", IsError: true},
+		}},
+	}
+	if _, err := m.Generate(context.Background(), "", nil, msgs, nil); err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	msgList, _ := cap.Body["messages"].([]any)
+	toolMsg, _ := msgList[1].(map[string]any)
+	if toolMsg["role"] != "tool" || toolMsg["content"] != "错误: 文件不存在" {
+		t.Fatalf("错误结果必须原样作为 tool 消息内容回传, got %v", toolMsg)
+	}
+}
