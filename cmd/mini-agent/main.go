@@ -150,6 +150,15 @@ func feedReads(reads *tools.ReadTracker, base, resumeID string) {
 	}
 }
 
+// replPrompt REPL 的提示行 = 提示词 + 当前编辑缓冲。每次回到等输入态都从这
+// 一个出口重绘(单一事实来源,Review #12):Shift+Tab 换档分支不再自己打印,
+// 修掉"重绘后又双打一遍提示"的画面错位;回合结束后同样带出缓冲,干活期间
+// 预打的字不再从画面上消失但留在缓冲里(Review #13)。非交互路径缓冲恒空,
+// 输出与历史提示逐字节一致。
+func replPrompt(src *lineSource) string {
+	return "\n你> " + src.Current()
+}
+
 // repl 与 eval 走同一条配置路径:LoadSecretEnv(兜底 env)→ config.Load(选 provider)
 // → llm.NewProvider(protocol 决定适配器)。密钥只在环境变量里,不落盘。
 func repl(mode permission.Mode, resumeID string) error {
@@ -258,7 +267,7 @@ func repl(mode permission.Mode, resumeID string) error {
 		fmt.Printf("已恢复会话 %s:重建 %d 条历史消息;上一会话的工具副作用未重跑。\n", resumeID, len(msgs)-1)
 	}
 	for {
-		fmt.Print("\n你> ")
+		fmt.Print(replPrompt(src)) // 回到等输入态只从这一个出口重绘(Review #12/#13)
 		var line string
 		select {
 		case l, ok := <-lines:
@@ -270,8 +279,7 @@ func repl(mode permission.Mode, resumeID string) error {
 		case <-modeKeys: // Shift+Tab(#24):default → work → plan → yolo 循环,即时生效
 			status.Mode = permission.NextMode(gate.Mode())
 			gate.SetMode(status.Mode)
-			printStatus(status)                // 状态行立刻反映新档位
-			fmt.Print("\n你> " + src.Current()) // 重绘提示行,已敲的字不丢
+			printStatus(status) // 状态行立刻反映新档位;提示行由循环顶统一重绘
 			continue
 		case <-sig:
 			fmt.Println("\n(已中断退出)")
@@ -300,7 +308,6 @@ func repl(mode permission.Mode, resumeID string) error {
 		ag.System = config.SystemPromptFor(config.Profile(), gate.Mode())
 		fmt.Print("agent> ") // 提示词先落,正文/进度随后流入(打字机)
 		runCtx, cancel := context.WithCancel(context.Background())
-		defer cancel() // 兜底收口(vet lostcancel);正常路径在 select 内已显式 cancel
 		printer := &streamPrinter{w: os.Stdout}
 		done := make(chan agent.RunResult, 1)
 		go func() { done <- ag.RunStream(runCtx, &messages, printer) }()
@@ -323,6 +330,7 @@ func repl(mode permission.Mode, resumeID string) error {
 				printStatus(status)
 			}
 		}
+		cancel() // 本轮显式收口,幂等(Review #14:defer 在 for 里一轮堆一个,直到 repl 退出才释放)
 		if !interrupted {
 			if res.Streamed && !strings.HasSuffix(res.Answer, "\n") {
 				fmt.Println() // 正文已流完,收尾换行
