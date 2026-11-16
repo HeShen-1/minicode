@@ -1,0 +1,103 @@
+package llm
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/HeShen-1/mini-agent/internal/config"
+)
+
+// writeToml 在隔离目录写配置(与 config 包测试同款 helper)。
+func writeTomlLlm(t *testing.T, content string) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("MINI_AGENT_DIR", dir)
+	p := filepath.Join(dir, ".mini-agent.toml")
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// httptest 起一个假 anthropic 端点:抓请求、回最小合法响应。
+// 证明 #15 验收「写 toml 指定 default_provider 后,请求打到对应 provider」:
+// provider 名由 toml 决定,base_url_env 的值真的成为请求目标。
+func TestNewProviderRoutesTomlSelectionToItsBaseURL(t *testing.T) {
+	var gotPath, gotModel string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		raw, _ := io.ReadAll(r.Body)
+		var body struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(raw, &body)
+		gotModel = body.Model
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"id":"msg_t","type":"message","role":"assistant",
+			"content":[{"type":"text","text":"routed-ok"}],
+			"stop_reason":"end_turn","model":"model-b",
+			"usage":{"input_tokens":1,"output_tokens":2}}`))
+	}))
+	defer srv.Close()
+
+	writeTomlLlm(t, `
+default_provider = "b"
+
+[provider.b]
+protocol = "anthropic"
+base_url_env = "TEST_BASE_URL"
+model = "model-b"
+`)
+	t.Setenv("TEST_BASE_URL", srv.URL)
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "test-token")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	model, err := NewProvider(cfg.Protocol, cfg.Model, cfg.BaseURL)
+	if err != nil {
+		t.Fatalf("factory: %v", err)
+	}
+	res, err := model.Generate(context.Background(), "sys", nil,
+		[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}})
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if res.Text != "routed-ok" {
+		t.Fatalf("want 假端点的响应原文, got %q", res.Text)
+	}
+	if gotPath != "/v1/messages" {
+		t.Fatalf("want anthropic 协议路径 /v1/messages, got %q", gotPath)
+	}
+	if gotModel != "model-b" {
+		t.Fatalf("want toml 里写的 model-b, got %q", gotModel)
+	}
+}
+
+// 协议校验:未知 protocol 显式报错(适配器由 protocol 决定,名字不是)。
+func TestNewProviderUnknownProtocolErrors(t *testing.T) {
+	if _, err := NewProvider("openai-compat", "m", ""); err == nil {
+		t.Fatal("未知 protocol 必须报错")
+	}
+	if _, err := NewProvider("", "m", ""); err == nil {
+		t.Fatal("空 protocol 必须报错")
+	}
+}
+
+// anthropic 协议 + 空 baseURL = 今日构造路径(anthropic.NewClient() 无 option),
+// 行为逐字节一致;类型上返回 LanguageModel。
+func TestNewProviderAnthropicNoBaseURLIsLegacyConstruction(t *testing.T) {
+	m, err := NewProvider("anthropic", "glm-5.3-flash", "")
+	if err != nil {
+		t.Fatalf("got %v", err)
+	}
+	if _, ok := m.(*AnthropicModel); !ok {
+		t.Fatalf("want *AnthropicModel, got %T", m)
+	}
+}
