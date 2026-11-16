@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -204,5 +205,116 @@ model = "custom-default"
 	}
 	if sel.Name != "default" || sel.Model != "custom-default" {
 		t.Fatalf("want 显式段覆盖内置, got name=%q model=%q", sel.Name, sel.Model)
+	}
+}
+
+// ===== 未知字段 / 缺段:显式报错或安全默认,绝不静默吞 =====
+
+// 未知字段(拼写错误的 model、想混进来的 api_key)→ 显式报错并列出字段名。
+// 顺带钉死密钥不落盘:toml 里根本不存在 api_key 这个合法字段。
+func TestLoadTomlUnknownFieldErrors(t *testing.T) {
+	for name, content := range map[string]string{
+		"顶层未知字段": `
+default_provider = "glm"
+compact_model = "typo-or-future-field"
+
+[provider.glm]
+protocol = "anthropic"
+`,
+		"provider 内未知字段": `
+[provider.glm]
+protocol = "anthropic"
+api_key = "sk-should-never-live-here"
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeToml(t, content)
+			_, err := Load()
+			if err == nil {
+				t.Fatalf("未知字段必须显式报错,却静默通过了")
+			}
+			for _, want := range []string{".mini-agent.toml", "未知配置字段"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("报错要包含 %q(定位到文件), got %v", want, err)
+				}
+			}
+		})
+	}
+}
+
+// [provider.<name>] 缺 protocol → 显式报错,不给半定义的 provider 悄悄选适配器。
+func TestLoadTomlMissingProtocolErrors(t *testing.T) {
+	writeToml(t, `
+default_provider = "glm"
+
+[provider.glm]
+model = "no-protocol"
+`)
+
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "protocol") {
+		t.Fatalf("缺 protocol 必须报错, got %v", err)
+	}
+}
+
+// default_provider 指向不存在的名字 → 显式报错(多半是拼写错误,不能静默回退)。
+func TestLoadTomlUnknownDefaultProviderErrors(t *testing.T) {
+	writeToml(t, `
+default_provider = "typo-name"
+
+[provider.glm]
+protocol = "anthropic"
+`)
+
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "typo-name") {
+		t.Fatalf("未知 default_provider 必须报错并点名, got %v", err)
+	}
+}
+
+// 多个 provider 未写 default_provider → 歧义,显式报错并列出可选名字。
+func TestLoadTomlMultiProviderWithoutDefaultErrors(t *testing.T) {
+	writeToml(t, `
+[provider.a]
+protocol = "anthropic"
+
+[provider.b]
+protocol = "anthropic"
+`)
+
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "default_provider") {
+		t.Fatalf("多 provider 无 default 必须报错, got %v", err)
+	}
+}
+
+// base_url_env 声明了但环境变量为空 → 显式报错,不静默回退到 SDK 默认(防打错中转)。
+func TestLoadTomlBaseURLEnvUnsetErrors(t *testing.T) {
+	writeToml(t, `
+default_provider = "glm"
+
+[provider.glm]
+protocol = "anthropic"
+base_url_env = "MISSING_BASE_URL"
+`)
+	t.Setenv("MISSING_BASE_URL", "")
+
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "MISSING_BASE_URL") {
+		t.Fatalf("base_url_env 空值必须报错并点名变量, got %v", err)
+	}
+}
+
+// toml 语法错误 → 显式报错(带文件路径),不带病启动。
+func TestLoadTomlSyntaxError(t *testing.T) {
+	writeToml(t, `
+default_provider = "glm"
+[provider.glm
+protocol = "anthropic"
+`)
+
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), ".mini-agent.toml") {
+		t.Fatalf("语法错误必须报错并定位文件, got %v", err)
 	}
 }
