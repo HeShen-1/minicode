@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -61,7 +60,7 @@ func main() {
 
 // streamPrinter 是 REPL 的打字机渲染口(#23):TextDelta 原文直通 stdout,
 // 边到边出;thinking 一段只渲染一次暗色占位行,内容不展开(GLM 默认关,
-// MINI_AGENT_THINKING=1 可见占位)。plain ANSI dim,样式化留给 #24(lipgloss)。
+// MINI_AGENT_THINKING=1 可见占位)。占位样式由 #24 接手:lipgloss faint。
 type streamPrinter struct {
 	w         io.Writer
 	wroteText bool // 本轮是否已流出正文(REPL 据此决定状态文案前是否补换行)
@@ -79,7 +78,7 @@ func (p *streamPrinter) ThinkingDelta(string) {
 		return
 	}
 	p.inThink = true
-	fmt.Fprint(p.w, "\x1b[2m  (thinking…)\x1b[0m\n")
+	fmt.Fprint(p.w, statusDimStyle.Render("  (thinking…)")+"\n")
 }
 
 // listSessions 会话列表:sessions 子命令的输出。一行 = 时间 + id + 首问摘要,
@@ -167,15 +166,14 @@ func repl(mode permission.Mode, resumeID string) error {
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt)
-	lines := make(chan string)
-	go func() { // 独立 goroutine 读行,主循环才能同时 select 信号
-		sc := bufio.NewScanner(os.Stdin)
-		sc.Buffer(make([]byte, 64*1024), 1024*1024)
-		for sc.Scan() {
-			lines <- sc.Text()
-		}
-		close(lines)
-	}()
+	// 行源(#24):TTY 进 cbreak——Shift+Tab 换档、bracketed paste 多行输入、
+	// 自己回显才有这些键;非 TTY(管道/评测/测试)退回逐行 Scanner,
+	// 非交互路径零 TTY 假设。退出前必须还原终端:cbreak 不还原,
+	// 等于把无回显的终端留给用户 shell。
+	src := newLineSource(os.Stdin, os.Stdout)
+	defer src.Restore()
+	lines, modeKeys := src.Lines(), src.ModeKeys()
+	go src.run() // 独立 goroutine 读行,主循环才能同时 select 信号
 
 	// 权限门(#17):档位来自 --mode,规则来自 [permissions] 配置段,
 	// 问询端读同一 stdin(REPL 与工具共享行源);命令 always-allow
@@ -238,6 +236,14 @@ func repl(mode permission.Mode, resumeID string) error {
 	}
 	fmt.Printf("mini-agent 已启动 (provider=%s, model=%s, profile=%s, mode=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。\n",
 		sel.Name, sel.Model, config.Profile(), mode, base)
+	// 状态行(#24):启动即刷一行;此后回合结束与 Shift+Tab 换档时各刷一次。
+	status := statusState{
+		Model:    sel.Model,
+		Profile:  config.Profile(),
+		Mode:     gate.Mode(),
+		MaxTurns: config.MaxTurns,
+	}
+	printStatus(status)
 
 	messages := []llm.Message{} // 跨轮历史:模型唯一的记忆
 	if resumeID != "" {
@@ -261,6 +267,12 @@ func repl(mode permission.Mode, resumeID string) error {
 				return nil
 			}
 			line = l
+		case <-modeKeys: // Shift+Tab(#24):default → work → plan → yolo 循环,即时生效
+			status.Mode = permission.NextMode(gate.Mode())
+			gate.SetMode(status.Mode)
+			printStatus(status)                // 状态行立刻反映新档位
+			fmt.Print("\n你> " + src.Current()) // 重绘提示行,已敲的字不丢
+			continue
 		case <-sig:
 			fmt.Println("\n(已中断退出)")
 			return nil
@@ -283,14 +295,35 @@ func repl(mode permission.Mode, resumeID string) error {
 		// 对话边界压缩:动手前先瘦身(切点安全,见 history.MaybeCompact)
 		history.MaybeCompact(context.Background(), model, &messages, os.Stdout, rec)
 
+		// 每轮动手前按当前档位重建 system prompt(#24):Shift+Tab 换档对模型
+		// 同样即时生效。只在 Run 间隙的主 goroutine 写,不与 agent goroutine 竞态。
+		ag.System = config.SystemPromptFor(config.Profile(), gate.Mode())
 		fmt.Print("agent> ") // 提示词先落,正文/进度随后流入(打字机)
 		runCtx, cancel := context.WithCancel(context.Background())
+		defer cancel() // 兜底收口(vet lostcancel);正常路径在 select 内已显式 cancel
 		printer := &streamPrinter{w: os.Stdout}
 		done := make(chan agent.RunResult, 1)
 		go func() { done <- ag.RunStream(runCtx, &messages, printer) }()
-		select {
-		case res := <-done:
-			cancel()
+		var res agent.RunResult
+		interrupted := false
+		for finished := false; !finished; {
+			select {
+			case res = <-done:
+				cancel()
+				finished = true
+			case <-sig: // 干活时按 Ctrl-C:取消本轮,等收尾,对话继续
+				cancel()
+				res = <-done
+				interrupted = true
+				fmt.Println("\n(本轮已中断,可继续提问)")
+				finished = true
+			case <-modeKeys: // 干活中换档照样即时生效(#24):门已切,刷状态行
+				status.Mode = permission.NextMode(gate.Mode())
+				gate.SetMode(status.Mode)
+				printStatus(status)
+			}
+		}
+		if !interrupted {
 			if res.Streamed && !strings.HasSuffix(res.Answer, "\n") {
 				fmt.Println() // 正文已流完,收尾换行
 			}
@@ -300,10 +333,11 @@ func repl(mode permission.Mode, resumeID string) error {
 				}
 				fmt.Println(res.Answer)
 			}
-		case <-sig: // 干活时按 Ctrl-C:取消本轮,等收尾,对话继续
-			cancel()
-			<-done
-			fmt.Println("\n(本轮已中断,可继续提问)")
 		}
+		// 会话累计(#24):input+output 口径(#4),各轮 RunResult 累加;turn 同理。
+		status.TokensIn += res.TokensIn
+		status.TokensOut += res.TokensOut
+		status.Turn += res.Turns
+		printStatus(status)
 	}
 }

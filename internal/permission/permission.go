@@ -35,6 +35,22 @@ func ParseMode(s string) (Mode, error) {
 	return "", fmt.Errorf("未知权限档位 %q(合法: default|work|plan|yolo)", s)
 }
 
+// NextMode 四档循环切换(#24 Shift+Tab):default → work → plan → yolo → default。
+// 纯函数:REPL 拿当前档位喂进来,拿返回值 SetMode。未知档位回 default(fail-safe,
+// 循环永远落在合法四档内)。
+func NextMode(m Mode) Mode {
+	switch m {
+	case ModeDefault:
+		return ModeWork
+	case ModeWork:
+		return ModePlan
+	case ModePlan:
+		return ModeYolo
+	default:
+		return ModeDefault
+	}
+}
+
 // Action 动作类型,由工具自报(crush 形状):read_file→read,write_file→write,
 // run_command→execute。权限粒度跟着工具声明走,permission 包不懂工具。
 type Action string
