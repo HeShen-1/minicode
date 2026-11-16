@@ -71,3 +71,32 @@ func TestEditFileMultiHitRejectedWithLineNumbers(t *testing.T) {
 		t.Fatalf("拒绝后文件不应被改动, got %q", data)
 	}
 }
+
+// replace_all(#20 防呆六):显式声明才批量替换——有意批量与误伤分得开,
+// 多命中场景不传 replace_all 永远拒(上一测),传了才全量替换。
+func TestEditFileReplaceAllExplicit(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "log.txt"),
+		[]byte("FIXME a\nok\nFIXME b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gate := permission.NewGate(permission.ModeDefault, permission.Rules{}, nil, nil)
+	reads := NewReadTracker()
+	if _, isErr := NewReadFileTracked(dir, gate, reads).Run(context.Background(),
+		map[string]any{"path": "log.txt"}); isErr {
+		t.Fatalf("前置 read_file 失败")
+	}
+	out, isErr := NewEditFile(dir, gate, reads).Run(context.Background(), map[string]any{
+		"path": "log.txt", "old_string": "FIXME", "new_string": "DONE", "replace_all": true,
+	})
+	if isErr {
+		t.Fatalf("显式 replace_all 应批量替换, got isErr=%v out=%q", isErr, out)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "log.txt"))
+	if string(data) != "DONE a\nok\nDONE b\n" {
+		t.Fatalf("所有命中都应被替换, got %q", data)
+	}
+	if !strings.Contains(out, "替换 2 处") {
+		t.Fatalf("成功文案应报替换次数, got %q", out)
+	}
+}
