@@ -3,17 +3,22 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/BurntSushi/toml"
 )
 
 const (
-	MaxTurns             = 20    // agent loop 硬上限,防失控烧 token
-	MaxToolLines         = 50    // 单个工具输出截断:最多这么多行
-	MaxToolChars         = 4000  // ...以及最多这么多字符
+	MaxTurns              = 20    // agent loop 硬上限,防失控烧 token
+	MaxToolLines          = 50    // 单个工具输出截断:最多这么多行
+	MaxToolChars          = 4000  // ...以及最多这么多字符
 	CompactThresholdChars = 20000 // 整个历史超过这么多字符 → 触发摘要压缩(阈值不能大于压缩调用自身的容量)
 )
 
@@ -72,8 +77,13 @@ func Model() string {
 	if m == "" {
 		m = "glm-5.3-flash"
 	}
+	return stripModelSuffix(m)
+}
+
+// stripModelSuffix 剥掉 "[1M]" 这类客户端后缀:直发 API 会报 err 1211(GLM 实测,#4)。
+func stripModelSuffix(m string) string {
 	if i := strings.Index(m, "["); i >= 0 {
-		m = m[:i]
+		return m[:i]
 	}
 	return m
 }
@@ -108,4 +118,131 @@ func SystemPrompt(profile string) string {
 	default:
 		return base
 	}
+}
+
+// ===== provider 路由(#15)=====
+
+// configFileName 是项目配置文件名,放工作目录(与 secret.env 同层)。
+const configFileName = ".mini-agent.toml"
+
+// defaultProviderName 是内置默认 provider 的名字,保留今日 GLM/anthropic 行为;
+// toml 里显式写 [provider.default] 可以覆盖它。
+const defaultProviderName = "default"
+
+// Selection 是解析完成的 provider 选择:入口(repl/eval)拿它构造 LanguageModel。
+// 密钥永不进这里——配置里只出现环境变量名,值启动时才从环境解析(密钥不落盘)。
+type Selection struct {
+	Name       string // provider 名(toml 段名 key;内置为 "default")
+	Protocol   string // 协议名,决定用哪个适配器(当前仅 anthropic)
+	BaseURLEnv string // toml 原样引用的环境变量名;空 = 用 SDK 默认
+	BaseURL    string // 启动时从 BaseURLEnv 解析出的值;BaseURLEnv 为空时它也为空
+	Model      string // 已解析的模型 id("[1M]" 类客户端后缀已剥)
+}
+
+// fileConfig 是 .mini-agent.toml 的解码目标。schema 收敛在三个字段 × N 个 provider;
+// 未知字段经 md.Undecoded() 直接报错列出,绝不静默吞。
+type fileConfig struct {
+	DefaultProvider string                  `toml:"default_provider"`
+	Providers       map[string]providerSpec `toml:"provider"`
+}
+
+// providerSpec 是一段 provider 配置。密钥只以环境变量名出现(base_url_env),
+// 值永远从环境/secret.env 读,不落盘。
+type providerSpec struct {
+	Protocol   string `toml:"protocol"`
+	BaseURLEnv string `toml:"base_url_env"`
+	Model      string `toml:"model"`
+}
+
+// ConfigPath 返回配置文件路径(工作目录下,与 secret.env 同层)。
+func ConfigPath() string {
+	return filepath.Join(BaseDir(), configFileName)
+}
+
+// Load 加载并解析 provider 路由配置:
+//   - 无 .mini-agent.toml → 内置 default provider(与今日 GLM/anthropic 行为逐字节一致,#15 验收)
+//   - 有 toml → default_provider 选出后端;未知字段/缺段显式报错或安全默认,绝不静默吞
+//
+// env 与 secret.env 仍是兜底:toml 未写 model 时回落 MINI_AGENT_MODEL / ANTHROPIC_MODEL 链;
+// base_url_env 只存环境变量名,值启动时才解析(密钥不落盘)。
+func Load() (Selection, error) {
+	data, err := os.ReadFile(ConfigPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return builtinSelection(), nil
+	}
+	if err != nil {
+		return Selection{}, fmt.Errorf("read %s: %w", ConfigPath(), err)
+	}
+	var fc fileConfig
+	md, err := toml.Decode(string(data), &fc)
+	if err != nil {
+		return Selection{}, fmt.Errorf("parse %s: %w", ConfigPath(), err)
+	}
+	if undecoded := md.Undecoded(); len(undecoded) > 0 {
+		keys := make([]string, 0, len(undecoded))
+		for _, k := range undecoded {
+			keys = append(keys, k.String())
+		}
+		return Selection{}, fmt.Errorf(
+			"%s: 未知配置字段: %s(合法字段: default_provider / provider.<name>.protocol|base_url_env|model)",
+			ConfigPath(), strings.Join(keys, ", "))
+	}
+	return fc.resolve()
+}
+
+// builtinSelection 是无 toml 时的 provider 选择:逐字节复刻今日 GLM/anthropic 行为。
+func builtinSelection() Selection {
+	return Selection{
+		Name:     defaultProviderName,
+		Protocol: "anthropic",
+		Model:    Model(),
+	}
+}
+
+// resolve 把解码后的 toml 结构路由成 Selection:
+//   - default_provider 缺省:零个 provider → 内置 default(安全默认);
+//     恰好一个 → 用它(安全默认);多个 → 显式报错(歧义不静默吞)
+//   - default_provider 指向不存在的名字 → 显式报错;
+//     指向 "default" 且无显式 [provider.default] 段 → 内置 GLM/anthropic(始终可解析)
+//   - [provider.<name>] 缺 protocol → 显式必填校验
+//   - model 缺省回落 env 链(与今日相同);toml 显式 model 优先于 env(显式配置 > env 兜底)
+//   - base_url_env 指向的环境变量为空 → 显式报错;SDK 默认仅限未声明 base_url_env 时使用
+func (fc fileConfig) resolve() (Selection, error) {
+	name := fc.DefaultProvider
+	if name == "" {
+		switch len(fc.Providers) {
+		case 0:
+			return builtinSelection(), nil
+		case 1:
+			for k := range fc.Providers {
+				name = k
+			}
+		default:
+			return Selection{}, fmt.Errorf("default_provider 未指定且定义了多个 provider(%s): 必须显式指定 default_provider",
+				strings.Join(slices.Sorted(maps.Keys(fc.Providers)), ", "))
+		}
+	}
+	spec, ok := fc.Providers[name]
+	if !ok {
+		if name == defaultProviderName {
+			return builtinSelection(), nil // 内置 default 恒可解析(无显式节时)
+		}
+		return Selection{}, fmt.Errorf("default_provider %q 没有对应的 [provider.%s] 段", name, name)
+	}
+	if spec.Protocol == "" {
+		return Selection{}, fmt.Errorf("[provider.%s] 缺少 protocol 字段(当前仅支持 \"anthropic\")", name)
+	}
+	sel := Selection{Name: name, Protocol: spec.Protocol, BaseURLEnv: spec.BaseURLEnv, Model: stripModelSuffix(spec.Model)}
+	if sel.Model == "" {
+		sel.Model = Model() // env 兜底链,与今日一致
+	}
+	if spec.BaseURLEnv != "" {
+		v := os.Getenv(spec.BaseURLEnv)
+		if v == "" {
+			return Selection{}, fmt.Errorf("[provider.%s] base_url_env=%q 指向的环境变量为空(检查终端 env 或 secret.env)",
+				name, spec.BaseURLEnv)
+		}
+		sel.BaseURL = v
+	}
+	return sel, nil
 }
