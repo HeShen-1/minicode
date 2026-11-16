@@ -32,14 +32,22 @@ type event struct {
 	Type string    `json:"type"`
 	TS   time.Time `json:"ts"`
 	// session_meta 拍平列(仅 meta 事件填写;其余事件这些列全为零值 → omitempty 略去)
-	Cwd       string       `json:"cwd,omitempty"`
-	GitBranch string       `json:"git_branch,omitempty"`
-	StartedAt *time.Time   `json:"started_at,omitempty"`
-	Profile   string       `json:"profile,omitempty"`
-	Model     string       `json:"model,omitempty"`
-	Turn      int          `json:"turn,omitempty"`
-	Usage     *llm.Usage   `json:"usage,omitempty"`
-	Message   *llm.Message `json:"message,omitempty"`
+	Cwd       string        `json:"cwd,omitempty"`
+	GitBranch string        `json:"git_branch,omitempty"`
+	StartedAt *time.Time    `json:"started_at,omitempty"`
+	Profile   string        `json:"profile,omitempty"`
+	Model     string        `json:"model,omitempty"`
+	Turn      int           `json:"turn,omitempty"`
+	Usage     *llm.Usage    `json:"usage,omitempty"`
+	Message   *llm.Message  `json:"message,omitempty"`
+	Replaced  *span         `json:"replaced,omitempty"`
+	Messages  []llm.Message `json:"messages,omitempty"`
+}
+
+// span compact 事件的被替换范围 [From, To),下标对应替换前的 messages。
+type span struct {
+	From int `json:"from"`
+	To   int `json:"to"`
 }
 
 // Recorder 会话记录器:全程打开同一个文件句柄,append-only(O_APPEND+每事件 fsync)。
@@ -155,6 +163,17 @@ func (r *Recorder) Message(m llm.Message) {
 // TurnEnd 记录该 turn 的 token 消耗。
 func (r *Recorder) TurnEnd(turn int, usage llm.Usage) {
 	r.emit(event{Type: "turn_end", TS: time.Now(), Turn: turn, Usage: &usage})
+}
+
+// Compact 记录历史压缩:被替换范围 [from,to)(替换前的下标)+ 替换后的消息。
+// 重放端按 [from,to) 切片拼接即可复原压缩后的历史。
+func (r *Recorder) Compact(from, to int, replacement []llm.Message) {
+	r.emit(event{
+		Type:     "compact",
+		TS:       time.Now(),
+		Replaced: &span{From: from, To: to},
+		Messages: replacement,
+	})
 }
 
 // emit 加锁写一行事件;未打开或已停用一律 no-op。

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -148,5 +149,64 @@ func TestMessageAndTurnEvents(t *testing.T) {
 	}
 	if end["usage"].(map[string]any)["input"] != float64(120) || end["usage"].(map[string]any)["output"] != float64(45) {
 		t.Fatalf("turn_end usage lost: %v", end["usage"])
+	}
+}
+
+// compact 事件记录被替换范围 + 替换消息,重放端按事件即可重建压缩后的历史。
+func TestCompactEventRecordsReplacedRange(t *testing.T) {
+	root := t.TempDir()
+	rec := New(root)
+	rec.Open(Meta{Cwd: "/tmp/proj", StartedAt: ts, Profile: "default", Model: "m"}, "q")
+
+	q1 := llm.Message{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "第一个问题"}}}
+	a1 := llm.Message{Role: "assistant", Blocks: []llm.Block{{Type: llm.BlockText, Text: "第一个回答"}}}
+	q2 := llm.Message{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "最新问题"}}}
+	for _, m := range []llm.Message{q1, a1, q2} {
+		rec.Message(m)
+	}
+	summary := llm.Message{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "[之前对话的摘要] 摘要正文"}}}
+	ack := llm.Message{Role: "assistant", Blocks: []llm.Block{{Type: llm.BlockText, Text: "收到,我在这个基础上继续。"}}}
+	rec.Compact(0, 2, []llm.Message{summary, ack}) // 替换 [0,2),最新一条 q2 原位保留
+	rec.Close()
+
+	lines := readLines(t, rec.Path())
+	last := lines[len(lines)-1]
+	if last["type"] != "compact" {
+		t.Fatalf("last event must be compact, got %v", last["type"])
+	}
+	rep := last["replaced"].(map[string]any)
+	if rep["from"] != float64(0) || rep["to"] != float64(2) {
+		t.Fatalf("compact must record replaced range [from,to), got %v", rep)
+	}
+	if got := len(last["messages"].([]any)); got != 2 {
+		t.Fatalf("compact must embed the 2 replacement messages, got %d", got)
+	}
+
+	// 重放演练:仅凭事件行重建 messages——unmarshal 进 IR,零手写转换
+	f, err := os.Open(rec.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var replayed []llm.Message
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		var ev event
+		if err := json.Unmarshal(sc.Bytes(), &ev); err != nil {
+			t.Fatalf("event line does not unmarshal into IR: %v", err)
+		}
+		switch ev.Type {
+		case "message":
+			replayed = append(replayed, *ev.Message)
+		case "compact":
+			out := append([]llm.Message{}, replayed[:ev.Replaced.From]...)
+			out = append(out, ev.Messages...)
+			out = append(out, replayed[ev.Replaced.To:]...)
+			replayed = out
+		}
+	}
+	want := []llm.Message{summary, ack, q2}
+	if !reflect.DeepEqual(replayed, want) {
+		t.Fatalf("replay mismatch:\n got %+v\nwant %+v", replayed, want)
 	}
 }
