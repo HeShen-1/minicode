@@ -15,20 +15,24 @@ const (
 )
 
 type Block struct {
-	Type    string
-	Text    string         // text / tool_result 的内容
-	ID      string         // tool_call 的 id;tool_result 回填同一个
-	Name    string         // 工具名
-	Input   map[string]any // 工具调用参数
-	IsError bool           // tool_result:错误标记
+	Type    string         `json:"type"`
+	Text    string         `json:"text,omitempty"`     // text / tool_result 的内容
+	ID      string         `json:"id,omitempty"`       // tool_call 的 id;tool_result 回填同一个
+	Name    string         `json:"name,omitempty"`     // 工具名
+	Input   map[string]any `json:"input,omitempty"`    // 工具调用参数
+	IsError bool           `json:"is_error,omitempty"` // tool_result:错误标记
 }
 
 type Message struct {
-	Role   string // "user" / "assistant"
-	Blocks []Block
+	Role   string  `json:"role"` // "user" / "assistant"
+	Blocks []Block `json:"blocks"`
 }
 
-type Usage struct{ Input, Output int }
+// Usage 带 JSON 标签:session 事件流(#16)直接内嵌它,jq 可读。
+type Usage struct {
+	Input  int `json:"input"`
+	Output int `json:"output"`
+}
 
 type ToolCall struct {
 	ID    string

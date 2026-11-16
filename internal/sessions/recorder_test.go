@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/HeShen-1/mini-agent/internal/llm"
 )
 
 // fixedTZ 固定时区:文件名与 started_at 断言不随机器时区漂移。
@@ -99,5 +101,52 @@ func TestDirUnderHomeMiniAgent(t *testing.T) {
 	t.Setenv("HOME", "/home/fakeuser")
 	if got, want := Dir(), "/home/fakeuser/.mini-agent/sessions"; got != want {
 		t.Fatalf("Dir() = %q, want %q", got, want)
+	}
+}
+
+// 事件流必须 jq 直读:一行一事件,IR 消息以小写 snake_case 键内嵌,
+// 重放端 json.Unmarshal 直得 []llm.Message,零转换层。
+func TestMessageAndTurnEvents(t *testing.T) {
+	root := t.TempDir()
+	rec := New(root)
+	rec.Open(Meta{Cwd: "/tmp/proj", StartedAt: ts, Profile: "default", Model: "glm-5.3-flash"}, "q")
+	rec.TurnStart(1)
+	rec.Message(llm.Message{Role: "assistant", Blocks: []llm.Block{
+		{Type: llm.BlockToolCall, ID: "call_1", Name: "read_file", Input: map[string]any{"path": "a.go"}},
+	}})
+	rec.Message(llm.Message{Role: "user", Blocks: []llm.Block{
+		{Type: llm.BlockToolResult, ID: "call_1", Text: "package a", IsError: true},
+	}})
+	rec.TurnEnd(1, llm.Usage{Input: 120, Output: 45})
+	rec.Close()
+
+	lines := readLines(t, rec.Path())
+	if len(lines) != 5 {
+		t.Fatalf("want 5 events (meta+start+2msg+end), got %d", len(lines))
+	}
+	if lines[1]["type"] != "turn_start" || lines[1]["turn"] != float64(1) {
+		t.Fatalf("bad turn_start: %v", lines[1])
+	}
+	msg := lines[2]["message"].(map[string]any) // IR 直接内嵌在 message 键下
+	if msg["role"] != "assistant" {
+		t.Fatalf("embedded IR: role = %v, want assistant", msg["role"])
+	}
+	blk := msg["blocks"].([]any)[0].(map[string]any)
+	if blk["type"] != "tool_call" || blk["id"] != "call_1" || blk["name"] != "read_file" {
+		t.Fatalf("embedded IR block keys must be snake_case IR fields: %v", blk)
+	}
+	if blk["input"].(map[string]any)["path"] != "a.go" {
+		t.Fatalf("tool_call input lost: %v", blk["input"])
+	}
+	blk = lines[3]["message"].(map[string]any)["blocks"].([]any)[0].(map[string]any)
+	if blk["type"] != "tool_result" || blk["is_error"] != true || blk["text"] != "package a" {
+		t.Fatalf("tool_result block not embedded verbatim: %v", blk)
+	}
+	end := lines[4]
+	if end["type"] != "turn_end" || end["turn"] != float64(1) {
+		t.Fatalf("bad turn_end: %v", end)
+	}
+	if end["usage"].(map[string]any)["input"] != float64(120) || end["usage"].(map[string]any)["output"] != float64(45) {
+		t.Fatalf("turn_end usage lost: %v", end["usage"])
 	}
 }

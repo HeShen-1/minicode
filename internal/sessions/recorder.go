@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/HeShen-1/mini-agent/internal/llm"
 )
 
 // Meta 会话元信息:session_meta 事件的载荷。拍平进事件行,jq 直读。
@@ -29,12 +31,15 @@ type Meta struct {
 type event struct {
 	Type string    `json:"type"`
 	TS   time.Time `json:"ts"`
-	// session_meta 拍平列(仅 meta 事件填写)
-	Cwd       string     `json:"cwd,omitempty"`
-	GitBranch string     `json:"git_branch,omitempty"`
-	StartedAt *time.Time `json:"started_at,omitempty"`
-	Profile   string     `json:"profile,omitempty"`
-	Model     string     `json:"model,omitempty"`
+	// session_meta 拍平列(仅 meta 事件填写;其余事件这些列全为零值 → omitempty 略去)
+	Cwd       string       `json:"cwd,omitempty"`
+	GitBranch string       `json:"git_branch,omitempty"`
+	StartedAt *time.Time   `json:"started_at,omitempty"`
+	Profile   string       `json:"profile,omitempty"`
+	Model     string       `json:"model,omitempty"`
+	Turn      int          `json:"turn,omitempty"`
+	Usage     *llm.Usage   `json:"usage,omitempty"`
+	Message   *llm.Message `json:"message,omitempty"`
 }
 
 // Recorder 会话记录器:全程打开同一个文件句柄,append-only(O_APPEND+每事件 fsync)。
@@ -137,5 +142,27 @@ func (r *Recorder) Close() {
 	}
 }
 
-// TurnStart turn 边界事件。真实现由事件发射测试驱动(下一循环)。
-func (r *Recorder) TurnStart(turn int) {}
+// TurnStart turn 边界事件:agent 每次调 Generate 前发一条。
+func (r *Recorder) TurnStart(turn int) {
+	r.emit(event{Type: "turn_start", TS: time.Now(), Turn: turn})
+}
+
+// Message 把一条 IR 消息原样内嵌进事件行:重放端 unmarshal 直得 llm.Message。
+func (r *Recorder) Message(m llm.Message) {
+	r.emit(event{Type: "message", TS: time.Now(), Message: &m})
+}
+
+// TurnEnd 记录该 turn 的 token 消耗。
+func (r *Recorder) TurnEnd(turn int, usage llm.Usage) {
+	r.emit(event{Type: "turn_end", TS: time.Now(), Turn: turn, Usage: &usage})
+}
+
+// emit 加锁写一行事件;未打开或已停用一律 no-op。
+func (r *Recorder) emit(ev event) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.f == nil || r.failed {
+		return
+	}
+	r.writeLocked(ev)
+}

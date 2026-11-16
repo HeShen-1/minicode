@@ -11,9 +11,9 @@ import (
 )
 
 const (
-	MaxTurns             = 20    // agent loop 硬上限,防失控烧 token
-	MaxToolLines         = 50    // 单个工具输出截断:最多这么多行
-	MaxToolChars         = 4000  // ...以及最多这么多字符
+	MaxTurns              = 20    // agent loop 硬上限,防失控烧 token
+	MaxToolLines          = 50    // 单个工具输出截断:最多这么多行
+	MaxToolChars          = 4000  // ...以及最多这么多字符
 	CompactThresholdChars = 20000 // 整个历史超过这么多字符 → 触发摘要压缩(阈值不能大于压缩调用自身的容量)
 )
 
