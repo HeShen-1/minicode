@@ -18,6 +18,7 @@ import (
 	"github.com/HeShen-1/mini-agent/internal/eval"
 	"github.com/HeShen-1/mini-agent/internal/history"
 	"github.com/HeShen-1/mini-agent/internal/llm"
+	"github.com/HeShen-1/mini-agent/internal/permission"
 	"github.com/HeShen-1/mini-agent/internal/sessions"
 	"github.com/HeShen-1/mini-agent/internal/tools"
 )
@@ -26,15 +27,30 @@ func main() {
 	root := &cobra.Command{
 		Use:   "mini-agent",
 		Short: "个人 CLI code agent(单用户,GLM 中转)",
-		RunE: func(*cobra.Command, []string) error {
-			return repl()
+		RunE: func(cmd *cobra.Command, args []string) error {
+			modeFlag, _ := cmd.Flags().GetString("mode")
+			mode, err := permission.ParseMode(modeFlag)
+			if err != nil {
+				return err
+			}
+			resumeID, _ := cmd.Flags().GetString("resume")
+			return repl(mode, resumeID)
 		},
 	}
+	root.Flags().String("mode", "default", "权限档位: default|work|plan|yolo")
+	root.Flags().StringP("resume", "r", "", "恢复历史会话(id 见 mini-agent sessions,可用唯一前缀)")
 	root.AddCommand(&cobra.Command{
 		Use:   "eval",
 		Short: "跑 10 任务评测集(改完 prompt/代码后回归)",
 		RunE: func(*cobra.Command, []string) error {
 			return eval.Run(os.Stdout)
+		},
+	})
+	root.AddCommand(&cobra.Command{
+		Use:   "sessions",
+		Short: "列出本项目的历史会话(新 → 旧;id 列喂给 --resume)",
+		RunE: func(*cobra.Command, []string) error {
+			return listSessions(os.Stdout)
 		},
 	})
 	if err := root.Execute(); err != nil {
@@ -65,9 +81,72 @@ func (p *streamPrinter) ThinkingDelta(string) {
 	fmt.Fprint(p.w, "\x1b[2m  (thinking…)\x1b[0m\n")
 }
 
+// listSessions 会话列表:sessions 子命令的输出。一行 = 时间 + id + 首问摘要,
+// 时间与摘要取自文件内 session_meta / 首条 user 消息(真值),不信任文件名。
+func listSessions(out io.Writer) error {
+	rows, err := sessions.List(sessions.Dir(), config.BaseDir())
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		fmt.Fprintln(out, "本项目还没有历史会话(正常聊一场就有了)。")
+		return nil
+	}
+	for _, r := range rows {
+		ts := r.StartedAt.Format("2006-01-02 15:04:05")
+		if r.StartedAt.IsZero() {
+			ts = "-"
+		}
+		fmt.Fprintf(out, "%s  %s  %s\n", ts, r.ID, r.Summary)
+	}
+	return nil
+}
+
+// newToolRegistry REPL 的工具集:read / write / edit / run_command + glob / grep。
+// edit_file(#20)与 write_file 同走权限门(Action=write);read_file
+// 是喂簿版——读成功即登记,edit_file 据此强制 read-before-edit。
+// glob/grep(#21)只读,所有权限档自动放行。
+// eval 保持自己的注册表,不带 edit_file 与登记簿。
+func newToolRegistry(base string, gate *permission.Gate, reads *tools.ReadTracker) *tools.Registry {
+	return tools.NewRegistry(
+		tools.NewReadFileTracked(base, gate, reads),
+		tools.NewWriteFile(base, gate),
+		tools.NewEditFile(base, gate, reads),
+		tools.NewRunCommand(base, gate),
+		tools.NewGlob(base, gate), // 检索两件套(#21):只读档自动放行
+		tools.NewGrep(base, gate),
+	)
+}
+
+// feedReads 从会话事件流重建 read-before-edit 状态(#20):原会话 read_file
+// 过的文件,resume 后依然算"已读"。sessions.ReadPaths 出事件流里的原始
+// path,这里按同一 resolve 规则归一成绝对路径登记。best-effort:找不到
+// 会话文件或条目解不开就跳过——最坏结果是被 edit_file 要求重新 read,
+// 方向安全,不打断 resume。
+func feedReads(reads *tools.ReadTracker, base, resumeID string) {
+	path, err := sessions.ResolvePath(sessions.Dir(), base, resumeID)
+	if err != nil {
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	hits, err := sessions.ReadPaths(f)
+	if err != nil {
+		return
+	}
+	for raw := range hits {
+		if abs, err := tools.ResolveIn(base, raw); err == nil {
+			reads.Mark(abs)
+		}
+	}
+}
+
 // repl 与 eval 走同一条配置路径:LoadSecretEnv(兜底 env)→ config.Load(选 provider)
 // → llm.NewProvider(protocol 决定适配器)。密钥只在环境变量里,不落盘。
-func repl() error {
+func repl(mode permission.Mode, resumeID string) error {
 	config.LoadSecretEnv() // 必须在 Load 之前(secret.env 兜底终端缺的 env)
 	base := config.BaseDir()
 	sel, err := config.Load()
@@ -91,21 +170,32 @@ func repl() error {
 		close(lines)
 	}()
 
-	// 确认门读同一 stdin:REPL 与工具共享一个行源(Python 版同款行为)。
-	// EOF(管道结束)= 拒绝,fail-safe。
-	ask := func() bool {
+	// 权限门(#17):档位来自 --mode,规则来自 [permissions] 配置段,
+	// 问询端读同一 stdin(REPL 与工具共享行源);命令 always-allow
+	// 永久写项目配置,文件批准仅本会话。EOF = 拒绝,fail-safe。
+	rules, err := config.LoadPermissions()
+	if err != nil {
+		return fmt.Errorf("permissions 配置: %w", err)
+	}
+	ask := func(_ permission.Request, _ string) (bool, bool) {
 		l, ok := <-lines
 		if !ok {
-			return false
+			return false, false
 		}
-		return strings.EqualFold(strings.TrimSpace(l), "y")
+		switch strings.ToLower(strings.TrimSpace(l)) {
+		case "y":
+			return true, false // 一次
+		case "a":
+			return true, true // 总是:命令规则永久落项目配置,文件批准仅本会话
+		default:
+			return false, false
+		}
 	}
-
-	reg := tools.NewRegistry(
-		tools.NewReadFile(base),
-		tools.NewWriteFile(base),
-		tools.NewRunCommand(base, ask),
-	)
+	gate := permission.NewGate(mode, rules, ask, config.AppendAllowCommands)
+	// read-before-edit 登记簿(#20):活会话由 read_file 喂,resume 时从
+	// 事件流继承(feedReads);edit_file 动手前查同一本簿。
+	reads := tools.NewReadTracker()
+	reg := newToolRegistry(base, gate, reads)
 	// 会话事件流(#16):首问落盘,一会话一 JSONL,append-only。
 	// 每个事件都 fsync,进程崩溃不丢已写入历史;落盘失败只停用记录,不影响会话。
 	rec := sessions.New(sessions.Dir())
@@ -114,16 +204,27 @@ func repl() error {
 	meta.Model = sel.Model // #15 之后实际用的模型来自 provider 配置,元信息必须同源
 	ag := &agent.Agent{
 		Model:  model,
-		System: config.SystemPrompt(config.Profile()),
+		System: config.SystemPromptFor(config.Profile(), mode),
 		Tools:  reg,
 		Out:    os.Stdout,
 		Events: rec,                   // agent loop 的 turn/message 事件走同一记录器
 		Opts:   config.GenerateOpts(), // #18:默认 nil = GLM thinking 关;MINI_AGENT_THINKING=1 显式开
 	}
-	fmt.Printf("mini-agent 已启动 (provider=%s, model=%s, profile=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。\n",
-		sel.Name, sel.Model, config.Profile(), base)
+	fmt.Printf("mini-agent 已启动 (provider=%s, model=%s, profile=%s, mode=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。\n",
+		sel.Name, sel.Model, config.Profile(), mode, base)
 
 	messages := []llm.Message{} // 跨轮历史:模型唯一的记忆
+	if resumeID != "" {
+		// --resume(#19):只重建对话,不重跑工具副作用。重放历史经过
+		// sessions.Resume:悬空的 tool_call 已裁掉,末尾挂了过时提示。
+		msgs, err := sessions.Resume(sessions.Dir(), base, resumeID)
+		if err != nil {
+			return fmt.Errorf("恢复会话: %w", err)
+		}
+		messages = msgs
+		feedReads(reads, base, resumeID) // 已读状态跨 resume(#20),best-effort
+		fmt.Printf("已恢复会话 %s:重建 %d 条历史消息;上一会话的工具副作用未重跑。\n", resumeID, len(msgs)-1)
+	}
 	for {
 		fmt.Print("\n你> ")
 		var line string

@@ -3,6 +3,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"maps"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/HeShen-1/mini-agent/internal/permission"
 )
 
 const (
@@ -133,6 +136,24 @@ func SystemPrompt(profile string) string {
 	}
 }
 
+// SystemPromptFor 按权限档位生成 system prompt:default 档文案与历史版本
+// 逐字节一致(评测分数口径不动);非 default 档追加一行档位边界说明,
+// 让模型知道自己当前能做什么、什么会被拒(错误文本即指令的延伸)。
+func SystemPromptFor(profile string, mode permission.Mode) string {
+	base := SystemPrompt(profile)
+	switch mode {
+	case permission.ModeWork:
+		return base + "\n\n权限档位 work:allow_commands 白名单内的命令自动执行,其余命令需要用户确认。"
+	case permission.ModePlan:
+		return base + "\n\n权限档位 plan:只读探索——写文件与非只读命令会被直接拒绝;" +
+			"请只做探查并输出计划,不要尝试写入,被拒不重试。"
+	case permission.ModeYolo:
+		return base + "\n\n权限档位 yolo:命令自动执行,仅危险命令(如 rm -rf / sudo / 强制推送)会拦下请用户确认。"
+	default:
+		return base
+	}
+}
+
 // ===== provider 路由(#15/#18)=====
 
 // configFileName 是项目配置文件名,放工作目录(与 secret.env 同层)。
@@ -153,11 +174,49 @@ type Selection struct {
 	Model      string // 已解析的模型 id("[1M]" 类客户端后缀已剥)
 }
 
-// fileConfig 是 .mini-agent.toml 的解码目标。schema 收敛在四个字段 × N 个 provider;
-// 未知字段经 md.Undecoded() 直接报错列出,绝不静默吞。
+// fileConfig 是 .mini-agent.toml 的解码目标。schema 收敛在 provider 路由 +
+// permissions 规则(#17);未知字段经 md.Undecoded() 直接报错列出,绝不静默吞。
 type fileConfig struct {
 	DefaultProvider string                  `toml:"default_provider"`
 	Providers       map[string]providerSpec `toml:"provider"`
+	Permissions     permissionsSpec         `toml:"permissions"`
+}
+
+// permissionsSpec 是 [permissions] 段:命令前缀规则与禁写 glob(#17)。
+// 密钥无关;读默认全开,规则只收紧命令与写。
+type permissionsSpec struct {
+	AllowCommands []string `toml:"allow_commands"`
+	DenyCommands  []string `toml:"deny_commands"`
+	ProtectPaths  []string `toml:"protect_paths"`
+}
+
+// toRules 换成 permission 包的规则类型(值拷贝,config 不持有引用)。
+func (p permissionsSpec) toRules() permission.Rules {
+	return permission.Rules{
+		AllowCommands: p.AllowCommands,
+		DenyCommands:  p.DenyCommands,
+		ProtectPaths:  p.ProtectPaths,
+	}
+}
+
+// validated 校验规则:空规则、非法 glob 显式报错——半残规则绝不静默失效。
+func (p permissionsSpec) validated() (permission.Rules, error) {
+	for name, list := range map[string][]string{
+		"allow_commands": p.AllowCommands,
+		"deny_commands":  p.DenyCommands,
+	} {
+		for _, r := range list {
+			if strings.TrimSpace(r) == "" {
+				return permission.Rules{}, fmt.Errorf("permissions.%s 含空规则", name)
+			}
+		}
+	}
+	for _, g := range p.ProtectPaths {
+		if err := permission.ValidateGlob(g); err != nil {
+			return permission.Rules{}, fmt.Errorf("permissions.protect_paths: %w", err)
+		}
+	}
+	return p.toRules(), nil
 }
 
 // providerSpec 是一段 provider 配置。密钥只以环境变量名出现(base_url_env /
@@ -181,28 +240,179 @@ func ConfigPath() string {
 // env 与 secret.env 仍是兜底:toml 未写 model 时回落 MINI_AGENT_MODEL / ANTHROPIC_MODEL 链;
 // base_url_env / api_key_env 只存环境变量名,值启动时才解析(密钥不落盘)。
 func Load() (Selection, error) {
+	fc, err := loadFile()
+	if err != nil {
+		return Selection{}, err
+	}
+	return fc.resolve()
+}
+
+// LoadPermissions 解析 [permissions] 段为权限规则(#17):
+//   - 无 toml / 无该段 → 零规则(读默认全开,命令走档位默认)
+//   - 空规则、非法 glob 显式报错,绝不静默失效
+func LoadPermissions() (permission.Rules, error) {
+	fc, err := loadFile()
+	if err != nil {
+		return permission.Rules{}, err
+	}
+	return fc.Permissions.validated()
+}
+
+// loadFile 是 Load 与 LoadPermissions 共用的读取+严格解码:
+// 无文件返回零值结构;未知字段列出报错(合法字段清单含 permissions 三项)。
+func loadFile() (fileConfig, error) {
 	data, err := os.ReadFile(ConfigPath())
 	if errors.Is(err, os.ErrNotExist) {
-		return builtinSelection(), nil
+		return fileConfig{}, nil
 	}
 	if err != nil {
-		return Selection{}, fmt.Errorf("read %s: %w", ConfigPath(), err)
+		return fileConfig{}, fmt.Errorf("read %s: %w", ConfigPath(), err)
 	}
 	var fc fileConfig
 	md, err := toml.Decode(string(data), &fc)
 	if err != nil {
-		return Selection{}, fmt.Errorf("parse %s: %w", ConfigPath(), err)
+		return fileConfig{}, fmt.Errorf("parse %s: %w", ConfigPath(), err)
 	}
 	if undecoded := md.Undecoded(); len(undecoded) > 0 {
 		keys := make([]string, 0, len(undecoded))
 		for _, k := range undecoded {
 			keys = append(keys, k.String())
 		}
-		return Selection{}, fmt.Errorf(
-			"%s: 未知配置字段: %s(合法字段: default_provider / provider.<name>.protocol|base_url_env|api_key_env|model)",
+		return fileConfig{}, fmt.Errorf(
+			"%s: 未知配置字段: %s(合法字段: default_provider / provider.<name>.protocol|base_url_env|api_key_env|model / permissions.allow_commands|deny_commands|protect_paths)",
 			ConfigPath(), strings.Join(keys, ", "))
 	}
-	return fc.resolve()
+	return fc, nil
+}
+
+// AppendAllowCommands 把前缀规则并入项目配置的 [permissions].allow_commands
+// (命令 always-allow 的持久化,#17)。幂等(已有规则不重复);
+// 只重写 [permissions] 段本身,其余内容(未知段/注释/未知键)逐字节保留;
+// 嵌套表与损坏 toml 拒绝改写——自动写配置绝不弄脏用户手写的部分。
+func AppendAllowCommands(rules []string) error {
+	path := ConfigPath()
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+	original := string(data)
+
+	// 解析现有内容:不合法直接报错,绝不带病重写
+	m := map[string]any{}
+	if original != "" {
+		if _, err := toml.Decode(original, &m); err != nil {
+			return fmt.Errorf("parse %s: %w(拒绝对损坏配置追加)", path, err)
+		}
+	}
+	perms, _ := m["permissions"].(map[string]any)
+	if perms == nil {
+		perms = map[string]any{}
+	}
+	for k, v := range perms {
+		switch v.(type) {
+		case map[string]any, []map[string]any:
+			return fmt.Errorf("[permissions].%s 是嵌套表,拒绝自动改写(请手工编辑)", k)
+		}
+	}
+
+	// 合并:已有顺序保留,新规则去重追加;非字符串项拒绝(混合数组无法编码)
+	existing, _ := perms["allow_commands"].([]any)
+	allow := make([]any, 0, len(existing)+len(rules))
+	seen := map[string]bool{}
+	for _, v := range existing {
+		s, ok := v.(string)
+		if !ok {
+			return fmt.Errorf("permissions.allow_commands 含非字符串项 %v,拒绝自动改写", v)
+		}
+		seen[s] = true
+		allow = append(allow, s)
+	}
+	for _, r := range rules {
+		r = strings.TrimSpace(r)
+		if r == "" || seen[r] {
+			continue
+		}
+		seen[r] = true
+		allow = append(allow, r)
+	}
+	perms["allow_commands"] = allow
+
+	var body bytes.Buffer
+	if err := toml.NewEncoder(&body).Encode(perms); err != nil {
+		return fmt.Errorf("encode permissions: %w", err)
+	}
+	block := "[permissions]\n" + body.String()
+
+	updated := splicePermissionsSection(original, block)
+	// 原子写:临时文件 + rename,崩溃不留半截配置
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(updated), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// splicePermissionsSection 把 original 里的 [permissions] 段整体替换为 block;
+// 没有该段则追加到文件尾。多行字符串内的 "[permissions]" 不算段头(按三引号配对跳过)。
+func splicePermissionsSection(original, block string) string {
+	if strings.TrimSpace(original) == "" {
+		return block
+	}
+	lines := strings.Split(original, "\n")
+	mlFence := func(line string) bool {
+		return strings.Count(line, `"""`)%2 == 1 || strings.Count(line, "'''")%2 == 1
+	}
+	start, end := -1, -1
+	inMultiline := false
+	for i, line := range lines {
+		if mlFence(line) {
+			inMultiline = !inMultiline
+			continue
+		}
+		if inMultiline {
+			continue
+		}
+		t := strings.TrimSpace(line)
+		if !isSectionHeader(t) {
+			continue
+		}
+		if start >= 0 {
+			end = i // permissions 段在下一个段头前结束
+			break
+		}
+		if isPermissionsHeader(t) {
+			start = i
+		}
+	}
+
+	var out []string
+	switch {
+	case start < 0: // 追加:与前文留一个空行
+		out = lines
+		if len(out) > 0 && strings.TrimSpace(out[len(out)-1]) != "" {
+			out = append(out, "")
+		}
+		out = append(out, strings.Split(block, "\n")...)
+	case end >= 0: // 中段替换:前后逐字节保留
+		out = append([]string{}, lines[:start]...)
+		out = append(out, strings.Split(block, "\n")...)
+		out = append(out, lines[end:]...)
+	default: // [permissions] 是最后一段:换掉到文件尾
+		out = append([]string{}, lines[:start]...)
+		out = append(out, strings.Split(block, "\n")...)
+	}
+	return strings.Join(out, "\n")
+}
+
+// isSectionHeader 报告一行(去空白后)是否 TOML 表头([x] 或 [[x]])。
+func isSectionHeader(line string) bool {
+	return strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]")
+}
+
+// isPermissionsHeader 报告一行是否 [permissions] 段头(容忍 [ permissions ] 写法)。
+func isPermissionsHeader(line string) bool {
+	t := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(line), "["), "]")
+	return strings.TrimSpace(t) == "permissions"
 }
 
 // builtinSelection 是无 toml 时的 provider 选择:逐字节复刻今日 GLM/anthropic 行为。
