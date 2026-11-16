@@ -20,6 +20,7 @@ import (
 	"github.com/HeShen-1/mini-agent/internal/llm"
 	"github.com/HeShen-1/mini-agent/internal/permission"
 	"github.com/HeShen-1/mini-agent/internal/sessions"
+	"github.com/HeShen-1/mini-agent/internal/task"
 	"github.com/HeShen-1/mini-agent/internal/tools"
 )
 
@@ -127,15 +128,34 @@ func repl(mode permission.Mode, resumeID string) error {
 		}
 	}
 	gate := permission.NewGate(mode, rules, ask, config.AppendAllowCommands)
-	reg := tools.NewRegistry(
-		tools.NewReadFile(base, gate),
-		tools.NewWriteFile(base, gate),
-		tools.NewRunCommand(base, gate),
-	)
+	// toolset 工厂(#22):主 registry 与子代理共用同一工厂——往工厂里加工具,
+	// 主会话与 task 子代理两端同享(子代理侧 task 已剔除,禁止嵌套 spawn)。
+	toolset := func(gate *permission.Gate) []tools.Tool {
+		return []tools.Tool{
+			tools.NewReadFile(base, gate),
+			tools.NewWriteFile(base, gate),
+			tools.NewRunCommand(base, gate),
+		}
+	}
 	// 会话事件流(#16):首问落盘,一会话一 JSONL,append-only。
 	// 每个事件都 fsync,进程崩溃不丢已写入历史;落盘失败只停用记录,不影响会话。
+	// 提前建 recorder:task 子代理的血缘(parent_session_id)取自父会话文件。
 	rec := sessions.New(sessions.Dir())
 	defer rec.Close()
+	parentTools := append(toolset(gate), task.NewTool(task.Deps{
+		Base:          base,
+		Mode:          mode,
+		Rules:         rules,
+		Ask:           ask,
+		Persist:       config.AppendAllowCommands,
+		Toolset:       toolset,
+		MainModel:     model,
+		MainModelName: sel.Model,
+		SessionsRoot:  sessions.Dir(),
+		ParentID:      func() string { return task.SessionID(rec.Path()) },
+		Out:           os.Stdout,
+	}))
+	reg := tools.NewRegistry(parentTools...)
 	meta := sessions.CollectMeta()
 	meta.Model = sel.Model // #15 之后实际用的模型来自 provider 配置,元信息必须同源
 	ag := &agent.Agent{

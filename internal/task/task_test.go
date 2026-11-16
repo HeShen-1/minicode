@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HeShen-1/mini-agent/internal/agent"
 	"github.com/HeShen-1/mini-agent/internal/llm"
 	"github.com/HeShen-1/mini-agent/internal/permission"
 	"github.com/HeShen-1/mini-agent/internal/tools"
@@ -448,5 +450,48 @@ base_url_env = "TASK_TEST_MISSING_URL"
 	out, isErr = runTask(t, testDeps(&fakeModel{}), map[string]any{"prompt": "干", "model": "halfbaked"})
 	if !isErr || !strings.Contains(out, "TASK_TEST_MISSING_URL") {
 		t.Fatalf("half-configured provider must error naming the env, got %q (%v)", out, isErr)
+	}
+}
+
+// scriptedModel 独立脚本模型(父代理用):严格按剧本回放,无默认回退。
+type scriptedModel struct{ results []llm.Result }
+
+func (m *scriptedModel) Generate(_ context.Context, _ string, _ []llm.ToolInfo, msgs []llm.Message, _ map[string]any) (llm.Result, error) {
+	r := m.results[0]
+	m.results = m.results[1:]
+	_ = msgs
+	return r, nil
+}
+
+// 主循环集成(#22 验收 4):task 回 is_error 后,主代理把失败当输入继续下一轮。
+func TestTaskParentLoopContinuesAfterChildFailure(t *testing.T) {
+	parentModel := &scriptedModel{results: []llm.Result{
+		{ToolCalls: []llm.ToolCall{{ID: "p1", Name: "task", Input: map[string]any{"prompt": "派活"}}}},
+		{Text: "继续"},
+	}}
+	deps := testDeps(&errModel{err: fmt.Errorf("boom")})
+	deps.Base = t.TempDir()
+	reg := tools.NewRegistry(NewTool(deps))
+	ag := &agent.Agent{Model: parentModel, Tools: reg, Out: io.Discard}
+	msgs := []llm.Message{{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "主任务"}}}}
+	res := ag.Run(context.Background(), &msgs)
+	if res.Answer != "继续" {
+		t.Fatalf("parent must continue after child failure, got %q", res.Answer)
+	}
+	if res.Failed {
+		t.Fatalf("child failure must not fail the parent, got %+v", res)
+	}
+	var toolResult *llm.Block
+	for _, b := range msgs[2].Blocks {
+		if b.Type == llm.BlockToolResult && b.ID == "p1" {
+			bc := b
+			toolResult = &bc
+		}
+	}
+	if toolResult == nil || !toolResult.IsError {
+		t.Fatalf("task result in parent history must carry is_error, got %+v", toolResult)
+	}
+	if !strings.Contains(toolResult.Text, "boom") {
+		t.Fatalf("parent-facing error must carry the child failure reason, got %q", toolResult.Text)
 	}
 }
