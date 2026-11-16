@@ -143,8 +143,8 @@ func TestEditFileRejectsMeaninglessEdits(t *testing.T) {
 	ef := NewEditFile(dir, gate, reads)
 	for name, input := range map[string]map[string]any{
 		"old==new": {"path": "code.txt", "old_string": "stable", "new_string": "stable"},
-		"空 old":   {"path": "code.txt", "old_string": "", "new_string": "x"},
-		"缺 old":   {"path": "code.txt", "new_string": "x"},
+		"空 old":    {"path": "code.txt", "old_string": "", "new_string": "x"},
+		"缺 old":    {"path": "code.txt", "new_string": "x"},
 	} {
 		out, isErr := ef.Run(context.Background(), input)
 		if !isErr {
