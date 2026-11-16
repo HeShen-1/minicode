@@ -34,13 +34,38 @@ func NewGate(mode Mode, rules Rules, ask AskFunc, persist func([]string) error) 
 	}
 }
 
+// SetMode 热切换档位(#24 Shift+Tab):REPL 键盘循环切档时调用,下一次
+// Check 决策立即按新档位走,已落的会话 grant 不受影响。并发安全:agent
+// 干活中切档与工具的 Check 并发,mode 与 grants 同锁保护。
+func (g *Gate) SetMode(m Mode) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	g.mode = m
+	g.mu.Unlock()
+}
+
+// Mode 返回当前档位(状态行渲染、循环切换的起点)。
+func (g *Gate) Mode() Mode {
+	if g == nil {
+		return ModeDefault
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.mode
+}
+
 // Check 决策一次调用:纯函数 DecideDetail + 会话 grant 提升(仅 Ask → Allow)。
 // Deny 永不被 grant 覆盖;黑名单从不落 grant,所以 yolo 下黑名单照样问。
 func (g *Gate) Check(req Request) (Decision, string) {
 	if g == nil {
 		return Deny, "权限门未配置,拒绝执行(fail-safe)"
 	}
-	d, reason := DecideDetail(g.mode, g.rules, req)
+	g.mu.Lock()
+	mode := g.mode
+	g.mu.Unlock()
+	d, reason := DecideDetail(mode, g.rules, req)
 	if d == Ask && g.hasGrant(req) {
 		return Allow, "本会话已人工放行过相同调用"
 	}
