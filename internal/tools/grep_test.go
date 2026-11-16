@@ -1,0 +1,63 @@
+package tools
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/HeShen-1/mini-agent/internal/permission"
+)
+
+func newTestGrep(t *testing.T, files map[string]string) (Tool, string) {
+	t.Helper()
+	dir := t.TempDir()
+	writeTree(t, dir, files)
+	gate := permission.NewGate(permission.ModeDefault, permission.Rules{}, nil, nil)
+	return NewGrep(dir, gate), dir
+}
+
+func TestGrepFilesWithMatches(t *testing.T) {
+	tk, _ := newTestGrep(t, map[string]string{
+		"a.go":     "package a\nfunc Hello() {}\n",
+		"sub/b.go": "package sub\nfunc Hello() {}\nfunc Bye() {}\n",
+		"note.txt": "Hello world\n",
+		"plain.md": "no match here\n",
+		"sub/c.go": "nothing\n",
+	})
+	out, isErr := tk.Run(context.Background(), map[string]any{"pattern": "Hello"})
+	if isErr {
+		t.Fatalf("want ok, got error: %s", out)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	// 默认 files_with_matches:每文件一行、去重,内容不出现
+	if len(lines) != 3 {
+		t.Fatalf("want 3 file lines, got %d: %q", len(lines), out)
+	}
+	for _, want := range []string{"a.go", "sub/b.go", "note.txt"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("want %s listed, got %q", want, out)
+		}
+	}
+	if strings.Contains(out, "func") {
+		t.Errorf("files_with_matches must not leak line content, got %q", out)
+	}
+}
+
+func TestGrepNoMatch(t *testing.T) {
+	tk, _ := newTestGrep(t, map[string]string{"a.go": "package a\n"})
+	out, isErr := tk.Run(context.Background(), map[string]any{"pattern": "zzz-not-there"})
+	if isErr {
+		t.Fatalf("empty result is not an error, got: %s", out)
+	}
+	if !strings.Contains(out, "无匹配") {
+		t.Errorf("want 无匹配 notice, got %q", out)
+	}
+}
+
+func TestGrepInvalidRegex(t *testing.T) {
+	tk, _ := newTestGrep(t, map[string]string{"a.go": "package a\n"})
+	out, isErr := tk.Run(context.Background(), map[string]any{"pattern": "[unclosed"})
+	if !isErr || !strings.Contains(out, "正则") {
+		t.Errorf("want invalid-regex error, got isErr=%v out=%q", isErr, out)
+	}
+}
