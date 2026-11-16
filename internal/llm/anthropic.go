@@ -17,6 +17,34 @@ type AnthropicModel struct {
 	model  string
 }
 
+const (
+	defaultMaxTokens      = 4096 // 单次生成上限(沿用原型值)
+	defaultThinkingBudget = 2048 // thinking 开启时的默认预算(< defaultMaxTokens)
+)
+
+// thinkingFromOpts 把 opts 的 thinking 约定键转成 SDK 参数。
+// 默认显式关:GLM 中转默认开 thinking(#4 实测:吃光 max_tokens、延迟近半),
+// 不显式发 disabled 就等于烧钱。opts["thinking"]=true 显式开;
+// opts["thinking_budget"] 覆盖预算,越界(非 [1024, max_tokens))回落默认——
+// 预算本身在中转上不生效(#4),但形状合法能避免 400。
+func thinkingFromOpts(opts map[string]any) anthropic.ThinkingConfigParamUnion {
+	on := false
+	if v, ok := opts["thinking"].(bool); ok {
+		on = v
+	}
+	if !on {
+		return anthropic.ThinkingConfigParamUnion{OfDisabled: &anthropic.ThinkingConfigDisabledParam{}}
+	}
+	budget := int64(defaultThinkingBudget)
+	if v, ok := opts["thinking_budget"].(int); ok {
+		budget = int64(v)
+	}
+	if budget < 1024 || budget >= defaultMaxTokens {
+		budget = defaultThinkingBudget
+	}
+	return anthropic.ThinkingConfigParamUnion{OfEnabled: &anthropic.ThinkingConfigEnabledParam{BudgetTokens: budget}}
+}
+
 func NewAnthropic(model string) *AnthropicModel {
 	return &AnthropicModel{client: anthropic.NewClient(), model: model}
 }
@@ -30,9 +58,10 @@ func NewAnthropicWithBaseURL(model, baseURL string) *AnthropicModel {
 func (m *AnthropicModel) Generate(ctx context.Context, system string, tis []ToolInfo, msgs []Message, opts map[string]any) (Result, error) {
 	params := anthropic.MessageNewParams{
 		Model:     m.model,
-		MaxTokens: 4096,
+		MaxTokens: defaultMaxTokens,
 		System:    []anthropic.TextBlockParam{{Text: system}},
 		Messages:  toSDKMessages(msgs),
+		Thinking:  thinkingFromOpts(opts),
 	}
 	for _, ti := range tis {
 		params.Tools = append(params.Tools, anthropic.ToolUnionParam{OfTool: &anthropic.ToolParam{
