@@ -1,8 +1,19 @@
 # mini-agent
 
-手写最小 coding agent——学习项目。目标是原理掌握:不查资料能从零重写这一切。
+个人 CLI code agent(Go 重建中,wayfinder 图导航)。Python 版是学习原型,冻结在根目录;Go 版是主线。
 
-## 运行
+## 运行(Go 版,主线)
+
+```bash
+cd mini-agent && go run ./cmd/mini-agent
+```
+
+- 模块:`cmd/mini-agent`(入口)+ `internal/{config, llm, agent, tools, history}`
+- 工作目录 = 启动时所在目录(读写圈死其中,`MINI_AGENT_DIR` 可覆盖)
+- 模型:GLM 中转(anthropic 协议),`secret.env` 兜底,`MINI_AGENT_MODEL`/`MINI_AGENT_PROFILE` 可切
+- 单测:`go test ./internal/...`(圈死路径、截断);评测集移植见路线图(#12)
+
+## 运行(Python 版,冻结的参考原型)
 
 ```bash
 cd ~/work/Python/mini-agent
