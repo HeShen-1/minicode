@@ -61,3 +61,32 @@ func TestGrepInvalidRegex(t *testing.T) {
 		t.Errorf("want invalid-regex error, got isErr=%v out=%q", isErr, out)
 	}
 }
+
+func TestGrepContentMode(t *testing.T) {
+	tk, _ := newTestGrep(t, map[string]string{
+		"a.go":     "package a\nfunc Hello() {}\nfunc HelloAgain() {}\n",
+		"sub/b.go": "package sub\n// Hello\n",
+	})
+	out, isErr := tk.Run(context.Background(), map[string]any{"pattern": "Hello", "mode": "content"})
+	if isErr {
+		t.Fatalf("want ok, got error: %s", out)
+	}
+	for _, want := range []string{"a.go:2:func Hello() {}", "a.go:3:func HelloAgain() {}", "sub/b.go:2:// Hello"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("want %q in content output, got %q", want, out)
+		}
+	}
+}
+
+func TestGrepContentModeRegex(t *testing.T) {
+	tk, _ := newTestGrep(t, map[string]string{
+		"a.go": "x := 1\ny := 2\n",
+	})
+	out, isErr := tk.Run(context.Background(), map[string]any{"pattern": "^y .*2$", "mode": "content"})
+	if isErr {
+		t.Fatalf("want ok, got error: %s", out)
+	}
+	if !strings.Contains(out, "a.go:2:y := 2") || strings.Contains(out, "x := 1") {
+		t.Errorf("want only line 2 (regex anchored), got %q", out)
+	}
+}

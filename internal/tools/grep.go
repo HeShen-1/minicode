@@ -111,17 +111,32 @@ func NewGrep(base string, gate *permission.Gate) Tool {
 			var b strings.Builder
 			shown := 0
 			truncated := false
-			for _, f := range files {
-				if len(scanFile(re, f)) == 0 {
-					continue
+			if mode == "content" {
+				// content:每条命中行带 路径:行号: 前缀,head_limit 按行数截
+				for _, f := range files {
+					for _, m := range scanFile(re, f) {
+						if shown < headLimit {
+							relF, _ := filepath.Rel(base, f)
+							fmt.Fprintf(&b, "%s:%d:%s\n", filepath.ToSlash(relF), m.line, m.text)
+							shown++
+						} else {
+							truncated = true
+						}
+					}
 				}
-				if shown < headLimit {
-					relF, _ := filepath.Rel(base, f)
-					b.WriteString(filepath.ToSlash(relF))
-					b.WriteByte('\n')
-					shown++
-				} else {
-					truncated = true
+			} else {
+				for _, f := range files {
+					if len(scanFile(re, f)) == 0 {
+						continue
+					}
+					if shown < headLimit {
+						relF, _ := filepath.Rel(base, f)
+						b.WriteString(filepath.ToSlash(relF))
+						b.WriteByte('\n')
+						shown++
+					} else {
+						truncated = true
+					}
 				}
 			}
 			if shown == 0 {
