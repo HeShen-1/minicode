@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 )
 
 // lineSource 是 REPL 的行源。lines 语义同旧 Scanner 行通道(权限问询的
@@ -25,6 +26,9 @@ type lineSource struct {
 	lines    chan string
 	modeKeys chan struct{}
 	restore  func() // TTY 时还原 termios;非 TTY(或 cbreak 失败)为 nil → Scanner 路径
+
+	mu     sync.Mutex   // 保护 parser:读循环与 Current() 并发访问
+	parser *inputParser // TTY 路径的字节→事件状态机(含编辑缓冲)
 }
 
 // newLineSource 造行源并探测终端:termios 可读可写才进 cbreak。
@@ -34,6 +38,7 @@ func newLineSource(in *os.File, out io.Writer) *lineSource {
 		out:      out,
 		lines:    make(chan string),
 		modeKeys: make(chan struct{}, 1),
+		parser:   newInputParser(),
 	}
 	src.restore = enableCbreak(in.Fd()) // nil = 非 TTY 或 ioctl 失败 → Scanner 路径
 	return src
@@ -74,20 +79,32 @@ func (s *lineSource) runScanner() {
 }
 
 // runTTY TTY 路径:逐块读字节 → 解析 → 派发。EOF/错误关通道退出;
-// blocks 在 lines 发送上的类型输入,与旧实现一样等主循环来收(背压不变)。
+// 卡在 lines 发送上的预打字输入,与旧实现一样等主循环来收(背压不变)。
 func (s *lineSource) runTTY() {
 	defer s.Restore()
-	p := newInputParser()
 	buf := make([]byte, 256)
 	for {
 		n, err := s.in.Read(buf)
-		if n > 0 && s.dispatch(p.feed(buf[:n])) {
-			return // Ctrl-D 空行:输入流结束
+		if n > 0 {
+			s.mu.Lock()
+			evs := s.parser.feed(buf[:n]) // 与 Current() 互斥,防读循环竞态
+			s.mu.Unlock()
+			if s.dispatch(evs) {
+				return // Ctrl-D 空行:输入流结束
+			}
 		}
 		if err != nil {
 			return
 		}
 	}
+}
+
+// Current 当前编辑缓冲:Shift+Tab 重绘提示行时不丢用户已敲的字(含粘贴的多行)。
+// 与解析互斥——parser 归读循环写,REPL 主循环跨 goroutine 读。
+func (s *lineSource) Current() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return string(s.parser.runes)
 }
 
 // dispatch 派发解析事件:echo/erase 写回显流,line 进行通道,ShiftTab 进

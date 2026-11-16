@@ -117,3 +117,27 @@ func TestLineSourceModeKeyCoalesce(t *testing.T) {
 		t.Fatal("换档键通道应留存一个信号")
 	}
 }
+
+// Current 暴露编辑缓冲:Shift+Tab 重绘提示行时不丢用户已敲的字(含粘贴的多行)。
+func TestLineSourceCurrentBuffer(t *testing.T) {
+	inR, inW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { inR.Close(); inW.Close(); outR.Close(); outW.Close() }()
+
+	src := newLineSource(inR, outW)
+	if src.Current() != "" {
+		t.Fatalf("初始缓冲应为空, got %q", src.Current())
+	}
+	src.mu.Lock()
+	src.parser.feed([]byte("ab你\x1b[200~x\ny\x1b[201~"))
+	src.mu.Unlock()
+	if cur := src.Current(); cur != "ab你x\ny" {
+		t.Fatalf("Current 应含已敲字符与粘贴内容, got %q", cur)
+	}
+}
