@@ -102,7 +102,13 @@ func NewEditFile(base string, gate *permission.Gate, reads *ReadTracker) Tool {
 				count = -1
 			}
 			updated := strings.Replace(content, old, new, count)
-			if err := os.WriteFile(target, []byte(updated), 0o644); err != nil {
+			// 写回前 stat 保住原文件权限(Review #9):0755 脚本不掉执行位,
+			// 0600 密钥不放大;读写间隙文件被删的极端情况下按收紧口径重建。
+			perm := os.FileMode(0o600)
+			if info, err := os.Stat(target); err == nil {
+				perm = info.Mode().Perm()
+			}
+			if err := os.WriteFile(target, []byte(updated), perm); err != nil {
 				return fmt.Sprintf("错误: 写入失败: %v", err), true
 			}
 			return fmt.Sprintf("已编辑 %s:替换 %d 处。", path, n), false
