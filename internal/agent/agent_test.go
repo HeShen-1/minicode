@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/HeShen-1/mini-agent/internal/llm"
@@ -132,5 +133,67 @@ func TestRunForwardsOptsToModel(t *testing.T) {
 	_ = ag2.Run(context.Background(), &msgs)
 	if m2.calls != 1 || m2.lastOpts != nil {
 		t.Fatalf("nil Agent.Opts must pass nil to Generate, got calls=%d opts=%v", m2.calls, m2.lastOpts)
+	}
+}
+
+// errModel 模拟模型调用失败(provider 宕机/网络断)。
+type errModel struct{ err error }
+
+func (m *errModel) Generate(context.Context, string, []llm.ToolInfo, []llm.Message, map[string]any) (llm.Result, error) {
+	return llm.Result{}, m.err
+}
+
+// 模型调用失败必须可被调用方识别(#22 task 子代理据 Failed 回 is_error):
+// Failed=true + Answer 带失败文案;不 panic、不重试、历史保持原样。
+func TestRunMarksFailedOnModelError(t *testing.T) {
+	ag := &Agent{
+		Model: &errModel{err: fmt.Errorf("provider down")},
+		Tools: tools.NewRegistry(),
+		Out:   io.Discard,
+	}
+	msgs := []llm.Message{{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "问"}}}}
+	res := ag.Run(context.Background(), &msgs)
+	if !res.Failed {
+		t.Fatalf("model error must set RunResult.Failed, got %+v", res)
+	}
+	if res.Interrupted {
+		t.Fatalf("model error is not an interruption, got %+v", res)
+	}
+	if !strings.Contains(res.Answer, "provider down") {
+		t.Fatalf("Answer must carry the failure reason, got %q", res.Answer)
+	}
+	if len(msgs) != 1 {
+		t.Fatalf("failed run must not pollute history, got %d messages", len(msgs))
+	}
+}
+
+// 正常完成与轮次上限两种路径都不得误标 Failed——失败语义只归模型调用失败。
+func TestRunFailedStaysFalseOnNormalPaths(t *testing.T) {
+	reg := tools.NewRegistry(tools.Tool{
+		Name: "echo",
+		Run:  func(context.Context, map[string]any) (string, bool) { return "ok", false },
+	})
+	done := &Agent{
+		Model: &scriptModel{results: []llm.Result{{Text: "答"}}},
+		Tools: reg,
+		Out:   io.Discard,
+	}
+	msgs := []llm.Message{}
+	if res := done.Run(context.Background(), &msgs); res.Failed {
+		t.Fatalf("normal completion must not set Failed, got %+v", res)
+	}
+
+	spam := &Agent{
+		Model: &scriptModel{results: []llm.Result{
+			{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "echo", Input: map[string]any{}}}},
+			{ToolCalls: []llm.ToolCall{{ID: "c2", Name: "echo", Input: map[string]any{}}}},
+		}},
+		Tools:    reg,
+		Out:      io.Discard,
+		MaxTurns: 2,
+	}
+	msgs2 := []llm.Message{}
+	if res := spam.Run(context.Background(), &msgs2); res.Failed {
+		t.Fatalf("turn-limit stop must not set Failed, got %+v", res)
 	}
 }

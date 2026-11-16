@@ -33,17 +33,17 @@ type event struct {
 	Type string    `json:"type"`
 	TS   time.Time `json:"ts"`
 	// session_meta 拍平列(仅 meta 事件填写;其余事件这些列全为零值 → omitempty 略去)
-	Cwd             string     `json:"cwd,omitempty"`
-	GitBranch       string     `json:"git_branch,omitempty"`
-	StartedAt       *time.Time `json:"started_at,omitempty"`
-	Profile         string     `json:"profile,omitempty"`
-	Model           string     `json:"model,omitempty"`
-	ParentSessionID string     `json:"parent_session_id,omitempty"`
-	Turn      int           `json:"turn,omitempty"`
-	Usage     *llm.Usage    `json:"usage,omitempty"`
-	Message   *llm.Message  `json:"message,omitempty"`
-	Replaced  *span         `json:"replaced,omitempty"`
-	Messages  []llm.Message `json:"messages,omitempty"`
+	Cwd             string        `json:"cwd,omitempty"`
+	GitBranch       string        `json:"git_branch,omitempty"`
+	StartedAt       *time.Time    `json:"started_at,omitempty"`
+	Profile         string        `json:"profile,omitempty"`
+	Model           string        `json:"model,omitempty"`
+	ParentSessionID string        `json:"parent_session_id,omitempty"`
+	Turn            int           `json:"turn,omitempty"`
+	Usage           *llm.Usage    `json:"usage,omitempty"`
+	Message         *llm.Message  `json:"message,omitempty"`
+	Replaced        *span         `json:"replaced,omitempty"`
+	Messages        []llm.Message `json:"messages,omitempty"`
 }
 
 // span compact 事件的被替换范围 [From, To),下标对应替换前的 messages。
