@@ -56,6 +56,10 @@ type ToolInfo struct {
 }
 
 // LanguageModel 是唯一的窄接口:一次生成,进 IR 出 IR。
+// opts 是 ProviderOptions 逃生舱(fantasy 模式,#18):协议私有参数不进统一形状,
+// 按约定键名透传给适配器;nil = 全默认(各适配器自行决定默认值)。
+// 约定键:anthropic 适配器 "thinking"(bool,默认 false=显式关)。
+// 未知键被适配器忽略,永不报错。
 type LanguageModel interface {
-	Generate(ctx context.Context, system string, tools []ToolInfo, messages []Message) (Result, error)
+	Generate(ctx context.Context, system string, tools []ToolInfo, messages []Message, opts map[string]any) (Result, error)
 }

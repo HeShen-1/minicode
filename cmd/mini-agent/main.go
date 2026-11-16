@@ -81,7 +81,7 @@ func repl(resumeID string) error {
 	if err != nil {
 		return fmt.Errorf("provider 配置: %w", err)
 	}
-	model, err := llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL)
+	model, err := llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL, sel.APIKeyEnv)
 	if err != nil {
 		return fmt.Errorf("provider 构造: %w", err)
 	}
@@ -124,7 +124,8 @@ func repl(resumeID string) error {
 		System: config.SystemPrompt(config.Profile()),
 		Tools:  reg,
 		Out:    os.Stdout,
-		Events: rec, // agent loop 的 turn/message 事件走同一记录器
+		Events: rec,                   // agent loop 的 turn/message 事件走同一记录器
+		Opts:   config.GenerateOpts(), // #18:默认 nil = GLM thinking 关;MINI_AGENT_THINKING=1 显式开
 	}
 	fmt.Printf("mini-agent 已启动 (provider=%s, model=%s, profile=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。\n",
 		sel.Name, sel.Model, config.Profile(), base)
