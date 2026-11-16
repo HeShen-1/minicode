@@ -6,12 +6,17 @@ package tools
 import (
 	"context"
 	"fmt"
+
+	"github.com/HeShen-1/mini-agent/internal/permission"
 )
 
 // Tool = 说明书 + 实现。Run 返回 (结果文本, 是否出错)。
+// Action 是工具自报的权限动作(#17,crush 形状):权限粒度跟着声明走,
+// permission 包不懂工具——read_file→read,write_file→write,run_command→execute。
 type Tool struct {
 	Name        string
 	Description string
+	Action      permission.Action
 	Properties  map[string]any // JSON Schema properties
 	Required    []string
 	Run         func(ctx context.Context, input map[string]any) (string, bool)

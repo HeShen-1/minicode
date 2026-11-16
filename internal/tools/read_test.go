@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/HeShen-1/mini-agent/internal/permission"
 )
 
 func newTestReadFile(t *testing.T) Tool {
@@ -14,7 +16,8 @@ func newTestReadFile(t *testing.T) Tool {
 	if err := os.WriteFile(filepath.Join(dir, "sample.txt"), []byte("第一行\n第二行\n第三行\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return NewReadFile(dir)
+	gate := permission.NewGate(permission.ModeDefault, permission.Rules{}, nil, nil)
+	return NewReadFile(dir, gate)
 }
 
 func TestReadFileOK(t *testing.T) {

@@ -123,6 +123,24 @@ func SystemPrompt(profile string) string {
 	}
 }
 
+// SystemPromptFor 按权限档位生成 system prompt:default 档文案与历史版本
+// 逐字节一致(评测分数口径不动);非 default 档追加一行档位边界说明,
+// 让模型知道自己当前能做什么、什么会被拒(错误文本即指令的延伸)。
+func SystemPromptFor(profile string, mode permission.Mode) string {
+	base := SystemPrompt(profile)
+	switch mode {
+	case permission.ModeWork:
+		return base + "\n\n权限档位 work:allow_commands 白名单内的命令自动执行,其余命令需要用户确认。"
+	case permission.ModePlan:
+		return base + "\n\n权限档位 plan:只读探索——写文件与非只读命令会被直接拒绝;" +
+			"请只做探查并输出计划,不要尝试写入,被拒不重试。"
+	case permission.ModeYolo:
+		return base + "\n\n权限档位 yolo:命令自动执行,仅危险命令(如 rm -rf / sudo / 强制推送)会拦下请用户确认。"
+	default:
+		return base
+	}
+}
+
 // ===== provider 路由(#15)=====
 
 // configFileName 是项目配置文件名,放工作目录(与 secret.env 同层)。

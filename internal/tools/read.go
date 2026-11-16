@@ -8,16 +8,19 @@ import (
 	"strings"
 
 	"github.com/HeShen-1/mini-agent/internal/history"
+	"github.com/HeShen-1/mini-agent/internal/permission"
 )
 
 // NewReadFile 构造 read_file 工具,读写圈死在 base 目录内。
 // 路径圈死:resolve 符号链接后必须仍落在 base 里——../、绝对路径、
 // 指向圈外的符号链接全部拒绝(能力可枚举 → 空间白名单,stage-1 笔记)。
-func NewReadFile(base string) Tool {
+// 读动作过权限门保持统一(#17:读默认全开,门只做登记,不拦读)。
+func NewReadFile(base string, gate *permission.Gate) Tool {
 	base, _ = filepath.Abs(base)
 	return Tool{
 		Name:        "read_file",
 		Description: "读取工作目录内的一个文本文件,返回其内容(过长会截断)。",
+		Action:      permission.ActionRead,
 		Properties: map[string]any{
 			"path": map[string]any{
 				"type":        "string",
@@ -33,6 +36,17 @@ func NewReadFile(base string) Tool {
 			target, err := resolveIn(base, path)
 			if err != nil {
 				return fmt.Sprintf("错误: %v", err), true
+			}
+			rel, err := filepath.Rel(base, target)
+			if err != nil {
+				rel = path
+			}
+			d, reason := gate.Check(permission.Request{
+				Tool: "read_file", Action: permission.ActionRead,
+				AbsPath: target, RelPath: rel,
+			})
+			if d == permission.Deny {
+				return fmt.Sprintf("错误: 权限拒绝: %s", reason), true
 			}
 			data, err := os.ReadFile(target)
 			if err != nil {
