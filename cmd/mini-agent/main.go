@@ -110,7 +110,7 @@ func repl() {
 		})
 
 		// 对话边界压缩:动手前先瘦身(切点安全,见 history.MaybeCompact)
-		history.MaybeCompact(context.Background(), model, &messages, os.Stdout)
+		history.MaybeCompact(context.Background(), model, &messages, os.Stdout, nil)
 
 		runCtx, cancel := context.WithCancel(context.Background())
 		done := make(chan agent.RunResult, 1)

@@ -38,7 +38,7 @@ func bigMessages() []llm.Message {
 
 func TestMaybeCompactCollapsesToThree(t *testing.T) {
 	msgs := bigMessages()
-	MaybeCompact(context.Background(), fakeModel{text: "摘要正文"}, &msgs, io.Discard)
+	MaybeCompact(context.Background(), fakeModel{text: "摘要正文"}, &msgs, io.Discard, nil)
 	if len(msgs) != 3 {
 		t.Fatalf("want 3 messages after compact, got %d", len(msgs))
 	}
@@ -53,7 +53,7 @@ func TestMaybeCompactCollapsesToThree(t *testing.T) {
 func TestMaybeCompactKeepsHistoryOnFailure(t *testing.T) {
 	msgs := bigMessages()
 	before := len(msgs)
-	MaybeCompact(context.Background(), fakeModel{fail: true}, &msgs, io.Discard)
+	MaybeCompact(context.Background(), fakeModel{fail: true}, &msgs, io.Discard, nil)
 	if len(msgs) != before {
 		t.Fatalf("failure must keep original history, got %d messages", len(msgs))
 	}
@@ -61,10 +61,59 @@ func TestMaybeCompactKeepsHistoryOnFailure(t *testing.T) {
 
 func TestMaybeCompactSkipsSmallHistory(t *testing.T) {
 	msgs := []llm.Message{{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "小历史"}}}}
-	MaybeCompact(context.Background(), fakeModel{}, &msgs, io.Discard)
+	MaybeCompact(context.Background(), fakeModel{}, &msgs, io.Discard, nil)
 	if len(msgs) != 1 {
 		t.Fatalf("small history should be untouched, got %d messages", len(msgs))
 	}
 }
 
 var _ = config.CompactThresholdChars // 引用锚:阈值与包内判定一致
+
+// fakeSink 记录 compact 事件:历史被替换的位置就是事件发射点。
+type fakeSink struct {
+	calls int
+	from  int
+	to    int
+	repl  []llm.Message
+}
+
+func (s *fakeSink) Compact(from, to int, replacement []llm.Message) {
+	s.calls++
+	s.from, s.to, s.repl = from, to, replacement
+}
+
+// 压缩发生时,compact 事件必须带被替换范围 [0, len-1) 与两条替换消息;
+// 压缩没发生(历史小/摘要失败)则不发事件。
+func TestMaybeCompactEmitsEventAtReplaceSite(t *testing.T) {
+	msgs := bigMessages() // 21 条:20 条旧史 + 最新 1 条
+	sink := &fakeSink{}
+	MaybeCompact(context.Background(), fakeModel{text: "摘要正文"}, &msgs, io.Discard, sink)
+	if sink.calls != 1 {
+		t.Fatalf("compaction happened, sink must fire once, got %d", sink.calls)
+	}
+	if sink.from != 0 || sink.to != 20 {
+		t.Fatalf("replaced range must be [0,20) (21 pre-compaction messages), got [%d,%d)", sink.from, sink.to)
+	}
+	if len(sink.repl) != 2 {
+		t.Fatalf("replacement must be the 2 summary messages, got %d", len(sink.repl))
+	}
+	if !strings.Contains(sink.repl[0].Blocks[0].Text, "摘要正文") {
+		t.Fatalf("replacement[0] must carry the summary: %q", sink.repl[0].Blocks[0].Text)
+	}
+
+	// 不压缩 → 不发事件
+	small := []llm.Message{{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "小"}}}}
+	quiet := &fakeSink{}
+	MaybeCompact(context.Background(), fakeModel{text: "x"}, &small, io.Discard, quiet)
+	if quiet.calls != 0 {
+		t.Fatalf("no compaction → no event, got %d", quiet.calls)
+	}
+
+	// 摘要失败 → 历史原样,也不发事件
+	failed := bigMessages()
+	quietFail := &fakeSink{}
+	MaybeCompact(context.Background(), fakeModel{fail: true}, &failed, io.Discard, quietFail)
+	if quietFail.calls != 0 {
+		t.Fatalf("failed compaction → no event, got %d", quietFail.calls)
+	}
+}
