@@ -24,6 +24,11 @@ func decideExecute(mode Mode, rules Rules, req Request) (Decision, string) {
 			}
 		}
 	}
+	// 2) 危险黑名单:整条 + 逐段 + 管道链跨段都查;命中 → 恒问,
+	//    白名单与 yolo 都豁免不了(#14 故事 9:"恒问"是硬约束)
+	if what, hit := blacklistHit(req.Command, segs); hit {
+		return Ask, fmt.Sprintf("危险命令黑名单: %s,必须人工确认(任何档位与规则都豁免不了)", what)
+	}
 	if len(segs) == 0 {
 		return Ask, "空命令,降级为人工确认"
 	}
