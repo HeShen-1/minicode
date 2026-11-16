@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -39,6 +40,29 @@ func main() {
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
 	}
+}
+
+// streamPrinter 是 REPL 的打字机渲染口(#23):TextDelta 原文直通 stdout,
+// 边到边出;thinking 一段只渲染一次暗色占位行,内容不展开(GLM 默认关,
+// MINI_AGENT_THINKING=1 可见占位)。plain ANSI dim,样式化留给 #24(lipgloss)。
+type streamPrinter struct {
+	w         io.Writer
+	wroteText bool // 本轮是否已流出正文(REPL 据此决定状态文案前是否补换行)
+	inThink   bool // 当前思考段占位是否已渲染(每段一次,正文到来复位)
+}
+
+func (p *streamPrinter) TextDelta(s string) {
+	p.wroteText = true
+	p.inThink = false
+	fmt.Fprint(p.w, s)
+}
+
+func (p *streamPrinter) ThinkingDelta(string) {
+	if p.inThink {
+		return
+	}
+	p.inThink = true
+	fmt.Fprint(p.w, "\x1b[2m  (thinking…)\x1b[0m\n")
 }
 
 // repl 与 eval 走同一条配置路径:LoadSecretEnv(兜底 env)→ config.Load(选 provider)
@@ -132,13 +156,23 @@ func repl() error {
 		// 对话边界压缩:动手前先瘦身(切点安全,见 history.MaybeCompact)
 		history.MaybeCompact(context.Background(), model, &messages, os.Stdout, rec)
 
+		fmt.Print("agent> ") // 提示词先落,正文/进度随后流入(打字机)
 		runCtx, cancel := context.WithCancel(context.Background())
+		printer := &streamPrinter{w: os.Stdout}
 		done := make(chan agent.RunResult, 1)
-		go func() { done <- ag.Run(runCtx, &messages) }()
+		go func() { done <- ag.RunStream(runCtx, &messages, printer) }()
 		select {
 		case res := <-done:
 			cancel()
-			fmt.Printf("agent> %s\n", res.Answer)
+			if res.Streamed && !strings.HasSuffix(res.Answer, "\n") {
+				fmt.Println() // 正文已流完,收尾换行
+			}
+			if !res.Streamed {
+				if printer.wroteText {
+					fmt.Println() // 流了一半被打断/失败,状态文案另起一行
+				}
+				fmt.Println(res.Answer)
+			}
 		case <-sig: // 干活时按 Ctrl-C:取消本轮,等收尾,对话继续
 			cancel()
 			<-done

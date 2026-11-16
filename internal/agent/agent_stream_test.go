@@ -90,6 +90,9 @@ func TestRunStreamEquivalentToRun(t *testing.T) {
 	streamOut := &recSink{}
 	runSRes := agS.RunStream(context.Background(), &msgsB, streamOut)
 
+	// Streamed 是两条路径的既定差异(流式终轮正文经 sink 流出),其余字段必须一致
+	runRes.Streamed = false
+	runSRes.Streamed = false
 	if runSRes != runRes {
 		t.Fatalf("RunResult 必须与非流式一致:\n stream %+v\n nonstream %+v", runSRes, runRes)
 	}

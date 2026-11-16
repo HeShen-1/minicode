@@ -16,12 +16,15 @@ import (
 )
 
 // RunResult 一次用户输入的完整执行结果。CLI 只用 Answer;评测(#12)要全部。
+// Streamed=true 表示终轮正文已经由 sink 流出(REPL 据此不重复打印 Answer);
+// 失败/中断/无文本的回合状态文案未流过,恒为 false。
 type RunResult struct {
 	Answer      string
 	Turns       int
 	TokensIn    int
 	TokensOut   int
 	Interrupted bool
+	Streamed    bool
 }
 
 // EventSink 会话事件流出口(#16):agent 在 loop 里发射 turn/消息事件,
@@ -102,6 +105,10 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 		}
 		res.TokensIn += gen.Usage.Input
 		res.TokensOut += gen.Usage.Output
+		// 打字机:正文已流完,进度行另起一行(否则黏在正文尾巴上)
+		if sink != nil && gen.Text != "" {
+			fmt.Fprintln(a.Out)
+		}
 		// usage 让"历史在膨胀"看得见:每轮的 in 都比上一轮大
 		fmt.Fprintf(a.Out, "  [turn %d/%d] in=%d out=%d\n", turn, a.MaxTurns, gen.Usage.Input, gen.Usage.Output)
 
@@ -125,6 +132,7 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 				a.Events.TurnEnd(turn, gen.Usage)
 			}
 			res.Answer = gen.Text
+			res.Streamed = sink != nil && gen.Text != ""
 			if res.Answer == "" {
 				res.Answer = "(模型没有返回文本)"
 			}

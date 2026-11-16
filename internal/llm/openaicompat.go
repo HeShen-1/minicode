@@ -74,7 +74,7 @@ type chatToolSpec struct {
 type chatRequest struct {
 	Model    string        `json:"model"`
 	Messages []chatMessage `json:"messages"`
-	Tools    []chatTool    `json:"tools,omitempty"` // 无工具不发字段,少给中转一个出错机会
+	Tools    []chatTool    `json:"tools,omitempty"`  // 无工具不发字段,少给中转一个出错机会
 	Stream   bool          `json:"stream,omitempty"` // GenerateStream 才发(#23);非流式不带字段
 }
 

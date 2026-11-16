@@ -180,4 +180,3 @@ func TestOpenAIStreamBadToolArguments(t *testing.T) {
 		t.Fatalf("错误要带 tool_call id 以便定位, got %v", got[0].Err)
 	}
 }
-
