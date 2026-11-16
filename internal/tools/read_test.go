@@ -29,7 +29,7 @@ func TestReadFileConfinement(t *testing.T) {
 	tk := newTestReadFile(t)
 	for name, path := range map[string]string{
 		"绝对路径": "/etc/passwd",
-		"上跳":    "../secret.txt",
+		"上跳":   "../secret.txt",
 	} {
 		out, isErr := tk.Run(context.Background(), map[string]any{"path": path})
 		if !isErr || !strings.Contains(out, "路径越界") {

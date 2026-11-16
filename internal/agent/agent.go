@@ -24,12 +24,22 @@ type RunResult struct {
 	Interrupted bool
 }
 
+// EventSink 会话事件流出口(#16):agent 在 loop 里发射 turn/消息事件,
+// 落盘由 internal/sessions 实现;nil = 不记录(评测路径)。
+// 接口长在消费方(agent),sessions.Recorder 天然满足它。
+type EventSink interface {
+	TurnStart(turn int)
+	Message(m llm.Message)
+	TurnEnd(turn int, usage llm.Usage)
+}
+
 type Agent struct {
 	Model    llm.LanguageModel
 	System   string
 	Tools    *tools.Registry
 	MaxTurns int
 	Out      io.Writer // 进度输出([turn]/[tool] 行);测试接 io.Discard
+	Events   EventSink // 会话事件流(t16);nil = 静默
 }
 
 // Run 处理一轮用户输入,就地扩展 messages(历史跨轮保留,模型唯一的记忆)。
@@ -51,6 +61,9 @@ func (a *Agent) Run(ctx context.Context, messages *[]llm.Message) RunResult {
 	var res RunResult
 	for turn := 1; turn <= a.MaxTurns; turn++ {
 		res.Turns = turn
+		if a.Events != nil {
+			a.Events.TurnStart(turn)
+		}
 		gen, err := a.Model.Generate(ctx, a.System, infos, *messages)
 		if err != nil {
 			// 人按 Ctrl-C:取消本轮,历史保留,对话不废
@@ -78,8 +91,14 @@ func (a *Agent) Run(ctx context.Context, messages *[]llm.Message) RunResult {
 			})
 		}
 		*messages = append(*messages, am)
+		if a.Events != nil {
+			a.Events.Message(am) // 事件与历史同一条消息,原样内嵌
+		}
 
 		if len(gen.ToolCalls) == 0 { // 没有工具调用 → 模型认为答完
+			if a.Events != nil {
+				a.Events.TurnEnd(turn, gen.Usage)
+			}
 			res.Answer = gen.Text
 			if res.Answer == "" {
 				res.Answer = "(模型没有返回文本)"
@@ -100,6 +119,10 @@ func (a *Agent) Run(ctx context.Context, messages *[]llm.Message) RunResult {
 			})
 		}
 		*messages = append(*messages, um) // 所有 tool_result 同一条 user 消息
+		if a.Events != nil {
+			a.Events.Message(um)
+			a.Events.TurnEnd(turn, gen.Usage)
+		}
 	}
 	res.Answer = fmt.Sprintf("(撞到 %d 轮循环上限,强制停止)", a.MaxTurns)
 	return res

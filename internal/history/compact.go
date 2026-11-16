@@ -10,11 +10,18 @@ import (
 	"github.com/HeShen-1/mini-agent/internal/llm"
 )
 
+// CompactSink 压缩事件出口(#16):历史在哪被替换,事件就在哪发射。
+// 接口长在消费方(history),sessions.Recorder 天然满足它;nil = 不记录。
+type CompactSink interface {
+	Compact(from, to int, replacement []llm.Message)
+}
+
 // MaybeCompact 在对话边界(用户刚说完、agent 动手前)做摘要压缩:
 // loop 中间切历史可能正好拆散 tool_call 和它的 tool_result(API 直接拒),
 // 对话边界永远落在安全切点上。压缩后只剩 3 条;最新一句原样保留。
 // 失败 → 放弃压缩:宁可贵,不可崩(同 Python 版)。
-func MaybeCompact(ctx context.Context, model llm.LanguageModel, messages *[]llm.Message, out io.Writer) {
+// sink 记录被替换范围 [0, len-1) 与两条替换消息,#19 的 resume 靠它复原压缩。
+func MaybeCompact(ctx context.Context, model llm.LanguageModel, messages *[]llm.Message, out io.Writer, sink CompactSink) {
 	total := 0
 	for _, m := range *messages {
 		for _, b := range m.Blocks {
@@ -30,10 +37,12 @@ func MaybeCompact(ctx context.Context, model llm.LanguageModel, messages *[]llm.
 		fmt.Fprintln(out, "  [compact] 摘要调用失败,本轮保留原历史")
 		return
 	}
-	*messages = []llm.Message{
-		{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "[之前对话的摘要]\n" + summary}}},
-		{Role: "assistant", Blocks: []llm.Block{{Type: llm.BlockText, Text: "收到,我在这个基础上继续。"}}},
-		latest,
+	summaryMsg := llm.Message{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "[之前对话的摘要]\n" + summary}}}
+	ackMsg := llm.Message{Role: "assistant", Blocks: []llm.Block{{Type: llm.BlockText, Text: "收到,我在这个基础上继续。"}}}
+	last := len(*messages) - 1 // 被替换范围 [0, last):替换前下标,必须先于重赋值取
+	*messages = []llm.Message{summaryMsg, ackMsg, latest}
+	if sink != nil {
+		sink.Compact(0, last, []llm.Message{summaryMsg, ackMsg})
 	}
 	fmt.Fprintf(out, "  [compact] 历史已压缩为摘要(%d 字符)\n", len(summary))
 }
