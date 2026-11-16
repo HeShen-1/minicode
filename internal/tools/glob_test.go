@@ -130,3 +130,45 @@ func TestGlobCapTruncation(t *testing.T) {
 		t.Errorf("want newest 100 kept, out=%q", out[:200])
 	}
 }
+
+func TestGlobPathScope(t *testing.T) {
+	tk, _ := newTestGlob(t, map[string]string{
+		"top.txt":     "t\n",
+		"src/a.go":    "package a\n",
+		"src/deep.go": "package deep\n",
+		"docs/b.md":   "b\n",
+	})
+	out, isErr := tk.Run(context.Background(), map[string]any{"pattern": "**/*.go", "path": "src"})
+	if isErr {
+		t.Fatalf("want ok, got error: %s", out)
+	}
+	if !strings.Contains(out, "src/a.go") || !strings.Contains(out, "src/deep.go") {
+		t.Errorf("want scoped hits, got %q", out)
+	}
+	if strings.Contains(out, "docs/b.md") || strings.Contains(out, "top.txt") {
+		t.Errorf("path scope leaked other dirs, got %q", out)
+	}
+}
+
+func TestGlobConfinement(t *testing.T) {
+	tk, _ := newTestGlob(t, map[string]string{"a.txt": "a\n"})
+	for name, scope := range map[string]string{
+		"绝对路径": "/etc",
+		"上跳":   "../",
+	} {
+		out, isErr := tk.Run(context.Background(), map[string]any{"pattern": "**/*", "path": scope})
+		if !isErr || !strings.Contains(out, "路径越界") {
+			t.Errorf("%s: want 越界拒绝, got isErr=%v out=%q", name, isErr, out)
+		}
+	}
+}
+
+func TestGlobErrors(t *testing.T) {
+	tk, _ := newTestGlob(t, map[string]string{"a.txt": "a\n"})
+	if out, isErr := tk.Run(context.Background(), map[string]any{}); !isErr || !strings.Contains(out, "pattern") {
+		t.Errorf("missing pattern: want error naming pattern, got isErr=%v out=%q", isErr, out)
+	}
+	if out, isErr := tk.Run(context.Background(), map[string]any{"pattern": "*", "path": "no-such-dir"}); !isErr || !strings.Contains(out, "错误") {
+		t.Errorf("missing scope dir: want error, got isErr=%v out=%q", isErr, out)
+	}
+}
