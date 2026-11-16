@@ -75,10 +75,11 @@ type chatRequest struct {
 	Model    string        `json:"model"`
 	Messages []chatMessage `json:"messages"`
 	Tools    []chatTool    `json:"tools,omitempty"` // 无工具不发字段,少给中转一个出错机会
+	Stream   bool          `json:"stream,omitempty"` // GenerateStream 才发(#23);非流式不带字段
 }
 
 func (m *OpenAICompatModel) Generate(ctx context.Context, system string, tis []ToolInfo, msgs []Message, opts map[string]any) (Result, error) {
-	httpReq, err := m.newChatHTTPPost(ctx, system, tis, msgs)
+	httpReq, err := m.newChatHTTPPost(ctx, system, tis, msgs, false)
 	if err != nil {
 		return Result{}, err
 	}
@@ -211,8 +212,8 @@ func toChatMessages(system string, msgs []Message) []chatMessage {
 
 // newChatHTTPPost 是 Generate 与 GenerateStream 共用的请求组装:
 // POST {baseURL}/chat/completions,JSON body,可选 Bearer。
-func (m *OpenAICompatModel) newChatHTTPPost(ctx context.Context, system string, tis []ToolInfo, msgs []Message) (*http.Request, error) {
-	req := chatRequest{Model: m.model, Messages: toChatMessages(system, msgs)}
+func (m *OpenAICompatModel) newChatHTTPPost(ctx context.Context, system string, tis []ToolInfo, msgs []Message, stream bool) (*http.Request, error) {
+	req := chatRequest{Model: m.model, Messages: toChatMessages(system, msgs), Stream: stream}
 	for _, ti := range tis {
 		req.Tools = append(req.Tools, chatTool{Type: "function", Function: chatToolSpec{
 			Name:        ti.Name,
@@ -265,7 +266,7 @@ func decodeChatError(status int, body []byte) error {
 // 请求级失败(建连/取消/非 200)走返回值 error;流中途失败走 EventError 事件,
 // 之后不再有 Done。opts 与 Generate 同款忽略(openai-compat 无协议私有约定键,#18)。
 func (m *OpenAICompatModel) GenerateStream(ctx context.Context, system string, tis []ToolInfo, msgs []Message, opts map[string]any) (iter.Seq[StreamEvent], error) {
-	httpReq, err := m.newChatHTTPPost(ctx, system, tis, msgs)
+	httpReq, err := m.newChatHTTPPost(ctx, system, tis, msgs, true)
 	if err != nil {
 		return nil, err
 	}
