@@ -87,6 +87,7 @@ func repl() error {
 	rec := sessions.New(sessions.Dir())
 	defer rec.Close()
 	meta := sessions.CollectMeta()
+	meta.Model = sel.Model // #15 之后实际用的模型来自 provider 配置,元信息必须同源
 	ag := &agent.Agent{
 		Model:  model,
 		System: config.SystemPrompt(config.Profile()),
