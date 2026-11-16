@@ -1,0 +1,141 @@
+// Package sessions 是会话事件流落盘(#16):一会话一 JSONL 文件,append-only,
+// 逐行一个事件。事件五类:session_meta、turn_start、message、turn_end、compact。
+// 本包只做写路径;列表与 resume 属于 #19。
+// 事件设计的关键约束:重放 = 逐事件重建 []llm.Message,零 IR 转换成本——
+// message 事件直接内嵌 IR 消息,compact 事件直接内嵌替换后的消息,
+// unmarshal 即得 []llm.Message,不经任何手写转换层。
+package sessions
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// Meta 会话元信息:session_meta 事件的载荷。拍平进事件行,jq 直读。
+type Meta struct {
+	Cwd       string    `json:"cwd"`
+	GitBranch string    `json:"git_branch,omitempty"`
+	StartedAt time.Time `json:"started_at"`
+	Profile   string    `json:"profile"`
+	Model     string    `json:"model"`
+}
+
+// event 一行一个事件。每类事件只填自己的那几列(其余 omitempty),jq 直读。
+// session_meta 的五个字段拍平在顶层(见 Open),不走嵌套。
+type event struct {
+	Type string    `json:"type"`
+	TS   time.Time `json:"ts"`
+	// session_meta 拍平列(仅 meta 事件填写)
+	Cwd       string     `json:"cwd,omitempty"`
+	GitBranch string     `json:"git_branch,omitempty"`
+	StartedAt *time.Time `json:"started_at,omitempty"`
+	Profile   string     `json:"profile,omitempty"`
+	Model     string     `json:"model,omitempty"`
+}
+
+// Recorder 会话记录器:全程打开同一个文件句柄,append-only(O_APPEND+每事件 fsync)。
+// 所有方法幂等且失败即停用:落盘失败绝不拖垮会话本身。
+type Recorder struct {
+	root   string // sessions 根目录(如 ~/.mini-agent/sessions);空串 = 禁用
+	mu     sync.Mutex
+	f      *os.File
+	path   string
+	failed bool
+}
+
+// New(root) 建记录器;root 为空串 = 整个禁用(Dir() 失败时)。
+func New(root string) *Recorder {
+	return &Recorder{root: root}
+}
+
+// Dir 默认会话根目录:~/.mini-agent/sessions。
+func Dir() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".mini-agent", "sessions")
+}
+
+// Path 已打开的会话文件路径;未打开(未提问/已失败)返回空串。
+func (r *Recorder) Path() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.path
+}
+
+// Open 开会话文件:项目 slug 子目录 + 时间戳_首问摘要文件名,
+// 写入第一条 session_meta 事件。重复调用是 no-op——文件名取自首问,只开一次。
+func (r *Recorder) Open(meta Meta, firstQuestion string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.f != nil || r.failed || r.root == "" {
+		return
+	}
+	dir := filepath.Join(r.root, ProjectSlug(meta.Cwd))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		r.failLocked(err)
+		return
+	}
+	path := filepath.Join(dir, FileName(meta.StartedAt, firstQuestion))
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		r.failLocked(err)
+		return
+	}
+	r.f, r.path = f, path
+	r.writeLocked(event{
+		Type:      "session_meta",
+		TS:        time.Now(),
+		Cwd:       meta.Cwd,
+		GitBranch: meta.GitBranch,
+		StartedAt: &meta.StartedAt,
+		Profile:   meta.Profile,
+		Model:     meta.Model,
+	})
+}
+
+// writeLocked 序列化一行 JSON 事件、追加、fsync:进程崩溃不丢已写入历史。
+func (r *Recorder) writeLocked(ev event) {
+	data, err := json.Marshal(ev)
+	if err != nil {
+		r.failLocked(err)
+		return
+	}
+	if _, err := r.f.Write(append(data, '\n')); err != nil {
+		r.failLocked(err)
+		return
+	}
+	if err := r.f.Sync(); err != nil {
+		r.failLocked(err)
+	}
+}
+
+// failLocked 首个写错误即停用:打印一行 stderr 警告,后续所有调用 no-op。
+// 会话记录是旁路,失败绝不拖垮 agent 本身。
+func (r *Recorder) failLocked(err error) {
+	if r.f != nil {
+		r.f.Close()
+		r.f = nil
+	}
+	r.path = ""
+	r.failed = true
+	fmt.Fprintf(os.Stderr, "[sessions] 会话记录停用: %v\n", err)
+}
+
+// Close 结束会话:幂等。每个事件都已 fsync,平时不需要显式 Close 也能保证落盘。
+func (r *Recorder) Close() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.f != nil {
+		r.f.Close()
+		r.f = nil
+	}
+}
+
+// TurnStart turn 边界事件。真实现由事件发射测试驱动(下一循环)。
+func (r *Recorder) TurnStart(turn int) {}

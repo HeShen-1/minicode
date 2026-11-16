@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-var ts = time.Date(2026, 11, 16, 15, 30, 45, 0, time.Local)
+var ts = time.Date(2026, 11, 16, 15, 30, 45, 0, time.FixedZone("CST", 8*3600))
 
 func TestFileNameTimestampPlusSummary(t *testing.T) {
 	got := FileName(ts, "怎么解析 JSON 文件?")
