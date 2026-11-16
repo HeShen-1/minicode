@@ -39,3 +39,32 @@ func TestEditFileUniqueHitReplaces(t *testing.T) {
 		t.Fatalf("成功文案应确认编辑, got %q", out)
 	}
 }
+
+// 多命中拒(#20 防呆一):报命中次数与行号,文件一个字都不动——
+// 「改哪一处」的歧义强制摊回给模型,不允许静默改错地方。
+func TestEditFileMultiHitRejectedWithLineNumbers(t *testing.T) {
+	dir := t.TempDir()
+	src := "return nil\nfunc a() {}\nreturn nil\nfunc b() {}\nreturn nil\n"
+	if err := os.WriteFile(filepath.Join(dir, "code.txt"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gate := permission.NewGate(permission.ModeDefault, permission.Rules{}, nil, nil)
+	reads := NewReadTracker()
+	_ = NewReadFileTracked(dir, gate, reads)
+
+	out, isErr := NewEditFile(dir, gate, reads).Run(context.Background(), map[string]any{
+		"path": "code.txt", "old_string": "return nil", "new_string": "return err",
+	})
+	if !isErr {
+		t.Fatalf("多命中应拒绝, got out=%q", out)
+	}
+	for _, want := range []string{"命中 3 处", "行号 1, 3, 5", "加上下文重试"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("多命中文案缺 %q, got %q", want, out)
+		}
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "code.txt"))
+	if string(data) != src {
+		t.Fatalf("拒绝后文件不应被改动, got %q", data)
+	}
+}
