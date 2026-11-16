@@ -1,0 +1,137 @@
+package task
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/HeShen-1/mini-agent/internal/llm"
+	"github.com/HeShen-1/mini-agent/internal/permission"
+	"github.com/HeShen-1/mini-agent/internal/tools"
+)
+
+// ===== 测试脚手架 =====
+
+// fakeModel 脚本化子代理的模型:记录每次 Generate 收到的 system/tools/messages,
+// 按剧本回放 Result;剧本耗尽后回放默认文本(防测试写一堆占位轮)。
+type fakeModel struct {
+	mu        sync.Mutex
+	results   []llm.Result
+	systems   []string
+	messages  [][]llm.Message
+	toolNames [][]string
+}
+
+func (m *fakeModel) Generate(_ context.Context, system string, infos []llm.ToolInfo, msgs []llm.Message, _ map[string]any) (llm.Result, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.systems = append(m.systems, system)
+	names := make([]string, 0, len(infos))
+	for _, ti := range infos {
+		names = append(names, ti.Name)
+	}
+	m.toolNames = append(m.toolNames, names)
+	cp := make([]llm.Message, len(msgs))
+	copy(cp, msgs)
+	m.messages = append(m.messages, cp)
+	if len(m.results) > 0 {
+		r := m.results[0]
+		m.results = m.results[1:]
+		return r, nil
+	}
+	return llm.Result{Text: "默认报告"}, nil
+}
+
+// echoTool 工厂里放一个最小工具:子代理的 Toolset 在测试里用工厂注入。
+func echoTool() tools.Tool {
+	return tools.Tool{
+		Name: "echo",
+		Run:  func(context.Context, map[string]any) (string, bool) { return "echo-out", false },
+	}
+}
+
+func testDeps(model llm.LanguageModel) Deps {
+	return Deps{
+		Base:          "/tmp/fake-base",
+		Mode:          permission.ModeYolo, // 测试免确认
+		Toolset:       func(*permission.Gate) []tools.Tool { return []tools.Tool{echoTool()} },
+		MainModel:     model,
+		MainModelName: "test-model",
+	}
+}
+
+func runTask(t *testing.T, deps Deps, input map[string]any) (string, bool) {
+	t.Helper()
+	tool := NewTool(deps)
+	return tool.Run(context.Background(), input)
+}
+
+// ===== 行为测试 =====
+
+// 端到端(#22 验收 1):派生 → 阻塞 → 子代理最终报告作为 tool_result 回传。
+func TestTaskReturnsChildReportAsToolResult(t *testing.T) {
+	model := &fakeModel{results: []llm.Result{{Text: "结论: 完成。"}}}
+	out, isErr := runTask(t, testDeps(model), map[string]any{"prompt": "调查 foo.go 的圈复杂度"})
+	if isErr {
+		t.Fatalf("happy path must not be an error, got %q", out)
+	}
+	if out != "结论: 完成。" {
+		t.Fatalf("report must pass through verbatim, got %q", out)
+	}
+}
+
+// 隔离(#22 验收 2):子代理全新 messages——prompt 是唯一初始消息,
+// 主历史绝不出现;system 是子代理专用的精简提示。
+func TestTaskChildContextIsolated(t *testing.T) {
+	model := &fakeModel{}
+	deps := testDeps(model)
+	deps.Base = "/work/project"
+	out, isErr := runTask(t, deps, map[string]any{"prompt": "子任务背景: 父级机密内容 12345"})
+	if isErr {
+		t.Fatalf("got error: %q", out)
+	}
+	model.mu.Lock()
+	defer model.mu.Unlock()
+	if len(model.messages) == 0 {
+		t.Fatal("child model was never called")
+	}
+	first := model.messages[0]
+	if len(first) != 1 || first[0].Role != "user" {
+		t.Fatalf("child must start with exactly one user message, got %+v", first)
+	}
+	if got := first[0].Blocks[0].Text; got != "子任务背景: 父级机密内容 12345" {
+		t.Fatalf("prompt must reach child verbatim, got %q", got)
+	}
+	if sys := model.systems[0]; !strings.Contains(sys, "子代理") || !strings.Contains(sys, "/work/project") {
+		t.Fatalf("child system prompt must be task-specific and name the base dir, got %q", sys)
+	}
+}
+
+// 报告 ≤500 字(#22 验收 3 的前半):超限硬截断并带标记;恰好 500 字原样通过。
+func TestTaskTruncatesOverlongReport(t *testing.T) {
+	long := strings.Repeat("报", 600)
+	out, isErr := runTask(t, testDeps(&fakeModel{results: []llm.Result{{Text: long}}}),
+		map[string]any{"prompt": "干"})
+	if isErr || !strings.HasSuffix(out, "[报告超限截断]") {
+		t.Fatalf("overlong report must be truncated with a marker, got isErr=%v out=%q", isErr, out)
+	}
+	if got := len([]rune(strings.TrimSuffix(out, "\n[报告超限截断]"))); got != 500 {
+		t.Fatalf("truncated report must keep exactly 500 runes, got %d", got)
+	}
+
+	exact := strings.Repeat("好", 500)
+	out2, _ := runTask(t, testDeps(&fakeModel{results: []llm.Result{{Text: exact}}}),
+		map[string]any{"prompt": "干"})
+	if out2 != exact {
+		t.Fatalf("500-rune report must pass through untouched, got %d runes", len([]rune(out2)))
+	}
+}
+
+// 缺 prompt 参数:显式报错(is_error),绝不拿空任务派生子代理。
+func TestTaskMissingPromptIsError(t *testing.T) {
+	out, isErr := runTask(t, testDeps(&fakeModel{}), map[string]any{})
+	if !isErr || !strings.Contains(out, "prompt") {
+		t.Fatalf("missing prompt must be an error naming the param, got %q (%v)", out, isErr)
+	}
+}
