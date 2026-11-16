@@ -3,9 +3,11 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -251,5 +253,96 @@ func TestOpenAICompatErroredToolResultPassesThrough(t *testing.T) {
 	toolMsg, _ := msgList[1].(map[string]any)
 	if toolMsg["role"] != "tool" || toolMsg["content"] != "错误: 文件不存在" {
 		t.Fatalf("错误结果必须原样作为 tool 消息内容回传, got %v", toolMsg)
+	}
+}
+
+// ===== 错误路径:错误是模型输入(上游非致命),但必须带着可定位的信息 =====
+
+// newStatusOpenAI 起一个回固定 HTTP 状态码 + body 的假端点(错误路径用)。
+func newStatusOpenAI(t *testing.T, body string, status int) *OpenAICompatModel {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+		w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	return NewOpenAICompat("m", srv.URL, "")
+}
+
+// 标准 OpenAI 错误信封:status + error.message 进错误文案。
+func TestOpenAICompatErrorEnvelopeSurfaces(t *testing.T) {
+	srv, _ := newFakeOpenAI(t, `{"error":{"message":"Incorrect API key provided","type":"invalid_request_error"}}`)
+	_ = srv
+	m := newStatusOpenAI(t, `{"error":{"message":"Incorrect API key provided","type":"invalid_request_error"}}`, http.StatusUnauthorized)
+	_, err := m.Generate(context.Background(), "sys", nil,
+		[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}, nil)
+	if err == nil {
+		t.Fatal("401 必须报错")
+	}
+	for _, want := range []string{"401", "Incorrect API key provided"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("错误要包含 %q, got %v", want, err)
+		}
+	}
+}
+
+// 非 JSON 错误体(网关 HTML、框架 404)也要报错且带 body 片段,不能 panic(#4)。
+func TestOpenAICompatNonJSONErrorSurfaces(t *testing.T) {
+	m := newStatusOpenAI(t, "<html>502 Bad Gateway</html>", http.StatusBadGateway)
+	_, err := m.Generate(context.Background(), "sys", nil,
+		[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}, nil)
+	if err == nil {
+		t.Fatal("502 必须报错")
+	}
+	for _, want := range []string{"502", "Bad Gateway"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("错误要包含 %q, got %v", want, err)
+		}
+	}
+}
+
+// 200 但 choices 为空(中转的病态响应)→ 显式报错,不是零值 Result 混进历史。
+func TestOpenAICompatEmptyChoicesErrors(t *testing.T) {
+	srv, _ := newFakeOpenAI(t, `{"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":0}}`)
+	m := NewOpenAICompat("m", srv.URL, "")
+	if _, err := m.Generate(context.Background(), "sys", nil,
+		[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}, nil); err == nil {
+		t.Fatal("空 choices 必须报错")
+	}
+}
+
+// 200 但 body 不是 JSON → 显式报错。
+func TestOpenAICompatMalformedJSONErrors(t *testing.T) {
+	srv, _ := newFakeOpenAI(t, `not-json-at-all`)
+	m := NewOpenAICompat("m", srv.URL, "")
+	if _, err := m.Generate(context.Background(), "sys", nil,
+		[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}, nil); err == nil {
+		t.Fatal("非 JSON 响应必须报错")
+	}
+}
+
+// tool_call 的 arguments 不是合法 JSON → 报错(静默空参会让工具跑飞)。
+func TestOpenAICompatBadToolArgumentsErrors(t *testing.T) {
+	srv, _ := newFakeOpenAI(t, `{"choices":[{"message":{"role":"assistant","content":null,
+		"tool_calls":[{"id":"cb","type":"function","function":{"name":"write_file","arguments":"{broken"}}]}}],
+		"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
+	m := NewOpenAICompat("m", srv.URL, "")
+	if _, err := m.Generate(context.Background(), "sys", nil,
+		[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}, nil); err == nil {
+		t.Fatal("坏 arguments 必须报错")
+	}
+}
+
+// 取消语义:context.Canceled 必须 errors.Is 可判定——agent loop 靠它区分
+// 「人按了 Ctrl-C」(中断本轮,历史保留)和「模型调用失败」。
+func TestOpenAICompatContextCancelIsInspectable(t *testing.T) {
+	srv, _ := newFakeOpenAI(t, textResponse)
+	m := NewOpenAICompat("m", srv.URL, "")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := m.Generate(ctx, "sys", nil,
+		[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("取消必须 errors.Is(err, context.Canceled), got %v", err)
 	}
 }
