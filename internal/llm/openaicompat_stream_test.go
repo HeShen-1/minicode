@@ -3,10 +3,12 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -91,6 +93,91 @@ func TestOpenAIStreamToolCall(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("事件序列不符:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+// newStatusOpenAIStream 起一个回固定状态码 + body 的假端点(流式错误路径用)。
+func newStatusOpenAIStream(t *testing.T, status int, body string) *OpenAICompatModel {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+		w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	return NewOpenAICompat("m", srv.URL, "")
+}
+
+// 请求级失败(非 200)走返回值 error,信息可定位(status + 信封 message)。
+func TestOpenAIStreamRequestError(t *testing.T) {
+	m := newStatusOpenAIStream(t, http.StatusUnauthorized,
+		`{"error":{"message":"Incorrect API key provided","type":"invalid_request_error"}}`)
+	_, err := m.GenerateStream(context.Background(), "sys", nil,
+		[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}, nil)
+	if err == nil {
+		t.Fatal("401 必须报错")
+	}
+	for _, want := range []string{"401", "Incorrect API key provided"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("错误要包含 %q, got %v", want, err)
+		}
+	}
+}
+
+// 取消语义与非流式对齐:errors.Is(err, context.Canceled) 必须可判定。
+func TestOpenAIStreamContextCancel(t *testing.T) {
+	m := newStatusOpenAIStream(t, http.StatusOK, "data: [DONE]\n\n")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := m.GenerateStream(ctx, "sys", nil,
+		[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("取消必须 errors.Is(err, context.Canceled), got %v", err)
+	}
+}
+
+// 病态 chunk(不是合法 JSON)→ EventError 事件,且之后不再有 Done
+// (契约:Error 后无 Done,消费方不需要防御半截回合)。
+func TestOpenAIStreamMalformedChunkErrors(t *testing.T) {
+	srv, _ := newFakeOpenAIStream(t, []string{
+		`data: {"choices":[{"index":0,"delta":{"content":"你"}}],"finish_reason":null}`,
+		`data: not-json-at-all`,
+		`data: [DONE]`,
+	})
+	m := NewOpenAICompat("m", srv.URL, "")
+	seq, err := m.GenerateStream(context.Background(), "sys", nil,
+		[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}, nil)
+	if err != nil {
+		t.Fatalf("请求本身必须成功: %v", err)
+	}
+	got := collectStream(t, seq)
+	if len(got) != 2 {
+		t.Fatalf("want [TextDelta, Error], got %+v", got)
+	}
+	if got[0].Kind != EventTextDelta || got[1].Kind != EventError {
+		t.Fatalf("want [TextDelta, Error], got %+v", got)
+	}
+}
+
+// tool_call 参数不是合法 JSON → EventError 定稿失败,与非流式 Generate 的
+// 严格语义一致(静默空参会让工具跑飞)。
+func TestOpenAIStreamBadToolArguments(t *testing.T) {
+	srv, _ := newFakeOpenAIStream(t, []string{
+		toolChunk(`{"index":0,"id":"c_bad","type":"function","function":{"name":"write_file","arguments":"{broken"}}`),
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+		`data: [DONE]`,
+	})
+	m := NewOpenAICompat("m", srv.URL, "")
+	seq, err := m.GenerateStream(context.Background(), "sys", nil,
+		[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}, nil)
+	if err != nil {
+		t.Fatalf("请求本身必须成功: %v", err)
+	}
+	got := collectStream(t, seq)
+	if len(got) != 1 || got[0].Kind != EventError {
+		t.Fatalf("want [Error] 且 Error 后无 Done, got %+v", got)
+	}
+	if !strings.Contains(got[0].Err.Error(), "c_bad") {
+		t.Fatalf("错误要带 tool_call id 以便定位, got %v", got[0].Err)
 	}
 }
 
