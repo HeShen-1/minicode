@@ -153,8 +153,10 @@ func (t *tool) run(ctx context.Context, input map[string]any) (string, bool) {
 		ParentSessionID: t.parentID(),
 	}
 	rec.Open(meta, prompt)
+	msgs := []llm.Message{{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: prompt}}}}
 	if rec.Path() != "" {
 		events = rec
+		rec.Message(msgs[0]) // 首条 user 消息照 REPL 同款入档,过程可完整回放
 	}
 	defer rec.Close()
 
@@ -171,7 +173,6 @@ func (t *tool) run(ctx context.Context, input map[string]any) (string, bool) {
 		Out:      t.childOut(),
 		Events:   events,
 	}
-	msgs := []llm.Message{{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: prompt}}}}
 	res := child.Run(ctx, &msgs)
 
 	if res.Failed || res.Interrupted {
@@ -183,7 +184,7 @@ func (t *tool) run(ctx context.Context, input map[string]any) (string, bool) {
 // modelFor 路由子模型:空名 = 主模型;具名 = config.LoadProvider + NewProvider。
 func (t *tool) modelFor(name string) (llm.LanguageModel, string, error) {
 	name = strings.TrimSpace(name)
-	if name == "" {
+	if name == "" || name == "default" {
 		if t.deps.MainModel == nil {
 			return nil, "", errors.New("主模型未配置")
 		}

@@ -2,7 +2,10 @@ package task
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -309,4 +312,141 @@ func TestTaskConcurrencyWaitCancelable(t *testing.T) {
 		m.release <- struct{}{}
 	}
 	wg.Wait()
+}
+
+// ===== 失败 / 血缘 / 路由 =====
+
+// errModel 恒报错的子模型:模拟 provider 宕机。
+type errModel struct{ err error }
+
+func (m *errModel) Generate(context.Context, string, []llm.ToolInfo, []llm.Message, map[string]any) (llm.Result, error) {
+	return llm.Result{}, m.err
+}
+
+// 子代理模型失败 → is_error 回传主循环(#22 验收 4),报告带失败原因。
+func TestTaskChildModelErrorIsError(t *testing.T) {
+	out, isErr := runTask(t, testDeps(&errModel{err: fmt.Errorf("provider down")}),
+		map[string]any{"prompt": "干"})
+	if !isErr {
+		t.Fatalf("child model failure must be is_error, got %q", out)
+	}
+	if !strings.Contains(out, "provider down") {
+		t.Fatalf("error text must carry the reason, got %q", out)
+	}
+}
+
+// 血缘(#22 验收 2):子会话 JSONL 第一行 session_meta 带 parent_session_id,
+// 并记录完整过程(首条 user=prompt,末条 assistant=报告)。
+func TestTaskChildSessionRecordsParentID(t *testing.T) {
+	root := t.TempDir()
+	deps := testDeps(&fakeModel{results: []llm.Result{{Text: "结论: 完成"}}})
+	deps.SessionsRoot = root
+	deps.ParentID = func() string { return "parent-abc" }
+	out, isErr := runTask(t, deps, map[string]any{"prompt": "子任务:盘点依赖"})
+	if isErr {
+		t.Fatalf("got %q", out)
+	}
+	files, err := filepath.Glob(filepath.Join(root, "*", "*.jsonl"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("want exactly 1 child session file, got %v (%v)", files, err)
+	}
+	lines := readJSONL(t, files[0])
+	if lines[0]["type"] != "session_meta" {
+		t.Fatalf("first event must be session_meta, got %v", lines[0]["type"])
+	}
+	if lines[0]["parent_session_id"] != "parent-abc" {
+		t.Fatalf("child file must carry parent_session_id, got %v", lines[0])
+	}
+	if lines[0]["model"] != "test-model" {
+		t.Fatalf("child meta must record the child model, got %v", lines[0])
+	}
+	// 完整过程:首条 message = prompt,末条 message = 报告
+	var firstText, lastText string
+	for _, l := range lines {
+		if l["type"] != "message" {
+			continue
+		}
+		msg := l["message"].(map[string]any)
+		blocks := msg["blocks"].([]any)
+		if len(blocks) == 0 {
+			continue
+		}
+		b, _ := blocks[0].(map[string]any)
+		if txt, ok := b["text"].(string); ok && txt != "" {
+			if firstText == "" {
+				firstText = txt
+			}
+			lastText = txt
+		}
+	}
+	if firstText != "子任务:盘点依赖" {
+		t.Fatalf("child transcript must open with the prompt, got %q", firstText)
+	}
+	if lastText != "结论: 完成" {
+		t.Fatalf("child transcript must close with the report, got %q", lastText)
+	}
+}
+
+// readJSONL 读一整个会话事件流(测试辅助)。
+func readJSONL(t *testing.T, path string) []map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []map[string]any
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("line is not valid JSON: %v", err)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// 模型路由:task 的 model 参数选 provider。"default" → 主模型(恒可解析);
+// 未知名字 → is_error 并点名;半残配置 → is_error 点名环境变量。
+func TestTaskModelRouting(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MINI_AGENT_DIR", dir)
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, ".mini-agent.toml"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// "default" → 主模型(fake 被子代理用上:system 记录非空即证)
+	model := &fakeModel{}
+	deps := testDeps(model)
+	deps.SessionsRoot = t.TempDir()
+	if _, isErr := runTask(t, deps, map[string]any{"prompt": "干", "model": "default"}); isErr {
+		t.Fatal("model=default must route to the main model")
+	}
+	model.mu.Lock()
+	if len(model.systems) == 0 {
+		t.Fatal("main model must serve model=default children")
+	}
+	model.mu.Unlock()
+
+	// 未知名字 → is_error 点名
+	out, isErr := runTask(t, testDeps(&fakeModel{}), map[string]any{"prompt": "干", "model": "ghost"})
+	if !isErr || !strings.Contains(out, "ghost") {
+		t.Fatalf("unknown provider must error naming it, got %q (%v)", out, isErr)
+	}
+
+	// 半残配置(openai-compat 缺 env)→ is_error 点名环境变量
+	write(`
+[provider.halfbaked]
+protocol = "openai-compat"
+base_url_env = "TASK_TEST_MISSING_URL"
+`)
+	out, isErr = runTask(t, testDeps(&fakeModel{}), map[string]any{"prompt": "干", "model": "halfbaked"})
+	if !isErr || !strings.Contains(out, "TASK_TEST_MISSING_URL") {
+		t.Fatalf("half-configured provider must error naming the env, got %q (%v)", out, isErr)
+	}
 }
