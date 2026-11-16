@@ -156,3 +156,37 @@ func TestEditFileRejectsMeaninglessEdits(t *testing.T) {
 		t.Fatalf("无意义编辑不应落盘, got %q", data)
 	}
 }
+
+// read-before-edit 强制(#20 防呆五,故事 21):会话没读过该文件直接拒,
+// 杜绝盲改;读了之后同一调用就放行。登记簿身份是 resolve 后的绝对路径,
+// 换个写法指同一个文件也算读过。nil 簿 = 什么都没读过(fail-safe)。
+func TestEditFileRequiresReadFirst(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "code.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gate := permission.NewGate(permission.ModeDefault, permission.Rules{}, nil, nil)
+	reads := NewReadTracker()
+	ef := NewEditFile(dir, gate, reads)
+	edit := map[string]any{"path": "code.txt", "old_string": "v1", "new_string": "v2"}
+
+	out, isErr := ef.Run(context.Background(), edit)
+	if !isErr || !strings.Contains(out, "会话未读过该文件") || !strings.Contains(out, "先 read_file") {
+		t.Fatalf("未读应拒并指路 read_file, got isErr=%v out=%q", isErr, out)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "code.txt")); string(data) != "v1\n" {
+		t.Fatalf("未读拒绝后文件不应变, got %q", data)
+	}
+
+	if _, isErr := NewReadFileTracked(dir, gate, reads).Run(context.Background(),
+		map[string]any{"path": "./code.txt"}); isErr {
+		t.Fatalf("前置 read_file 失败")
+	}
+	if out, isErr = ef.Run(context.Background(), edit); isErr {
+		t.Fatalf("读过之后应放行, got isErr=%v out=%q", isErr, out)
+	}
+
+	if out, isErr = NewEditFile(dir, gate, nil).Run(context.Background(), edit); !isErr || !strings.Contains(out, "会话未读过该文件") {
+		t.Fatalf("nil 登记簿 fail-safe 应拒, got isErr=%v out=%q", isErr, out)
+	}
+}
