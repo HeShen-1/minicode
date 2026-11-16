@@ -79,6 +79,48 @@ func listSessions(out io.Writer) error {
 	return nil
 }
 
+// newToolRegistry REPL 的工具集:read / write / edit / run_command + glob / grep。
+// edit_file(#20)与 write_file 同走权限门(Action=write);read_file
+// 是喂簿版——读成功即登记,edit_file 据此强制 read-before-edit。
+// glob/grep(#21)只读,所有权限档自动放行。
+// eval 保持自己的注册表,不带 edit_file 与登记簿。
+func newToolRegistry(base string, gate *permission.Gate, reads *tools.ReadTracker) *tools.Registry {
+	return tools.NewRegistry(
+		tools.NewReadFileTracked(base, gate, reads),
+		tools.NewWriteFile(base, gate),
+		tools.NewEditFile(base, gate, reads),
+		tools.NewRunCommand(base, gate),
+		tools.NewGlob(base, gate), // 检索两件套(#21):只读档自动放行
+		tools.NewGrep(base, gate),
+	)
+}
+
+// feedReads 从会话事件流重建 read-before-edit 状态(#20):原会话 read_file
+// 过的文件,resume 后依然算"已读"。sessions.ReadPaths 出事件流里的原始
+// path,这里按同一 resolve 规则归一成绝对路径登记。best-effort:找不到
+// 会话文件或条目解不开就跳过——最坏结果是被 edit_file 要求重新 read,
+// 方向安全,不打断 resume。
+func feedReads(reads *tools.ReadTracker, base, resumeID string) {
+	path, err := sessions.ResolvePath(sessions.Dir(), base, resumeID)
+	if err != nil {
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	hits, err := sessions.ReadPaths(f)
+	if err != nil {
+		return
+	}
+	for raw := range hits {
+		if abs, err := tools.ResolveIn(base, raw); err == nil {
+			reads.Mark(abs)
+		}
+	}
+}
+
 // repl 与 eval 走同一条配置路径:LoadSecretEnv(兜底 env)→ config.Load(选 provider)
 // → llm.NewProvider(protocol 决定适配器)。密钥只在环境变量里,不落盘。
 func repl(mode permission.Mode, resumeID string) error {
@@ -127,13 +169,10 @@ func repl(mode permission.Mode, resumeID string) error {
 		}
 	}
 	gate := permission.NewGate(mode, rules, ask, config.AppendAllowCommands)
-	reg := tools.NewRegistry(
-		tools.NewReadFile(base, gate),
-		tools.NewWriteFile(base, gate),
-		tools.NewRunCommand(base, gate),
-		tools.NewGlob(base, gate), // 检索两件套(#21):只读档自动放行
-		tools.NewGrep(base, gate),
-	)
+	// read-before-edit 登记簿(#20):活会话由 read_file 喂,resume 时从
+	// 事件流继承(feedReads);edit_file 动手前查同一本簿。
+	reads := tools.NewReadTracker()
+	reg := newToolRegistry(base, gate, reads)
 	// 会话事件流(#16):首问落盘,一会话一 JSONL,append-only。
 	// 每个事件都 fsync,进程崩溃不丢已写入历史;落盘失败只停用记录,不影响会话。
 	rec := sessions.New(sessions.Dir())
@@ -160,6 +199,7 @@ func repl(mode permission.Mode, resumeID string) error {
 			return fmt.Errorf("恢复会话: %w", err)
 		}
 		messages = msgs
+		feedReads(reads, base, resumeID) // 已读状态跨 resume(#20),best-effort
 		fmt.Printf("已恢复会话 %s:重建 %d 条历史消息;上一会话的工具副作用未重跑。\n", resumeID, len(msgs)-1)
 	}
 	for {

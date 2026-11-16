@@ -61,3 +61,26 @@ func splice(msgs []llm.Message, ev event) ([]llm.Message, error) {
 	out = append(out, msgs[to:]...)
 	return out, nil
 }
+
+// ReadPaths 从事件流派生 read-before-edit 状态(#20,纯函数 seam):
+// 重放历史,收集全部 read_file 工具调用的 path 参数。--resume 靠它继承
+// "该文件读过"的会话状态。compact 已替换掉的历史不算数——resume 后模型
+// 看不见的读取就该重新 read(edit_file 的拒绝文案会指路),这是设计不是丢失。
+func ReadPaths(r io.Reader) (map[string]bool, error) {
+	msgs, err := Replay(r)
+	if err != nil {
+		return nil, err
+	}
+	reads := make(map[string]bool)
+	for _, m := range msgs {
+		for _, b := range m.Blocks {
+			if b.Type != llm.BlockToolCall || b.Name != "read_file" {
+				continue
+			}
+			if p, ok := b.Input["path"].(string); ok && p != "" {
+				reads[p] = true
+			}
+		}
+	}
+	return reads, nil
+}

@@ -16,6 +16,13 @@ import (
 // 指向圈外的符号链接全部拒绝(能力可枚举 → 空间白名单,stage-1 笔记)。
 // 读动作过权限门保持统一(#17:读默认全开,门只做登记,不拦读)。
 func NewReadFile(base string, gate *permission.Gate) Tool {
+	return NewReadFileTracked(base, gate, nil)
+}
+
+// NewReadFileTracked read_file + read-before-edit 登记(#20):读成功即把
+// 解析后的绝对路径喂进登记簿,edit_file 靠它判断"会话读过没"。
+// reads 为 nil 时不登记(评测路径,eval 不注册 edit_file,无需簿)。
+func NewReadFileTracked(base string, gate *permission.Gate, reads *ReadTracker) Tool {
 	base, _ = filepath.Abs(base)
 	return Tool{
 		Name:        "read_file",
@@ -52,9 +59,16 @@ func NewReadFile(base string, gate *permission.Gate) Tool {
 			if err != nil {
 				return fmt.Sprintf("错误: 文件不存在或不可读: %s", path), true
 			}
+			reads.Mark(target) // 读成功才登记(#20):截断的读也算读过,防呆靠 edit 唯一性兜底
 			return history.Truncate(string(data)), false
 		},
 	}
+}
+
+// ResolveIn 是 resolveIn 的导出面:read-before-edit 的 resume 重建(#20)
+// 需要把事件流里的原始 path 归一成与活会话相同的绝对路径身份。
+func ResolveIn(base, path string) (string, error) {
+	return resolveIn(base, path)
 }
 
 // resolveIn 把 path 解析进 base 圈内;越界返回错误。
