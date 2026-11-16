@@ -53,3 +53,44 @@ func TestReplayEmptyStream(t *testing.T) {
 		t.Fatalf("empty stream must give no messages, got %d", len(got))
 	}
 }
+
+// compact 事件携带替换后的消息与被替换范围 [from,to):重放端切片拼接,
+// 复原压缩后的历史(spec 测试决议:compact 范围在 seam 4 测)。
+func TestReplayAppliesCompactSplice(t *testing.T) {
+	stream := jsonl(
+		`{"type":"message","message":{"role":"user","blocks":[{"type":"text","text":"q1"}]}}`,
+		`{"type":"message","message":{"role":"assistant","blocks":[{"type":"text","text":"a1"}]}}`,
+		`{"type":"message","message":{"role":"user","blocks":[{"type":"text","text":"q2"}]}}`,
+		`{"type":"compact","ts":"2026-11-16T15:40:00+08:00","replaced":{"from":0,"to":2},"messages":[{"role":"user","blocks":[{"type":"text","text":"[之前对话的摘要] 摘要正文"}]},{"role":"assistant","blocks":[{"type":"text","text":"收到,我在这个基础上继续。"}]}]}`,
+	)
+	got, err := Replay(strings.NewReader(stream))
+	if err != nil {
+		t.Fatalf("Replay: %v", err)
+	}
+	want := []llm.Message{
+		{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "[之前对话的摘要] 摘要正文"}}},
+		{Role: "assistant", Blocks: []llm.Block{{Type: llm.BlockText, Text: "收到,我在这个基础上继续。"}}},
+		{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "q2"}}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("compact replay mismatch:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+// 损坏输入显式报错:resume 拿残缺历史继续聊比直接失败更危险。
+func TestReplayRejectsCorruptStreams(t *testing.T) {
+	for name, stream := range map[string]string{
+		"not json":      "这根本不是 JSON\n",
+		"missing field": `{"type":"message"}` + "\n",
+		"compact out of range": jsonl(
+			`{"type":"message","message":{"role":"user","blocks":[{"type":"text","text":"q"}]}}`,
+			`{"type":"compact","replaced":{"from":0,"to":5},"messages":[]}`,
+		),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Replay(strings.NewReader(stream)); err == nil {
+				t.Fatalf("corrupt stream %q must error, got nil", name)
+			}
+		})
+	}
+}
