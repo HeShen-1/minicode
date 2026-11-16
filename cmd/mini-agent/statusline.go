@@ -1,5 +1,6 @@
 // REPL 状态行(#24):回合结束与启动时刷一行底部状态,
-//   model | profile | 权限档位 | 会话累计 in/out tokens | turn n/N
+//
+//	model | profile | 权限档位 | 会话累计 in/out tokens | turn n/N
 //
 // 渲染是纯函数(statusState → string),是测试缝;往终端写只有薄薄一层。
 // token 口径只认 input+output(#4):各轮 RunResult 的 TokensIn/TokensOut 会话内累加,
