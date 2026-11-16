@@ -89,10 +89,16 @@ func NewGlob(base string, gate *permission.Gate) Tool {
 	}
 }
 
-// globWalk 递归收集命中 pattern 的文件,返回相对 base 的斜杠路径(按路径序,排序后续按 mtime)。
+// globWalk 递归收集命中 pattern 的文件,返回相对 base 的斜杠路径,
+// 按 mtime 新→旧排序(同刻按路径序,保证输出稳定可复现)。
+// agent 的工作集通常就是热文件,mtime 排序让最近改过的排前(CC 同款)。
 // WalkDir 不跟符号链接、symlink 条目直接跳过,圈内链接指向圈外的逃逸路径被堵死。
 func globWalk(base, root, pattern string) ([]string, error) {
-	var hits []string
+	type hit struct {
+		path  string
+		mtime int64
+	}
+	var hits []hit
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -112,13 +118,26 @@ func globWalk(base, root, pattern string) ([]string, error) {
 			if err != nil {
 				relToBase = p
 			}
-			hits = append(hits, filepath.ToSlash(relToBase))
+			var mtime int64
+			if info, err := d.Info(); err == nil {
+				mtime = info.ModTime().UnixNano()
+			}
+			hits = append(hits, hit{filepath.ToSlash(relToBase), mtime})
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(hits)
-	return hits, nil
+	sort.Slice(hits, func(i, j int) bool {
+		if hits[i].mtime != hits[j].mtime {
+			return hits[i].mtime > hits[j].mtime // 新→旧
+		}
+		return hits[i].path < hits[j].path // 同刻按路径序,输出稳定
+	})
+	paths := make([]string, len(hits))
+	for i, h := range hits {
+		paths[i] = h.path
+	}
+	return paths, nil
 }

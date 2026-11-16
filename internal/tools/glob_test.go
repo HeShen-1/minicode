@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/HeShen-1/mini-agent/internal/permission"
 )
@@ -64,5 +65,36 @@ func TestGlobNoMatch(t *testing.T) {
 	}
 	if !strings.Contains(out, "无匹配") {
 		t.Errorf("want 无匹配 notice, got %q", out)
+	}
+}
+
+func TestGlobMtimeSort(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{
+		"old.txt": "old\n",
+		"new.txt": "new\n",
+		"mid.txt": "mid\n",
+	})
+	base, _ := filepath.Abs(dir)
+	// 人为设定 mtime:old 最旧,mid 居中,new 最新(排序必须新→旧)
+	stamp := map[string]time.Time{
+		"old.txt": time.Unix(1000, 0),
+		"mid.txt": time.Unix(2000, 0),
+		"new.txt": time.Unix(3000, 0),
+	}
+	for name, ts := range stamp {
+		if err := os.Chtimes(filepath.Join(base, name), ts, ts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gate := permission.NewGate(permission.ModeDefault, permission.Rules{}, nil, nil)
+	tk := NewGlob(base, gate)
+	out, isErr := tk.Run(context.Background(), map[string]any{"pattern": "*.txt"})
+	if isErr {
+		t.Fatalf("want ok, got error: %s", out)
+	}
+	want := "new.txt\nmid.txt\nold.txt"
+	if strings.TrimSpace(out) != want {
+		t.Errorf("want mtime-desc order %q, got %q", want, out)
 	}
 }
