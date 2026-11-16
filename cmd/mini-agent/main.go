@@ -20,6 +20,7 @@ import (
 	"github.com/HeShen-1/mini-agent/internal/llm"
 	"github.com/HeShen-1/mini-agent/internal/permission"
 	"github.com/HeShen-1/mini-agent/internal/sessions"
+	"github.com/HeShen-1/mini-agent/internal/task"
 	"github.com/HeShen-1/mini-agent/internal/tools"
 )
 
@@ -102,20 +103,26 @@ func listSessions(out io.Writer) error {
 	return nil
 }
 
-// newToolRegistry REPL 的工具集:read / write / edit / run_command + glob / grep。
+// toolsetList REPL 的工具集清单(#22 改造:原 newToolRegistry 返回切片,
+// 主 registry 与 task 子代理工厂共用):read / write / edit / run_command + glob / grep。
 // edit_file(#20)与 write_file 同走权限门(Action=write);read_file
 // 是喂簿版——读成功即登记,edit_file 据此强制 read-before-edit。
 // glob/grep(#21)只读,所有权限档自动放行。
 // eval 保持自己的注册表,不带 edit_file 与登记簿。
-func newToolRegistry(base string, gate *permission.Gate, reads *tools.ReadTracker) *tools.Registry {
-	return tools.NewRegistry(
+func toolsetList(base string, gate *permission.Gate, reads *tools.ReadTracker) []tools.Tool {
+	return []tools.Tool{
 		tools.NewReadFileTracked(base, gate, reads),
 		tools.NewWriteFile(base, gate),
 		tools.NewEditFile(base, gate, reads),
 		tools.NewRunCommand(base, gate),
 		tools.NewGlob(base, gate), // 检索两件套(#21):只读档自动放行
 		tools.NewGrep(base, gate),
-	)
+	}
+}
+
+// newToolRegistry 主会话 registry(toolsetList 的注册表形态,兼容既有调用方)。
+func newToolRegistry(base string, gate *permission.Gate, reads *tools.ReadTracker) *tools.Registry {
+	return tools.NewRegistry(toolsetList(base, gate, reads)...)
 }
 
 // feedReads 从会话事件流重建 read-before-edit 状态(#20):原会话 read_file
@@ -195,11 +202,30 @@ func repl(mode permission.Mode, resumeID string) error {
 	// read-before-edit 登记簿(#20):活会话由 read_file 喂,resume 时从
 	// 事件流继承(feedReads);edit_file 动手前查同一本簿。
 	reads := tools.NewReadTracker()
-	reg := newToolRegistry(base, gate, reads)
+	// toolset 工厂(#22):主 registry 与 task 子代理共用同一工厂——工具进工厂,
+	// 主会话与子代理两端同享(子代理侧 task 已剔除,禁止嵌套 spawn)。
+	toolset := func(gate *permission.Gate) []tools.Tool {
+		return toolsetList(base, gate, reads)
+	}
 	// 会话事件流(#16):首问落盘,一会话一 JSONL,append-only。
 	// 每个事件都 fsync,进程崩溃不丢已写入历史;落盘失败只停用记录,不影响会话。
+	// 提前建 recorder:task 子代理的血缘(parent_session_id)取自父会话文件。
 	rec := sessions.New(sessions.Dir())
 	defer rec.Close()
+	parentTools := append(toolset(gate), task.NewTool(task.Deps{
+		Base:          base,
+		Mode:          mode,
+		Rules:         rules,
+		Ask:           ask,
+		Persist:       config.AppendAllowCommands,
+		Toolset:       toolset,
+		MainModel:     model,
+		MainModelName: sel.Model,
+		SessionsRoot:  sessions.Dir(),
+		ParentID:      func() string { return task.SessionID(rec.Path()) },
+		Out:           os.Stdout,
+	}))
+	reg := tools.NewRegistry(parentTools...)
 	meta := sessions.CollectMeta()
 	meta.Model = sel.Model // #15 之后实际用的模型来自 provider 配置,元信息必须同源
 	ag := &agent.Agent{

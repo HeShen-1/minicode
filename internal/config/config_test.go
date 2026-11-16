@@ -388,3 +388,78 @@ func TestGenerateOptsThinkingSwitch(t *testing.T) {
 		t.Fatalf("乱值/0 必须按关处理(nil), got %v", opts)
 	}
 }
+
+// ===== LoadProvider:按名字解析单个 provider(task 子代理的 model 路由,#22)=====
+
+// 具名 provider 按段解析:与 Load 同一套校验(env 空值显式报错、model 剥后缀)。
+func TestLoadProviderByName(t *testing.T) {
+	writeToml(t, `
+default_provider = "main"
+
+[provider.main]
+protocol = "anthropic"
+model = "main-model"
+
+[provider.side]
+protocol = "openai-compat"
+base_url_env = "SIDE_BASE_URL"
+model = "side-model[1M]"
+`)
+	t.Setenv("SIDE_BASE_URL", "https://side.example.com")
+
+	sel, err := LoadProvider("side")
+	if err != nil {
+		t.Fatalf("got %v", err)
+	}
+	if sel.Name != "side" || sel.Protocol != "openai-compat" ||
+		sel.BaseURL != "https://side.example.com" || sel.Model != "side-model" {
+		t.Fatalf("want side provider resolved, got %+v", sel)
+	}
+}
+
+// model 参数写 "default" 而无显式 [provider.default] 段 → 内置主模型(恒可解析)。
+func TestLoadProviderDefaultResolvesBuiltin(t *testing.T) {
+	writeToml(t, `
+[provider.side]
+protocol = "anthropic"
+model = "side-model"
+`)
+	sel, err := LoadProvider("default")
+	if err != nil {
+		t.Fatalf("got %v", err)
+	}
+	if sel.Name != "default" || sel.Protocol != "anthropic" || sel.Model != Model() {
+		t.Fatalf("want builtin default, got %+v", sel)
+	}
+}
+
+// 名字不存在 → 显式报错并列出可用名;模型拿到的错误即下一步指引。
+func TestLoadProviderUnknownNameErrors(t *testing.T) {
+	writeToml(t, `
+default_provider = "main"
+
+[provider.main]
+protocol = "anthropic"
+model = "main-model"
+`)
+	_, err := LoadProvider("gpt-9")
+	if err == nil || !strings.Contains(err.Error(), "gpt-9") || !strings.Contains(err.Error(), "main") {
+		t.Fatalf("unknown provider must error naming it and list available, got %v", err)
+	}
+}
+
+// LoadProvider 与 Load 共用同一段的校验:api_key_env 空值同样显式报错。
+func TestLoadProviderValidatesSameAsLoad(t *testing.T) {
+	writeToml(t, `
+[provider.strict]
+protocol = "openai-compat"
+base_url_env = "STRICT_BASE_URL"
+api_key_env = "MISSING_KEY"
+model = "m"
+`)
+	t.Setenv("STRICT_BASE_URL", "https://x.example.com")
+	t.Setenv("MISSING_KEY", "")
+	if _, err := LoadProvider("strict"); err == nil || !strings.Contains(err.Error(), "MISSING_KEY") {
+		t.Fatalf("named provider must run the same env validation, got %v", err)
+	}
+}

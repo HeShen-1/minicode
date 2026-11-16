@@ -16,6 +16,8 @@ import (
 )
 
 // RunResult 一次用户输入的完整执行结果。CLI 只用 Answer;评测(#12)要全部。
+// Failed 标记模型调用失败(非取消):task 子代理(#22)据此向主循环回 is_error,
+// "失败是世界新状态"——错误文本照旧回传,只是这次带错误标记。
 // Streamed=true 表示终轮正文已经由 sink 流出(REPL 据此不重复打印 Answer);
 // 失败/中断/无文本的回合状态文案未流过,恒为 false。
 type RunResult struct {
@@ -24,6 +26,7 @@ type RunResult struct {
 	TokensIn    int
 	TokensOut   int
 	Interrupted bool
+	Failed      bool
 	Streamed    bool
 }
 
@@ -101,6 +104,7 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 				return res
 			}
 			res.Answer = fmt.Sprintf("(模型调用失败: %v)", err)
+			res.Failed = true
 			return res
 		}
 		res.TokensIn += gen.Usage.Input
