@@ -210,3 +210,40 @@ func TestCompactEventRecordsReplacedRange(t *testing.T) {
 		t.Fatalf("replay mismatch:\n got %+v\nwant %+v", replayed, want)
 	}
 }
+
+// parent_session_id(#22):task 子代理会话的血缘列,jq 直查派生关系。
+func TestOpenRecordsParentSessionID(t *testing.T) {
+	root := t.TempDir()
+	rec := New(root)
+	meta := Meta{
+		Cwd:             "/home/river/work/Python/mini-agent",
+		StartedAt:       time.Date(2026, 11, 16, 16, 0, 0, 0, fixedTZ),
+		Profile:         "default",
+		Model:           "glm-5.3-flash",
+		ParentSessionID: "20261116-153045_主会话",
+	}
+	rec.Open(meta, "子任务:统计测试覆盖率")
+	lines := readLines(t, rec.Path())
+	if lines[0]["type"] != "session_meta" {
+		t.Fatalf("first event must be session_meta, got %v", lines[0]["type"])
+	}
+	if lines[0]["parent_session_id"] != "20261116-153045_主会话" {
+		t.Fatalf("session_meta must carry parent_session_id, got %v", lines[0])
+	}
+}
+
+// 主会话没有父(空值):血缘列必须整列缺席(omitempty),既有列表/resume 路径零变化。
+func TestOpenOmitsParentSessionIDWhenEmpty(t *testing.T) {
+	root := t.TempDir()
+	rec := New(root)
+	rec.Open(Meta{
+		Cwd:       "/home/river/work/Python/mini-agent",
+		StartedAt: time.Date(2026, 11, 16, 16, 0, 0, 0, fixedTZ),
+		Profile:   "default",
+		Model:     "glm-5.3-flash",
+	}, "首问")
+	lines := readLines(t, rec.Path())
+	if _, ok := lines[0]["parent_session_id"]; ok {
+		t.Fatalf("main session must not carry a parent_session_id column, got %v", lines[0])
+	}
+}

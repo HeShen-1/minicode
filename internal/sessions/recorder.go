@@ -19,11 +19,12 @@ import (
 
 // Meta 会话元信息:session_meta 事件的载荷。拍平进事件行,jq 直读。
 type Meta struct {
-	Cwd       string    `json:"cwd"`
-	GitBranch string    `json:"git_branch,omitempty"`
-	StartedAt time.Time `json:"started_at"`
-	Profile   string    `json:"profile"`
-	Model     string    `json:"model"`
+	Cwd             string    `json:"cwd"`
+	GitBranch       string    `json:"git_branch,omitempty"`
+	StartedAt       time.Time `json:"started_at"`
+	Profile         string    `json:"profile"`
+	Model           string    `json:"model"`
+	ParentSessionID string    `json:"parent_session_id,omitempty"` // #22:task 子代理会话的血缘
 }
 
 // event 一行一个事件。每类事件只填自己的那几列(其余 omitempty),jq 直读。
@@ -32,11 +33,12 @@ type event struct {
 	Type string    `json:"type"`
 	TS   time.Time `json:"ts"`
 	// session_meta 拍平列(仅 meta 事件填写;其余事件这些列全为零值 → omitempty 略去)
-	Cwd       string        `json:"cwd,omitempty"`
-	GitBranch string        `json:"git_branch,omitempty"`
-	StartedAt *time.Time    `json:"started_at,omitempty"`
-	Profile   string        `json:"profile,omitempty"`
-	Model     string        `json:"model,omitempty"`
+	Cwd             string     `json:"cwd,omitempty"`
+	GitBranch       string     `json:"git_branch,omitempty"`
+	StartedAt       *time.Time `json:"started_at,omitempty"`
+	Profile         string     `json:"profile,omitempty"`
+	Model           string     `json:"model,omitempty"`
+	ParentSessionID string     `json:"parent_session_id,omitempty"`
 	Turn      int           `json:"turn,omitempty"`
 	Usage     *llm.Usage    `json:"usage,omitempty"`
 	Message   *llm.Message  `json:"message,omitempty"`
@@ -102,13 +104,14 @@ func (r *Recorder) Open(meta Meta, firstQuestion string) {
 	}
 	r.f, r.path = f, path
 	r.writeLocked(event{
-		Type:      "session_meta",
-		TS:        time.Now(),
-		Cwd:       meta.Cwd,
-		GitBranch: meta.GitBranch,
-		StartedAt: &meta.StartedAt,
-		Profile:   meta.Profile,
-		Model:     meta.Model,
+		Type:            "session_meta",
+		TS:              time.Now(),
+		Cwd:             meta.Cwd,
+		GitBranch:       meta.GitBranch,
+		StartedAt:       &meta.StartedAt,
+		Profile:         meta.Profile,
+		Model:           meta.Model,
+		ParentSessionID: meta.ParentSessionID,
 	})
 }
 
