@@ -200,3 +200,44 @@ func TestGrepGitignoreNegation(t *testing.T) {
 		t.Errorf("ignored file must stay out, got %q", out)
 	}
 }
+
+func TestGrepExplicitIgnoredFile(t *testing.T) {
+	// rg 同款:直接点名被忽略的文件仍可搜
+	tk, _ := newTestGrep(t, map[string]string{
+		".gitignore": "*.log\n",
+		"x.log":      "Hello\n",
+	})
+	out, isErr := tk.Run(context.Background(), map[string]any{"pattern": "Hello", "path": "x.log"})
+	if isErr {
+		t.Fatalf("want ok, got error: %s", out)
+	}
+	if !strings.Contains(out, "x.log:1:Hello") {
+		t.Errorf("explicit file search must bypass ignore rules, got %q", out)
+	}
+}
+
+func TestGrepConfinement(t *testing.T) {
+	tk, _ := newTestGrep(t, map[string]string{"a.go": "Hello\n"})
+	for name, scope := range map[string]string{
+		"绝对路径": "/etc",
+		"上跳":   "../",
+	} {
+		out, isErr := tk.Run(context.Background(), map[string]any{"pattern": "Hello", "path": scope})
+		if !isErr || !strings.Contains(out, "路径越界") {
+			t.Errorf("%s: want 越界拒绝, got isErr=%v out=%q", name, isErr, out)
+		}
+	}
+}
+
+func TestGrepErrors(t *testing.T) {
+	tk, _ := newTestGrep(t, map[string]string{"a.go": "Hello\n"})
+	if out, isErr := tk.Run(context.Background(), map[string]any{}); !isErr || !strings.Contains(out, "pattern") {
+		t.Errorf("missing pattern: want error naming pattern, got isErr=%v out=%q", isErr, out)
+	}
+	if out, isErr := tk.Run(context.Background(), map[string]any{"pattern": "x", "path": "no-such"}); !isErr || !strings.Contains(out, "错误") {
+		t.Errorf("missing scope: want error, got isErr=%v out=%q", isErr, out)
+	}
+	if out, isErr := tk.Run(context.Background(), map[string]any{"pattern": "x", "mode": "bogus"}); !isErr || !strings.Contains(out, "mode") {
+		t.Errorf("unknown mode: want error naming mode, got isErr=%v out=%q", isErr, out)
+	}
+}
