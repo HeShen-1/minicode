@@ -69,7 +69,7 @@ func summarize(ctx context.Context, model llm.LanguageModel, history []llm.Messa
 	res, err := model.Generate(ctx, config.CompactPrompt, nil, []llm.Message{{
 		Role:   "user",
 		Blocks: []llm.Block{{Type: llm.BlockText, Text: sb.String()}},
-	}})
+	}}, nil)
 	if err != nil {
 		return "", err
 	}

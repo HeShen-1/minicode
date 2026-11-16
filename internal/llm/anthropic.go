@@ -27,7 +27,7 @@ func NewAnthropicWithBaseURL(model, baseURL string) *AnthropicModel {
 	return &AnthropicModel{client: anthropic.NewClient(option.WithBaseURL(baseURL)), model: model}
 }
 
-func (m *AnthropicModel) Generate(ctx context.Context, system string, tis []ToolInfo, msgs []Message) (Result, error) {
+func (m *AnthropicModel) Generate(ctx context.Context, system string, tis []ToolInfo, msgs []Message, opts map[string]any) (Result, error) {
 	params := anthropic.MessageNewParams{
 		Model:     m.model,
 		MaxTokens: 4096,

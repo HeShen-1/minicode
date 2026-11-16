@@ -38,8 +38,9 @@ type Agent struct {
 	System   string
 	Tools    *tools.Registry
 	MaxTurns int
-	Out      io.Writer // 进度输出([turn]/[tool] 行);测试接 io.Discard
-	Events   EventSink // 会话事件流(t16);nil = 静默
+	Out      io.Writer      // 进度输出([turn]/[tool] 行);测试接 io.Discard
+	Events   EventSink      // 会话事件流(t16);nil = 静默
+	Opts     map[string]any // Generate 逃生舱参数(#18);nil = 全默认
 }
 
 // Run 处理一轮用户输入,就地扩展 messages(历史跨轮保留,模型唯一的记忆)。
@@ -64,7 +65,7 @@ func (a *Agent) Run(ctx context.Context, messages *[]llm.Message) RunResult {
 		if a.Events != nil {
 			a.Events.TurnStart(turn)
 		}
-		gen, err := a.Model.Generate(ctx, a.System, infos, *messages)
+		gen, err := a.Model.Generate(ctx, a.System, infos, *messages, a.Opts)
 		if err != nil {
 			// 人按 Ctrl-C:取消本轮,历史保留,对话不废
 			if errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "context canceled") {

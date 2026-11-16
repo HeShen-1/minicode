@@ -65,7 +65,7 @@ model = "model-b"
 		t.Fatalf("factory: %v", err)
 	}
 	res, err := model.Generate(context.Background(), "sys", nil,
-		[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}})
+		[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}, nil)
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}

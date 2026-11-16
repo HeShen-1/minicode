@@ -14,10 +14,22 @@ import (
 // scriptModel 按剧本回放 Result,不打 API。
 type scriptModel struct{ results []llm.Result }
 
-func (m *scriptModel) Generate(_ context.Context, _ string, _ []llm.ToolInfo, _ []llm.Message) (llm.Result, error) {
+func (m *scriptModel) Generate(_ context.Context, _ string, _ []llm.ToolInfo, _ []llm.Message, _ map[string]any) (llm.Result, error) {
 	r := m.results[0]
 	m.results = m.results[1:]
 	return r, nil
+}
+
+// optsModel 记录收到的 opts:逃生舱参数必须原样到达模型接口。
+type optsModel struct {
+	lastOpts map[string]any
+	calls    int
+}
+
+func (m *optsModel) Generate(_ context.Context, _ string, _ []llm.ToolInfo, _ []llm.Message, opts map[string]any) (llm.Result, error) {
+	m.lastOpts = opts
+	m.calls++
+	return llm.Result{Text: "答", Usage: llm.Usage{Input: 1, Output: 1}}, nil
 }
 
 // fakeSink 记录事件序列:断言 agent 在 loop 中发射事件的顺序与载荷。
@@ -89,5 +101,36 @@ func TestRunWithNilSink(t *testing.T) {
 	msgs := []llm.Message{}
 	if res := ag.Run(context.Background(), &msgs); res.Answer != "答" {
 		t.Fatalf("nil sink must not change Run: %q", res.Answer)
+	}
+}
+
+// 逃生舱参数(#18):Agent.Opts 必须原样转发给 Generate;nil Opts = 今日行为,
+// 模型收到的就是 nil,适配器侧自行决定默认(anthropic thinking 关)。
+func TestRunForwardsOptsToModel(t *testing.T) {
+	m := &optsModel{}
+	reg := tools.NewRegistry(tools.Tool{
+		Name: "echo",
+		Run:  func(context.Context, map[string]any) (string, bool) { return "ok", false },
+	})
+	ag := &Agent{
+		Model: m,
+		Tools: reg,
+		Out:   io.Discard,
+		Opts:  map[string]any{"thinking": true},
+	}
+	msgs := []llm.Message{}
+	if res := ag.Run(context.Background(), &msgs); res.Answer != "答" {
+		t.Fatalf("opts must not change Run outcome: %q", res.Answer)
+	}
+	if m.lastOpts["thinking"] != true {
+		t.Fatalf("Agent.Opts must reach the model verbatim, got %v", m.lastOpts)
+	}
+
+	// nil Opts = 今日行为:模型收到的就是 nil,不是空 map
+	m2 := &optsModel{}
+	ag2 := &Agent{Model: m2, Tools: reg, Out: io.Discard}
+	_ = ag2.Run(context.Background(), &msgs)
+	if m2.calls != 1 || m2.lastOpts != nil {
+		t.Fatalf("nil Agent.Opts must pass nil to Generate, got calls=%d opts=%v", m2.calls, m2.lastOpts)
 	}
 }
