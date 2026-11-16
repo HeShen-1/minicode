@@ -114,3 +114,43 @@ func TestGrepCountMode(t *testing.T) {
 		t.Errorf("files without matches must not appear, got %q", out)
 	}
 }
+
+func TestGrepHeadLimitFiles(t *testing.T) {
+	tk, _ := newTestGrep(t, map[string]string{
+		"a.go": "Hello\n",
+		"b.go": "Hello\n",
+		"c.go": "Hello\n",
+		"d.go": "Hello\n",
+	})
+	out, isErr := tk.Run(context.Background(), map[string]any{"pattern": "Hello", "head_limit": float64(2)})
+	if isErr {
+		t.Fatalf("want ok, got error: %s", out)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("want 2 file lines + marker, got %d: %q", len(lines), out)
+	}
+	if !strings.Contains(lines[2], "已截断") {
+		t.Errorf("want truncation marker as final line, got %q", lines[2])
+	}
+}
+
+func TestGrepHeadLimitContent(t *testing.T) {
+	tk, _ := newTestGrep(t, map[string]string{
+		"a.go": "Hello\nHello\nHello\n",
+	})
+	out, isErr := tk.Run(context.Background(), map[string]any{"pattern": "Hello", "mode": "content", "head_limit": float64(2)})
+	if isErr {
+		t.Fatalf("want ok, got error: %s", out)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("want 2 content lines + marker, got %d: %q", len(lines), out)
+	}
+	if !strings.Contains(lines[0], "a.go:1:") || !strings.Contains(lines[1], "a.go:2:") {
+		t.Errorf("want first two lines kept, got %q", out)
+	}
+	if !strings.Contains(lines[2], "已截断") || !strings.Contains(lines[2], "行") {
+		t.Errorf("content marker must say lines were cut, got %q", lines[2])
+	}
+}

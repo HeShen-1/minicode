@@ -162,7 +162,11 @@ func NewGrep(base string, gate *permission.Gate) Tool {
 				return "无匹配", false
 			}
 			if truncated {
-				fmt.Fprintf(&b, "[... 已截断:命中文件超过 %d 个,可收窄 pattern 或增大 head_limit ...]", headLimit)
+				unit := "个文件"
+				if mode == "content" {
+					unit = "行" // content 按行数截,截断口径要跟结果口径一致
+				}
+				fmt.Fprintf(&b, "[... 已截断:命中超过 %d %s,可收窄 pattern 或增大 head_limit ...]", headLimit, unit)
 			}
 			return strings.TrimRight(b.String(), "\n"), false
 		},
