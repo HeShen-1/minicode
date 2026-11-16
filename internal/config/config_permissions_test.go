@@ -233,6 +233,95 @@ x = 1
 	}
 }
 
+// 顶层点分键定义的 permissions(Review #10):permissions.allow_commands = [...]
+// 在根表就地建表,盲目追加 [permissions] 段会"表已定义"解析错误,下次启动
+// 直接起不来。必须就地拼接替换点分区域,改写后配置仍可正常解析加载。
+func TestAppendSplicesDottedPermissionsKeys(t *testing.T) {
+	dir := writeToml(t, `default_provider = "glm"
+
+permissions.allow_commands = ["ls"]
+permissions.deny_commands = ["git push"]
+
+[provider.glm]
+protocol = "anthropic"
+model = "glm-5.3-flash"
+`)
+
+	if err := AppendAllowCommands([]string{"go test"}); err != nil {
+		t.Fatalf("got %v", err)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, ".mini-agent.toml"))
+	text := string(data)
+	if strings.Contains(text, "permissions.allow_commands") {
+		t.Fatalf("点分键应被替换成 [permissions] 段, not keep both:\n%s", text)
+	}
+	rules, err := LoadPermissions()
+	if err != nil {
+		t.Fatalf("改写后配置必须可解析(点分键+追加段会解析错误): %v\n%s", err, text)
+	}
+	if !equal(rules.AllowCommands, []string{"ls", "go test"}) {
+		t.Fatalf("点分区域应被合并改写, got %v", rules.AllowCommands)
+	}
+	if !equal(rules.DenyCommands, []string{"git push"}) {
+		t.Fatalf("点分键里的其他规则应保留, got %v", rules.DenyCommands)
+	}
+	// provider 段与其余内容逐字节保留
+	if !strings.Contains(text, "\n[provider.glm]\nprotocol = \"anthropic\"\nmodel = \"glm-5.3-flash\"\n") {
+		t.Fatalf("后续段应逐字节保留:\n%s", text)
+	}
+	// 前导的 root 键也在区域内之前,原样保留
+	if !strings.HasPrefix(text, "default_provider = \"glm\"\n") {
+		t.Fatalf("区域前的顶层键应保留:\n%s", text)
+	}
+}
+
+// 点分键区域后跟另一张表的顶层键:区域在那里收尾,别人家的键不得吞掉,
+// 且 [permissions] 块必须落在根节末尾(根级键值排在一切表头之前)。
+func TestAppendSplicesDottedRegionStopsAtForeignKey(t *testing.T) {
+	dir := writeToml(t, `permissions.allow_commands = ["ls"]
+default_provider = "glm"
+
+[provider.glm]
+protocol = "anthropic"
+`)
+	if err := AppendAllowCommands([]string{"rg"}); err != nil {
+		t.Fatalf("got %v", err)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, ".mini-agent.toml"))
+	text := string(data)
+	if !strings.Contains(text, `default_provider = "glm"`) {
+		t.Fatalf("区域后的顶层键应保留:\n%s", text)
+	}
+	if strings.Contains(text, "permissions.allow_commands") {
+		t.Fatalf("点分行应被删除, 不得与 [permissions] 段并存:\n%s", text)
+	}
+	if sel, err := Load(); err != nil || sel.Model == "" {
+		t.Fatalf("改写后 Load 应照常工作(provider 路由不破), got %+v, %v\n%s", sel, err, text)
+	}
+	rules, err := LoadPermissions()
+	if err != nil || !equal(rules.AllowCommands, []string{"ls", "rg"}) {
+		t.Fatalf("改写后应可加载且规则合并, got %v, %v\n%s", rules, err, text)
+	}
+}
+
+// 多行数组的点分键:整个数组都在区域内,续行不得被误判成别人的键。
+func TestAppendSplicesDottedMultilineArray(t *testing.T) {
+	dir := writeToml(t, `permissions.allow_commands = [
+  "ls",
+  "rg pattern",
+]
+`)
+	if err := AppendAllowCommands([]string{"go test"}); err != nil {
+		t.Fatalf("got %v", err)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, ".mini-agent.toml"))
+	text := string(data)
+	rules, err := LoadPermissions()
+	if err != nil || !equal(rules.AllowCommands, []string{"ls", "rg pattern", "go test"}) {
+		t.Fatalf("多行数组区域应整体替换并合并, got %v, %v\n%s", rules, err, text)
+	}
+}
+
 // equal 断言两个字符串切片相同。
 func equal(a, b []string) bool {
 	if len(a) != len(b) {
