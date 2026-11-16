@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/HeShen-1/mini-agent/internal/llm"
 	"github.com/HeShen-1/mini-agent/internal/permission"
@@ -212,4 +213,100 @@ func TestTaskChildStopsAtMaxTurns(t *testing.T) {
 	if !strings.Contains(out, "15") || !strings.Contains(out, "上限") {
 		t.Fatalf("report must explain the turn-limit stop, got %q", out)
 	}
+}
+
+// gateModel 节拍器模型:进场打一次点,然后等一个放行令牌才返回。
+// 并发测试用它精确控制每个子代理停在 Generate 哪一步。
+type gateModel struct {
+	mu      sync.Mutex
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (m *gateModel) Generate(context.Context, string, []llm.ToolInfo, []llm.Message, map[string]any) (llm.Result, error) {
+	m.mu.Lock()
+	entered, release := m.entered, m.release
+	m.mu.Unlock()
+	entered <- struct{}{}
+	<-release
+	return llm.Result{Text: "并发报告"}, nil
+}
+
+// 并发上限 3(#22):3 个 task 同时跑,第 4 个阻塞等位;腾出名额立即放行。
+func TestTaskConcurrencyCapBlocksFourth(t *testing.T) {
+	m := &gateModel{entered: make(chan struct{}), release: make(chan struct{})}
+	tool := NewTool(testDeps(m))
+	input := map[string]any{"prompt": "并发"}
+	results := make([]string, 4)
+	errs := make([]bool, 4)
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			results[i], errs[i] = tool.Run(context.Background(), input)
+		}(i)
+	}
+	for i := 0; i < 3; i++ {
+		<-m.entered // 前 3 个进闸并停在 Generate
+	}
+	select {
+	case <-m.entered:
+		t.Fatal("4th task must be blocked by the concurrency cap")
+	case <-time.After(100 * time.Millisecond):
+	}
+	m.release <- struct{}{} // 腾一个名额 → 第 4 个立即进闸
+	select {
+	case <-m.entered:
+	case <-time.After(time.Second):
+		t.Fatal("4th task must proceed once a slot frees")
+	}
+	for i := 0; i < 3; i++ {
+		m.release <- struct{}{}
+	}
+	wg.Wait()
+	for i, e := range errs {
+		if e {
+			t.Fatalf("task %d must succeed, got %q", i, results[i])
+		}
+	}
+}
+
+// 排队等位可打断(#22:阻塞但 ctx 感知):4 号在闸外被取消 → 立即回 is_error,
+// 已进闸的 3 个不受影响。
+func TestTaskConcurrencyWaitCancelable(t *testing.T) {
+	m := &gateModel{entered: make(chan struct{}), release: make(chan struct{})}
+	tool := NewTool(testDeps(m))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	input := map[string]any{"prompt": "并发"}
+	var wg sync.WaitGroup
+	for i := 0; i < 3; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tool.Run(context.Background(), input)
+		}()
+	}
+	for i := 0; i < 3; i++ {
+		<-m.entered
+	}
+	blocked := make(chan string, 1)
+	go func() {
+		out, _ := tool.Run(ctx, map[string]any{"prompt": "排队中"})
+		blocked <- out
+	}()
+	cancel() // 4 号还在闸外排队 → 立即返回错误
+	select {
+	case out := <-blocked:
+		if !strings.Contains(out, "取消") {
+			t.Fatalf("blocked task must report cancellation, got %q", out)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("blocked task must return promptly on ctx cancel")
+	}
+	for i := 0; i < 3; i++ {
+		m.release <- struct{}{}
+	}
+	wg.Wait()
 }
