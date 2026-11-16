@@ -131,6 +131,8 @@ func repl(mode permission.Mode, resumeID string) error {
 		tools.NewReadFile(base, gate),
 		tools.NewWriteFile(base, gate),
 		tools.NewRunCommand(base, gate),
+		tools.NewGlob(base, gate), // 检索两件套(#21):只读档自动放行
+		tools.NewGrep(base, gate),
 	)
 	// 会话事件流(#16):首问落盘,一会话一 JSONL,append-only。
 	// 每个事件都 fsync,进程崩溃不丢已写入历史;落盘失败只停用记录,不影响会话。
