@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"reflect"
 	"strings"
 	"testing"
@@ -21,6 +23,29 @@ func (m *scriptModel) Generate(_ context.Context, _ string, _ []llm.ToolInfo, _ 
 	return r, nil
 }
 
+// streamModel 按剧本回放事件流,不打 API(#23 seam 2:fake 实现 Generate + GenerateStream)。
+type streamModel struct{ events [][]llm.StreamEvent }
+
+func (m *streamModel) Generate(_ context.Context, _ string, _ []llm.ToolInfo, _ []llm.Message, _ map[string]any) (llm.Result, error) {
+	return llm.Result{}, errors.New("streamModel 不支持非流式")
+}
+
+func (m *streamModel) GenerateStream(_ context.Context, _ string, _ []llm.ToolInfo, _ []llm.Message, _ map[string]any) (iter.Seq[llm.StreamEvent], error) {
+	evs := m.events[0]
+	m.events = m.events[1:]
+	return func(yield func(llm.StreamEvent) bool) {
+		for _, ev := range evs {
+			if !yield(ev) {
+				return
+			}
+		}
+	}, nil
+}
+
+func (m *scriptModel) GenerateStream(_ context.Context, _ string, _ []llm.ToolInfo, _ []llm.Message, _ map[string]any) (iter.Seq[llm.StreamEvent], error) {
+	return nil, errors.New("scriptModel 不支持流式")
+}
+
 // optsModel 记录收到的 opts:逃生舱参数必须原样到达模型接口。
 type optsModel struct {
 	lastOpts map[string]any
@@ -31,6 +56,10 @@ func (m *optsModel) Generate(_ context.Context, _ string, _ []llm.ToolInfo, _ []
 	m.lastOpts = opts
 	m.calls++
 	return llm.Result{Text: "答", Usage: llm.Usage{Input: 1, Output: 1}}, nil
+}
+
+func (m *optsModel) GenerateStream(_ context.Context, _ string, _ []llm.ToolInfo, _ []llm.Message, _ map[string]any) (iter.Seq[llm.StreamEvent], error) {
+	return nil, errors.New("optsModel 不支持流式")
 }
 
 // fakeSink 记录事件序列:断言 agent 在 loop 中发射事件的顺序与载荷。
@@ -141,6 +170,10 @@ type errModel struct{ err error }
 
 func (m *errModel) Generate(context.Context, string, []llm.ToolInfo, []llm.Message, map[string]any) (llm.Result, error) {
 	return llm.Result{}, m.err
+}
+
+func (m *errModel) GenerateStream(context.Context, string, []llm.ToolInfo, []llm.Message, map[string]any) (iter.Seq[llm.StreamEvent], error) {
+	return nil, errors.New("errModel 不支持流式")
 }
 
 // 模型调用失败必须可被调用方识别(#22 task 子代理据 Failed 回 is_error):

@@ -3,8 +3,10 @@ package task
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,6 +50,10 @@ func (m *fakeModel) Generate(_ context.Context, system string, infos []llm.ToolI
 		return r, nil
 	}
 	return llm.Result{Text: "默认报告"}, nil
+}
+
+func (m *fakeModel) GenerateStream(context.Context, string, []llm.ToolInfo, []llm.Message, map[string]any) (iter.Seq[llm.StreamEvent], error) {
+	return nil, errors.New("fakeModel 不支持流式")
 }
 
 // echoTool 工厂里放一个最小工具:子代理的 Toolset 在测试里用工厂注入。
@@ -204,6 +210,10 @@ func (m *alwaysToolModel) Generate(_ context.Context, _ string, _ []llm.ToolInfo
 	}}, nil
 }
 
+func (m *alwaysToolModel) GenerateStream(context.Context, string, []llm.ToolInfo, []llm.Message, map[string]any) (iter.Seq[llm.StreamEvent], error) {
+	return nil, errors.New("alwaysToolModel 不支持流式")
+}
+
 // 15 轮上限(#22):子代理永不收敛时,第 15 次 Generate 后强制停止,
 // 报告说明撞限(is_error=false:部分结果也是结果)。
 func TestTaskChildStopsAtMaxTurns(t *testing.T) {
@@ -235,6 +245,10 @@ func (m *gateModel) Generate(context.Context, string, []llm.ToolInfo, []llm.Mess
 	entered <- struct{}{}
 	<-release
 	return llm.Result{Text: "并发报告"}, nil
+}
+
+func (m *gateModel) GenerateStream(context.Context, string, []llm.ToolInfo, []llm.Message, map[string]any) (iter.Seq[llm.StreamEvent], error) {
+	return nil, errors.New("gateModel 不支持流式")
 }
 
 // 并发上限 3(#22):3 个 task 同时跑,第 4 个阻塞等位;腾出名额立即放行。
@@ -323,6 +337,10 @@ type errModel struct{ err error }
 
 func (m *errModel) Generate(context.Context, string, []llm.ToolInfo, []llm.Message, map[string]any) (llm.Result, error) {
 	return llm.Result{}, m.err
+}
+
+func (m *errModel) GenerateStream(context.Context, string, []llm.ToolInfo, []llm.Message, map[string]any) (iter.Seq[llm.StreamEvent], error) {
+	return nil, errors.New("errModel 不支持流式")
 }
 
 // 子代理模型失败 → is_error 回传主循环(#22 验收 4),报告带失败原因。
@@ -461,6 +479,10 @@ func (m *scriptedModel) Generate(_ context.Context, _ string, _ []llm.ToolInfo, 
 	m.results = m.results[1:]
 	_ = msgs
 	return r, nil
+}
+
+func (m *scriptedModel) GenerateStream(context.Context, string, []llm.ToolInfo, []llm.Message, map[string]any) (iter.Seq[llm.StreamEvent], error) {
+	return nil, errors.New("scriptedModel 不支持流式")
 }
 
 // 主循环集成(#22 验收 4):task 回 is_error 后,主代理把失败当输入继续下一轮。

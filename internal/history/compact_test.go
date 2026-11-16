@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"iter"
 	"strings"
 	"testing"
 
@@ -22,6 +23,10 @@ func (f fakeModel) Generate(_ context.Context, _ string, _ []llm.ToolInfo, _ []l
 		return llm.Result{}, errors.New("boom")
 	}
 	return llm.Result{Text: f.text}, nil
+}
+
+func (f fakeModel) GenerateStream(_ context.Context, _ string, _ []llm.ToolInfo, _ []llm.Message, _ map[string]any) (iter.Seq[llm.StreamEvent], error) {
+	return nil, errors.New("fakeModel 不支持流式")
 }
 
 func bigMessages() []llm.Message {
