@@ -17,7 +17,7 @@ type fakeModel struct {
 	fail bool
 }
 
-func (f fakeModel) Generate(_ context.Context, _ string, _ []llm.ToolInfo, _ []llm.Message) (llm.Result, error) {
+func (f fakeModel) Generate(_ context.Context, _ string, _ []llm.ToolInfo, _ []llm.Message, _ map[string]any) (llm.Result, error) {
 	if f.fail {
 		return llm.Result{}, errors.New("boom")
 	}

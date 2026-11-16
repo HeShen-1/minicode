@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -32,10 +33,12 @@ func main() {
 			if err != nil {
 				return err
 			}
-			return repl(mode)
+			resumeID, _ := cmd.Flags().GetString("resume")
+			return repl(mode, resumeID)
 		},
 	}
 	root.Flags().String("mode", "default", "权限档位: default|work|plan|yolo")
+	root.Flags().StringP("resume", "r", "", "恢复历史会话(id 见 mini-agent sessions,可用唯一前缀)")
 	root.AddCommand(&cobra.Command{
 		Use:   "eval",
 		Short: "跑 10 任务评测集(改完 prompt/代码后回归)",
@@ -43,21 +46,49 @@ func main() {
 			return eval.Run(os.Stdout)
 		},
 	})
+	root.AddCommand(&cobra.Command{
+		Use:   "sessions",
+		Short: "列出本项目的历史会话(新 → 旧;id 列喂给 --resume)",
+		RunE: func(*cobra.Command, []string) error {
+			return listSessions(os.Stdout)
+		},
+	})
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
 	}
 }
 
+// listSessions 会话列表:sessions 子命令的输出。一行 = 时间 + id + 首问摘要,
+// 时间与摘要取自文件内 session_meta / 首条 user 消息(真值),不信任文件名。
+func listSessions(out io.Writer) error {
+	rows, err := sessions.List(sessions.Dir(), config.BaseDir())
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		fmt.Fprintln(out, "本项目还没有历史会话(正常聊一场就有了)。")
+		return nil
+	}
+	for _, r := range rows {
+		ts := r.StartedAt.Format("2006-01-02 15:04:05")
+		if r.StartedAt.IsZero() {
+			ts = "-"
+		}
+		fmt.Fprintf(out, "%s  %s  %s\n", ts, r.ID, r.Summary)
+	}
+	return nil
+}
+
 // repl 与 eval 走同一条配置路径:LoadSecretEnv(兜底 env)→ config.Load(选 provider)
 // → llm.NewProvider(protocol 决定适配器)。密钥只在环境变量里,不落盘。
-func repl(mode permission.Mode) error {
+func repl(mode permission.Mode, resumeID string) error {
 	config.LoadSecretEnv() // 必须在 Load 之前(secret.env 兜底终端缺的 env)
 	base := config.BaseDir()
 	sel, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("provider 配置: %w", err)
 	}
-	model, err := llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL)
+	model, err := llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL, sel.APIKeyEnv)
 	if err != nil {
 		return fmt.Errorf("provider 构造: %w", err)
 	}
@@ -112,12 +143,23 @@ func repl(mode permission.Mode) error {
 		System: config.SystemPromptFor(config.Profile(), mode),
 		Tools:  reg,
 		Out:    os.Stdout,
-		Events: rec, // agent loop 的 turn/message 事件走同一记录器
+		Events: rec,                   // agent loop 的 turn/message 事件走同一记录器
+		Opts:   config.GenerateOpts(), // #18:默认 nil = GLM thinking 关;MINI_AGENT_THINKING=1 显式开
 	}
 	fmt.Printf("mini-agent 已启动 (provider=%s, model=%s, profile=%s, mode=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。\n",
 		sel.Name, sel.Model, config.Profile(), mode, base)
 
 	messages := []llm.Message{} // 跨轮历史:模型唯一的记忆
+	if resumeID != "" {
+		// --resume(#19):只重建对话,不重跑工具副作用。重放历史经过
+		// sessions.Resume:悬空的 tool_call 已裁掉,末尾挂了过时提示。
+		msgs, err := sessions.Resume(sessions.Dir(), base, resumeID)
+		if err != nil {
+			return fmt.Errorf("恢复会话: %w", err)
+		}
+		messages = msgs
+		fmt.Printf("已恢复会话 %s:重建 %d 条历史消息;上一会话的工具副作用未重跑。\n", resumeID, len(msgs)-1)
+	}
 	for {
 		fmt.Print("\n你> ")
 		var line string
