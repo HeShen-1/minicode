@@ -2,6 +2,7 @@ package permission
 
 import (
 	"fmt"
+	"path"
 	"strings"
 )
 
@@ -34,8 +35,9 @@ func blacklistHit(command string, segs []Segment) (string, bool) {
 }
 
 // matchBlacklist 匹配单条命令(或命令段)是否命中内置危险黑名单。
-// rm 按旗标判定(递归/强制旗标 → 拦),其余按首 token 词边界前缀;
-// "--" 之后一律当文件名,不再看旗标。
+// 首 token 先剥成基名再比(绝对/相对路径写法 /usr/bin/sudo、/bin/rm 不构成
+// 绕过,Review #3);rm 按旗标判定(递归/强制旗标 → 拦);"--" 之后一律当
+// 文件名,不再看旗标。
 func matchBlacklist(text string) (string, bool) {
 	fields := strings.Fields(text)
 	// 前导 VAR=value 环境赋值剥掉:FOO=1 sudo x 同样要拦
@@ -45,30 +47,62 @@ func matchBlacklist(text string) (string, bool) {
 	if len(fields) == 0 {
 		return "", false
 	}
+	head := path.Base(fields[0])
 	switch {
-	case fields[0] == "rm":
-		// rm 递归/强制旗标(rm -f*):旗标簇 -rf/-fr 及长旗标都算
+	case head == "rm":
+		// rm 递归/强制旗标(rm -f*):短旗标簇 -f/-r/-rf/-fr 与精确长旗标都算
 		for _, f := range fields[1:] {
 			if f == "--" {
 				break // -- 之后一律文件名
 			}
-			if isFlagToken(f) && (strings.ContainsAny(f, "fr") || f == "--force" || f == "--recursive") {
+			if isFlagToken(f) && rmForceFlag(f) {
 				return "rm 带递归/强制旗标", true
 			}
 			if !isFlagToken(f) {
 				break // 第一个非旗标参数后,后续旗标是路径的一部分,不再解析
 			}
 		}
-	case fields[0] == "sudo":
+	case head == "sudo":
 		return "sudo 提权", true
-	case fields[0] == "dd":
+	case head == "dd":
 		return "dd 裸写设备/磁盘", true
-	case strings.HasPrefix(fields[0], "mkfs"):
+	case strings.HasPrefix(head, "mkfs"):
 		return "mkfs 格式化文件系统", true
-	case fields[0] == "git" && len(fields) > 1 && fields[1] == "push" && pushForceFlag(fields[2:]):
+	case head == "git" && gitPushForce(fields):
 		return "git push --force 强推", true
 	}
 	return "", false
+}
+
+// rmForceFlag 报告 rm 的旗标是否带 -f/-r 语义:短旗标簇(-f/-r/-rf/-fr 一类,
+// 单破折号)看簇内字母;长旗标只认精确 --force/--recursive——--verbose、
+// --interactive 这类长旗标里的字母不得误伤(Review #7 同款口径)。
+func rmForceFlag(f string) bool {
+	if strings.HasPrefix(f, "--") {
+		return f == "--force" || f == "--recursive"
+	}
+	return strings.ContainsAny(f[1:], "fr")
+}
+
+// gitPushForce 报告 git 命令是否带强制旗标推送:"push" 子命令前允许 git 全局
+// 旗标(-C <dir>、-c k=v、--git-dir=... 一类,带独立参数值的一起跳过);扫到的
+// 第一个裸词不是 push 就当别的子命令(防 commit -m push 一类误伤),其后按
+// pushForceFlag 找强制旗标(Review #3)。
+func gitPushForce(fields []string) bool {
+	for i := 1; i < len(fields); i++ {
+		f := fields[i]
+		switch {
+		case f == "push":
+			return pushForceFlag(fields[i+1:])
+		case f == "-C" || f == "-c" || f == "--git-dir" || f == "--work-tree":
+			i++ // 带独立参数值的全局旗标:连同值一起跳过
+		case strings.HasPrefix(f, "-"):
+			// 无值全局旗标(--no-pager 等)与 = 形式(--git-dir=x):继续找
+		default:
+			return false // 子命令已出现且不是 push
+		}
+	}
+	return false
 }
 
 // pipeFetch 报告管道链上游是否下载类命令(curl/wget)。

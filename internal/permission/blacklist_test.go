@@ -55,3 +55,35 @@ func TestDecideBlacklistAlwaysAsks(t *testing.T) {
 		}
 	}
 }
+
+// 路径前缀变体不构成绕过(Review #3):首 token 是绝对/相对路径时按基名匹配,
+// git 的全局旗标(-C <dir> 等)插在 push 前面也拦得住。
+func TestDecideBlacklistPathPrefixVariants(t *testing.T) {
+	req := func(cmd string) Request {
+		return Request{Tool: "run_command", Action: ActionExecute, Command: cmd}
+	}
+	dangerous := []string{
+		"/usr/bin/sudo rm x",            // sudo 的绝对路径
+		"/bin/rm -rf /tmp/x",            // rm 的绝对路径
+		"~/bin/dd if=x of=/dev/sda",     // dd 的路径写法
+		"/sbin/mkfs.ext4 /dev/sda1",     // mkfs 的绝对路径
+		"git -C repo push --force",      // 全局旗标插在 push 前
+		"git --git-dir=.git push -f",    // 长全局旗标
+		"/usr/bin/git push --force org", // git 本身也走路径
+	}
+	for _, cmd := range dangerous {
+		if d, reason := DecideDetail(ModeYolo, Rules{}, req(cmd)); d != Ask {
+			t.Fatalf("路径变体 %q 必须恒问, got %s(%s)", cmd, d, reason)
+		}
+	}
+	// 对照:git 子命令不是 push、或 push 不带强制旗标,不拦
+	for _, cmd := range []string{
+		"git commit -m push",
+		"git -C repo push origin main",
+		"git log --oneline",
+	} {
+		if d, _ := DecideDetail(ModeYolo, Rules{}, req(cmd)); d != Allow {
+			t.Fatalf("非强制推送 %q 不应拦, got %s", cmd, d)
+		}
+	}
+}
