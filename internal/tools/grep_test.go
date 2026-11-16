@@ -90,3 +90,27 @@ func TestGrepContentModeRegex(t *testing.T) {
 		t.Errorf("want only line 2 (regex anchored), got %q", out)
 	}
 }
+
+func TestGrepCountMode(t *testing.T) {
+	tk, _ := newTestGrep(t, map[string]string{
+		"a.go":     "Hello\nHello\nHello\n",
+		"sub/b.go": "Hello\n",
+		"plain.md": "nothing\n",
+	})
+	out, isErr := tk.Run(context.Background(), map[string]any{"pattern": "Hello", "mode": "count"})
+	if isErr {
+		t.Fatalf("want ok, got error: %s", out)
+	}
+	if !strings.Contains(out, "a.go:3") {
+		t.Errorf("want per-file count a.go:3, got %q", out)
+	}
+	if !strings.Contains(out, "sub/b.go:1") {
+		t.Errorf("want per-file count sub/b.go:1, got %q", out)
+	}
+	if !strings.Contains(out, "总计 4 处") {
+		t.Errorf("want grand total 4, got %q", out)
+	}
+	if strings.Contains(out, "plain.md") {
+		t.Errorf("files without matches must not appear, got %q", out)
+	}
+}

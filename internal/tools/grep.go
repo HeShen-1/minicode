@@ -124,6 +124,25 @@ func NewGrep(base string, gate *permission.Gate) Tool {
 						}
 					}
 				}
+			} else if mode == "count" {
+				// count:每文件命中行数,head_limit 按文件数截;
+				// 总数恒回传,不受 head_limit 影响(#5 速查表)
+				total := 0
+				for _, f := range files {
+					n := len(scanFile(re, f))
+					if n == 0 {
+						continue
+					}
+					total += n
+					if shown < headLimit {
+						relF, _ := filepath.Rel(base, f)
+						fmt.Fprintf(&b, "%s:%d\n", filepath.ToSlash(relF), n)
+						shown++
+					} else {
+						truncated = true
+					}
+				}
+				fmt.Fprintf(&b, "总计 %d 处", total)
 			} else {
 				for _, f := range files {
 					if len(scanFile(re, f)) == 0 {
