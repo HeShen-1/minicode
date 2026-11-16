@@ -258,6 +258,18 @@ func LoadPermissions() (permission.Rules, error) {
 	return fc.Permissions.validated()
 }
 
+// LoadProvider 按名字解析单个 provider(#22):task 子代理的 model 参数路由。
+// "default" 无显式段 → 内置主模型(恒可解析,与 Load 同源);
+// 未知名字 → 显式报错并列出全部可用名(错误即下一步指引)。
+// 校验与 Load 同一套:protocol 必填、env 空值报错、model 剥客户端后缀。
+func LoadProvider(name string) (Selection, error) {
+	fc, err := loadFile()
+	if err != nil {
+		return Selection{}, err
+	}
+	return fc.resolveNamed(name)
+}
+
 // loadFile 是 Load 与 LoadPermissions 共用的读取+严格解码:
 // 无文件返回零值结构;未知字段列出报错(合法字段清单含 permissions 三项)。
 func loadFile() (fileConfig, error) {
@@ -426,13 +438,8 @@ func builtinSelection() Selection {
 
 // resolve 把解码后的 toml 结构路由成 Selection:
 //   - default_provider 缺省:零个 provider → 内置 default(安全默认);
-//     恰好一个 → 用它(安全默认);多个 → 显式报错(歧义不静默吞)
-//   - default_provider 指向不存在的名字 → 显式报错;
-//     指向 "default" 且无显式 [provider.default] 段 → 内置 GLM/anthropic(始终可解析)
-//   - [provider.<name>] 缺 protocol → 显式必填校验
-//   - model 缺省回落 env 链(与今日相同);toml 显式 model 优先于 env(显式配置 > env 兜底)
-//   - base_url_env / api_key_env 指向的环境变量为空 → 显式报错;
-//     SDK 默认(anthropic)与匿名端点(openai-compat 的 ollama)仅限未声明时使用
+//     恰好一个 → 用它(安全默认);多个 → 显式报错(歧义错误不静默吞)
+//   - 其余路由与校验全部走 resolveNamed(与 LoadProvider 共用)
 func (fc fileConfig) resolve() (Selection, error) {
 	name := fc.DefaultProvider
 	if name == "" {
@@ -448,13 +455,31 @@ func (fc fileConfig) resolve() (Selection, error) {
 				strings.Join(slices.Sorted(maps.Keys(fc.Providers)), ", "))
 		}
 	}
+	return fc.resolveNamed(name)
+}
+
+// resolveNamed 按名字解析 provider:Load 的路由尾段 + LoadProvider(#22)的入口。
+//   - "default" 无显式段 → 内置 GLM/anthropic(恒可解析)
+//   - 未知名字 → 显式报错并点名 + 列出可用名
+//   - 其余校验与 Load 同一套(见 resolveNamedChecks)
+func (fc fileConfig) resolveNamed(name string) (Selection, error) {
 	spec, ok := fc.Providers[name]
 	if !ok {
 		if name == defaultProviderName {
 			return builtinSelection(), nil // 内置 default 恒可解析(无显式节时)
 		}
-		return Selection{}, fmt.Errorf("default_provider %q 没有对应的 [provider.%s] 段", name, name)
+		return Selection{}, fmt.Errorf("provider %q 不存在(可用: %s)",
+			name, strings.Join(slices.Sorted(maps.Keys(fc.Providers)), ", "))
 	}
+	return resolveNamedChecks(name, spec)
+}
+
+// resolveNamedChecks 单个 provider 的必填校验与 Selection 组装(Load/LoadProvider 共用尾段)。
+//   - [provider.<name>] 缺 protocol → 显式必填校验
+//   - model 缺省回落 env 链;toml 显式 model 优先于 env(显式配置 > env 兜底)
+//   - base_url_env / api_key_env 指向的环境变量为空 → 显式报错;
+//     SDK 默认(anthropic)与匿名端点(openai-compat 的 ollama)仅限未声明时使用
+func resolveNamedChecks(name string, spec providerSpec) (Selection, error) {
 	if spec.Protocol == "" {
 		return Selection{}, fmt.Errorf("[provider.%s] 缺少 protocol 字段(支持 \"anthropic\" / \"openai-compat\")", name)
 	}

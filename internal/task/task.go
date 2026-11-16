@@ -1,0 +1,262 @@
+// Package task 实现 task 子代理工具(#22):主 agent 派杂活给全新上下文的子 agent,
+// 同步阻塞到完成,报告作为 tool_result 回传主循环。
+package task
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/HeShen-1/mini-agent/internal/agent"
+	"github.com/HeShen-1/mini-agent/internal/config"
+	"github.com/HeShen-1/mini-agent/internal/llm"
+	"github.com/HeShen-1/mini-agent/internal/permission"
+	"github.com/HeShen-1/mini-agent/internal/sessions"
+	"github.com/HeShen-1/mini-agent/internal/tools"
+)
+
+// MaxConcurrent task 子代理并发上限:第 4 个并发调用阻塞等位。
+const MaxConcurrent = 3
+
+// ChildMaxTurns 子代理轮次上限:杂活不该比主任务跑得久。
+const ChildMaxTurns = 15
+
+// MaxReportRunes 报告字数上限:主循环要的是精华不是过程。
+const MaxReportRunes = 500
+
+// truncationNote 硬截断标记:主模型知道报告被剪过,别拿它当全文引用。
+const truncationNote = "\n[报告超限截断]"
+
+// ChildSystemPrompt 子代理的精简中文 system prompt:只保留干活必需的
+// 身份、边界与报告格式。主历史不进子上下文——prompt 即全部背景。
+func ChildSystemPrompt(base string) string {
+	return "你是 mini-agent 的子代理,完成主代理派来的单一任务。" +
+		"工作目录: " + base + "(读写只限此目录;Linux,Python 用 python3)。\n" +
+		"规则:\n" +
+		"- prompt 就是全部背景,直接干活,不要向用户提问;\n" +
+		"- 被拒或报错就换思路,不原样重试;\n" +
+		"- 完成后输出最终报告:自包含、不超过 500 字,按「结论 / 发现 / 建议动作」组织。\n" +
+		"主代理只看得到你的最终报告,看不到过程——报告必须独立可读。"
+}
+
+// TruncateReport 硬截断兜底:模型不守 ≤500 字约束时,保留前 500 字加截断标记。
+func TruncateReport(report string) string {
+	if utf8.RuneCountInString(report) <= MaxReportRunes {
+		return report
+	}
+	r := []rune(report)
+	return string(r[:MaxReportRunes]) + truncationNote
+}
+
+// SessionID 从会话文件路径取 id(文件名 stem);空路径 → 空串。
+// REPL 以 rec.Path() 传入父会话 id,子会话 meta 记血缘。
+func SessionID(path string) string {
+	if path == "" {
+		return ""
+	}
+	return strings.TrimSuffix(filepath.Base(path), ".jsonl")
+}
+
+// Deps 组装 task 工具所需的全部外部依赖。字段全导出:REPL 一次性装配。
+type Deps struct {
+	Base          string // 工作目录(子代理工具的圈死边界)
+	Mode          permission.Mode
+	Rules         permission.Rules
+	Ask           permission.AskFunc   // 与主 REPL 共享的问询端:子代理的 Ask 决定冒泡
+	Persist       func([]string) error // 命令 always-allow 持久化(与主会话同路)
+	Toolset       ToolsetFunc          // 子代理工具工厂(镜像主工具集)
+	MainModel     llm.LanguageModel    // 缺省子模型 = 主模型
+	MainModelName string               // 主模型 id(session meta 用)
+	SessionsRoot  string               // 子会话 JSONL root;空 = 子会话不落盘
+	ParentID      func() string        // 主会话 id(血缘);nil/空 = 无血缘列
+	Out           io.Writer            // 子代理进度输出([task] 前缀);nil = 静默
+}
+
+// ToolsetFunc 子代理工具工厂:给一扇新的权限门,产出与主会话同款的工具集。
+// 主 REPL 用同一工厂建主 registry(带主门),子代理建自己的门拿同款工具。
+type ToolsetFunc func(gate *permission.Gate) []tools.Tool
+
+// tool NewTool 的实现体:持并发闸与具名 provider 缓存(随工具实例存活)。
+type tool struct {
+	deps   Deps
+	sem    chan struct{}
+	mu     sync.Mutex
+	models map[string]llm.LanguageModel
+	names  map[string]string
+}
+
+// NewTool 构造 task 工具:并发闸、具名 provider 缓存随实例存活,
+// 一个 REPL 会话共用一把闸(上限 3)与一份缓存。
+func NewTool(deps Deps) tools.Tool {
+	t := &tool{
+		deps:   deps,
+		sem:    make(chan struct{}, MaxConcurrent),
+		models: make(map[string]llm.LanguageModel),
+		names:  make(map[string]string),
+	}
+	return tools.Tool{
+		Name:        "task",
+		Description: "派生一个子代理同步执行独立任务,阻塞到完成并回传其最终报告(不超过 500 字)。子代理从零开始,看不到主对话历史——prompt 必须自包含全部背景与要求。适合过程冗长但结论短小的杂活。",
+		Action:      permission.ActionExecute,
+		Properties: map[string]any{
+			"prompt": map[string]any{
+				"type":        "string",
+				"description": "子代理的完整任务说明,自包含全部背景与要求(子代理看不到主对话)",
+			},
+			"model": map[string]any{
+				"type":        "string",
+				"description": "可选,provider 名(.mini-agent.toml [provider.<name>]);缺省用主模型",
+			},
+		},
+		Required: []string{"prompt"},
+		Run:      t.run,
+	}
+}
+
+// run 一次 task 调用:校验参数 → model 路由 → 排队拿并发闸 → 建子会话与门 →
+// 全新 messages 跑子 agent loop → 报告截断回传。
+func (t *tool) run(ctx context.Context, input map[string]any) (string, bool) {
+	prompt, _ := input["prompt"].(string)
+	if strings.TrimSpace(prompt) == "" {
+		return "错误: 缺少 prompt 参数——prompt 是子代理的全部上下文,必须自包含任务说明", true
+	}
+	modelName, _ := input["model"].(string)
+
+	childModel, childModelName, err := t.modelFor(modelName)
+	if err != nil {
+		return fmt.Sprintf("错误: model 参数不可用: %v", err), true
+	}
+
+	// 并发闸:上限 3,第 4 个并发 task 阻塞等位;ctx 取消让位(阻塞但可打断)
+	select {
+	case t.sem <- struct{}{}:
+		defer func() { <-t.sem }()
+	case <-ctx.Done():
+		return fmt.Sprintf("错误: 等待子代理并发配额被取消: %v", ctx.Err()), true
+	}
+
+	// 子会话落盘:Recorder 失败只停用记录,不拖垮子代理(rec.Path()=="" 判定)
+	var events agent.EventSink
+	rec := sessions.New(t.deps.SessionsRoot)
+	meta := sessions.Meta{
+		Cwd:             t.deps.Base,
+		GitBranch:       sessions.GitBranch(t.deps.Base),
+		StartedAt:       time.Now(),
+		Profile:         config.Profile() + "-child",
+		Model:           childModelName,
+		ParentSessionID: t.parentID(),
+	}
+	rec.Open(meta, prompt)
+	msgs := []llm.Message{{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: prompt}}}}
+	if rec.Path() != "" {
+		events = rec
+		rec.Message(msgs[0]) // 首条 user 消息照 REPL 同款入档,过程可完整回放
+	}
+	defer rec.Close()
+
+	// 子代理独立权限门:同档位同规则,session grants 不共享;
+	// ask 端共享 → Ask 决定冒泡到主 REPL,确认门不被派生旁路。
+	childGate := permission.NewGate(t.deps.Mode, t.deps.Rules, t.deps.Ask, t.deps.Persist)
+	childReg := tools.NewRegistry(withoutTask(t.deps.Toolset(childGate))...)
+
+	child := &agent.Agent{
+		Model:    childModel,
+		System:   ChildSystemPrompt(t.deps.Base),
+		Tools:    childReg,
+		MaxTurns: ChildMaxTurns,
+		Out:      t.childOut(),
+		Events:   events,
+	}
+	res := child.Run(ctx, &msgs)
+
+	if res.Failed || res.Interrupted {
+		return fmt.Sprintf("错误: 子代理失败: %s", TruncateReport(res.Answer)), true
+	}
+	return TruncateReport(res.Answer), false
+}
+
+// modelFor 路由子模型:空名 = 主模型;具名 = config.LoadProvider + NewProvider。
+func (t *tool) modelFor(name string) (llm.LanguageModel, string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || name == "default" {
+		if t.deps.MainModel == nil {
+			return nil, "", errors.New("主模型未配置")
+		}
+		return t.deps.MainModel, t.deps.MainModelName, nil
+	}
+	return t.namedModel(name)
+}
+
+// namedModel 具名 provider:构造无网络副作用;缓存实例免重复读 toml/env。
+func (t *tool) namedModel(name string) (llm.LanguageModel, string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if m, ok := t.models[name]; ok {
+		return m, t.names[name], nil
+	}
+	sel, err := config.LoadProvider(name)
+	if err != nil {
+		return nil, "", err
+	}
+	m, err := llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL, sel.APIKeyEnv)
+	if err != nil {
+		return nil, "", err
+	}
+	t.models[name] = m
+	t.names[name] = sel.Model
+	return m, sel.Model, nil
+}
+
+// parentID 血缘安全取值:nil 依赖 → 空串(子会话无血缘列)。
+func (t *tool) parentID() string {
+	if t.deps.ParentID == nil {
+		return ""
+	}
+	return t.deps.ParentID()
+}
+
+// childOut 子代理进度输出:带 [task] 前缀与主代理行区分;Out nil → 静默。
+func (t *tool) childOut() io.Writer {
+	if t.deps.Out == nil {
+		return io.Discard
+	}
+	return &prefixWriter{w: t.deps.Out, prefix: "[task] "}
+}
+
+// withoutTask 工厂产物里剔除 task 工具:嵌套 spawn 的硬禁。
+// 工厂本不该产出 task(主 REPL 的工厂不含它),这里是纵深防御。
+func withoutTask(ts []tools.Tool) []tools.Tool {
+	out := make([]tools.Tool, 0, len(ts))
+	for _, tl := range ts {
+		if tl.Name == "task" {
+			continue
+		}
+		out = append(out, tl)
+	}
+	return out
+}
+
+// prefixWriter 逐行加 [task] 前缀:子代理进度行与主代理区分。
+type prefixWriter struct {
+	w      io.Writer
+	prefix string
+}
+
+func (p *prefixWriter) Write(b []byte) (int, error) {
+	chunks := strings.SplitAfter(string(b), "\n")
+	for _, chunk := range chunks {
+		if chunk == "" {
+			continue
+		}
+		if _, err := io.WriteString(p.w, p.prefix+chunk); err != nil {
+			return 0, err
+		}
+	}
+	return len(b), nil
+}
