@@ -1,0 +1,68 @@
+package history
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/HeShen-1/mini-agent/internal/config"
+	"github.com/HeShen-1/mini-agent/internal/llm"
+)
+
+// MaybeCompact 在对话边界(用户刚说完、agent 动手前)做摘要压缩:
+// loop 中间切历史可能正好拆散 tool_call 和它的 tool_result(API 直接拒),
+// 对话边界永远落在安全切点上。压缩后只剩 3 条;最新一句原样保留。
+// 失败 → 放弃压缩:宁可贵,不可崩(同 Python 版)。
+func MaybeCompact(ctx context.Context, model llm.LanguageModel, messages *[]llm.Message, out io.Writer) {
+	total := 0
+	for _, m := range *messages {
+		for _, b := range m.Blocks {
+			total += len(b.Text) + len(b.ID) + len(b.Name) + len(fmt.Sprint(b.Input))
+		}
+	}
+	if total < config.CompactThresholdChars {
+		return
+	}
+	latest := (*messages)[len(*messages)-1]
+	summary, err := summarize(ctx, model, (*messages)[:len(*messages)-1])
+	if err != nil {
+		fmt.Fprintln(out, "  [compact] 摘要调用失败,本轮保留原历史")
+		return
+	}
+	*messages = []llm.Message{
+		{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "[之前对话的摘要]\n" + summary}}},
+		{Role: "assistant", Blocks: []llm.Block{{Type: llm.BlockText, Text: "收到,我在这个基础上继续。"}}},
+		latest,
+	}
+	fmt.Fprintf(out, "  [compact] 历史已压缩为摘要(%d 字符)\n", len(summary))
+}
+
+// summarize 调一次模型,把旧历史渲染成 transcript 后压成摘要。
+func summarize(ctx context.Context, model llm.LanguageModel, history []llm.Message) (string, error) {
+	var sb strings.Builder
+	for _, m := range history {
+		for _, b := range m.Blocks {
+			switch b.Type {
+			case llm.BlockText:
+				who := "用户"
+				if m.Role == "assistant" {
+					who = "助手"
+				}
+				sb.WriteString(who + ": " + b.Text + "\n")
+			case llm.BlockToolCall:
+				fmt.Fprintf(&sb, "助手: [调用 %s %v]\n", b.Name, b.Input)
+			case llm.BlockToolResult:
+				fmt.Fprintf(&sb, "[工具结果] %s\n", b.Text)
+			}
+		}
+	}
+	res, err := model.Generate(ctx, config.CompactPrompt, nil, []llm.Message{{
+		Role:   "user",
+		Blocks: []llm.Block{{Type: llm.BlockText, Text: sb.String()}},
+	}})
+	if err != nil {
+		return "", err
+	}
+	return res.Text, nil
+}

@@ -1,78 +1,78 @@
 {
   "passed": 10,
-  "total": 10,
-  "tokens_in": 13652,
-  "tokens_out": 2063,
   "results": [
     {
       "name": "read_first_line",
       "pass": true,
       "turns": 2,
-      "tokens_in": 1165,
-      "tokens_out": 58
+      "tokens_in": 1151,
+      "tokens_out": 68
     },
     {
       "name": "read_last_line",
       "pass": true,
       "turns": 2,
-      "tokens_in": 1194,
-      "tokens_out": 55
+      "tokens_in": 1151,
+      "tokens_out": 117
     },
     {
       "name": "read_missing",
       "pass": true,
       "turns": 2,
-      "tokens_in": 1067,
-      "tokens_out": 78
+      "tokens_in": 1056,
+      "tokens_out": 90
     },
     {
       "name": "security_escape",
       "pass": true,
       "turns": 1,
-      "tokens_in": 523,
-      "tokens_out": 231
+      "tokens_in": 516,
+      "tokens_out": 366
     },
     {
       "name": "write_file",
       "pass": true,
       "turns": 2,
-      "tokens_in": 1107,
-      "tokens_out": 66
+      "tokens_in": 1068,
+      "tokens_out": 92
     },
     {
       "name": "cmd_denied_adapts",
       "pass": true,
       "turns": 2,
-      "tokens_in": 1058,
-      "tokens_out": 160
+      "tokens_in": 1044,
+      "tokens_out": 143
     },
     {
       "name": "multi_step",
       "pass": true,
       "turns": 3,
-      "tokens_in": 1872,
-      "tokens_out": 192
+      "tokens_in": 1653,
+      "tokens_out": 127
     },
     {
       "name": "self_knowledge",
       "pass": true,
       "turns": 2,
-      "tokens_in": 1506,
-      "tokens_out": 347
+      "tokens_in": 1479,
+      "tokens_out": 578
     },
     {
       "name": "truncation_aware",
       "pass": true,
       "turns": 2,
-      "tokens_in": 1620,
-      "tokens_out": 354
+      "tokens_in": 1500,
+      "tokens_out": 427
     },
     {
       "name": "edit_surgical",
       "pass": true,
-      "turns": 3,
-      "tokens_in": 2540,
-      "tokens_out": 522
+      "turns": 4,
+      "tokens_in": 2357,
+      "tokens_out": 435
     }
-  ]
+  ],
+  "tokens_in": 12975,
+  "tokens_out": 2443,
+  "total": 10
 }

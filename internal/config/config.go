@@ -11,10 +11,17 @@ import (
 )
 
 const (
-	MaxTurns     = 20   // agent loop 硬上限,防失控烧 token
-	MaxToolLines = 50   // 单个工具输出截断:最多这么多行
-	MaxToolChars = 4000 // ...以及最多这么多字符
+	MaxTurns             = 20    // agent loop 硬上限,防失控烧 token
+	MaxToolLines         = 50    // 单个工具输出截断:最多这么多行
+	MaxToolChars         = 4000  // ...以及最多这么多字符
+	CompactThresholdChars = 20000 // 整个历史超过这么多字符 → 触发摘要压缩(阈值不能大于压缩调用自身的容量)
 )
+
+// CompactPrompt 摘要压缩的指令(压缩是有损的:摘要丢掉的细节永远回不来,
+// 所以必须保留目标/动作/发现/未决——同 Python 版)。
+const CompactPrompt = "把下面的 agent 对话历史压缩成一份摘要,供你自己在后续对话中继续任务时使用。" +
+	"必须保留:用户的目标、已执行的动作(读/写了哪些文件、跑了哪些命令及结果)、" +
+	"重要发现、尚未解决的问题。控制在 500 字以内,直接输出摘要正文。"
 
 // BaseDir 是安全边界的根:工具的读写圈死在这里。
 // 与 Python 版(仓库目录)不同,Go 版默认是**当前工作目录**——
@@ -87,7 +94,8 @@ func SystemPrompt(profile string) string {
 		"工作目录: %s(读写只限此目录)\n操作系统: Linux;Python 命令是 python3(本机没有 python)\n今天: %s",
 		BaseDir(), time.Now().Format("2006-01-02"))
 	toolPolicy := "工具使用策略:\n" +
-		"- 你只有 read_file 一个工具:回答文件相关问题前先读,不要凭猜测谈论文件内容\n" +
+		"- 先读再改:修改任何文件前,先 read_file 确认现状;write_file 是整文件覆盖,写入前想清楚完整内容\n" +
+		"- run_command 每条都需要用户按 y 确认,可能被拒\n" +
 		"- 被拒或报错:换思路或问用户,不要原样重试"
 	outputStyle := "回答用中文,先结论后细节,简洁。"
 	constraints := "不碰工作目录外的任何东西;不确定就问,不猜。"

@@ -1,5 +1,5 @@
-// mini-agent 入口:cobra REPL。Ctrl-C 语义照 Python 版:
-// 等输入时按下 = 退出;agent 干活时按下 = 中断本轮,历史保留。
+// mini-agent 入口:cobra REPL + eval 子命令。
+// Ctrl-C 语义照 Python 版:等输入时按下 = 退出;agent 干活时按下 = 中断本轮,历史保留。
 package main
 
 import (
@@ -14,6 +14,8 @@ import (
 
 	"github.com/HeShen-1/mini-agent/internal/agent"
 	"github.com/HeShen-1/mini-agent/internal/config"
+	"github.com/HeShen-1/mini-agent/internal/eval"
+	"github.com/HeShen-1/mini-agent/internal/history"
 	"github.com/HeShen-1/mini-agent/internal/llm"
 	"github.com/HeShen-1/mini-agent/internal/tools"
 )
@@ -27,6 +29,13 @@ func main() {
 			return nil
 		},
 	}
+	root.AddCommand(&cobra.Command{
+		Use:   "eval",
+		Short: "跑 10 任务评测集(改完 prompt/代码后回归)",
+		RunE: func(*cobra.Command, []string) error {
+			return eval.Run(os.Stdout)
+		},
+	})
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
 	}
@@ -35,14 +44,7 @@ func main() {
 func repl() {
 	config.LoadSecretEnv() // 必须在构造 client 之前(secret.env 兜底)
 	base := config.BaseDir()
-	ag := &agent.Agent{
-		Model:  llm.NewAnthropic(config.Model()),
-		System: config.SystemPrompt(config.Profile()),
-		Tools:  tools.NewRegistry(tools.NewReadFile(base)),
-		Out:    os.Stdout,
-	}
-	fmt.Printf("mini-agent 已启动 (model=%s, profile=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。\n",
-		config.Model(), config.Profile(), base)
+	model := llm.NewAnthropic(config.Model())
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt)
@@ -55,6 +57,30 @@ func repl() {
 		}
 		close(lines)
 	}()
+
+	// 确认门读同一 stdin:REPL 与工具共享一个行源(Python 版同款行为)。
+	// EOF(管道结束)= 拒绝,fail-safe。
+	ask := func() bool {
+		l, ok := <-lines
+		if !ok {
+			return false
+		}
+		return strings.EqualFold(strings.TrimSpace(l), "y")
+	}
+
+	reg := tools.NewRegistry(
+		tools.NewReadFile(base),
+		tools.NewWriteFile(base),
+		tools.NewRunCommand(base, ask),
+	)
+	ag := &agent.Agent{
+		Model:  model,
+		System: config.SystemPrompt(config.Profile()),
+		Tools:  reg,
+		Out:    os.Stdout,
+	}
+	fmt.Printf("mini-agent 已启动 (model=%s, profile=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。\n",
+		config.Model(), config.Profile(), base)
 
 	messages := []llm.Message{} // 跨轮历史:模型唯一的记忆
 	for {
@@ -82,6 +108,9 @@ func repl() {
 			Role:   "user",
 			Blocks: []llm.Block{{Type: llm.BlockText, Text: q}},
 		})
+
+		// 对话边界压缩:动手前先瘦身(切点安全,见 history.MaybeCompact)
+		history.MaybeCompact(context.Background(), model, &messages, os.Stdout)
 
 		runCtx, cancel := context.WithCancel(context.Background())
 		done := make(chan agent.RunResult, 1)
