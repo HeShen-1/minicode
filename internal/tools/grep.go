@@ -173,30 +173,131 @@ func NewGrep(base string, gate *permission.Gate) Tool {
 	}
 }
 
-// grepWalk 递归收集待搜索文件(绝对路径,扫描用):跳过隐藏条目(含 .git)、
-// symlink(路径圈死优先);.gitignore 规则栈在后续 cycle 补上,先让主链路绿。
+// grepWalk 递归收集待搜索文件(绝对路径,扫描用)。rg 默认语义:
+//   - 隐藏条目(. 开头,含 .git)整棵跳过
+//   - symlink 不跟进(路径圈死优先于搜索覆盖)
+//   - 逐目录加载 .gitignore 作为规则栈新层,深层规则压过浅层;
+//     被忽略的目录整棵剪枝(git 语义:被排除目录内部不可再反选)
 func grepWalk(root string) ([]string, error) {
 	var files []string
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	var walk func(dir string, scopes []ignoreScope) error
+	walk = func(dir string, scopes []ignoreScope) error {
+		entries, err := os.ReadDir(dir)
 		if err != nil {
 			return err
 		}
-		if d.Type()&fs.ModeSymlink != 0 {
-			return nil // 不跟进:路径圈死优先于搜索覆盖
+		if rules := parseGitignore(dir); rules != nil {
+			scopes = append(scopes, ignoreScope{base: dir, rules: rules})
 		}
-		if d.IsDir() {
-			if p != root && strings.HasPrefix(d.Name(), ".") {
-				return fs.SkipDir // 隐藏目录(.git 等)整棵剪枝
+		for _, e := range entries {
+			name := e.Name()
+			if strings.HasPrefix(name, ".") {
+				continue // 隐藏条目(rg 默认跳隐藏)
 			}
-			return nil
+			if e.Type()&fs.ModeSymlink != 0 {
+				continue // 不跟进:路径圈死优先于搜索覆盖
+			}
+			p := filepath.Join(dir, name)
+			if e.IsDir() {
+				if ignoredByScopes(scopes, p, true) {
+					continue // 忽略目录整棵剪枝
+				}
+				if err := walk(p, scopes); err != nil {
+					return err
+				}
+				continue
+			}
+			if !ignoredByScopes(scopes, p, false) {
+				files = append(files, p)
+			}
 		}
-		if strings.HasPrefix(d.Name(), ".") {
-			return nil // 隐藏文件跳过(rg 默认跳隐藏)
-		}
-		files = append(files, p)
 		return nil
-	})
-	return files, err
+	}
+	return files, walk(root, nil)
+}
+
+// ignoreScope 一层 .gitignore:所在目录 + 解析出的规则(文件内原顺序)。
+type ignoreScope struct {
+	base  string
+	rules []ignoreRule
+}
+
+// ignoreRule 单条规则:pattern 已剥掉 "!" 前缀与锚定 "/"、尾随 "/";
+// anchored=源文以 "/" 开头(只对相对该 scope 目录的整条路径生效);
+// dirOnly=源文以 "/" 结尾(只命中目录);negate=反选。
+type ignoreRule struct {
+	pattern  string
+	anchored bool
+	dirOnly  bool
+	negate   bool
+}
+
+// parseGitignore 读取并解析 dir 下的 .gitignore;不存在返回 nil。
+// 空行与 # 注释跳过;匹配交给 GlobMatch(无斜杠模式 = 任意层基名命中)。
+func parseGitignore(dir string) []ignoreRule {
+	data, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
+	if err != nil {
+		return nil
+	}
+	var rules []ignoreRule
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimRight(strings.TrimSpace(line), " \t")
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		r := ignoreRule{}
+		if strings.HasPrefix(line, "!") {
+			r.negate = true
+			line = line[1:]
+		}
+		if strings.HasSuffix(line, "/") {
+			r.dirOnly = true
+			line = strings.TrimRight(line, "/")
+		}
+		if strings.HasPrefix(line, "/") {
+			r.anchored = true
+			line = line[1:]
+		}
+		if line == "" {
+			continue
+		}
+		r.pattern = line
+		rules = append(rules, r)
+	}
+	return rules
+}
+
+// ignoredByScopes 报告 path 是否被忽略:从最深 scope 向外找,
+// 第一个给出命中的 scope 说了算(gitignore:深层压过浅层,同层内
+// 最后一条命中规则生效,反选即豁免)。
+func ignoredByScopes(scopes []ignoreScope, path string, isDir bool) bool {
+	for i := len(scopes) - 1; i >= 0; i-- {
+		rel, err := filepath.Rel(scopes[i].base, path)
+		if err != nil {
+			continue
+		}
+		rel = filepath.ToSlash(rel)
+		var hit, negate bool
+		for _, r := range scopes[i].rules {
+			if r.dirOnly && !isDir {
+				continue
+			}
+			var m bool
+			if r.anchored {
+				// 锚定模式只相对该 scope 目录:精确或目录前缀
+				m = rel == r.pattern || strings.HasPrefix(rel, r.pattern+"/")
+			} else {
+				m = permission.GlobMatch(r.pattern, rel)
+			}
+			if m { // 同 scope 内最后一条命中规则生效(gitignore 语义)
+				hit, negate = true, r.negate
+			}
+		}
+		if hit {
+			return !negate
+		}
+	}
+	return false
 }
 
 // scanFile 搜索单个文本文件:返回命中的行(行号 + 原文)。

@@ -154,3 +154,49 @@ func TestGrepHeadLimitContent(t *testing.T) {
 		t.Errorf("content marker must say lines were cut, got %q", lines[2])
 	}
 }
+
+func TestGrepGitignore(t *testing.T) {
+	tk, _ := newTestGrep(t, map[string]string{
+		".gitignore":        "log.txt\nnode_modules/\n*.tmp\n",
+		"a.go":              "Hello\n",
+		"log.txt":           "Hello\n",
+		"node_modules/x.js": "Hello\n",
+		"cache.tmp":         "Hello\n",
+		"sub/.gitignore":    "*.gen.go\n",
+		"sub/b.gen.go":      "Hello\n",
+		"sub/keep.go":       "Hello\n",
+		".git/HEAD":         "Hello\n",
+	})
+	out, isErr := tk.Run(context.Background(), map[string]any{"pattern": "Hello"})
+	if isErr {
+		t.Fatalf("want ok, got error: %s", out)
+	}
+	for _, want := range []string{"a.go", "sub/keep.go"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("want %s listed, got %q", want, out)
+		}
+	}
+	for _, banned := range []string{"log.txt", "node_modules", "cache.tmp", "b.gen.go", ".git"} {
+		if strings.Contains(out, banned) {
+			t.Errorf("ignored/hidden %s must not be listed, got %q", banned, out)
+		}
+	}
+}
+
+func TestGrepGitignoreNegation(t *testing.T) {
+	tk, _ := newTestGrep(t, map[string]string{
+		".gitignore":    "*.log\n!important.log\n",
+		"drop.log":      "Hello\n",
+		"important.log": "Hello\n",
+	})
+	out, isErr := tk.Run(context.Background(), map[string]any{"pattern": "Hello"})
+	if isErr {
+		t.Fatalf("want ok, got error: %s", out)
+	}
+	if !strings.Contains(out, "important.log") {
+		t.Errorf("negated rule must re-include file, got %q", out)
+	}
+	if strings.Contains(out, "drop.log") {
+		t.Errorf("ignored file must stay out, got %q", out)
+	}
+}
