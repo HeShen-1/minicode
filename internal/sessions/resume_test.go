@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -111,6 +112,41 @@ func TestResolvePath(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if _, err := ResolvePath(root, cwd, id); err == nil {
 				t.Fatalf("ResolvePath(%q) must error, got nil", id)
+			}
+		})
+	}
+}
+
+// 含路径成分的 id 一律拒绝(Review #11):../ 能逃出本项目的 slug 目录,
+// direct 分支 stat 命中后直接读别的会话文件,必须在任何 stat/枚举之前显式报错。
+func TestResolvePathRejectsPathComponents(t *testing.T) {
+	root, cwd := t.TempDir(), "/home/river/work/proj-x"
+	// 种一个"逃出去就能读到"的目标:同根下另一个项目的会话文件
+	if err := os.MkdirAll(filepath.Join(root, "home-river-work-proj-y"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	escaped := filepath.Join(root, "home-river-work-proj-y", "20261116-120000_secret-session.jsonl")
+	if err := os.WriteFile(escaped, []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, id := range map[string]string{
+		"escape to sibling project": "../home-river-work-proj-y/20261116-120000_secret-session",
+		"parent dir":                "../escape",
+		"nested":                    "a/b",
+		"absolute":                  "/etc/passwd",
+		"dot-dot stem":              "..",
+		"hidden dotdot":             "20261116-153045_..",
+		"suffix escape":             "../../x.jsonl",
+		"windows sep":               `a\b`,
+		"windows escape":            `..\escape`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := ResolvePath(root, cwd, id)
+			if err == nil {
+				t.Fatalf("ResolvePath(%q) must error, got %q", id, got)
+			}
+			if got != "" {
+				t.Fatalf("拒绝时不得返回路径, got %q", got)
 			}
 		})
 	}
