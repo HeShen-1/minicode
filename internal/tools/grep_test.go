@@ -183,6 +183,35 @@ func TestGrepGitignore(t *testing.T) {
 	}
 }
 
+// 锚定规则带通配符(Review #5):/build/*.log 这类锚定模式必须走同一个
+// glob 匹配器,锚定语义(相对 .gitignore 所在目录)不变——* 不跨段,
+// 别处的同名文件不受影响。
+func TestGrepGitignoreAnchoredWildcard(t *testing.T) {
+	tk, _ := newTestGrep(t, map[string]string{
+		".gitignore":      "/build/*.log\n/dist\n",
+		"build/a.log":     "Hello\n",
+		"build/keep.txt":  "Hello\n",
+		"build/sub/b.log": "Hello\n", // * 不跨段:子目录的 .log 不在规则内
+		"src/a.log":       "Hello\n", // 锚定:别处的同名文件不受影响
+		"dist/x.go":       "Hello\n", // 锚定目录:整棵忽略(既有行为对照)
+		"node/dist/y.go":  "Hello\n", // 锚定:别处的 dist 不受影响
+	})
+	out, isErr := tk.Run(context.Background(), map[string]any{"pattern": "Hello"})
+	if isErr {
+		t.Fatalf("want ok, got error: %s", out)
+	}
+	for _, want := range []string{"build/keep.txt", "build/sub/b.log", "src/a.log", "node/dist/y.go"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("want %s listed, got %q", want, out)
+		}
+	}
+	for _, banned := range []string{"build/a.log", "dist/x.go"} {
+		if strings.Contains(out, banned) {
+			t.Errorf("anchored-ignored %s must not be listed, got %q", banned, out)
+		}
+	}
+}
+
 func TestGrepGitignoreNegation(t *testing.T) {
 	tk, _ := newTestGrep(t, map[string]string{
 		".gitignore":    "*.log\n!important.log\n",
