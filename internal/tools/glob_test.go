@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,16 +26,16 @@ func writeTree(t *testing.T, dir string, files map[string]string) {
 	}
 }
 
-func newTestGlob(t *testing.T, files map[string]string) Tool {
+func newTestGlob(t *testing.T, files map[string]string) (Tool, string) {
 	t.Helper()
 	dir := t.TempDir()
 	writeTree(t, dir, files)
 	gate := permission.NewGate(permission.ModeDefault, permission.Rules{}, nil, nil)
-	return NewGlob(dir, gate)
+	return NewGlob(dir, gate), dir
 }
 
 func TestGlobRecursiveMatch(t *testing.T) {
-	tk := newTestGlob(t, map[string]string{
+	tk, _ := newTestGlob(t, map[string]string{
 		"a.go":          "package main\n",
 		"sub/b.go":      "package sub\n",
 		"sub/deep/c.go": "package deep\n",
@@ -58,7 +59,7 @@ func TestGlobRecursiveMatch(t *testing.T) {
 }
 
 func TestGlobNoMatch(t *testing.T) {
-	tk := newTestGlob(t, map[string]string{"note.txt": "hello\n"})
+	tk, _ := newTestGlob(t, map[string]string{"note.txt": "hello\n"})
 	out, isErr := tk.Run(context.Background(), map[string]any{"pattern": "**/*.go"})
 	if isErr {
 		t.Fatalf("empty result is not an error, got: %s", out)
@@ -96,5 +97,36 @@ func TestGlobMtimeSort(t *testing.T) {
 	want := "new.txt\nmid.txt\nold.txt"
 	if strings.TrimSpace(out) != want {
 		t.Errorf("want mtime-desc order %q, got %q", want, out)
+	}
+}
+
+func TestGlobCapTruncation(t *testing.T) {
+	files := make(map[string]string)
+	for i := 0; i < 150; i++ {
+		files[fmt.Sprintf("f%03d.txt", i)] = "x\n"
+	}
+	tk, dir := newTestGlob(t, files)
+	// map 写入顺序随机,文件系统 mtime 粒度不可靠:显式钉死 mtime,
+	// f149 最新、f000 最旧,"保留最新 100 个"才有确定答案
+	for i := 0; i < 150; i++ {
+		ts := time.Unix(int64(1000+i), 0)
+		if err := os.Chtimes(filepath.Join(dir, fmt.Sprintf("f%03d.txt", i)), ts, ts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, isErr := tk.Run(context.Background(), map[string]any{"pattern": "*.txt"})
+	if isErr {
+		t.Fatalf("cap hit is not an error, got: %s", out)
+	}
+	lines := strings.Split(out, "\n")
+	if len(lines) != globMaxResults+1 {
+		t.Fatalf("want %d lines (100 hits + marker), got %d", globMaxResults+1, len(lines))
+	}
+	if !strings.Contains(lines[len(lines)-1], "已截断") {
+		t.Errorf("want truncation marker as final line, got %q", lines[len(lines)-1])
+	}
+	// 保留的是最新的 100 个:f150(最新)..f051,f000..f050 被砍
+	if !strings.Contains(out, "f149.txt") || strings.Contains(out, "f049.txt") {
+		t.Errorf("want newest 100 kept, out=%q", out[:200])
 	}
 }
