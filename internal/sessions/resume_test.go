@@ -124,3 +124,10 @@ func TestResumeIsolatedByProjectSlug(t *testing.T) {
 		t.Fatal("resume must not find another project's sessions")
 	}
 }
+
+// root 为空(HOME 不可用)时 resume 显式报错,不扫相对路径。
+func TestResumeDisabledRootErrors(t *testing.T) {
+	if _, err := Resume("", "/home/river/work/proj-x", "whatever"); err == nil {
+		t.Fatal("resume on disabled root must error")
+	}
+}

@@ -99,6 +99,17 @@ func TestListNoSessionsYet(t *testing.T) {
 	}
 }
 
+// root 为空(HOME 不可用)时读路径静默降级,绝不把相对路径当会话目录扫。
+func TestListDisabledRootIsEmpty(t *testing.T) {
+	rows, err := List("", "/home/river/work/proj-x")
+	if err != nil {
+		t.Fatalf("disabled root must not error: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("disabled root must give 0 rows, got %d", len(rows))
+	}
+}
+
 func trimJSONL(name string) string {
 	return filepath.Base(name[:len(name)-len(".jsonl")])
 }

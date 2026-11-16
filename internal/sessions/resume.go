@@ -25,6 +25,9 @@ func StaleHintMessage() llm.Message {
 // 事件重放 → 裁掉中断留下的悬尾 tool_call → 挂过时提示。
 // 返回的历史只进内存不重放工具——上一会话的副作用绝不重跑(#14 决议)。
 func Resume(root, cwd, id string) ([]llm.Message, error) {
+	if root == "" {
+		return nil, fmt.Errorf("会话根目录不可用(HOME 未解析),无法 resume")
+	}
 	path, err := ResolvePath(root, cwd, id)
 	if err != nil {
 		return nil, err

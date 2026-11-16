@@ -27,6 +27,9 @@ type SessionInfo struct {
 // List 列出 cwd 对应项目的历史会话,新 → 旧。
 // 项目隔离靠 slug 目录(全路径小写、分隔符压 '-')。
 func List(root, cwd string) ([]SessionInfo, error) {
+	if root == "" {
+		return nil, nil // 与写路径同款:根目录不可用 = 整个禁用,不扫相对路径
+	}
 	dir := filepath.Join(root, ProjectSlug(cwd))
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
