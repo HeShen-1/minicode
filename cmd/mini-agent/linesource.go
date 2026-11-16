@@ -1,0 +1,112 @@
+// REPL 行源(#24):把 stdin 变成「行 + 换档键」两个通道。
+//
+//   - TTY:cbreak 模式逐字节读,经 inputParser 还原成事件(Shift+Tab /
+//     bracketed paste / 退格),自己回显。没有这一层,Shift+Tab(\x1b[Z)和
+//     多行粘贴在 cooked 模式下根本到不了进程。
+//   - 非 TTY(管道/评测/测试):逐行 Scanner,行为与 #24 之前逐字节一致——
+//     非交互路径零 TTY 假设。TTY 判定就是 termios ioctl 本身(成功即终端)。
+//
+// 结构不变量(#14 验收):REPL 保留自有 select 循环——信号/行源/confirm
+// 全是通道消费,这里只换行源内部实现,不引入 bubbletea。
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"os"
+)
+
+// lineSource 是 REPL 的行源。lines 语义同旧 Scanner 行通道(权限问询的
+// y/a/N 也走它);modeKeys 是 Shift+Tab 信号(容量 1,忙时合并不阻塞解析)。
+type lineSource struct {
+	in       *os.File
+	out      io.Writer
+	lines    chan string
+	modeKeys chan struct{}
+	restore  func() // TTY 时还原 termios;非 TTY(或 cbreak 失败)为 nil → Scanner 路径
+}
+
+// newLineSource 造行源并探测终端:termios 可读可写才进 cbreak。
+func newLineSource(in *os.File, out io.Writer) *lineSource {
+	src := &lineSource{
+		in:       in,
+		out:      out,
+		lines:    make(chan string),
+		modeKeys: make(chan struct{}, 1),
+	}
+	src.restore = enableCbreak(in.Fd()) // nil = 非 TTY 或 ioctl 失败 → Scanner 路径
+	return src
+}
+
+// Lines 提交行通道(与旧 Scanner 行通道同义)。
+func (s *lineSource) Lines() <-chan string { return s.lines }
+
+// ModeKeys Shift+Tab 换档信号通道。
+func (s *lineSource) ModeKeys() <-chan struct{} { return s.modeKeys }
+
+// Restore 还原终端状态。REPL 每条退出路径都必须调它:cbreak 不还原,
+// 等于把无回显的终端留给用户 shell。
+func (s *lineSource) Restore() {
+	if s.restore != nil {
+		s.restore()
+		s.restore = nil
+	}
+}
+
+// run 是读循环(独立 goroutine,主循环才能同时 select 信号)。
+func (s *lineSource) run() {
+	defer close(s.lines)
+	if s.restore == nil {
+		s.runScanner()
+		return
+	}
+	s.runTTY()
+}
+
+// runScanner 非 TTY 路径:逐行透传,EOF 关通道——与 #24 之前的 Scanner 循环一致。
+func (s *lineSource) runScanner() {
+	sc := bufio.NewScanner(s.in)
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	for sc.Scan() {
+		s.lines <- sc.Text()
+	}
+}
+
+// runTTY TTY 路径:逐块读字节 → 解析 → 派发。EOF/错误关通道退出;
+// blocks 在 lines 发送上的类型输入,与旧实现一样等主循环来收(背压不变)。
+func (s *lineSource) runTTY() {
+	defer s.Restore()
+	p := newInputParser()
+	buf := make([]byte, 256)
+	for {
+		n, err := s.in.Read(buf)
+		if n > 0 && s.dispatch(p.feed(buf[:n])) {
+			return // Ctrl-D 空行:输入流结束
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// dispatch 派发解析事件:echo/erase 写回显流,line 进行通道,ShiftTab 进
+// 换档键通道(容量 1,连打合并)。返回 true = 输入流结束(evEOF)。
+func (s *lineSource) dispatch(evs []inputEvent) bool {
+	for _, e := range evs {
+		switch e.Kind {
+		case evEcho, evErase:
+			fmt.Fprint(s.out, e.Text)
+		case evLine:
+			s.lines <- e.Text
+		case evShiftTab:
+			select {
+			case s.modeKeys <- struct{}{}:
+			default: // 已有未消费信号:合并,解析不停摆
+			}
+		case evEOF:
+			return true
+		}
+	}
+	return false
+}
