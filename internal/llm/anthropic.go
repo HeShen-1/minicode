@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
 )
 
 // AnthropicModel 用官方 SDK 实现 LanguageModel,anthropic 协议直插 GLM 中转。
@@ -18,6 +19,12 @@ type AnthropicModel struct {
 
 func NewAnthropic(model string) *AnthropicModel {
 	return &AnthropicModel{client: anthropic.NewClient(), model: model}
+}
+
+// NewAnthropicWithBaseURL 显式指定 base URL(多中转/本地网关场景,#15 路由)。
+// 密钥仍走环境(ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY,SDK 自动读),永不落盘。
+func NewAnthropicWithBaseURL(model, baseURL string) *AnthropicModel {
+	return &AnthropicModel{client: anthropic.NewClient(option.WithBaseURL(baseURL)), model: model}
 }
 
 func (m *AnthropicModel) Generate(ctx context.Context, system string, tis []ToolInfo, msgs []Message) (Result, error) {

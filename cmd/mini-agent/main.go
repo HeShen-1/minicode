@@ -25,8 +25,7 @@ func main() {
 		Use:   "mini-agent",
 		Short: "个人 CLI code agent(单用户,GLM 中转)",
 		RunE: func(*cobra.Command, []string) error {
-			repl()
-			return nil
+			return repl()
 		},
 	}
 	root.AddCommand(&cobra.Command{
@@ -41,10 +40,19 @@ func main() {
 	}
 }
 
-func repl() {
-	config.LoadSecretEnv() // 必须在构造 client 之前(secret.env 兜底)
+// repl 与 eval 走同一条配置路径:LoadSecretEnv(兜底 env)→ config.Load(选 provider)
+// → llm.NewProvider(protocol 决定适配器)。密钥只在环境变量里,不落盘。
+func repl() error {
+	config.LoadSecretEnv() // 必须在 Load 之前(secret.env 兜底终端缺的 env)
 	base := config.BaseDir()
-	model := llm.NewAnthropic(config.Model())
+	sel, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("provider 配置: %w", err)
+	}
+	model, err := llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL)
+	if err != nil {
+		return fmt.Errorf("provider 构造: %w", err)
+	}
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt)
@@ -79,8 +87,8 @@ func repl() {
 		Tools:  reg,
 		Out:    os.Stdout,
 	}
-	fmt.Printf("mini-agent 已启动 (model=%s, profile=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。\n",
-		config.Model(), config.Profile(), base)
+	fmt.Printf("mini-agent 已启动 (provider=%s, model=%s, profile=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。\n",
+		sel.Name, sel.Model, config.Profile(), base)
 
 	messages := []llm.Message{} // 跨轮历史:模型唯一的记忆
 	for {
@@ -90,19 +98,19 @@ func repl() {
 		case l, ok := <-lines:
 			if !ok {
 				fmt.Println("\n再见!")
-				return
+				return nil
 			}
 			line = l
 		case <-sig:
 			fmt.Println("\n(已中断退出)")
-			return
+			return nil
 		}
 		q := strings.TrimSpace(line)
 		if q == "" {
 			continue
 		}
 		if q == "exit" || q == "quit" {
-			return
+			return nil
 		}
 		messages = append(messages, llm.Message{
 			Role:   "user",
