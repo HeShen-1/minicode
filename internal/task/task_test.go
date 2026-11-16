@@ -485,6 +485,46 @@ func (m *scriptedModel) GenerateStream(context.Context, string, []llm.ToolInfo, 
 	return nil, errors.New("scriptedModel 不支持流式")
 }
 
+// Ask 冒泡(#22 验收 3):子代理触发 Ask 时走共享问询端(主 REPL 的确认行),
+// 而不是被子代理静默放行——确认门不因派生旁路。
+func TestTaskChildAskBubblesToSharedAsker(t *testing.T) {
+	model := &fakeModel{results: []llm.Result{
+		{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "flaky", Input: map[string]any{}}}},
+		{Text: "done"},
+	}}
+	deps := testDeps(model)
+	deps.Mode = permission.ModeDefault // default 档:命令类逐条问
+	var asked []string
+	deps.Ask = func(req permission.Request, _ string) (bool, bool) {
+		asked = append(asked, req.Tool)
+		return true, false
+	}
+	deps.Toolset = func(gate *permission.Gate) []tools.Tool {
+		return []tools.Tool{{
+			Name:   "flaky",
+			Action: permission.ActionExecute,
+			Run: func(_ context.Context, _ map[string]any) (string, bool) {
+				req := permission.Request{Tool: "flaky", Action: permission.ActionExecute}
+				d, reason := gate.Check(req)
+				switch {
+				case d == permission.Deny:
+					return "错误: 权限拒绝: " + reason, true
+				case d == permission.Ask && !gate.Prompt(req, reason):
+					return "用户拒绝", false
+				}
+				return "ran", false
+			},
+		}}
+	}
+	out, isErr := runTask(t, deps, map[string]any{"prompt": "x"})
+	if isErr || out != "done" {
+		t.Fatalf("child must complete after bubbling ask, got %q isErr=%v", out, isErr)
+	}
+	if len(asked) != 1 || asked[0] != "flaky" {
+		t.Fatalf("child ask must reach the shared asker exactly once, got %v", asked)
+	}
+}
+
 // 主循环集成(#22 验收 4):task 回 is_error 后,主代理把失败当输入继续下一轮。
 func TestTaskParentLoopContinuesAfterChildFailure(t *testing.T) {
 	parentModel := &scriptedModel{results: []llm.Result{

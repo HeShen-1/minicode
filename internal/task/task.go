@@ -78,7 +78,7 @@ type Deps struct {
 	Out           io.Writer            // 子代理进度输出([task] 前缀);nil = 静默
 }
 
-// ToolsetFunc 子代理工具工厂:给一扇新的配额门,产出与主会话同款的工具集。
+// ToolsetFunc 子代理工具工厂:给一扇新的权限门,产出与主会话同款的工具集。
 // 主 REPL 用同一工厂建主 registry(带主门),子代理建自己的门拿同款工具。
 type ToolsetFunc func(gate *permission.Gate) []tools.Tool
 
