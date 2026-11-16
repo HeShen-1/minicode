@@ -100,3 +100,29 @@ func TestEditFileReplaceAllExplicit(t *testing.T) {
 		t.Fatalf("成功文案应报替换次数, got %q", out)
 	}
 }
+
+// not found(#20 防呆二):old_string 在文件里不存在 → 错误文案直接给下一步:
+// 先 read_file 该文件,对照实际内容重试——模型拿到错误即可自纠。
+func TestEditFileNotFoundPointsToRead(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "code.txt"), []byte("only truth here\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gate := permission.NewGate(permission.ModeDefault, permission.Rules{}, nil, nil)
+	reads := NewReadTracker()
+	if _, isErr := NewReadFileTracked(dir, gate, reads).Run(context.Background(),
+		map[string]any{"path": "code.txt"}); isErr {
+		t.Fatalf("前置 read_file 失败")
+	}
+	out, isErr := NewEditFile(dir, gate, reads).Run(context.Background(), map[string]any{
+		"path": "code.txt", "old_string": "only lies here", "new_string": "x",
+	})
+	if !isErr {
+		t.Fatalf("not found 应拒绝, got out=%q", out)
+	}
+	for _, want := range []string{"未找到", "先 read_file code.txt"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("not found 文案缺 %q, got %q", want, out)
+		}
+	}
+}
