@@ -190,3 +190,43 @@ func TestEditFileRequiresReadFirst(t *testing.T) {
 		t.Fatalf("nil 登记簿 fail-safe 应拒, got isErr=%v out=%q", isErr, out)
 	}
 }
+
+// edit_file 过权限门(#20,Action=write):plan 档一切写直接拒;
+// protect_paths 命中任何档位含 yolo 都拒——禁写在 permission.Decide 一处生效,
+// 工具不复制权限逻辑。拒绝文案对模型可执行(说明怎么解除)。
+func TestEditFilePermissionGate(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "code.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".git", "config"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reads := NewReadTracker()
+	rf := NewReadFileTracked(dir, permission.NewGate(permission.ModeDefault, permission.Rules{}, nil, nil), reads)
+	for _, p := range []string{"code.txt", ".git/config"} {
+		if _, isErr := rf.Run(context.Background(), map[string]any{"path": p}); isErr {
+			t.Fatalf("前置 read_file %s 失败", p)
+		}
+	}
+
+	edit := func(path string, gate *permission.Gate) (string, bool) {
+		return NewEditFile(dir, gate, reads).Run(context.Background(), map[string]any{
+			"path": path, "old_string": "x", "new_string": "y",
+		})
+	}
+	out, isErr := edit("code.txt", permission.NewGate(permission.ModePlan, permission.Rules{}, nil, nil))
+	if !isErr || !strings.Contains(out, "权限拒绝") || !strings.Contains(out, "plan 档只读") {
+		t.Fatalf("plan 档 edit 应权限拒绝, got isErr=%v out=%q", isErr, out)
+	}
+	out, isErr = edit(".git/config", permission.NewGate(permission.ModeYolo, permission.Rules{ProtectPaths: []string{".git/**"}}, nil, nil))
+	if !isErr || !strings.Contains(out, "protect_paths") {
+		t.Fatalf("yolo 档 protect_paths 命中也必须拒, got isErr=%v out=%q", isErr, out)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "code.txt")); string(data) != "x\n" {
+		t.Fatalf("权限拒绝后文件不应变, got %q", data)
+	}
+}
