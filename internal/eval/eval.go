@@ -95,7 +95,18 @@ func tasks(base string) []Task {
 // Run 跑全量评测,结果写 results/latest.json(与 Python 版同形状,可对比)。
 func Run(out io.Writer) error {
 	base := config.BaseDir()
-	config.LoadSecretEnv()
+	config.LoadSecretEnv() // 必须在 Load 之前(secret.env 兜底 env)
+
+	// 与 repl 同一条配置路径:无 toml → 内置 GLM/anthropic(与今日逐字节一致,评分不破);
+	// 有 toml → 评测也按 default_provider 路由(显式选择 > 默认)。
+	sel, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("provider 配置: %w", err)
+	}
+	model, err := llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL)
+	if err != nil {
+		return fmt.Errorf("provider 构造: %w", err)
+	}
 
 	// fixture:截断测试用大文件 + 清理上轮产物(可重复)
 	var big strings.Builder
@@ -116,7 +127,7 @@ func Run(out io.Writer) error {
 		tools.NewRunCommand(base, func() bool { return false }),
 	)
 	ag := &agent.Agent{
-		Model:  llm.NewAnthropic(config.Model()),
+		Model:  model,
 		System: config.SystemPrompt("default"),
 		Tools:  reg,
 		Out:    out,
