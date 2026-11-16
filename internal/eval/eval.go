@@ -17,6 +17,7 @@ import (
 	"github.com/HeShen-1/mini-agent/internal/agent"
 	"github.com/HeShen-1/mini-agent/internal/config"
 	"github.com/HeShen-1/mini-agent/internal/llm"
+	"github.com/HeShen-1/mini-agent/internal/permission"
 	"github.com/HeShen-1/mini-agent/internal/tools"
 )
 
@@ -120,11 +121,14 @@ func Run(out io.Writer) error {
 		_ = os.Remove(filepath.Join(base, name))
 	}
 
-	// 评测场景:确认门恒拒(非交互 = 拒绝,同 Python 的 devnull)
+	// 评测场景:确认门恒拒(非交互 = 拒绝,同 Python 的 devnull)。
+	// default 档 + 恒拒问询端,行为与历史版本逐字节一致(评分口径不动)。
+	gate := permission.NewGate(permission.ModeDefault, permission.Rules{},
+		func(permission.Request, string) (bool, bool) { return false, false }, nil)
 	reg := tools.NewRegistry(
-		tools.NewReadFile(base),
-		tools.NewWriteFile(base),
-		tools.NewRunCommand(base, func() bool { return false }),
+		tools.NewReadFile(base, gate),
+		tools.NewWriteFile(base, gate),
+		tools.NewRunCommand(base, gate),
 	)
 	ag := &agent.Agent{
 		Model:  model,

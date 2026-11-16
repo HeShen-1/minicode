@@ -18,6 +18,7 @@ import (
 	"github.com/HeShen-1/mini-agent/internal/eval"
 	"github.com/HeShen-1/mini-agent/internal/history"
 	"github.com/HeShen-1/mini-agent/internal/llm"
+	"github.com/HeShen-1/mini-agent/internal/permission"
 	"github.com/HeShen-1/mini-agent/internal/sessions"
 	"github.com/HeShen-1/mini-agent/internal/tools"
 )
@@ -27,10 +28,16 @@ func main() {
 		Use:   "mini-agent",
 		Short: "个人 CLI code agent(单用户,GLM 中转)",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			modeFlag, _ := cmd.Flags().GetString("mode")
+			mode, err := permission.ParseMode(modeFlag)
+			if err != nil {
+				return err
+			}
 			resumeID, _ := cmd.Flags().GetString("resume")
-			return repl(resumeID)
+			return repl(mode, resumeID)
 		},
 	}
+	root.Flags().String("mode", "default", "权限档位: default|work|plan|yolo")
 	root.Flags().StringP("resume", "r", "", "恢复历史会话(id 见 mini-agent sessions,可用唯一前缀)")
 	root.AddCommand(&cobra.Command{
 		Use:   "eval",
@@ -74,7 +81,7 @@ func listSessions(out io.Writer) error {
 
 // repl 与 eval 走同一条配置路径:LoadSecretEnv(兜底 env)→ config.Load(选 provider)
 // → llm.NewProvider(protocol 决定适配器)。密钥只在环境变量里,不落盘。
-func repl(resumeID string) error {
+func repl(mode permission.Mode, resumeID string) error {
 	config.LoadSecretEnv() // 必须在 Load 之前(secret.env 兜底终端缺的 env)
 	base := config.BaseDir()
 	sel, err := config.Load()
@@ -98,20 +105,32 @@ func repl(resumeID string) error {
 		close(lines)
 	}()
 
-	// 确认门读同一 stdin:REPL 与工具共享一个行源(Python 版同款行为)。
-	// EOF(管道结束)= 拒绝,fail-safe。
-	ask := func() bool {
+	// 权限门(#17):档位来自 --mode,规则来自 [permissions] 配置段,
+	// 问询端读同一 stdin(REPL 与工具共享行源);命令 always-allow
+	// 永久写项目配置,文件批准仅本会话。EOF = 拒绝,fail-safe。
+	rules, err := config.LoadPermissions()
+	if err != nil {
+		return fmt.Errorf("permissions 配置: %w", err)
+	}
+	ask := func(_ permission.Request, _ string) (bool, bool) {
 		l, ok := <-lines
 		if !ok {
-			return false
+			return false, false
 		}
-		return strings.EqualFold(strings.TrimSpace(l), "y")
+		switch strings.ToLower(strings.TrimSpace(l)) {
+		case "y":
+			return true, false // 一次
+		case "a":
+			return true, true // 总是:命令规则永久落项目配置,文件批准仅本会话
+		default:
+			return false, false
+		}
 	}
-
+	gate := permission.NewGate(mode, rules, ask, config.AppendAllowCommands)
 	reg := tools.NewRegistry(
-		tools.NewReadFile(base),
-		tools.NewWriteFile(base),
-		tools.NewRunCommand(base, ask),
+		tools.NewReadFile(base, gate),
+		tools.NewWriteFile(base, gate),
+		tools.NewRunCommand(base, gate),
 	)
 	// 会话事件流(#16):首问落盘,一会话一 JSONL,append-only。
 	// 每个事件都 fsync,进程崩溃不丢已写入历史;落盘失败只停用记录,不影响会话。
@@ -121,14 +140,14 @@ func repl(resumeID string) error {
 	meta.Model = sel.Model // #15 之后实际用的模型来自 provider 配置,元信息必须同源
 	ag := &agent.Agent{
 		Model:  model,
-		System: config.SystemPrompt(config.Profile()),
+		System: config.SystemPromptFor(config.Profile(), mode),
 		Tools:  reg,
 		Out:    os.Stdout,
 		Events: rec,                   // agent loop 的 turn/message 事件走同一记录器
 		Opts:   config.GenerateOpts(), // #18:默认 nil = GLM thinking 关;MINI_AGENT_THINKING=1 显式开
 	}
-	fmt.Printf("mini-agent 已启动 (provider=%s, model=%s, profile=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。\n",
-		sel.Name, sel.Model, config.Profile(), base)
+	fmt.Printf("mini-agent 已启动 (provider=%s, model=%s, profile=%s, mode=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。\n",
+		sel.Name, sel.Model, config.Profile(), mode, base)
 
 	messages := []llm.Message{} // 跨轮历史:模型唯一的记忆
 	if resumeID != "" {
