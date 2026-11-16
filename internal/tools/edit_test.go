@@ -50,7 +50,10 @@ func TestEditFileMultiHitRejectedWithLineNumbers(t *testing.T) {
 	}
 	gate := permission.NewGate(permission.ModeDefault, permission.Rules{}, nil, nil)
 	reads := NewReadTracker()
-	_ = NewReadFileTracked(dir, gate, reads)
+	if _, isErr := NewReadFileTracked(dir, gate, reads).Run(context.Background(),
+		map[string]any{"path": "code.txt"}); isErr {
+		t.Fatalf("前置 read_file 失败")
+	}
 
 	out, isErr := NewEditFile(dir, gate, reads).Run(context.Background(), map[string]any{
 		"path": "code.txt", "old_string": "return nil", "new_string": "return err",
