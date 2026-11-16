@@ -79,9 +79,10 @@ func listSessions(out io.Writer) error {
 	return nil
 }
 
-// newToolRegistry REPL 的工具集:read / write / edit / run_command。
+// newToolRegistry REPL 的工具集:read / write / edit / run_command + glob / grep。
 // edit_file(#20)与 write_file 同走权限门(Action=write);read_file
 // 是喂簿版——读成功即登记,edit_file 据此强制 read-before-edit。
+// glob/grep(#21)只读,所有权限档自动放行。
 // eval 保持自己的注册表,不带 edit_file 与登记簿。
 func newToolRegistry(base string, gate *permission.Gate, reads *tools.ReadTracker) *tools.Registry {
 	return tools.NewRegistry(
@@ -89,6 +90,8 @@ func newToolRegistry(base string, gate *permission.Gate, reads *tools.ReadTracke
 		tools.NewWriteFile(base, gate),
 		tools.NewEditFile(base, gate, reads),
 		tools.NewRunCommand(base, gate),
+		tools.NewGlob(base, gate), // 检索两件套(#21):只读档自动放行
+		tools.NewGrep(base, gate),
 	)
 }
 
