@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"iter"
 	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
@@ -56,23 +57,7 @@ func NewAnthropicWithBaseURL(model, baseURL string) *AnthropicModel {
 }
 
 func (m *AnthropicModel) Generate(ctx context.Context, system string, tis []ToolInfo, msgs []Message, opts map[string]any) (Result, error) {
-	params := anthropic.MessageNewParams{
-		Model:     m.model,
-		MaxTokens: defaultMaxTokens,
-		System:    []anthropic.TextBlockParam{{Text: system}},
-		Messages:  toSDKMessages(msgs),
-		Thinking:  thinkingFromOpts(opts),
-	}
-	for _, ti := range tis {
-		params.Tools = append(params.Tools, anthropic.ToolUnionParam{OfTool: &anthropic.ToolParam{
-			Name:        ti.Name,
-			Description: anthropic.String(ti.Description),
-			InputSchema: anthropic.ToolInputSchemaParam{
-				Properties: ti.Properties,
-				Required:   ti.Required,
-			},
-		}})
-	}
+	params := m.buildParams(system, tis, msgs, opts)
 	resp, err := m.client.Messages.New(ctx, params)
 	if err != nil {
 		return Result{}, err
@@ -99,6 +84,134 @@ func (m *AnthropicModel) Generate(ctx context.Context, system string, tis []Tool
 	}
 	res.Text = strings.Join(texts, "\n")
 	return res, nil
+}
+
+// buildParams 是 Generate 与 GenerateStream 共用的请求构造:同一形状的
+// model / max_tokens / system / tools / thinking(#23 流式与非流式必须同形状,
+// 差异只有 stream:true,由 SDK 的 NewStreaming 自动附加)。
+func (m *AnthropicModel) buildParams(system string, tis []ToolInfo, msgs []Message, opts map[string]any) anthropic.MessageNewParams {
+	params := anthropic.MessageNewParams{
+		Model:     m.model,
+		MaxTokens: defaultMaxTokens,
+		System:    []anthropic.TextBlockParam{{Text: system}},
+		Messages:  toSDKMessages(msgs),
+		Thinking:  thinkingFromOpts(opts),
+	}
+	for _, ti := range tis {
+		params.Tools = append(params.Tools, anthropic.ToolUnionParam{OfTool: &anthropic.ToolParam{
+			Name:        ti.Name,
+			Description: anthropic.String(ti.Description),
+			InputSchema: anthropic.ToolInputSchemaParam{
+				Properties: ti.Properties,
+				Required:   ti.Required,
+			},
+		}})
+	}
+	return params
+}
+
+// GenerateStream 同 Generate 的参数与请求形状(含 opts 逃生舱),走 SSE:
+// message_start → content_block_* → message_delta → message_stop。
+// 请求级失败走返回值 error;流中途失败走 EventError 事件(之后不再有 Done)。
+func (m *AnthropicModel) GenerateStream(ctx context.Context, system string, tis []ToolInfo, msgs []Message, opts map[string]any) (iter.Seq[StreamEvent], error) {
+	params := m.buildParams(system, tis, msgs, opts)
+	stream := m.client.Messages.NewStreaming(ctx, params)
+	if err := stream.Err(); err != nil {
+		return nil, err
+	}
+	return func(yield func(StreamEvent) bool) {
+		defer stream.Close()
+		acc := &anthropicStreamAcc{tools: map[int64]*anthropicToolAcc{}}
+		for stream.Next() {
+			for _, ev := range acc.consume(stream.Current()) {
+				if !yield(ev) {
+					return
+				}
+			}
+		}
+		if err := stream.Err(); err != nil {
+			yield(StreamEvent{Kind: EventError, Err: err})
+			return
+		}
+		for _, ev := range acc.finish() {
+			yield(ev)
+		}
+	}, nil
+}
+
+// anthropicToolAcc 在流内拼装一个 tool_use 块:start 给 id/name,
+// input_json_delta 逐段追加参数 JSON,content_block_stop 时解析成完整 ToolCall。
+// 参数 JSON 解析失败按非流式同款宽容(空 map):工具拿空参跑一次并失败,
+// 是世界新状态,不炸整个流;id 不做前缀校验(#4 中转吐 call_* 风格),原样回传。
+type anthropicToolAcc struct {
+	id, name string
+	json     strings.Builder
+}
+
+// anthropicStreamAcc 是 SSE → StreamEvent 的翻译状态机:consume 逐事件翻译,
+// finish 在流正常结束时补发兜底 Usage + Done。usage 口径 = input+output(#4)。
+type anthropicStreamAcc struct {
+	tools        map[int64]*anthropicToolAcc
+	usage        Usage
+	usageSeen    bool
+	usageEmitted bool
+	stop         string
+}
+
+// consume 翻译一个 SDK 事件,返回待发射事件(0..n 个)。
+func (a *anthropicStreamAcc) consume(ev anthropic.MessageStreamEventUnion) []StreamEvent {
+	switch v := ev.AsAny().(type) {
+	case anthropic.MessageStartEvent:
+		if in := int(v.Message.Usage.InputTokens); in > 0 {
+			a.usage.Input = in
+			a.usageSeen = true
+		}
+	case anthropic.ContentBlockStartEvent:
+		if tu, ok := v.ContentBlock.AsAny().(anthropic.ToolUseBlock); ok {
+			a.tools[v.Index] = &anthropicToolAcc{id: tu.ID, name: tu.Name}
+		}
+	case anthropic.ContentBlockDeltaEvent:
+		switch d := v.Delta.AsAny().(type) {
+		case anthropic.TextDelta:
+			return []StreamEvent{{Kind: EventTextDelta, Text: d.Text}}
+		case anthropic.ThinkingDelta:
+			return []StreamEvent{{Kind: EventThinkingDelta, Text: d.Thinking}}
+		case anthropic.InputJSONDelta:
+			if acc := a.tools[v.Index]; acc != nil {
+				acc.json.WriteString(d.PartialJSON)
+			}
+		}
+	case anthropic.ContentBlockStopEvent:
+		if acc := a.tools[v.Index]; acc != nil {
+			delete(a.tools, v.Index)
+			input := map[string]any{}
+			if raw := strings.TrimSpace(acc.json.String()); raw != "" && raw != "null" {
+				if err := json.Unmarshal([]byte(raw), &input); err != nil {
+					input = map[string]any{}
+				}
+			}
+			return []StreamEvent{{Kind: EventToolCall, Call: ToolCall{ID: acc.id, Name: acc.name, Input: input}}}
+		}
+	case anthropic.MessageDeltaEvent:
+		a.usage = Usage{Input: int(v.Usage.InputTokens), Output: int(v.Usage.OutputTokens)}
+		a.usageSeen = true
+		a.stop = string(v.Delta.StopReason)
+		if !a.usageEmitted {
+			a.usageEmitted = true
+			return []StreamEvent{{Kind: EventUsage, Usage: a.usage}}
+		}
+	}
+	return nil
+}
+
+// finish 在流正常结束时补发:兜底 Usage(message_delta 从未携带 usage 时)+ Done。
+func (a *anthropicStreamAcc) finish() []StreamEvent {
+	var out []StreamEvent
+	if a.usageSeen && !a.usageEmitted {
+		out = append(out, StreamEvent{Kind: EventUsage, Usage: a.usage})
+	}
+	out = append(out, StreamEvent{Kind: EventDone, StopReason: a.stop})
+	return out
 }
 
 // toSDKMessages 把 IR 历史转成 SDK 参数:assistant 的 tool_call →
