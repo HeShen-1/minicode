@@ -87,3 +87,37 @@ func TestDecideBlacklistPathPrefixVariants(t *testing.T) {
 		}
 	}
 }
+
+// rm 长旗标不误伤(Review #7):--verbose/--interactive 这类长旗标里的字母
+// r/f 不得触发黑名单(恒问在所有档位都打断工作流);短旗标簇与精确长旗标
+// 照旧拦。
+func TestDecideBlacklistRmLongFlagsNotFalsePositive(t *testing.T) {
+	req := func(cmd string) Request {
+		return Request{Tool: "run_command", Action: ActionExecute, Command: cmd}
+	}
+	// 长旗标不含递归/强制语义:所有档位照常(不进黑名单恒问)
+	for _, cmd := range []string{
+		"rm --verbose old.txt",
+		"rm --interactive=x new.txt",
+		"rm --one-file-system .",
+		"rm -i x", // 短旗标但无 f/r
+	} {
+		if d, reason := DecideDetail(ModeYolo, Rules{}, req(cmd)); d != Allow {
+			t.Fatalf("rm 普通旗标 %q 不应拦, got %s(%s)", cmd, d, reason)
+		}
+	}
+	// 真正的递归/强制旗标:照旧恒问
+	for _, cmd := range []string{
+		"rm -rf tmp",
+		"rm -fr tmp",
+		"rm --force x",
+		"rm --recursive dir",
+		"rm -r dir",
+		"rm -f x",
+		"rm --verbose --force x", // 混合:force 旗标混在别的旗标里也拦
+	} {
+		if d, reason := DecideDetail(ModeYolo, Rules{}, req(cmd)); d != Ask {
+			t.Fatalf("rm 强制/递归 %q 必须恒问, got %s(%s)", cmd, d, reason)
+		}
+	}
+}
