@@ -126,3 +126,33 @@ func TestEditFileNotFoundPointsToRead(t *testing.T) {
 		}
 	}
 }
+
+// 无意义编辑(#20 防呆三/四):old==new 是模型幻觉信号,空 old 连目标都没有,
+// 都直接拒——这类调用不落盘、不污染会话历史。
+func TestEditFileRejectsMeaninglessEdits(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "code.txt"), []byte("stable\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gate := permission.NewGate(permission.ModeDefault, permission.Rules{}, nil, nil)
+	reads := NewReadTracker()
+	if _, isErr := NewReadFileTracked(dir, gate, reads).Run(context.Background(),
+		map[string]any{"path": "code.txt"}); isErr {
+		t.Fatalf("前置 read_file 失败")
+	}
+	ef := NewEditFile(dir, gate, reads)
+	for name, input := range map[string]map[string]any{
+		"old==new": {"path": "code.txt", "old_string": "stable", "new_string": "stable"},
+		"空 old":   {"path": "code.txt", "old_string": "", "new_string": "x"},
+		"缺 old":   {"path": "code.txt", "new_string": "x"},
+	} {
+		out, isErr := ef.Run(context.Background(), input)
+		if !isErr {
+			t.Errorf("%s: 应拒绝, got out=%q", name, out)
+		}
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "code.txt"))
+	if string(data) != "stable\n" {
+		t.Fatalf("无意义编辑不应落盘, got %q", data)
+	}
+}
