@@ -525,6 +525,58 @@ func TestTaskChildAskBubblesToSharedAsker(t *testing.T) {
 	}
 }
 
+// 子门权限审计(#28):子代理的权限判定终局落进子会话事件流——子代理批了什么、
+// 拒了什么与主会话分开成档,与 Ask 冒泡同走子门。
+func TestTaskChildPermissionAuditLandsInChildTranscript(t *testing.T) {
+	model := &fakeModel{results: []llm.Result{
+		{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "flaky", Input: map[string]any{}}}},
+		{Text: "done"},
+	}}
+	deps := testDeps(model)
+	deps.Mode = permission.ModeDefault // default 档:命令类逐条问
+	deps.SessionsRoot = t.TempDir()
+	deps.ParentID = func() string { return "parent-abc" }
+	deps.Ask = func(permission.Request, string) (bool, bool) { return true, false } // 答 y
+	deps.Toolset = func(gate *permission.Gate) []tools.Tool {
+		return []tools.Tool{{
+			Name:   "flaky",
+			Action: permission.ActionExecute,
+			Run: func(_ context.Context, _ map[string]any) (string, bool) {
+				req := permission.Request{Tool: "flaky", Action: permission.ActionExecute}
+				d, reason := gate.Check(req)
+				switch {
+				case d == permission.Deny:
+					return "错误: 权限拒绝: " + reason, true
+				case d == permission.Ask && !gate.Prompt(req, reason):
+					return "用户拒绝", false
+				}
+				return "ran", false
+			},
+		}}
+	}
+	out, isErr := runTask(t, deps, map[string]any{"prompt": "x"})
+	if isErr || out != "done" {
+		t.Fatalf("child must complete after bubbling ask, got %q isErr=%v", out, isErr)
+	}
+	files, err := filepath.Glob(filepath.Join(deps.SessionsRoot, "*", "*.jsonl"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("want exactly 1 child session file, got %v (%v)", files, err)
+	}
+	var auditLines []map[string]any
+	for _, l := range readJSONL(t, files[0]) {
+		if l["type"] == "permission_decision" {
+			auditLines = append(auditLines, l)
+		}
+	}
+	if len(auditLines) != 1 {
+		t.Fatalf("child transcript must carry exactly 1 permission_decision line, got %d: %v", len(auditLines), auditLines)
+	}
+	ev := auditLines[0]
+	if ev["tool"] != "flaky" || ev["decision"] != "allow" || ev["asked"] != true || ev["answer"] != "y" {
+		t.Fatalf("child audit line lost the outcome: %v", ev)
+	}
+}
+
 // 主循环集成(#22 验收 4):task 回 is_error 后,主代理把失败当输入继续下一轮。
 func TestTaskParentLoopContinuesAfterChildFailure(t *testing.T) {
 	parentModel := &scriptedModel{results: []llm.Result{
