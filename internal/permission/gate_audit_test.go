@@ -245,3 +245,57 @@ func TestAuditSplitFailureDemotionRecorded(t *testing.T) {
 		t.Fatalf("切分失败降级的终局应保留降级原因: %+v vs %q", ev, reason)
 	}
 }
+
+// detail ≤80 rune(#28):超长命令截断到 80 rune,审计行不变成日志灾难。
+func TestAuditDetailTruncatedTo80Runes(t *testing.T) {
+	g, events := newAuditGate(ModeYolo, Rules{}, nil, nil)
+	long := strings.Repeat("命", 200)
+	req := Request{Tool: "run_command", Action: ActionExecute, Command: long}
+	if d, _ := g.Check(req); d != Allow {
+		t.Fatalf("yolo 应自动放行, got %s", d)
+	}
+	ev := events()[0]
+	if got := []rune(ev.Detail); len(got) != 80 {
+		t.Fatalf("detail 必须截到 80 rune, got %d", len(got))
+	}
+}
+
+// nil sink = 逐字节旧行为(#28 硬约束):不装审计,决策、问询、grant、
+// 持久化全部照旧,绝不 panic。
+func TestAuditNilSinkUnchanged(t *testing.T) {
+	var persisted [][]string
+	asked := 0
+	g := NewGate(ModeDefault, Rules{}, func(Request, string) (bool, bool) {
+		asked++
+		return true, true
+	}, func(rules []string) error {
+		persisted = append(persisted, rules)
+		return nil
+	})
+	req := Request{Tool: "run_command", Action: ActionExecute, Command: "go test ./..."}
+
+	if d, _ := g.Check(req); d != Ask {
+		t.Fatalf("首次应问, got %s", d)
+	}
+	if !g.Prompt(req, "问询") {
+		t.Fatalf("a 应放行")
+	}
+	if asked != 1 {
+		t.Fatalf("问询次数不得变, got %d", asked)
+	}
+	if len(persisted) != 1 {
+		t.Fatalf("持久化不得变, got %v", persisted)
+	}
+	if d, _ := g.Check(req); d != Allow {
+		t.Fatalf("grant 提升照旧, got %s", d)
+	}
+	if d, _ := g.Check(Request{Tool: "read_file", Action: ActionRead, AbsPath: "/w/x", RelPath: "x"}); d != Allow {
+		t.Fatalf("读放行照旧, got %s", d)
+	}
+	// nil 门同样不得 panic(SetAudit/Check/Prompt 全链路)
+	var nilGate *Gate
+	nilGate.SetAudit(func(PermissionAudit) {})
+	if d, _ := nilGate.Check(req); d != Deny {
+		t.Fatalf("nil 门 fail-safe 照旧, got %s", d)
+	}
+}
