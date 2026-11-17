@@ -1,7 +1,10 @@
 package sessions
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -148,5 +151,45 @@ func TestAggregateTopFiveByTotalUsage(t *testing.T) {
 	}
 	if st.Top[0].Input != 900 || st.Top[0].Output != 200 {
 		t.Fatalf("Top[0] usage = %d/%d, want 900/200", st.Top[0].Input, st.Top[0].Output)
+	}
+}
+
+// 坏文件绝不拖垮统计:损坏文件整文件跳过 + 一条警告;非 .jsonl 文件不扫;
+// 目录里只剩坏文件时返回空集而不是错误。
+func TestCollectUsageSkipsCorruptFiles(t *testing.T) {
+	root, cwd := t.TempDir(), "/home/river/work/proj-x"
+	dir := filepath.Join(root, ProjectSlug(cwd))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// 一场正常会话:in 100 / out 20
+	writeUsageSession(t, root, cwd, "正常会话",
+		time.Date(2026, 11, 16, 12, 0, 0, 0, fixedTZ), llm.Usage{Input: 100, Output: 20})
+	// 一场坏文件:第一行是合法事件,第二行是垃圾 —— 整文件跳过
+	corrupt := filepath.Join(dir, "20261115-101010_垃圾会话.jsonl")
+	if err := os.WriteFile(corrupt, []byte(
+		`{"type":"session_meta","started_at":"2026-11-15T10:10:10+08:00"}`+"\n不是 JSON\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// 非 .jsonl 文件:不进统计也不报警告
+	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	recs, warns, err := CollectUsage(root, cwd)
+	if err != nil {
+		t.Fatalf("坏文件必须跳过而不是报错: %v", err)
+	}
+	if len(recs) != 1 {
+		t.Fatalf("want 1 record(坏文件与非 .jsonl 都不进), got %d: %+v", len(recs), recs)
+	}
+	if recs[0].Input != 100 || recs[0].Output != 20 {
+		t.Fatalf("好文件 usage = %d/%d, want 100/20", recs[0].Input, recs[0].Output)
+	}
+	if len(warns) != 1 {
+		t.Fatalf("want 1 warning, got %d: %v", len(warns), warns)
+	}
+	if !strings.Contains(warns[0], "垃圾会话") {
+		t.Fatalf("warning 必须点名坏文件, got %q", warns[0])
 	}
 }
