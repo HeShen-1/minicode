@@ -163,6 +163,21 @@ func (t *tool) run(ctx context.Context, input map[string]any) (string, bool) {
 	// 子代理独立权限门:同档位同规则,session grants 不共享;
 	// ask 端共享 → Ask 决定冒泡到主 REPL,确认门不被派生旁路。
 	childGate := permission.NewGate(t.deps.Mode, t.deps.Rules, t.deps.Ask, t.deps.Persist)
+	// 权限审计(#28):子门的判定终局落进子会话事件流——子代理批了什么、
+	// 拒了什么与主会话分开成档。载荷映射是显式的:会话格式归 sessions 所有。
+	// rec 未开会话时 PermissionDecision 是 no-op,审计照旧是旁路。
+	childGate.SetAudit(func(a permission.PermissionAudit) {
+		rec.PermissionDecision(sessions.PermissionDecision{
+			Tool:     a.Tool,
+			Action:   string(a.Action),
+			Mode:     string(a.Mode),
+			Decision: string(a.Decision),
+			Asked:    a.Asked,
+			Answer:   a.Answer,
+			Reason:   a.Reason,
+			Detail:   a.Detail,
+		})
+	})
 	childReg := tools.NewRegistry(withoutTask(t.deps.Toolset(childGate))...)
 
 	child := &agent.Agent{
