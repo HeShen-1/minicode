@@ -29,13 +29,14 @@ func decideExecute(mode Mode, rules Rules, req Request) (Decision, string) {
 	if what, hit := blacklistHit(req.Command, segs); hit {
 		return Ask, fmt.Sprintf("危险命令黑名单: %s,必须人工确认(任何档位与规则都豁免不了)", what)
 	}
-	if len(segs) == 0 {
-		return Ask, "空命令,降级为人工确认"
-	}
-
-	// 2) 切分失败 → 整条问(fail-safe)
+	// 2) 切分失败 → 整条问(fail-safe)。Split 报错时段列表恒为空,但这里
+	//    先查 splitErr 再查空段:切不动 ≠ 空命令,审计与确认行的原因必须
+	//    说真话(#28 的拒绝原因分布要统计得到"切分失败"这一类)。
 	if splitErr != nil {
 		return Ask, fmt.Sprintf("命令切分失败(%v),整条降级为人工确认", splitErr)
+	}
+	if len(segs) == 0 {
+		return Ask, "空命令,降级为人工确认"
 	}
 
 	// 3) 档位逻辑

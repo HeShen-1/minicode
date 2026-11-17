@@ -289,6 +289,21 @@ func repl(mode permission.Mode, resumeID string) error {
 	// 提前建 recorder:task 子代理的血缘(parent_session_id)取自父会话文件。
 	rec := sessions.New(sessions.Dir())
 	defer rec.Close()
+	// 权限审计(#28):主门的判定终局落进会话事件流——auto 档的弹窗频率、
+	// 拒绝原因分布、批准了什么,观测数据喂后续决策。载荷映射显式:会话
+	// 格式归 sessions 所有;审计是旁路,rec 未开会话时落点自动 no-op。
+	gate.SetAudit(func(a permission.PermissionAudit) {
+		rec.PermissionDecision(sessions.PermissionDecision{
+			Tool:     a.Tool,
+			Action:   string(a.Action),
+			Mode:     string(a.Mode),
+			Decision: string(a.Decision),
+			Asked:    a.Asked,
+			Answer:   a.Answer,
+			Reason:   a.Reason,
+			Detail:   a.Detail,
+		})
+	})
 	parentTools := append(toolset(gate), task.NewTool(task.Deps{
 		Base:          base,
 		Mode:          mode,
