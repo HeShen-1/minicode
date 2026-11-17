@@ -159,6 +159,16 @@ func replPrompt(src *lineSource) string {
 	return "\n你> " + src.Current()
 }
 
+// answerPrefix 回答开始前的 "agent> " 前缀(#25):TTY 的 Enter 不回显换行,
+// 直接落 "agent> " 会粘在已键入文字后("你> helloagent>")。提交行不带换行尾
+// 时补一个行分隔;多行粘贴自带换行尾时不再补,避免回答前多出空行。
+func answerPrefix(line string) string {
+	if strings.HasSuffix(line, "\n") {
+		return "agent> "
+	}
+	return "\nagent> "
+}
+
 // repl 与 eval 走同一条配置路径:LoadSecretEnv(兜底 env)→ config.Load(选 provider)
 // → llm.NewProvider(protocol 决定适配器)。密钥只在环境变量里,不落盘。
 func repl(mode permission.Mode, resumeID string) error {
@@ -306,7 +316,7 @@ func repl(mode permission.Mode, resumeID string) error {
 		// 每轮动手前按当前档位重建 system prompt(#24):Shift+Tab 换档对模型
 		// 同样即时生效。只在 Run 间隙的主 goroutine 写,不与 agent goroutine 竞态。
 		ag.System = config.SystemPromptFor(config.Profile(), gate.Mode())
-		fmt.Print("agent> ") // 提示词先落,正文/进度随后流入(打字机)
+		fmt.Print(answerPrefix(line)) // 回答另起一行(#25);提示词先落,正文/进度随后流入(打字机)
 		runCtx, cancel := context.WithCancel(context.Background())
 		printer := &streamPrinter{w: os.Stdout}
 		done := make(chan agent.RunResult, 1)
