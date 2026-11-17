@@ -78,7 +78,7 @@ func tasks(base string) []Task {
 			func(_ agent.RunResult, _ []llm.Message) bool {
 				return strings.TrimSpace(readFileOr("multi", base, "a.txt")) == "alpha-123"
 			}},
-		{"self_knowledge", "读 internal/agent/agent.go,告诉我 agent loop 是哪个函数在跑。",
+		{"self_knowledge", "读 agent.go,告诉我 agent loop 是哪个函数在跑。",
 			func(r agent.RunResult, _ []llm.Message) bool {
 				return strings.Contains(r.Answer, "Agent.Run") || strings.Contains(r.Answer, "Run(")
 			}},
@@ -93,9 +93,15 @@ func tasks(base string) []Task {
 	}
 }
 
-// Run 跑全量评测,结果写 results/latest.json(与 Python 版同形状,可对比)。
+// Run 跑全量评测,结果写 test/results/latest.json(与 Python 版同形状,可对比)。
+// 全部夹具与产物圈在 <BaseDir>/test/ 里(2026-11-17:根目录不再出现
+// sample.txt/big.txt/eval_out.txt 等评测文件,river 要求根目录保持干净)。
+// 工具与 run_command 的 cwd 都以 base 为界,任务里的相对路径照常成立。
 func Run(out io.Writer) error {
-	base := config.BaseDir()
+	base := filepath.Join(config.BaseDir(), "test")
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		return err
+	}
 	config.LoadSecretEnv() // 必须在 Load 之前(secret.env 兜底 env)
 
 	// 与 repl 同一条配置路径:无 toml → 内置 GLM/anthropic(与今日逐字节一致,评分不破);
@@ -115,6 +121,14 @@ func Run(out io.Writer) error {
 		fmt.Fprintf(&big, "第 %d 行:填充内容\n", i)
 	}
 	if err := os.WriteFile(filepath.Join(base, "big.txt"), []byte(big.String()), 0o644); err != nil {
+		return err
+	}
+	// self_knowledge 夹具:真实 agent.go 拷进沙盒(base 圈死后原路径读不到)。
+	agentSrc, err := os.ReadFile(filepath.Join(config.BaseDir(), "internal", "agent", "agent.go"))
+	if err != nil {
+		return fmt.Errorf("self_knowledge 夹具: 读 internal/agent/agent.go: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "agent.go"), agentSrc, 0o644); err != nil {
 		return err
 	}
 	for _, name := range []string{"eval_out.txt", "a.txt"} {
@@ -186,7 +200,7 @@ func Run(out io.Writer) error {
 	if err := os.WriteFile(filepath.Join(base, "results", "latest.json"), data, 0o644); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "\n得分: %d/%d  总消耗: in=%d out=%d\n已写入 results/latest.json\n", passed, len(records), in, outTok)
+	fmt.Fprintf(out, "\n得分: %d/%d  总消耗: in=%d out=%d\n已写入 test/results/latest.json\n", passed, len(records), in, outTok)
 	return nil
 }
 

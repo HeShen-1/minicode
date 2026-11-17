@@ -1,6 +1,4 @@
 secret.env
 .venv/
 __pycache__/
-big.txt
-eval_out.txt
-a.txt
+test/
