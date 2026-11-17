@@ -53,3 +53,29 @@ func TestCollectUsageSumsTurnEndUsage(t *testing.T) {
 		t.Fatalf("Summary 必须是首问真值, got %q", r.Summary)
 	}
 }
+
+// 聚合是纯函数([]SessionStat → Stats):总览三件套 = 会话数、累计 in/out、
+// 最早 → 最近会话时间范围。
+func TestAggregateTotalsAndRange(t *testing.T) {
+	now := time.Date(2026, 11, 17, 20, 0, 0, 0, fixedTZ)
+	records := []SessionStat{
+		{ID: "a", StartedAt: time.Date(2026, 11, 10, 9, 0, 0, 0, fixedTZ), Summary: "q1", Input: 1000, Output: 400},
+		{ID: "b", StartedAt: time.Date(2026, 11, 12, 14, 30, 0, 0, fixedTZ), Summary: "q2", Input: 2000, Output: 600},
+		{ID: "c", StartedAt: time.Date(2026, 11, 15, 18, 0, 0, 0, fixedTZ), Summary: "q3", Input: 500, Output: 100},
+	}
+
+	st := Aggregate(records, now, 30)
+
+	if st.Sessions != 3 {
+		t.Fatalf("Sessions = %d, want 3", st.Sessions)
+	}
+	if st.Input != 3500 || st.Output != 1100 {
+		t.Fatalf("totals = in %d / out %d, want 3500 / 1100", st.Input, st.Output)
+	}
+	if !st.Earliest.Equal(records[0].StartedAt) {
+		t.Fatalf("Earliest = %v, want %v", st.Earliest, records[0].StartedAt)
+	}
+	if !st.Latest.Equal(records[2].StartedAt) {
+		t.Fatalf("Latest = %v, want %v", st.Latest, records[2].StartedAt)
+	}
+}

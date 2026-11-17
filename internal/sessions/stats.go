@@ -109,3 +109,34 @@ func collectFile(path string) (SessionStat, error) {
 	}
 	return rec, nil
 }
+
+// Aggregate 把逐会话统计载荷折成报表数据(纯函数,无 IO):总览 = 会话数 +
+// 累计 in/out tokens + 最早 → 最近会话时间范围。窗口按本地自然日计,
+// 含今天,共 days 天;窗口外的会话不进任何一列。
+func Aggregate(records []SessionStat, now time.Time, days int) Stats {
+	var st Stats
+	for _, r := range records {
+		if r.StartedAt.IsZero() {
+			continue // 时间真值缺失(文件名也解不出):无从归窗,不进报表
+		}
+		st.Sessions++
+		st.Input += r.Input
+		st.Output += r.Output
+		if st.Earliest.IsZero() || r.StartedAt.Before(st.Earliest) {
+			st.Earliest = r.StartedAt
+		}
+		if r.StartedAt.After(st.Latest) {
+			st.Latest = r.StartedAt
+		}
+	}
+	return st
+}
+
+// Stats stats 子命令的报表数据(纯数据,渲染在 cmd 层)。
+type Stats struct {
+	Sessions int
+	Input    int
+	Output   int
+	Earliest time.Time
+	Latest   time.Time
+}
