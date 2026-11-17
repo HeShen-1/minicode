@@ -1,64 +1,75 @@
 # minicode
 
-个人 CLI code agent(单用户,GLM 中转)。Go 实现;前身 mini-agent(Python 原型已退役,设计笔记保留在 notes/)。
+个人 CLI code agent:跑在终端里的编程助手,单用户,GLM 中转。Go 单模块实现——读得完,改得动,每个决策讲得出为什么。
 
-## 安装与运行
+## 快速开始
 
 ```bash
 go install ./cmd/minicode     # 二进制装到 ~/go/bin(确保在 PATH)
-minicode                      # REPL:任意目录启动,工具圈死该目录
-minicode --theme phosphor     # 换主题启动:plain|phosphor|paperwhite|spectrum|自定义名
-minicode eval                 # 10 任务评测集(改完任何东西跑这个)
-minicode sessions             # 本项目历史会话列表
-minicode stats                # 使用量聚合(总览/按天/Top5)
-minicode --resume <id>        # 续聊历史会话
+minicode                      # 在任意项目目录启动;工具读写圈死该目录
 ```
 
-开发期快捷方式:`make build` / `make install` / `make test` / `make eval`。
+- 终端缺 `ANTHROPIC_*` 时,把密钥写进项目根的 `secret.env`(已 gitignore;真实环境变量优先,密钥永不进 git)
+- `MINI_AGENT_MODEL` / `MINI_AGENT_PROFILE`(default/careful/bold)可切
+- 开发期:`make build` / `make install` / `make test` / `make eval`
 
-- 工作目录 = 启动时所在目录,工具读写圈死其中(`MINI_AGENT_DIR` 可覆盖)
-- 模型:GLM 中转(anthropic 协议),`secret.env` 兜底终端缺 `ANTHROPIC_*` 的场景
-- `MINI_AGENT_MODEL` / `MINI_AGENT_PROFILE`(default/careful/bold)可切;权限四档 `--mode default|work|plan|yolo`,REPL 内 Shift+Tab 随手切
-- 项目配置 `.minicode.toml`(provider 路由 + [permissions] 规则 + 主题;旧名 `.mini-agent.toml` 沿用兼容)
-- 会话存储 `~/.minicode/sessions/`(旧 `~/.mini-agent/` 首次运行自动迁移);单测:`make test`(圈死路径、截断、compaction、确认门、审计)
+## 能力一览
+
+- 问答 + 多轮工具循环:`read / write / edit / glob / grep / run_command`,20 轮上限;edit 强制 read-before-edit
+- 权限四档 `--mode default|work|plan|yolo`,REPL 内 Shift+Tab 热切;命令确认门(y 一次 / a 总是 / N 拒绝),判定落会话事件流可审计
+- 会话 JSONL 事件流(逐事件 fsync):`minicode sessions` 列表、`--resume <id>` 续聊、`minicode stats` 用量统计
+- task 子代理(隔离、报告回传、禁嵌套);单输出截断 + 对话边界摘要压缩
+- 内置斜杠命令(`/new` `/help` `/theme`),未知 `/xxx` 本地消化不发给模型
+- 评测集 `minicode eval`:10 任务回归,改 prompt/代码后必跑
 
 ## 主题(配置即产品的第一块)
 
-内置四款:`plain`(默认,与无主题时代逐字节一致)、`phosphor`(磷光 CRT)、
-`paperwhite`(纸白,面向明色终端)、`spectrum`(光谱霓虹,渐变字标)。
-三款个性主题的完整设计规格见 `.claude/tui-preview.html`。
+内置四款:`plain`(默认,与无主题时代逐字节一致)、`phosphor`(磷光 CRT)、`paperwhite`(纸白,明色终端)、`spectrum`(光谱霓虹,渐变字标)。三款个性主题的完整设计规格见 [.claude/tui-preview.html](.claude/tui-preview.html)。
 
 ```bash
 minicode --theme spectrum     # 旗标选主题(优先级最高)
 ```
 
-REPL 内 `/theme` 看清单、`/theme <名>` 热切(提示词/状态行/进度行即刻换装)。
+REPL 内 `/theme` 看清单、`/theme <名>` 热切。自定义主题:在 `.minicode.toml` 写 `[themes.<名>]`,从内置 `base` 派生,改哪个字段写哪个字段(颜色、提示符、横幅、渐变、工具/回合行模板、状态行段序);typo 字段、非法颜色、缺占位符启动时点名报错。主题只属于 TTY:管道/评测/测试自动剥色,输出保持历史口径。完整示例见下方配置一节。
 
-**自定义主题**:在 `.minicode.toml` 里从任意内置基座派生,改哪个字段写哪个字段,
-其余继承;typo 字段、非法颜色、缺占位符都会在启动时点名报错,绝不静默失效:
+## 项目配置 `.minicode.toml`
+
+provider 路由 + 权限规则 + 主题,一处收口(旧名 `.mini-agent.toml` 沿用兼容);未知字段显式报错,绝不静默吞:
 
 ```toml
 theme = "mine"                # 生效主题(--theme 旗标可覆盖)
 
-[themes.mine]
-base    = "spectrum"          # 基座,默认 plain;覆盖内置同名时记得写 base
-light   = false
-banner  = "wordmark"          # line | quiet | boot | wordmark | off
-prompt  = "❯ "
-answer  = ""                  # 空串 = 正文直接开始
-tool_line   = "  ⌁ {name}({input}) → {preview}"   # 占位符缺一报错
-turn_line   = "  ✦ turn {turn}/{max} · in {in} out {out}"
-status_segments = ["model", "mode", "tokens", "turn"]  # 段序自定
-banner_gradient = ["#6B50FF", "#FF60FF", "#00E5FF"]    # wordmark 渐变色标
+[provider.glm]
+protocol    = "anthropic"     # 或 "openai-compat"
+base_url_env = "GLM_BASE_URL" # 密钥只以环境变量名出现,值永不落盘
+api_key_env  = "GLM_API_KEY"
+model       = "glm-5.3-flash"
 
-[themes.mine.colors]          # 全部 #RRGGBB / 0-255 / ANSI 色名
-fg     = "#EAE6FF"
-dim    = "#8F87B8"
-faint  = "#5E5580"
-accent = "#FF60FF"
+[permissions]
+allow_commands = ["go build", "go test"]   # 命令白名单(work 档免确认)
+deny_commands  = ["rm -rf"]
+protect_paths  = ["*.env", ".git/**"]
+
+[themes.mine]                 # 自定义主题示例
+base    = "spectrum"
+prompt  = "❯ "
+[themes.mine.colors]
+accent  = "#FF60FF"
 ```
 
-主题只属于 TTY:非交互路径(管道/评测/测试)自动剥色,输出保持历史口径。
+会话存储在 `~/.minicode/sessions/`(旧 `~/.mini-agent/` 首次运行自动迁移)。
+
+## 安全边界
+
+- 密钥只在环境变量 / `secret.env`:不进代码、不进日志、不进 git 历史
+- 沙箱根 = 启动目录(`MINI_AGENT_DIR` 可覆盖),工具读写圈死其中;危险命令(rm -rf / sudo / 强推)任何档位都会拦下
+- 非交互路径(管道/评测/测试)输出逐字节稳定,零 TTY 假设
+
+## 文档与开发
+
+- 给人:[PRODUCT.md](PRODUCT.md)(产品档案与原则)、下方代码导读
+- 给 agent:[AGENTS.md](AGENTS.md)(standing orders;CLAUDE.md 只是指向它的链接)
+- 设计笔记:`notes/stage-0` ~ `stage-4`;路线与票据在 GitHub Issues
 
 ## 代码导读(概念 ↔ 文件)
 
@@ -73,8 +84,3 @@ accent = "#FF60FF"
 | 会话 JSONL 事件流、resume、统计 | `internal/sessions` |
 | task 子代理(隔离/报告回传) | `internal/task` |
 | 评测集:10 任务 + 三条判分哲学 | `internal/eval` |
-
-## 路线与笔记
-
-- 设计笔记(学习产物):`notes/stage-0` ~ `stage-4`
-- 首个周期(spec #14,票 #15–#28)已收官于 GitHub Issues;fog 项留在 wayfinder 图 #1,按使用数据逐个毕业
