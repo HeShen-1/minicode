@@ -97,9 +97,20 @@ func listSessions(out io.Writer) error {
 		if r.StartedAt.IsZero() {
 			ts = "-"
 		}
-		fmt.Fprintf(out, "%s  %s  %s\n", ts, r.ID, r.Summary)
+		fmt.Fprintf(out, "%s  %s  %s\n", ts, r.ID, displaySummary(r.Summary))
 	}
 	return nil
+}
+
+// displaySummary 摘要限长显示(#26):超过 40 rune 截断加 …。
+// 只限显示层,List 返回的数据不截断;完整首问在会话文件本体里。
+func displaySummary(s string) string {
+	const max = 40
+	rs := []rune(s)
+	if len(rs) <= max {
+		return s
+	}
+	return string(rs[:max]) + "…"
 }
 
 // toolsetList REPL 的工具集清单(#22 改造:原 newToolRegistry 返回切片,

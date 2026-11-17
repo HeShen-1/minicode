@@ -95,6 +95,44 @@ func TestListSessionsOutput(t *testing.T) {
 	}
 }
 
+// 长首问限长显示(#26):列表摘要超 40 rune 截断加 …,完整首问不得整段打出,
+// 否则终端里把时间/id 列挤乱。List 返回的数据不截断,只限显示层。
+func TestListSessionsCapsLongSummary(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("MINI_AGENT_DIR", filepath.Join(root, "proj"))
+
+	cwd := filepath.Join(root, "proj")
+	dir := filepath.Join(root, ".mini-agent", "sessions", sessions.ProjectSlug(cwd))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("这是一个很长的问题用来测试摘要限长", 8) // 136 rune
+	meta := `{"type":"session_meta","ts":"2026-11-17T09:00:00+08:00","cwd":"%[1]s","started_at":"2026-11-17T09:00:00+08:00","profile":"default","model":"glm-5.3-flash"}` + "\n"
+	msg := fmt.Sprintf(`{"type":"message","ts":"2026-11-17T09:00:01+08:00","message":{"role":"user","blocks":[{"type":"text","text":%q}]}}`+"\n", long)
+	body := fmt.Sprintf(meta, cwd) + msg
+	if err := os.WriteFile(filepath.Join(dir, "20261117-090000_long.jsonl"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	if err := listSessions(&out); err != nil {
+		t.Fatalf("listSessions: %v", err)
+	}
+	line := out.String()
+	if strings.Contains(line, long) {
+		t.Fatal("完整长首问不得整段打出(会把列挤乱)")
+	}
+	if !strings.Contains(line, "…") {
+		t.Fatalf("截断摘要必须带 … 标记, got %q", line)
+	}
+	// 摘要列 = 40 rune 前缀 + …
+	prefix := string([]rune(long)[:40]) + "…"
+	if !strings.Contains(line, prefix) {
+		t.Fatalf("应显示 40 rune 前缀 + …, 缺 %q:\n%s", prefix, line)
+	}
+}
+
 // 空项目:给指引,不出错、不空屏。
 func TestListSessionsEmptyProject(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
