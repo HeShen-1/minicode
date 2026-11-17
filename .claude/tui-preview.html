@@ -1,0 +1,637 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>minicode TUI · 三个世界</title>
+<style>
+  :root {
+    --bg: #0A0B0E;
+    --panel: #12141A;
+    --panel2: #171A21;
+    --ink: #DAE0EA;
+    --dim: #8B93A3;
+    --line: #22262F;
+    --brand: #6B50FF;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.75 -apple-system, "Segoe UI", "Noto Sans SC", "Noto Sans CJK SC", Roboto, sans-serif;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 0 56px;
+  }
+  ::selection { background: rgba(107,80,255,.38); color: #fff; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: var(--bg); }
+  ::-webkit-scrollbar-thumb { background: #262B36; border-radius: 6px; border: 2px solid var(--bg); }
+  a:focus-visible, button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 4px; }
+
+  header.masthead { padding-block: 58px 26px; border-bottom: 1px solid var(--line); }
+  h1 {
+    font: 800 clamp(30px, 5vw, 42px)/1.12 system-ui, "Segoe UI", "Noto Sans SC", sans-serif;
+    letter-spacing: -0.02em;
+    margin: 0 0 12px;
+    text-wrap: balance;
+  }
+  .lede { color: var(--dim); max-width: 64ch; margin: 0; }
+  .lede b, .lede code { color: var(--ink); font-weight: 600; }
+  .lede code { font: .92em ui-monospace, "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace; }
+
+  nav.pin {
+    position: sticky; top: 0; z-index: 5;
+    display: flex; gap: 6px; flex-wrap: wrap; padding: 10px 0;
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--line);
+  }
+  nav.pin a {
+    font: 600 12px/1 ui-monospace, "JetBrains Mono", Menlo, monospace;
+    color: var(--dim); text-decoration: none;
+    padding: 7px 12px; border: 1px solid var(--line); border-radius: 99px;
+  }
+  nav.pin a:hover { color: var(--ink); border-color: var(--brand); }
+
+  section.dir { padding-block: 46px 6px; }
+  .dir-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px 14px; }
+  .dir-tag {
+    font: 700 13px/1 ui-monospace, "JetBrains Mono", Menlo, monospace;
+    color: var(--brand);
+    border: 1px solid color-mix(in srgb, var(--brand) 55%, transparent);
+    padding: 6px 10px; border-radius: 6px; letter-spacing: .08em;
+  }
+  h2 { font: 700 25px/1.2 system-ui, "Segoe UI", "Noto Sans SC", sans-serif; margin: 0; letter-spacing: -0.01em; }
+  h2 small { font: 600 14px/1 inherit; color: var(--dim); letter-spacing: .02em; }
+  .tagline { color: var(--dim); margin: 8px 0 16px; max-width: 72ch; }
+  .tagline b { color: var(--ink); font-weight: 600; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+  .chip {
+    font: 500 11.5px/1 ui-monospace, "JetBrains Mono", Menlo, monospace;
+    color: var(--dim); background: var(--panel);
+    border: 1px solid var(--line); padding: 6px 10px; border-radius: 6px;
+  }
+  .chip b { color: var(--ink); font-weight: 600; }
+
+  .axes { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 22px; margin: 4px 0 18px; max-width: 760px; }
+  .axis { display: grid; grid-template-columns: 34px 1fr 34px; align-items: center; gap: 8px; }
+  .axis span { font: 500 11px/1.2 ui-monospace, "JetBrains Mono", Menlo, monospace; color: var(--dim); }
+  .axis span:last-child { text-align: right; }
+  .track { position: relative; height: 2px; background: var(--line); border-radius: 2px; }
+  .track i {
+    position: absolute; top: 50%; left: var(--p);
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--brand); box-shadow: 0 0 0 3px rgba(107,80,255,.18);
+    transform: translate(-50%, -50%);
+  }
+
+  .termwrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+  .term {
+    font: 12.5px/1.68 ui-monospace, "JetBrains Mono", "Cascadia Code", "Fira Code", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+    padding: 16px 20px 18px;
+    white-space: pre;
+    width: max-content;
+    min-width: 100%;
+  }
+
+  /* ============ A · PHOSPHOR ============ */
+  .crt-hold { position: relative; }
+  .crt-frame {
+    border: 4px double #1E5A34;
+    border-radius: 10px;
+    background: #050A06;
+    overflow: hidden;
+    box-shadow: inset 0 0 46px rgba(0,0,0,.5);
+  }
+  .crt-title {
+    position: absolute; top: -5px; left: 18px; z-index: 3;
+    background: #0A0F0B;
+    color: #2E9E57;
+    font: 700 11px/1 ui-monospace, "JetBrains Mono", Menlo, monospace;
+    letter-spacing: .16em;
+    padding: 2px 9px;
+  }
+  .crt { position: relative; color: var(--a-fg, #43E87B); min-width: 620px; }
+  .crt::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: repeating-linear-gradient(0deg, rgba(0,0,0,.20) 0 1px, transparent 1px 3px);
+  }
+  .crt .flick { animation: crtflick 7s steps(1) infinite; }
+  @keyframes crtflick {
+    0%, 96.4%, 97.6%, 100% { opacity: 1; }
+    96.8% { opacity: .955; }
+    97.1% { opacity: 1; }
+    97.3% { opacity: .97; }
+  }
+  .a-dim  { color: #2E9E57; }
+  .a-mid  { color: #38B86A; }
+  .a-hi   { color: #B6FFC9; }
+  .a-amb  { color: #FFB000; }
+  .a-red  { color: #FF5555; }
+  .a-glow { text-shadow: 0 0 8px rgba(67,232,123,.5); }
+  .a-glow-amb { color: #FFB000; text-shadow: 0 0 8px rgba(255,176,0,.45); }
+  .a-topbar {
+    display: flex; flex-wrap: wrap; gap: 0;
+    background: #0E2416; border-bottom: 1px solid #143820;
+    color: #2E9E57;
+    font: 600 11px/1 ui-monospace, "JetBrains Mono", Menlo, monospace;
+    margin: -16px -20px 12px;
+    padding: 7px 14px;
+    letter-spacing: .04em;
+    white-space: nowrap;
+  }
+  .a-topbar b { background: #33FF66; color: #04130A; font-weight: 700; padding: 2px 8px; margin: -2px 8px -2px 0; border-radius: 2px; }
+  .a-topbar .a-tb-dim { color: #1D6B3B; }
+  .a-keys {
+    display: flex; gap: 14px; flex-wrap: wrap;
+    background: #2BD46A; color: #04130A;
+    font: 700 11px/1 ui-monospace, "JetBrains Mono", Menlo, monospace;
+    letter-spacing: .08em;
+    margin: 12px -20px -18px;
+    padding: 8px 14px;
+    border-radius: 0 0 5px 5px;
+    white-space: nowrap;
+  }
+  .a-cursor { animation: ablink 1.06s steps(1) infinite; color: #B6FFC9; }
+  @keyframes ablink { 0%, 55% { opacity: 1; } 56%, 100% { opacity: 0; } }
+  .a-menu-row { display: block; padding: 1px 8px; white-space: pre; }
+  .a-menu-row.sel { background: #33FF66; color: #04130A; }
+  .a-menu-row.sel .a-dim { color: #0A3A1E; }
+
+  /* ============ B · PAPERWHITE ============ */
+  .paperwrap { overflow-x: auto; border: 1px solid #ECECE5; border-radius: 12px; background: #FAFAF8; }
+  .paper {
+    color: #191917;
+    font: 13px/1.8 ui-monospace, "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+    padding: 26px 30px 24px;
+    white-space: pre;
+    width: max-content;
+    min-width: 100%;
+    min-width: 520px;
+  }
+  .p-serif {
+    font-family: "Noto Serif CJK SC", "Noto Serif SC", "Source Serif 4", Georgia, "Times New Roman", serif;
+    font-size: 15px;
+  }
+  .p-dim { color: #6E6E66; }
+  .p-faint { color: #77776F; }
+  .p-hair { color: #E3E3DC; }
+  .p-err { color: #B3423A; }
+  .p-caret { color: #191917; animation: pbreathe 2.2s ease-in-out infinite; }
+  @keyframes pbreathe { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+
+  /* ============ C · SPECTRUM ============ */
+  .neonwrap {
+    overflow-x: auto; border: 1px solid #221A38; border-radius: 12px;
+    background: #0B0714; position: relative;
+  }
+  .neonwrap::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(120% 60% at 20% 0%, rgba(107,80,255,.16), transparent 60%);
+  }
+  .neon {
+    position: relative;
+    color: #EAE6FF;
+    font: 12.5px/1.7 ui-monospace, "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+    padding: 20px 22px 18px;
+    white-space: pre;
+    width: max-content;
+    min-width: 100%;
+    min-width: 620px;
+  }
+  .n-dim { color: #8F87B8; }
+  .n-pri { color: #9F8AFF; }
+  .n-sec { color: #FF7CFF; }
+  .n-cy  { color: #5CE0FF; }
+  .n-lime{ color: #BDFC77; }
+  .n-amb { color: #FFC888; }
+  .n-pink{ color: #FF8CAC; }
+  .gradwm {
+    font-weight: 800; letter-spacing: .04em; font-size: 27px; line-height: 1.1;
+    background: linear-gradient(90deg, #6B50FF, #FF60FF, #00E5FF, #B8FF5C, #6B50FF);
+    background-size: 300% 100%;
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    animation: wmmove 6s linear infinite;
+  }
+  @keyframes wmmove { from { background-position: 0% 0; } to { background-position: 300% 0; } }
+  .meter { display: inline-block; vertical-align: -2px; width: 120px; height: 5px; border-radius: 4px; background: rgba(255,255,255,.08); overflow: hidden; }
+  .meter i {
+    display: block; height: 100%; width: 42%; border-radius: 4px;
+    background: linear-gradient(90deg, #6B50FF, #FF60FF, #00E5FF, #B8FF5C);
+    background-size: 220% 100%;
+    animation: metersheen 2.8s ease-in-out infinite;
+  }
+  @keyframes metersheen { 0%, 100% { background-position: 0% 0; } 50% { background-position: 100% 0; } }
+  .chip2 { border: 1px solid currentColor; border-radius: 6px; padding: 1px 7px; font-weight: 600; }
+  .shimmer {
+    background: linear-gradient(90deg, transparent 20%, rgba(0,229,255,.22) 50%, transparent 80%);
+    background-size: 200% 100%;
+    animation: sweep 1.8s linear infinite;
+    border-radius: 4px;
+  }
+  @keyframes sweep { from { background-position: 120% 0; } to { background-position: -80% 0; } }
+  .eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; vertical-align: -1px; }
+  .eq i {
+    width: 3px; border-radius: 1px; transform-origin: bottom;
+    animation: eqb .9s ease-in-out infinite;
+  }
+  .eq i:nth-child(1) { height: 7px;  background: #FF60FF; animation-delay: 0s; }
+  .eq i:nth-child(2) { height: 11px; background: #00E5FF; animation-delay: .12s; }
+  .eq i:nth-child(3) { height: 5px;  background: #B8FF5C; animation-delay: .24s; }
+  .eq i:nth-child(4) { height: 10px; background: #6B50FF; animation-delay: .36s; }
+  .eq i:nth-child(5) { height: 6px;  background: #FFB86C; animation-delay: .48s; }
+  @keyframes eqb { 0%, 100% { transform: scaleY(.35); } 50% { transform: scaleY(1); } }
+  .n-input {
+    display: inline-block; border: 1px solid #2A2140; border-radius: 10px;
+    padding: 7px 12px; min-width: 380px;
+    animation: glowcycle 8s linear infinite;
+  }
+  @keyframes glowcycle {
+    0%, 100% { box-shadow: 0 0 12px rgba(107,80,255,.28); border-color: #6B50FF; }
+    33%      { box-shadow: 0 0 12px rgba(255,96,255,.26); border-color: #B14EFF; }
+    66%      { box-shadow: 0 0 12px rgba(0,229,255,.24);  border-color: #1FB9D8; }
+  }
+  .ph-cycle { position: relative; display: inline-block; min-width: 21ch; vertical-align: bottom; }
+  .ph-cycle span { position: absolute; left: 0; top: 0; opacity: 0; animation: phc 9s infinite; }
+  .ph-cycle span:nth-child(1) { animation-delay: 0s; }
+  .ph-cycle span:nth-child(2) { animation-delay: 3s; }
+  .ph-cycle span:nth-child(3) { animation-delay: 6s; }
+  @keyframes phc { 0% { opacity: 0; } 5%, 28% { opacity: 1; } 33%, 100% { opacity: 0; } }
+  .sparkle { display: inline-block; color: #B8FF5C; animation: pop 2.6s ease-in-out infinite; }
+  @keyframes pop { 0%, 100% { transform: scale(.85); opacity: .75; } 18% { transform: scale(1.25); opacity: 1; } 30% { transform: scale(1); } }
+  .n-status { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; white-space: nowrap; }
+  .n-status b {
+    font: 600 11px/1 ui-monospace, "JetBrains Mono", Menlo, monospace;
+    padding: 5px 9px; border-radius: 7px; font-weight: 600;
+  }
+  .st-code { background: rgba(255,96,255,.14); color: #FF9CFF; border: 1px solid rgba(255,96,255,.35); }
+  .st-model{ background: rgba(0,229,255,.12);  color: #6FE3FF; border: 1px solid rgba(0,229,255,.32); }
+  .st-ctx  { background: rgba(184,255,92,.10); color: #C9FCAA; border: 1px solid rgba(184,255,92,.30); }
+  .st-q    { background: rgba(255,184,108,.10); color: #FFD3A6; border: 1px solid rgba(255,184,108,.30); }
+
+  /* second-state panels + notes */
+  .after { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 18px; margin-top: 16px; }
+  @media (max-width: 900px) { .after { grid-template-columns: 1fr; } }
+  .state-label {
+    font: 600 11px/1 ui-monospace, "JetBrains Mono", Menlo, monospace;
+    color: var(--dim); letter-spacing: .14em; margin: 0 0 8px;
+    text-transform: uppercase;
+  }
+  ul.notes { margin: 4px 0 0; padding-left: 18px; color: var(--dim); }
+  ul.notes li { margin-bottom: 6px; }
+  ul.notes b { color: var(--ink); font-weight: 600; }
+  ul.notes code, .spec code { font: .92em ui-monospace, "JetBrains Mono", Menlo, monospace; color: var(--ink); }
+
+  .specs { display: grid; grid-template-columns: repeat(auto-fit, minmax(232px, 1fr)); gap: 10px; margin-top: 18px; }
+  .spec {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; padding: 13px 15px 12px;
+  }
+  .spec h3 {
+    margin: 0 0 8px;
+    font: 600 11px/1 ui-monospace, "JetBrains Mono", Menlo, monospace;
+    color: var(--dim); letter-spacing: .14em; text-transform: uppercase;
+  }
+  .spec p { margin: 0; font-size: 13px; color: var(--ink); }
+  .spec p + p { margin-top: 5px; }
+  .spec .muted { color: var(--dim); }
+  .swatches { display: flex; flex-wrap: wrap; gap: 6px 10px; }
+  .sw { display: inline-flex; align-items: center; gap: 5px; font: 500 11px/1 ui-monospace, "JetBrains Mono", Menlo, monospace; color: var(--dim); }
+  .sw i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; border: 1px solid rgba(255,255,255,.14); }
+  .motion-row { display: flex; justify-content: space-between; gap: 10px; font: 500 11px/1.7 ui-monospace, "JetBrains Mono", Menlo, monospace; color: var(--dim); }
+  .motion-row b { color: var(--ink); font-weight: 600; }
+
+  section.vs { padding-block: 52px 0; }
+  h2.vs-h { font: 700 25px/1.2 system-ui, sans-serif; margin: 0 0 14px; }
+  .matrix { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; min-width: 600px; font-size: 13.5px; }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+  th { font: 600 12px/1 ui-monospace, "JetBrains Mono", Menlo, monospace; color: var(--dim); letter-spacing: .06em; }
+  td:first-child { color: var(--dim); white-space: nowrap; }
+  td b { color: var(--ink); }
+  .verdict {
+    margin-top: 22px;
+    border: 1px solid color-mix(in srgb, var(--brand) 45%, transparent);
+    border-radius: 12px; padding: 18px 20px; background: var(--panel);
+  }
+  .verdict p { margin: 0; color: var(--ink); }
+  .verdict p + p { color: var(--dim); margin-top: 7px; }
+  .verdict p + p b { color: var(--ink); }
+
+  footer.colophon { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--dim); font-size: 12.5px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; }
+    .ph-cycle span:nth-child(1) { opacity: 1; position: static; }
+    .ph-cycle span:nth-child(2), .ph-cycle span:nth-child(3) { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<header class="masthead">
+  <h1>TUI 三个世界</h1>
+  <p class="lede">上一版三个方向互相妥协,这版把风格轴拉满:<b>A 磷光</b>(复古 CRT 极客)、<b>B 纸白</b>(印刷级留白)、<b>C 光谱</b>(全彩渐变全动效)。同一段会话(banner → 提问 → 工具 → 回答 → 输入 → 状态)在每个世界里完整演一遍,并附<b>第二状态、色板、动效规格与落地要点</b>。选定即按此页出实现票。</p>
+</header>
+
+<nav class="pin" aria-label="章节">
+  <a href="#phosphor">A 磷光 · 极客</a>
+  <a href="#paper">B 纸白 · 简约</a>
+  <a href="#spectrum">C 光谱 · 全彩动效</a>
+  <a href="#vs">对比与建议</a>
+</nav>
+
+<!-- ================================================================ A -->
+<section class="dir" id="phosphor">
+  <div class="dir-head"><span class="dir-tag">A</span><h2>磷光 Phosphor <small>· 极客风</small></h2></div>
+  <p class="tagline">1980s 实验室 CRT:单色磷光绿、开机自检、tmux 状态条、全大写段落标签。<b>一屏一台仪器</b>,信息以仪表的方式陈列,不解释、不寒暄。</p>
+  <div class="chips">
+    <span class="chip">世界观 <b>VT220 / htop / tmux</b></span>
+    <span class="chip">主题 <b>纯暗 · 绿磷光</b></span>
+    <span class="chip">迁移成本 <b>低(纯 ANSI)</b></span>
+    <span class="chip">个性 <b>最强怀旧</b></span>
+  </div>
+  <div class="axes" aria-label="风格坐标">
+    <div class="axis"><span>复古</span><div class="track"><i style="--p:8%"></i></div><span>现代</span></div>
+    <div class="axis"><span>单色</span><div class="track"><i style="--p:12%"></i></div><span>彩色</span></div>
+    <div class="axis"><span>静</span><div class="track"><i style="--p:28%"></i></div><span>动</span></div>
+  </div>
+
+  <div class="termwrap" style="border:none; background:none; padding:12px 0 0;">
+    <div class="crt-hold">
+    <span class="crt-title">╡ MINICODE · TTY0 ╞</span>
+    <div class="crt-frame">
+      <div class="term crt"><div class="flick">
+<span class="a-topbar"><b>[0] minicode*</b><span>1:agent</span><span>2:tools</span><span class="a-tb-dim">│</span><span>glm-5.3-flash</span><span class="a-tb-dim">│</span><span>MEM 42%</span><span class="a-tb-dim">│</span><span>14:32:05</span></span><span class="a-dim">[00.02] CFG   config.toml · 3 tools armed</span>
+<span class="a-dim">[00.03] LLM   glm-5.3-flash linked · 128k ctx</span>
+<span class="a-dim">[00.03] TUI   phosphor renderer ok · 60fps</span>
+<span class="a-glow">█   █ ███ █   █ ███  ███  ███  ███  ████ </span><span class="a-mid">
+██ ██  █  ██  █  █  █    █   █ █  █ █
+</span><span class="a-glow">█ █ █  █  █ █ █  █  █    █   █ █  █ ███
+</span><span class="a-mid">█   █  █  █  ██  █  █    █   █ █  █ █
+</span><span class="a-glow">█   █ ███ █   █ ███  ███  ███  ███  ████ </span><span class="a-dim">
+PHOSPHOR BUILD v0.1.0 · 60HZ · CRT-1</span>
+<span class="a-dim">────────────────────────────────────────────</span>
+<span class="a-hi">▸ QUERY</span><span class="a-dim"> ────────────────────────────────────</span>
+  <span class="a-hi">这个仓库的结构是怎样的?</span>
+<span class="a-dim">│ TOOL │</span> <span class="a-amb a-glow-amb">grep</span><span class="a-dim">("func ", files_with_matches)</span>
+<span class="a-dim">├─ hit 12 files · 0.2s ·</span> <span class="a-hi">OK</span>
+<span class="a-dim">├─ 单模块 Go 项目</span>
+<span class="a-dim">│   ├─ cmd/minicode 是入口</span>
+<span class="a-dim">│   └─ internal/ 下 10 个包:config agent tools llm tui</span>
+<span class="a-dim">└─ eval 10/10 通过</span>
+<span class="a-dim">├─ TURN 001 · IN 1,244 · OUT 356 · 8.4S</span>
+<span class="a-hi">▸ INPUT</span> <span class="a-cursor">█</span><span class="a-dim">  ⠸ awaiting instructions</span></div>
+      <div class="a-keys"><span>^C QUIT</span><span>TAB MODE</span><span>/ CMDS</span><span>? HELP</span><span>⏎ SEND</span></div>
+      </div>
+    </div>
+    </div>
+  </div>
+
+  <div class="after">
+    <div>
+      <p class="state-label">第二状态 · 「/」命令菜单</p>
+      <div class="termwrap" style="max-width: 480px;">
+        <div class="term crt" style="min-width: 0;">
+<span class="a-dim">╔═ COMMANDS ════════════════════════╗</span>
+<span class="a-menu-row sel">› model    切换模型</span><span class="a-menu-row">  session  会话管理</span><span class="a-menu-row">  stats    用量统计</span><span class="a-menu-row">  exit     退出</span><span class="a-dim">╚═══════════════════════════════════╝</span>
+<span class="a-dim">↑↓ 选择 · ⏎ 确认 · ESC 收起</span></div>
+      </div>
+    </div>
+    <ul class="notes">
+      <li><b>开机自检</b>:启动 300ms 内打完 CFG/LLM/TUI 三行日志——仪器开机的心跳,之后永不打扰。</li>
+      <li><b>全大写段落标签</b>(QUERY / TOOL / TURN / INPUT)+ <code>▸</code> 引导符,扫读靠标签不靠颜色数量。</li>
+      <li><b>tmux 顶栏</b>扛全局状态(会话名、模型、内存、时钟),底栏反色键位栏扛操作提示。</li>
+      <li><b>双层树轨</b> <code>├─ └─ │</code> 组织回答结构,替代 markdown 渲染,零依赖。</li>
+      <li>错误态:整框边框转琥珀 <code>#FFB000</code>,顶栏打出 <code>ERR</code> 段——仪器的告警灯。</li>
+    </ul>
+  </div>
+
+  <div class="specs">
+    <div class="spec"><h3>色板</h3>
+      <div class="swatches">
+        <span class="sw"><i style="background:#050A06"></i>#050A06 屏底</span>
+        <span class="sw"><i style="background:#33FF66"></i>#33FF66 磷光</span>
+        <span class="sw"><i style="background:#43E87B"></i>#43E87B 正文</span>
+        <span class="sw"><i style="background:#2E9E57"></i>#2E9E57 暗绿</span>
+        <span class="sw"><i style="background:#FFB000"></i>#FFB000 告警</span>
+        <span class="sw"><i style="background:#FF5555"></i>#FF5555 错误</span>
+      </div>
+    </div>
+    <div class="spec"><h3>字符词汇</h3>
+      <p>双线框 <code>╔ ═ ╡ ╞ ║ ╚ ╝</code> · 树轨 <code>├─ └─ │</code> · 引导 <code>▸ ›</code> · 光标 <code>█</code> · 转轮 <code>⠋⠙⠹⠸⠼⠴⠦⠧</code> · 分隔 <code>────</code></p>
+      <p class="muted">块字 banner 为 5 行点阵字模,程序内查表生成,不自带字体。</p>
+    </div>
+    <div class="spec"><h3>动效规格</h3>
+      <p class="motion-row"><span><b>CRT 闪烁</b></span><span>7s 循环 · ±3% 亮度</span></p>
+      <p class="motion-row"><span><b>光标步进</b></span><span>1.06s steps · 无缓动</span></p>
+      <p class="motion-row"><span><b>字标辉光</b></span><span>4s 呼吸 · text-shadow</span></p>
+      <p class="muted">动效是"磷光余晖"的物理暗示,不是装饰;全部可 <code>--no-crt</code> 关闭。</p>
+    </div>
+    <div class="spec"><h3>落地(Go)</h3>
+      <p>纯 ANSI SGR(1/2/32/33)+ lipgloss 前景色即可;扫描线用终端模拟器特性或省略。</p>
+      <p class="muted">零背景色块,ssh / tmux / scrollback 全环境最稳;工作量约 1 天。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================================================================ B -->
+<section class="dir" id="paper">
+  <div class="dir-head"><span class="dir-tag">B</span><h2>纸白 Paperwhite <small>· 简约风</small></h2></div>
+  <p class="tagline">印刷品逻辑:<b>纸是底,墨是字,空行是节奏</b>。启动只有一行小字,工具调用是一句耳语,回答用衬线正文排版。没有状态栏——状态变化时才出现一行提示,然后退场。</p>
+  <div class="chips">
+    <span class="chip">世界观 <b>iA Writer / 印刷排版</b></span>
+    <span class="chip">主题 <b>纯明 · 纸白</b></span>
+    <span class="chip">迁移成本 <b>最低</b></span>
+    <span class="chip">个性 <b>安静克制</b></span>
+  </div>
+  <div class="axes" aria-label="风格坐标">
+    <div class="axis"><span>复古</span><div class="track"><i style="--p:62%"></i></div><span>现代</span></div>
+    <div class="axis"><span>单色</span><div class="track"><i style="--p:4%"></i></div><span>彩色</span></div>
+    <div class="axis"><span>静</span><div class="track"><i style="--p:8%"></i></div><span>动</span></div>
+  </div>
+
+  <div class="paperwrap">
+    <div class="paper">
+<span class="p-dim">MINICODE 0.1.0 — GLM-5.3-FLASH</span>
+
+<span class="p-faint">                                                                   </span>
+这个仓库的结构是怎样的?
+<span class="p-dim">读了 3 个文件 · 0.2 秒</span>
+
+<span class="p-serif">单模块 Go 项目。入口在 cmd/minicode;internal/ 下 10 个包,</span>
+<span class="p-serif">config → agent → tools → llm 是核心链路,评测 10/10 通过。</span>
+
+<span class="p-hair">──────────────────────────────────────────────────────</span>
+<span class="p-dim">¹  1,244 进 · 356 出 · 8.4 秒</span>
+
+<span class="p-dim">写点什么,或输入 / 命令</span> <span class="p-caret">▏</span>
+<span class="p-dim" style="font-style:italic;">plan</span></div>
+  </div>
+
+  <div class="after">
+    <div>
+      <p class="state-label">第二状态 · 权限询问与状态耳语</p>
+      <div class="paperwrap" style="max-width: 520px;">
+        <div class="paper" style="min-width:0;">
+
+<span class="p-serif">minicode 想运行 </span><span>go test ./...</span><span class="p-serif">。</span>
+<span class="p-dim">y 允许 · n 拒绝 · a 本次会话全部允许</span>
+
+<span class="p-hair">──────────────────────────────</span>
+<span class="p-dim">已切换到 plan 模式</span> <span class="p-faint">(3 秒后淡出)</span>
+</div>
+      </div>
+    </div>
+    <ul class="notes">
+      <li><b>启动一行</b>:版本与模型,小号大写灰字,其余交给空白。与 A 的开机自检、C 的渐变字标形成三个极端。</li>
+      <li><b>回答用衬线</b>:正文 15px/1.85 衬线,界面标签 11px 大写 mono——"书页 + 页边注"两种声音。</li>
+      <li><b>耳语式系统行</b>:工具调用、用量统计都是一句话小灰字;上标轮次号 <code>¹</code> 是唯一的计数语言。</li>
+      <li><b>状态栏不存在</b>:模式词(<code>plan</code> 斜体)随输入框出现,变更提示 3 秒淡出。界面只在需要时存在。</li>
+      <li><b>静是纪律</b>:动效预算 3 处、各 ≤200ms、不循环——光标呼吸、新行浮现、耳语淡出。</li>
+    </ul>
+  </div>
+
+  <div class="specs">
+    <div class="spec"><h3>色板</h3>
+      <div class="swatches">
+        <span class="sw"><i style="background:#FAFAF8"></i>#FAFAF8 纸</span>
+        <span class="sw"><i style="background:#191917"></i>#191917 墨</span>
+        <span class="sw"><i style="background:#6E6E66"></i>#6E6E66 注</span>
+        <span class="sw"><i style="background:#E3E3DC"></i>#E3E3DC 发丝线</span>
+        <span class="sw"><i style="background:#B3423A"></i>#B3423A 误(唯一彩色)</span>
+      </div>
+    </div>
+    <div class="spec"><h3>字体与版式</h3>
+      <p>正文 = 系统衬线 15px / 1.85;界面 = mono 11px 大写 +0.08em 间距;发丝线 1px 分隔"轮次"。</p>
+      <p class="muted">节奏:1 空行 = 换气,2 空行 = 换段;信息层级全部由留白承担。</p>
+    </div>
+    <div class="spec"><h3>动效预算</h3>
+      <p class="motion-row"><span><b>光标呼吸</b></span><span>2.2s · opacity .25↔1</span></p>
+      <p class="motion-row"><span><b>新行浮现</b></span><span>150ms · 一次性</span></p>
+      <p class="motion-row"><span><b>耳语淡出</b></span><span>200ms · 3s 后触发</span></p>
+      <p class="muted">无循环动效;这是设计约束,不是缺失。</p>
+    </div>
+    <div class="spec"><h3>落地(Go)</h3>
+      <p>零依赖路线:标准库 ANSI 前景 8 色即可表达;明色终端原生适配。</p>
+      <p class="muted">markdown 渲染走 glamour light 主题;工作量约半天,最省。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================================================================ C -->
+<section class="dir" id="spectrum">
+  <div class="dir-head"><span class="dir-tag">C</span><h2>光谱 Spectrum <small>· 全彩动效</small></h2></div>
+  <p class="tagline">synthwave × charmbracelet 最大化:<b>渐变字标、逐工具着色、实时计量条、会旋转的占位符、完成礼花</b>。颜色和动效全开——但正文永远高对比纯色,渐变只上 chrome,是纪律内的狂欢。</p>
+  <div class="chips">
+    <span class="chip">世界观 <b>crush × synthwave</b></span>
+    <span class="chip">主题 <b>深紫夜 · 霓虹</b></span>
+    <span class="chip">迁移成本 <b>高(需固定底栏)</b></span>
+    <span class="chip">个性 <b>最抢眼</b></span>
+  </div>
+  <div class="axes" aria-label="风格坐标">
+    <div class="axis"><span>复古</span><div class="track"><i style="--p:82%"></i></div><span>现代</span></div>
+    <div class="axis"><span>单色</span><div class="track"><i style="--p:96%"></i></div><span>彩色</span></div>
+    <div class="axis"><span>静</span><div class="track"><i style="--p:94%"></i></div><span>动</span></div>
+  </div>
+
+  <div class="neonwrap">
+    <div class="neon">
+<span class="gradwm">minicode</span>  <span class="n-dim">v0.1.0</span>
+<span class="n-dim">glm-5.3-flash · 128k · ~/w/P/minicode · </span><span class="meter"><i></i></span> <span class="n-lime">42%</span>
+
+<span class="chip2 n-sec">you ▸</span> 这个仓库的结构是怎样的?
+<span class="chip2 n-cy">⌁ grep</span> <span class="n-dim">"func " · </span><span class="n-cy">▁▃▅▇▅▃</span><span class="n-dim"> 12 files · 0.2s</span>
+<span class="p-serif" style="font-size:14.5px; color:#EAE6FF;">单模块 Go 项目:cmd/minicode 是入口,internal/ 下 10 个包,</span>
+<span class="p-serif" style="font-size:14.5px; color:#EAE6FF;">核心链路 config → agent → tools → llm,评测 10/10。</span>
+<span class="sparkle">✦</span> <span class="n-lime">turn 1 · in 1,244 · out 356 · 8.4s</span>
+
+<span class="n-input"><span class="ph-cycle"><span class="n-dim">想做什么?</span><span class="n-dim">Brrrrr…</span><span class="n-dim">Ready!</span></span></span>
+<div class="n-status"><b class="st-code">▌CODE</b><b class="st-model">glm-5.3-flash</b><b class="st-ctx">▰▰▰▱▱ 42% ctx</b><b class="st-q">2 queued</b></div></div>
+  </div>
+
+  <div class="after">
+    <div>
+      <p class="state-label">第二状态 · 流式输出中</p>
+      <div class="neonwrap" style="max-width: 560px;">
+        <div class="neon" style="min-width:0;">
+<span class="eq"><i></i><i></i><i></i><i></i><i></i></span> <span class="n-sec">streaming</span> <span class="n-dim">· glm-5.3-flash · 58% ctx</span>
+<span class="shimmer">核心链路 config → agent → tools → llm,正在写 eval 结果</span><span class="n-cy">▓▓▓▓░░</span>
+<span class="chip2 n-amb">⌛ queued ▸ 把 eval 也跑一遍</span>
+<span class="n-dim">esc 打断 · ⏥ 排队一条新消息</span></div>
+      </div>
+    </div>
+    <ul class="notes">
+      <li><b>渐变字标</b> 300% 色带 6s 循环推移,四色路过紫→品红→青→柠;仅品牌元素可渐变,正文 <code>#EAE6FF</code> 永远纯色。</li>
+      <li><b>逐工具着色</b>:grep 青、bash 柠、read 品红、write 粉——颜色即工具语义,扫一眼就知道它在干什么。</li>
+      <li><b>实时计量</b>:ctx 条渐变充盈 + 光泽往复;流式时均衡器起舞,完成后 <code>✦</code> 礼花一次性弹出。</li>
+      <li><b>占位符轮换</b>(想做什么?/ Brrrrr… / Ready!)与输入框辉光 8s 变色循环,是 crush 家族的幽默感。</li>
+      <li><b>代价</b>:圆角盒 + 辉光 + 状态条需要固定底部区域(向 alt-screen 迈半步),line-mode 纯 scrollback 会碎。</li>
+    </ul>
+  </div>
+
+  <div class="specs">
+    <div class="spec"><h3>色板</h3>
+      <div class="swatches">
+        <span class="sw"><i style="background:#0B0714"></i>#0B0714 底</span>
+        <span class="sw"><i style="background:#171029"></i>#171029 面板</span>
+        <span class="sw"><i style="background:#6B50FF"></i>#6B50FF 主</span>
+        <span class="sw"><i style="background:#FF60FF"></i>#FF60FF 副</span>
+        <span class="sw"><i style="background:#00E5FF"></i>#00E5FF 青</span>
+        <span class="sw"><i style="background:#B8FF5C"></i>#B8FF5C 柠</span>
+        <span class="sw"><i style="background:#FFB86C"></i>#FFB86C 橙</span>
+        <span class="sw"><i style="background:#FF5C8A"></i>#FF5C8A 粉</span>
+      </div>
+    </div>
+    <div class="spec"><h3>渐变令牌</h3>
+      <p><code>brand</code> 90° #6B50FF→#FF60FF · <code>spectrum</code> #6B50FF→#00E5FF→#B8FF5C</p>
+      <p class="muted">纪律:渐变只上字标、计量条、徽章底;正文与代码永不渐变。</p>
+    </div>
+    <div class="spec"><h3>动效清单</h3>
+      <p class="motion-row"><span><b>字标推移</b></span><span>6s linear 循环</span></p>
+      <p class="motion-row"><span><b>计量光泽</b></span><span>2.8s ease 往复</span></p>
+      <p class="motion-row"><span><b>流式扫光</b></span><span>1.8s linear 循环</span></p>
+      <p class="motion-row"><span><b>均衡器</b></span><span>0.9s · 5 柱错峰</span></p>
+      <p class="motion-row"><span><b>框辉光变色</b></span><span>8s 三相循环</span></p>
+      <p class="motion-row"><span><b>占位符轮换</b></span><span>9s · 3 词</span></p>
+      <p class="motion-row"><span><b>完成礼花</b></span><span>0.6s 一次性 · 回弹</span></p>
+    </div>
+    <div class="spec"><h3>落地(Go)</h3>
+      <p>lipgloss 全量 + bubbletea(固定底部 composer 区 + alt-screen 半步)。</p>
+      <p class="muted">工作量约 2–3 天;demo、录屏、开源门面收益最大。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================================================================ VS -->
+<section class="vs" id="vs">
+  <h2 class="vs-h">对比与选择</h2>
+  <div class="matrix">
+    <table>
+      <tr><th>维度</th><th>A 磷光</th><th>B 纸白</th><th>C 光谱</th></tr>
+      <tr><td>一眼印象</td><td><b>一台仪器</b></td><td><b>一页纸</b></td><td><b>一场灯光秀</b></td></tr>
+      <tr><td>个性强度</td><td>最强怀旧</td><td>安静克制</td><td>最抢眼</td></tr>
+      <tr><td>信息密度</td><td>高(双栏+树轨)</td><td>低(留白扛层级)</td><td>中高(彩色分域)</td></tr>
+      <tr><td>动效量</td><td>3 处 · 皆可关</td><td>3 处 · ≤200ms</td><td>8+ 处 · 循环为主</td></tr>
+      <tr><td>实现成本</td><td>≈1 天(纯 ANSI)</td><td>≈半天(零依赖)</td><td>≈2–3 天(bubbletea)</td></tr>
+      <tr><td>scrollback 稳健性</td><td>最好</td><td>最好</td><td>需固定底部区</td></tr>
+      <tr><td>适用场景</td><td>ssh / 慢终端 / 深夜驾驶舱</td><td>白天工作 / 挂在旁边看 / 给同事演示</td><td>录屏 / 产品 demo / 项目门面</td></tr>
+    </table>
+  </div>
+  <div class="verdict">
+    <p>三个世界已拉到风格空间的三个角落:<b>年代感、色饱和、动效量三轴全部错开</b>,这次不存在"都差不多"的问题——只有"你要哪种性格"的问题。</p>
+    <p><b>按主场景选</b>:长期个人驾驶舱选 <b>A</b>(仪器感越用越顺眼);白天与他人共用屏幕选 <b>B</b>(衬线正文最体面);要当项目门面、录屏传播选 <b>C</b>(第一眼即记忆点)。不建议混搭——三个方向的语法互斥,A 的全大写标签进 C 会土,C 的渐变进 A 会脏;选定一个世界,一次做穿。</p>
+  </div>
+</section>
+
+<footer class="colophon">
+  规格均为设计推演值,选定方向后按本页色板/字符/动效表出实现票;终端字形以等宽字体渲染为准。
+</footer>
+
+</body>
+</html>

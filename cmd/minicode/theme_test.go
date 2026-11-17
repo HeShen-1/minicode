@@ -1,0 +1,115 @@
+package main
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/HeShen-1/minicode/internal/permission"
+	"github.com/HeShen-1/minicode/internal/theme"
+)
+
+// 每个测试结束还原主题:热切测试污染的是包级 statusTheme。
+func withTheme(t *testing.T, th theme.Theme) {
+	t.Helper()
+	old := statusTheme
+	SetStatusTheme(th)
+	t.Cleanup(func() { SetStatusTheme(old) })
+}
+
+// plain 主题下,状态行与历史形态逐字节一致:整线 SGR2 faint 包裹、值 256 色 243。
+func TestPlainChromeUnchanged(t *testing.T) {
+	withTheme(t, theme.Plain())
+	line := renderStatusLine(statusState{Model: "m", Profile: "p", Mode: permission.ModeDefault, TokensIn: 1, TokensOut: 2, Turn: 3, MaxTurns: 20})
+	if plain := ansi.Strip(line); plain != "m | p | default | in 1 out 2 | turn 3/20" {
+		t.Fatalf("剥色后文本形态, got %q", plain)
+	}
+	if !strings.Contains(line, "\x1b[2m") || !strings.Contains(line, "\x1b[38;5;243m") {
+		t.Fatalf("plain 必须保留历史的 faint+243 双层样式, got %q", line)
+	}
+}
+
+// 换主题后:状态行分隔符/颜色变、提示词变、回答前缀变——热切对渲染即时生效。
+func TestThemedChromeRendersThemeTokens(t *testing.T) {
+	withTheme(t, theme.Phosphor())
+	line := renderStatusLine(statusState{Model: "glm", Profile: "default", Mode: permission.ModeYolo, TokensIn: 7, TokensOut: 8, Turn: 1, MaxTurns: 20})
+	if plain := ansi.Strip(line); !strings.Contains(plain, "glm │ default │ yolo │ in 7 out 8 │ turn 1/20") {
+		t.Fatalf("phosphor 状态行用 │ 分隔, got %q", plain)
+	}
+	if !strings.Contains(line, "\x1b[38;2;") {
+		t.Fatal("phosphor 状态行必须真彩色")
+	}
+
+	withTheme(t, theme.Paperwhite())
+	if got := ansi.Strip(theme.Paperwhite().RenderPrompt()); got != "▏ " {
+		t.Fatalf("paperwhite 提示符, got %q", got)
+	}
+	if got := answerPrefix("hello"); got != "\n" {
+		t.Fatalf("paperwhite 回答前缀为空(正文直接开始), got %q", got)
+	}
+	if got := answerPrefix("hello\n"); got != "" {
+		t.Fatalf("多行粘贴同样为空, got %q", got)
+	}
+}
+
+// /theme:清单列出全部主题并标记当前;/theme <名> 热切成功;未知名报错不崩。
+func TestRunSlashThemeListAndSwitch(t *testing.T) {
+	withTheme(t, theme.Plain())
+	var buf bytes.Buffer
+	captureStatusLine(t, &buf)
+	themes := map[string]theme.Theme{"plain": theme.Plain(), "phosphor": theme.Phosphor()}
+	st := &slashState{
+		status: &statusState{Mode: permission.ModeDefault},
+		themes: themes,
+		out:    &buf,
+	}
+
+	if !runSlash("/theme", st) {
+		t.Fatal("/theme 必须本地消化")
+	}
+	out := buf.String()
+	if !strings.Contains(out, "当前主题:plain") || !strings.Contains(out, "phosphor") {
+		t.Fatalf("清单必须含当前主题与全部可用主题, got %q", out)
+	}
+
+	buf.Reset()
+	if !runSlash("/theme phosphor", st) {
+		t.Fatal("/theme <名> 必须本地消化")
+	}
+	if !strings.Contains(buf.String(), "已切换主题:phosphor") {
+		t.Fatalf("热切成功文案, got %q", buf.String())
+	}
+	if statusTheme.Name != "phosphor" {
+		t.Fatalf("热切必须替换包级主题, got %s", statusTheme.Name)
+	}
+
+	buf.Reset()
+	if !runSlash("/theme nope", st) {
+		t.Fatal("未知主题同样本地消化")
+	}
+	if !strings.Contains(buf.String(), "未知主题 nope") {
+		t.Fatalf("未知主题报错, got %q", buf.String())
+	}
+	if statusTheme.Name != "phosphor" {
+		t.Fatal("失败的热切不得改变当前主题")
+	}
+}
+
+// replChrome 进度行:按主题渲染并带换行(经注入 writer,生产环境由
+// lipgloss.Writer 按终端能力降级)。
+func TestReplChromeToolAndTurnLines(t *testing.T) {
+	withTheme(t, theme.Plain())
+	var buf bytes.Buffer
+	c := replChrome{w: &buf}
+	c.ToolCalled("grep", map[string]any{"pattern": "func "}, "hit")
+	c.TurnStats(2, 20, 100, 5)
+	out := buf.String()
+	if !strings.Contains(out, `  [tool] grep(map[pattern:func ]) → "hit"`) {
+		t.Fatalf("plain 工具行 = 历史格式, got %q", out)
+	}
+	if !strings.Contains(out, "  [turn 2/20] in=100 out=5") {
+		t.Fatalf("plain 回合行 = 历史格式, got %q", out)
+	}
+}

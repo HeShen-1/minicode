@@ -8,9 +8,11 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"charm.land/lipgloss/v2"
 
 	"github.com/HeShen-1/minicode/internal/agent"
 	"github.com/HeShen-1/minicode/internal/config"
@@ -20,6 +22,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/sessions"
 	"github.com/HeShen-1/minicode/internal/task"
+	"github.com/HeShen-1/minicode/internal/theme"
 	"github.com/HeShen-1/minicode/internal/tools"
 )
 
@@ -34,11 +37,13 @@ func main() {
 				return err
 			}
 			resumeID, _ := cmd.Flags().GetString("resume")
-			return repl(mode, resumeID)
+			themeFlag, _ := cmd.Flags().GetString("theme")
+			return repl(mode, resumeID, themeFlag)
 		},
 	}
 	root.Flags().String("mode", "default", "权限档位: default|work|plan|yolo")
 	root.Flags().StringP("resume", "r", "", "恢复历史会话(id 见 minicode sessions,可用唯一前缀)")
+	root.Flags().String("theme", "", "主题: plain|phosphor|paperwhite|spectrum|自定义名(覆盖 .minicode.toml 的 theme 键)")
 	root.AddCommand(&cobra.Command{
 		Use:   "eval",
 		Short: "跑 10 任务评测集(改完 prompt/代码后回归)",
@@ -88,7 +93,28 @@ func (p *streamPrinter) ThinkingDelta(string) {
 		return
 	}
 	p.inThink = true
-	fmt.Fprint(p.w, statusDimStyle.Render("  (thinking…)")+"\n")
+	fmt.Fprint(p.w, statusTheme.RenderThinking()+"\n")
+}
+
+// replChrome 是 agent 进度行的主题渲染器(主题系统):工具/回合行按当前
+// 主题着色,写经 lipgloss.Writer——非 TTY 自动剥色,与状态行同一条降级路。
+// 热切主题(/theme)后无需通知:每次渲染都读 statusTheme 当下值。
+// w 是测试缝:生产零值走 lipgloss.Writer,测试换成可观察 buffer。
+type replChrome struct{ w io.Writer }
+
+func (c replChrome) out() io.Writer {
+	if c.w != nil {
+		return c.w
+	}
+	return lipgloss.Writer
+}
+
+func (c replChrome) ToolCalled(name string, input map[string]any, preview string) {
+	fmt.Fprintln(c.out(), statusTheme.RenderToolLine(name, input, preview))
+}
+
+func (c replChrome) TurnStats(turn, max, in, out int) {
+	fmt.Fprintln(c.out(), statusTheme.RenderTurnLine(turn, max, in, out))
 }
 
 // listSessions 会话列表:sessions 子命令的输出。一行 = 时间 + id + 首问摘要,
@@ -177,30 +203,32 @@ func feedReads(reads *tools.ReadTracker, base, resumeID string) {
 // 预打的字不再从画面上消失但留在缓冲里(Review #13)。非交互路径缓冲恒空,
 // 输出与历史提示逐字节一致。
 func replPrompt(src *lineSource) string {
-	return "\n你> " + src.Current()
+	return "\n" + statusTheme.RenderPrompt() + src.Current()
 }
 
 // answerPrefix 回答开始前的 "agent> " 前缀(#25):TTY 的 Enter 不回显换行,
 // 直接落 "agent> " 会粘在已键入文字后("你> helloagent>")。提交行不带换行尾
 // 时补一个行分隔;多行粘贴自带换行尾时不再补,避免回答前多出空行。
+// 前缀取自当前主题(plain = "agent> ";纸白/光谱 = 空,正文直接开始)。
 func answerPrefix(line string) string {
 	if strings.HasSuffix(line, "\n") {
-		return "agent> "
+		return statusTheme.RenderAnswer()
 	}
-	return "\nagent> "
+	return "\n" + statusTheme.RenderAnswer()
 }
 
 // ===== 内置 REPL 命令(#25)=====
 
-// slashState 是 /new 要摸到的 REPL 会话状态:指针直通 repl 的活局部量,
+// slashState 是 /new、/theme 要摸到的 REPL 会话状态:指针直通 repl 的活局部量,
 // /new 在提问入口就地复位,不需要发明第二份状态。
 type slashState struct {
-	messages *[]llm.Message     // 跨轮对话历史(模型唯一的记忆)
-	rec      *sessions.Recorder // 会话事件流记录器
-	meta     *sessions.Meta     // 下一个会话文件的元信息(StartedAt 定文件名)
-	model    string             // provider 实际模型 id(元信息必须同源)
-	status   *statusState       // 状态行数据(token/turn 计数在这里归零)
-	out      io.Writer          // 本地回显(消息/清单/报错;状态行走 printStatus)
+	messages *[]llm.Message          // 跨轮对话历史(模型唯一的记忆)
+	rec      *sessions.Recorder      // 会话事件流记录器
+	meta     *sessions.Meta          // 下一个会话文件的元信息(StartedAt 定文件名)
+	model    string                  // provider 实际模型 id(元信息必须同源)
+	status   *statusState            // 状态行数据(token/turn 计数在这里归零)
+	themes   map[string]theme.Theme  // 全部可用主题(/theme 清单与热切)
+	out      io.Writer               // 本地回显(消息/清单/报错;状态行走 printStatus)
 }
 
 // runSlash 内置斜杠命令(#25):/new 真开新会话,/help 列清单,未知 /xxx
@@ -220,24 +248,66 @@ func runSlash(q string, st *slashState) bool {
 	case "/help":
 		fmt.Fprintln(st.out, "内置命令(以 / 开头的输入都是本地命令,不会发给模型):")
 		fmt.Fprintln(st.out, "  /new   开新会话:清空对话历史,下一个问题落进全新会话文件,token/turn 计数归零")
+		fmt.Fprintln(st.out, "  /theme 列出全部主题;/theme <名> 热切当前主题(内置四款,可在 .minicode.toml [themes.*] 自定义)")
 		fmt.Fprintln(st.out, "  /help  列出内置命令(本清单)")
 		fmt.Fprintln(st.out, "  退出:exit / quit,或等待输入时按 Ctrl-C")
 		return true
+	case "/theme":
+		fmt.Fprintf(st.out, "当前主题:%s。可用主题:\n", statusTheme.Name)
+		for _, name := range sortedThemeNames(st.themes) {
+			t := st.themes[name]
+			mark := "  "
+			if name == statusTheme.Name {
+				mark = "▸ "
+			}
+			fmt.Fprintf(st.out, "  %s%-12s %s\n", mark, name, t.Desc)
+		}
+		fmt.Fprintln(st.out, "切换:/theme <名>;自定义:在 .minicode.toml 写 [themes.<名>](base 派生,改哪个字段写哪个字段)。")
+		return true
 	default:
+		if name, ok := strings.CutPrefix(q, "/theme "); ok {
+			name = strings.TrimSpace(name)
+			t, ok := st.themes[name]
+			if !ok {
+				fmt.Fprintf(st.out, "未知主题 %s。/theme 查看可用清单。\n", name)
+				return true
+			}
+			SetStatusTheme(t)
+			fmt.Fprintf(st.out, "已切换主题:%s(%s)。提示词/状态行即刻生效。\n", t.Name, t.Desc)
+			printStatus(*st.status)
+			return true
+		}
 		fmt.Fprintf(st.out, "未知命令 %s(内置命令用 /help 查看;若要正常提问,请不要以 / 开头)。\n", q)
 		return true
 	}
 }
 
+// sortedThemeNames 主题清单的稳定排序(/theme 列表按名字序,内置与自定义混排)。
+func sortedThemeNames(themes map[string]theme.Theme) []string {
+	names := make([]string, 0, len(themes))
+	for n := range themes {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	return names
+}
+
 // repl 与 eval 走同一条配置路径:LoadSecretEnv(兜底 env)→ config.Load(选 provider)
 // → llm.NewProvider(protocol 决定适配器)。密钥只在环境变量里,不落盘。
-func repl(mode permission.Mode, resumeID string) error {
+// 主题(themeFlag --theme > toml > plain)在 provider 之后装载:主题错误
+// 与配置错误同待遇——启动即报错点名,绝不静默回落。
+func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	config.LoadSecretEnv() // 必须在 Load 之前(secret.env 兜底终端缺的 env)
 	base := config.BaseDir()
 	sel, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("provider 配置: %w", err)
 	}
+	cur, themes, err := config.LoadTheme(themeFlag)
+	if err != nil {
+		return fmt.Errorf("主题配置: %w", err)
+	}
+	SetStatusTheme(cur)
 	model, err := llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL, sel.APIKeyEnv)
 	if err != nil {
 		return fmt.Errorf("provider 构造: %w", err)
@@ -327,9 +397,18 @@ func repl(mode permission.Mode, resumeID string) error {
 		Out:    os.Stdout,
 		Events: rec,                   // agent loop 的 turn/message 事件走同一记录器
 		Opts:   config.GenerateOpts(), // #18:默认 nil = GLM thinking 关;MINI_AGENT_THINKING=1 显式开
+		Chrome: replChrome{},          // 进度行按主题着色(热切即时生效)
 	}
-	fmt.Printf("minicode 已启动 (provider=%s, model=%s, profile=%s, mode=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。\n",
-		sel.Name, sel.Model, config.Profile(), mode, base)
+	// 启动横幅 = 主题的第一屏(plain 的 "line" 形态与历史 printf 逐字节一致;
+	// 其余主题 quiet/boot/wordmark)。经 lipgloss.Writer:非 TTY 自动剥色。
+	statusTheme.WriteBanner(lipgloss.Writer, theme.BannerInfo{
+		Version:  config.Version,
+		Provider: sel.Name,
+		Model:    sel.Model,
+		Profile:  config.Profile(),
+		Mode:     string(gate.Mode()),
+		Dir:      base,
+	})
 	// 状态行(#24):启动即刷一行;此前提后刷时机不变;回合结束与 Shift+Tab
 	// 换档时各刷一次;/new 立即刷归零行(#25)。
 	status := statusState{
@@ -360,15 +439,18 @@ func repl(mode permission.Mode, resumeID string) error {
 		meta:     &meta,
 		model:    sel.Model,
 		status:   &status,
+		themes:   themes,
 		out:      os.Stdout,
 	}
 	for {
-		fmt.Print(replPrompt(src)) // 回到等输入态只从这一个出口重绘(Review #12/#13)
+		// 回到等输入态只从这一个出口重绘(Review #12/#13)。经 lipgloss.Writer:
+		// 主题化提示词在非 TTY 自动剥色,plain 本就无色、逐字节不变。
+		fmt.Fprint(lipgloss.Writer, replPrompt(src))
 		var line string
 		select {
 		case l, ok := <-lines:
 			if !ok {
-				fmt.Println("\n再见!")
+				fmt.Fprintln(lipgloss.Writer, "\n"+statusTheme.RenderExit())
 				return nil
 			}
 			line = l
@@ -406,7 +488,9 @@ func repl(mode permission.Mode, resumeID string) error {
 		// 每轮动手前按当前档位重建 system prompt(#24):Shift+Tab 换档对模型
 		// 同样即时生效。只在 Run 间隙的主 goroutine 写,不与 agent goroutine 竞态。
 		ag.System = config.SystemPromptFor(config.Profile(), gate.Mode())
-		fmt.Print(answerPrefix(line)) // 回答另起一行(#25);提示词先落,正文/进度随后流入(打字机)
+		// 回答另起一行(#25);提示词先落,正文/进度随后流入(打字机)。
+		// 同样经 lipgloss.Writer:非 TTY 剥色。
+		fmt.Fprint(lipgloss.Writer, answerPrefix(line))
 		runCtx, cancel := context.WithCancel(context.Background())
 		printer := &streamPrinter{w: os.Stdout}
 		done := make(chan agent.RunResult, 1)

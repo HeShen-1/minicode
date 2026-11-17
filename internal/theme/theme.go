@@ -1,0 +1,539 @@
+// Package theme 是 minicode 的外观令牌系统(「配置即产品」的第一块落地):
+// 一切 REPL 铬件——提示词、回答前缀、工具/回合行、状态行、启动横幅、退出语——
+// 都从这里取颜色与字形。内置四主题:plain(与历史输出逐字节一致)、
+// phosphor(磷光 CRT)、paperwhite(纸白印刷)、spectrum(光谱全彩),
+// 用户主题在 .minicode.toml [themes.*] 派生/覆盖(config 包负责装载)。
+//
+// 设计约束:
+//   - 渲染出的字符串只在 TTY 上带 ANSI;非 TTY 由 lipgloss.Writer(colorprofile)
+//     在写出口统一降级剥色,包内不感知终端能力。
+//   - plain 主题的所有渲染结果 = 主题系统引入前的历史输出(评测/测试口径不动)。
+//     手段:plain 的颜色字段全空——空色 style 不产生任何 SGR。
+package theme
+
+import (
+	"fmt"
+	"io"
+	"slices"
+	"strconv"
+	"strings"
+
+	"charm.land/lipgloss/v2"
+)
+
+// Colors 是语义色板:角色命名,不按终端 16 色命名(换主题只改值)。
+// 值可以是 #RGB/#RRGGBB、0-255 的十进制 ANSI 索引,或基础 ANSI 色名;
+// 空串 = 不着色(plain 即全空)。
+type Colors struct {
+	Fg     string // 正文
+	Dim    string // 次级(系统行、回答前缀)
+	Faint  string // 最弱(标签、耳语)
+	Accent string // 强调(提示符、工具名、退出语)
+	Ok     string
+	Warn   string
+	Err    string
+}
+
+// Theme 是一套完整外观令牌。零值不可直接用——请从 Builtin(name) 或
+// config 的装载路径拿(内置或用户合并后的成品)。
+type Theme struct {
+	Name  string
+	Desc  string
+	Light bool // 明色终端主题(paperwhite);只是声明,不阻止在暗色终端用
+
+	Colors Colors
+
+	// Banner 启动横幅形态:line(今日一行)| quiet(纸白两行)| boot(磷光自检)
+	// | wordmark(光谱渐变字标)| off。
+	Banner string
+	// BannerGradient 是 wordmark 的渐变色标(≥2 个颜色,从左到右插值)。
+	BannerGradient []string
+
+	Prompt   string // REPL 提示词(不含前导换行;调用方补 "\n")
+	Answer   string // 回答前缀("" = 正文直接开始,纸白/光谱的世界观)
+	ExitLine string // 退出语
+
+	ToolLine string // 工具行模板,占位符 {name} {input} {preview}
+	TurnLine string // 回合行模板,占位符 {turn} {max} {in} {out}
+
+	// 状态行:段序 + 分隔符 + 两级颜色。FaintAttr 是 plain 的兼容位:
+	// 历史输出里"暗级"(状态行标签、思考占位)是 SGR 2 faint 属性而非颜色,
+	// plain 必须逐字节复刻;其余主题置 FaintAttr=false,暗级一律走颜色。
+	StatusSegments    []string // 词表: model | profile | mode | tokens | turn
+	StatusSep         string
+	FaintAttr         bool
+	StatusLabelColor  string
+	StatusValueColor  string
+}
+
+// ===== 内置主题 =====
+
+// Plain 是默认主题:颜色全空、模板 = 历史格式,渲染输出与主题系统引入前逐字节一致。
+func Plain() Theme {
+	return Theme{
+		Name:  "plain",
+		Desc:  "无主题(历史输出,评测/管道口径)",
+		Light: false,
+		Colors: Colors{Fg: "", Dim: "", Faint: "", Accent: "", Ok: "", Warn: "", Err: ""},
+		Banner:            "line",
+		Prompt:            "你> ",
+		Answer:            "agent> ",
+		ExitLine:          "再见!",
+		ToolLine:          "  [tool] {name}({input}) → {preview}",
+		TurnLine:          "  [turn {turn}/{max}] in={in} out={out}",
+		StatusSegments:    []string{"model", "profile", "mode", "tokens", "turn"},
+		StatusSep:         " | ",
+		FaintAttr:  true, // SGR 2,历史行为
+		StatusLabelColor:  "",
+		StatusValueColor:  "243", // 256 色深灰,历史行为
+	}
+}
+
+// Phosphor 磷光 CRT(极客风):单色磷光绿 + 开机自检 + 全大写段落标签。
+// 色板出处:.claude/tui-preview.html 方向 A。
+func Phosphor() Theme {
+	return Theme{
+		Name:  "phosphor",
+		Desc:  "磷光 CRT · 单色绿 · 开机自检(方向 A)",
+		Light: false,
+		Colors: Colors{
+			Fg: "#43E87B", Dim: "#2E9E57", Faint: "#1D6B3B", Accent: "#33FF66",
+			Ok: "#B6FFC9", Warn: "#FFB000", Err: "#FF5555",
+		},
+		Banner:  "boot",
+		Prompt:  "▸ ",
+		Answer:  "├─ ",
+		ExitLine: "─ SYSTEM HALT",
+		ToolLine: "│ TOOL │ {name}({input}) → {preview}",
+		TurnLine: "├─ TURN {turn}/{max} · IN {in} · OUT {out}",
+		StatusSegments:    []string{"model", "profile", "mode", "tokens", "turn"},
+		StatusSep:         " │ ",
+		FaintAttr:  false,
+		StatusLabelColor:  "#1D6B3B",
+		StatusValueColor:  "#2E9E57",
+	}
+}
+
+// Paperwhite 纸白(简约风):面向明色终端,墨色正文 + 耳语灰,动效近零。
+// 色板出处:.claude/tui-preview.html 方向 B。
+func Paperwhite() Theme {
+	return Theme{
+		Name:  "paperwhite",
+		Desc:  "纸白印刷 · 明色终端 · 耳语灰(方向 B)",
+		Light: true,
+		Colors: Colors{
+			Fg: "#191917", Dim: "#6E6E66", Faint: "#77776F", Accent: "#191917",
+			Ok: "#191917", Warn: "#B3423A", Err: "#B3423A",
+		},
+		Banner:  "quiet",
+		Prompt:  "▏ ",
+		Answer:  "", // 正文直接开始:纸白的世界观没有 "agent>" 这个声音
+		ExitLine: "— 再见 —",
+		ToolLine: "  {name}({input}) → {preview}",
+		TurnLine: "  · turn {turn}/{max} · in {in} out {out}",
+		StatusSegments:    []string{"model", "mode", "tokens", "turn"},
+		StatusSep:         " · ",
+		FaintAttr:  false,
+		StatusLabelColor:  "#77776F",
+		StatusValueColor:  "#6E6E66",
+	}
+}
+
+// Spectrum 光谱(全彩动效):深紫夜 + 霓虹四色,渐变只上品牌字标。
+// 色板出处:.claude/tui-preview.html 方向 C。
+func Spectrum() Theme {
+	return Theme{
+		Name:  "spectrum",
+		Desc:  "光谱霓虹 · 深紫夜 · 渐变字标(方向 C)",
+		Light: false,
+		Colors: Colors{
+			Fg: "#EAE6FF", Dim: "#8F87B8", Faint: "#5E5580", Accent: "#9F8AFF",
+			Ok: "#BDFC77", Warn: "#FFC888", Err: "#FF8CAC",
+		},
+		Banner:         "wordmark",
+		BannerGradient: []string{"#6B50FF", "#FF60FF", "#00E5FF", "#B8FF5C"},
+		Prompt:         "❯ ",
+		Answer:         "",
+		ExitLine:       "✦ bye",
+		ToolLine:       "  ⌁ {name}({input}) → {preview}",
+		TurnLine:       "  ✦ turn {turn}/{max} · in {in} out {out}",
+		StatusSegments:    []string{"model", "mode", "tokens", "turn"},
+		StatusSep:         " · ",
+		FaintAttr:  false,
+		StatusLabelColor:  "#5E5580",
+		StatusValueColor:  "#8F87B8",
+	}
+}
+
+// builtins 是内置主题注册表(名字 → 构造器;每次取拷贝,调用方可放心改)。
+var builtins = map[string]func() Theme{
+	"plain":      Plain,
+	"phosphor":   Phosphor,
+	"paperwhite": Paperwhite,
+	"spectrum":   Spectrum,
+}
+
+// Builtin 按名取内置主题(值拷贝);不存在返回 ok=false。
+func Builtin(name string) (Theme, bool) {
+	f, ok := builtins[name]
+	if !ok {
+		return Theme{}, false
+	}
+	return f(), true
+}
+
+// BuiltinNames 列出内置主题名(排序稳定,给 /theme 清单用)。
+func BuiltinNames() []string {
+	names := make([]string, 0, len(builtins))
+	for n := range builtins {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// ===== 合并与校验(用户主题的装载路径) =====
+
+// Overlay 把 src 的非零字段覆盖到 t 上(浅合并):用户主题永远以某个基座
+// (默认 plain)起步,只写自己想改的令牌,其余继承基座——半份主题也能用。
+// 切片字段 len>0 才覆盖(空切片视作"未写",避免误清基座)。
+func (t Theme) Overlay(src Theme) Theme {
+	out := t
+	if src.Name != "" {
+		out.Name = src.Name
+	}
+	if src.Desc != "" {
+		out.Desc = src.Desc
+	}
+	if src.Light {
+		out.Light = true
+	}
+	out.Colors.Fg = nonEmpty(t.Colors.Fg, src.Colors.Fg)
+	out.Colors.Dim = nonEmpty(t.Colors.Dim, src.Colors.Dim)
+	out.Colors.Faint = nonEmpty(t.Colors.Faint, src.Colors.Faint)
+	out.Colors.Accent = nonEmpty(t.Colors.Accent, src.Colors.Accent)
+	out.Colors.Ok = nonEmpty(t.Colors.Ok, src.Colors.Ok)
+	out.Colors.Warn = nonEmpty(t.Colors.Warn, src.Colors.Warn)
+	out.Colors.Err = nonEmpty(t.Colors.Err, src.Colors.Err)
+	if src.Banner != "" {
+		out.Banner = src.Banner
+	}
+	if len(src.BannerGradient) > 0 {
+		out.BannerGradient = src.BannerGradient
+	}
+	if src.Prompt != "" {
+		out.Prompt = src.Prompt
+	}
+	if src.Answer != "" {
+		out.Answer = src.Answer
+	}
+	if src.ExitLine != "" {
+		out.ExitLine = src.ExitLine
+	}
+	if src.ToolLine != "" {
+		out.ToolLine = src.ToolLine
+	}
+	if src.TurnLine != "" {
+		out.TurnLine = src.TurnLine
+	}
+	if len(src.StatusSegments) > 0 {
+		out.StatusSegments = src.StatusSegments
+	}
+	if src.StatusSep != "" {
+		out.StatusSep = src.StatusSep
+	}
+	if src.StatusLabelColor != "" {
+		out.FaintAttr = false // 显式给了标签色就不再走 faint 兼容位
+		out.StatusLabelColor = src.StatusLabelColor
+	}
+	if src.StatusValueColor != "" {
+		out.StatusValueColor = src.StatusValueColor
+	}
+	return out
+}
+
+func nonEmpty(base, src string) string {
+	if src != "" {
+		return src
+	}
+	return base
+}
+
+// Validate 校验令牌合法性:非法值显式报错点名(绝不静默失效——仓库一贯纪律)。
+// 内置主题构造即正确,此函数主要面向用户配置装载后的成品。
+func (t Theme) Validate() error {
+	colors := map[string]string{
+		"colors.fg":     t.Colors.Fg,
+		"colors.dim":    t.Colors.Dim,
+		"colors.faint":  t.Colors.Faint,
+		"colors.accent": t.Colors.Accent,
+		"colors.ok":     t.Colors.Ok,
+		"colors.warn":   t.Colors.Warn,
+		"colors.err":    t.Colors.Err,
+		"status_label_color":  t.StatusLabelColor,
+		"status_value_color":  t.StatusValueColor,
+	}
+	for _, c := range t.BannerGradient {
+		colors["banner_gradient"] = c
+	}
+	for name, v := range colors {
+		if err := validColor(v); err != nil {
+			return fmt.Errorf("theme %q %s: %w", t.Name, name, err)
+		}
+	}
+	switch t.Banner {
+	case "line", "quiet", "boot", "wordmark", "off":
+	case "":
+		return fmt.Errorf("theme %q: banner 为空(合法值: line|quiet|boot|wordmark|off)", t.Name)
+	default:
+		return fmt.Errorf("theme %q: 未知 banner %q(合法值: line|quiet|boot|wordmark|off)", t.Name, t.Banner)
+	}
+	if t.Banner == "wordmark" && len(t.BannerGradient) < 2 {
+		return fmt.Errorf("theme %q: wordmark 横幅需要 banner_gradient ≥2 个颜色", t.Name)
+	}
+	if err := hasPlaceholders(t.ToolLine, "{name}", "{input}", "{preview}"); err != nil {
+		return fmt.Errorf("theme %q tool_line: %w", t.Name, err)
+	}
+	if err := hasPlaceholders(t.TurnLine, "{turn}", "{max}", "{in}", "{out}"); err != nil {
+		return fmt.Errorf("theme %q turn_line: %w", t.Name, err)
+	}
+	for _, seg := range t.StatusSegments {
+		switch seg {
+		case "model", "profile", "mode", "tokens", "turn":
+		default:
+			return fmt.Errorf("theme %q: 未知 status_segments 段 %q(合法段: model|profile|mode|tokens|turn)", t.Name, seg)
+		}
+	}
+	return nil
+}
+
+// hasPlaceholders 检查模板含全部占位符:缺了就报错点名(模板少占位符 = 静默丢信息)。
+func hasPlaceholders(tpl string, want ...string) error {
+	for _, w := range want {
+		if !strings.Contains(tpl, w) {
+			return fmt.Errorf("模板缺占位符 %s(模板: %q)", w, tpl)
+		}
+	}
+	return nil
+}
+
+// validColor 校验颜色值:#RGB/#RRGGBB、0-255 十进制、基础 ANSI 色名;空串合法(不着色)。
+func validColor(c string) error {
+	if c == "" {
+		return nil
+	}
+	if strings.HasPrefix(c, "#") {
+		h := c[1:]
+		if len(h) != 3 && len(h) != 6 {
+			return fmt.Errorf("颜色 %q 不是 #RGB/#RRGGBB", c)
+		}
+		if _, err := strconv.ParseUint(h, 16, 32); err != nil {
+			return fmt.Errorf("颜色 %q 不是合法十六进制", c)
+		}
+		return nil
+	}
+	if n, err := strconv.Atoi(c); err == nil && n >= 0 && n <= 255 {
+		return nil
+	}
+	switch c {
+	case "default", "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white":
+		return nil
+	}
+	return fmt.Errorf("颜色 %q 无法识别(支持 #RRGGBB / 0-255 / 基础 ANSI 色名)", c)
+}
+
+// ===== 渲染(全部返回字符串;带不带色由颜色字段决定) =====
+
+func styleOf(color string) lipgloss.Style {
+	if color == "" {
+		return lipgloss.NewStyle()
+	}
+	return lipgloss.NewStyle().Foreground(lipgloss.Color(color))
+}
+
+// RenderPrompt 提示词(Accent;plain 空色 = 无样式)。
+func (t Theme) RenderPrompt() string { return styleOf(t.Colors.Accent).Render(t.Prompt) }
+
+// RenderAnswer 回答前缀(Dim);空串主题(纸白/光谱)必须渲染成真空串,
+// 不是"零宽的带色序列"。
+func (t Theme) RenderAnswer() string {
+	if t.Answer == "" {
+		return ""
+	}
+	return styleOf(t.Colors.Dim).Render(t.Answer)
+}
+
+// RenderExit 退出语(Accent)。
+func (t Theme) RenderExit() string { return styleOf(t.Colors.Accent).Render(t.ExitLine) }
+
+// RenderThinking 思考占位行(暗级:plain = SGR 2 faint 属性,其余 = Faint 色)。
+func (t Theme) RenderThinking() string {
+	return t.faintStyle().Render("  (thinking…)")
+}
+
+// faintStyle 是"暗级"样式的单一出口:plain 兼容位优先(SGR 2),
+// 其余主题用 Faint 颜色;两者都空 = 不着色。
+func (t Theme) faintStyle() lipgloss.Style {
+	if t.FaintAttr {
+		return lipgloss.NewStyle().Faint(true)
+	}
+	return styleOf(t.Colors.Faint)
+}
+
+// RenderToolLine 工具行:name 用 Accent,input/preview 用 Dim;
+// %v/%q 的值格式与主题系统之前完全一致(评测可比)。
+func (t Theme) RenderToolLine(name string, input map[string]any, preview string) string {
+	return strings.NewReplacer(
+		"{name}", styleOf(t.Colors.Accent).Render(name),
+		"{input}", styleOf(t.Colors.Dim).Render(fmt.Sprintf("%v", input)),
+		"{preview}", styleOf(t.Colors.Dim).Render(strconv.Quote(preview)),
+	).Replace(t.ToolLine)
+}
+
+// RenderTurnLine 回合行(整行 Dim)。
+func (t Theme) RenderTurnLine(turn, max, in, out int) string {
+	dim := styleOf(t.Colors.Dim).Render
+	return strings.NewReplacer(
+		"{turn}", dim(strconv.Itoa(turn)),
+		"{max}", dim(strconv.Itoa(max)),
+		"{in}", dim(strconv.Itoa(in)),
+		"{out}", dim(strconv.Itoa(out)),
+	).Replace(t.TurnLine)
+}
+
+// BannerInfo 启动横幅需要的事实(不 invent:全部来自启动路径真值)。
+type BannerInfo struct {
+	Version  string
+	Provider string
+	Model    string
+	Profile  string
+	Mode     string
+	Dir      string
+}
+
+// BannerLines 渲染启动横幅(逐行;plain/line = 历史单行,无样式)。
+func (t Theme) BannerLines(info BannerInfo) []string {
+	switch t.Banner {
+	case "off":
+		return nil
+	case "quiet":
+		dim := styleOf(t.Colors.Dim)
+		faint := styleOf(t.Colors.Faint)
+		return []string{
+			dim.Render(fmt.Sprintf("minicode %s — %s", info.Version, info.Model)),
+			faint.Render(fmt.Sprintf("%s · %s · %s 档 · %s · exit 退出", info.Provider, info.Profile, info.Mode, info.Dir)),
+		}
+	case "boot":
+		dim := styleOf(t.Colors.Dim)
+		acc := styleOf(t.Colors.Accent)
+		lines := []string{
+			dim.Render(fmt.Sprintf("[00.02] CFG   provider=%s · tools armed", info.Provider)),
+			dim.Render(fmt.Sprintf("[00.03] LLM   %s linked", info.Model)),
+			dim.Render("[00.03] TUI   phosphor renderer ok"),
+		}
+		for _, row := range blockBanner {
+			lines = append(lines, acc.Render(row))
+		}
+		lines = append(lines,
+			dim.Render(fmt.Sprintf("PHOSPHOR BUILD v%s · CRT-1", info.Version)),
+			dim.Render(fmt.Sprintf("PROFILE %s · %s 档 · %s · exit 退出", info.Profile, info.Mode, info.Dir)),
+		)
+		return lines
+	case "wordmark":
+		dim := styleOf(t.Colors.Dim)
+		faint := styleOf(t.Colors.Faint)
+		return []string{
+			t.Gradient("minicode") + " " + dim.Render("v"+info.Version),
+			faint.Render(fmt.Sprintf("%s · %s · %s 档 · %s · exit 退出", info.Model, info.Provider, info.Mode, info.Dir)),
+		}
+	default: // line:历史一行,无样式(评测口径)
+		return []string{fmt.Sprintf(
+			"minicode 已启动 (provider=%s, model=%s, profile=%s, mode=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。",
+			info.Provider, info.Model, info.Profile, info.Mode, info.Dir)}
+	}
+}
+
+// blockBanner 是 "MINICODE" 的 5 行点阵字模(磷光 boot 横幅用;程序内查表,
+// 不依赖终端字体)。字模由设计规格页(.claude/tui-preview.html 方向 A)固化为常量。
+var blockBanner = []string{
+	"█   █ ███ █   █ ███  ███  ███  ███  ████",
+	"██ ██  █  ██  █  █  █    █   █ █  █ █   ",
+	"█ █ █  █  █ █ █  █  █    █   █ █  █ ███ ",
+	"█   █  █  █  ██  █  █    █   █ █  █ █   ",
+	"█   █ ███ █   █ ███  ███  ███  ███  ████",
+}
+
+// Gradient 渐变字(wordmark 横幅):对 text 逐 rune 在色标间线性插值,
+// 每 rune 一个前景色。色标不足/非法时降级为 Accent 纯色(横幅永不因配置错误而崩)。
+func (t Theme) Gradient(text string) string {
+	stops := make([][3]int, 0, len(t.BannerGradient))
+	for _, c := range t.BannerGradient {
+		r, g, b, ok := parseHex(c)
+		if !ok {
+			stops = nil
+			break
+		}
+		stops = append(stops, [3]int{r, g, b})
+	}
+	if len(stops) < 2 {
+		return styleOf(t.Colors.Accent).Render(text)
+	}
+	runes := []rune(text)
+	var sb strings.Builder
+	for i, r := range runes {
+		pos := float64(i) / float64(maxInt(len(runes)-1, 1))
+		seg := pos * float64(len(stops)-1)
+		lo := minInt(int(seg), len(stops)-2)
+		frac := seg - float64(lo)
+		rgb := [3]int{}
+		for ch := range 3 {
+			a, b := stops[lo][ch], stops[lo+1][ch]
+			rgb[ch] = a + int(float64(b-a)*frac)
+		}
+		col := fmt.Sprintf("#%02X%02X%02X", rgb[0], rgb[1], rgb[2])
+		sb.WriteString(styleOf(col).Render(string(r)))
+	}
+	return sb.String()
+}
+
+func parseHex(c string) (r, g, b int, ok bool) {
+	if !strings.HasPrefix(c, "#") {
+		return 0, 0, 0, false
+	}
+	h := c[1:]
+	if len(h) == 3 {
+		if v, err := strconv.ParseUint(h, 16, 32); err == nil {
+			return int(v>>8&0xF) * 17, int(v>>4&0xF) * 17, int(v&0xF) * 17, true
+		}
+		return 0, 0, 0, false
+	}
+	if len(h) != 6 {
+		return 0, 0, 0, false
+	}
+	v, err := strconv.ParseUint(h, 16, 32)
+	if err != nil {
+		return 0, 0, 0, false
+	}
+	return int(v >> 16 & 0xFF), int(v >> 8 & 0xFF), int(v & 0xFF), true
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// WriteBanner 把横幅写到 w(逐行;REPL 用 lipgloss.Writer 做非 TTY 降级)。
+func (t Theme) WriteBanner(w io.Writer, info BannerInfo) {
+	for _, line := range t.BannerLines(info) {
+		fmt.Fprintln(w, line)
+	}
+}

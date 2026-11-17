@@ -1,0 +1,149 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// writeConfig 把 toml 写进隔离工作目录(MINI_AGENT_DIR),测试各自持有现场。
+func writeConfig(t *testing.T, body string) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("MINI_AGENT_DIR", dir)
+	if err := os.WriteFile(filepath.Join(dir, ".minicode.toml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 无配置 / 无 theme 键 → plain;显式 theme 键生效;--theme 旗标覆盖 toml。
+func TestLoadThemeSelectionPrecedence(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MINI_AGENT_DIR", dir) // 无 toml
+	th, _, err := LoadTheme("")
+	if err != nil || th.Name != "plain" {
+		t.Fatalf("缺省必须 plain, got %s err=%v", th.Name, err)
+	}
+
+	writeConfig(t, "theme = \"phosphor\"\n")
+	th, _, err = LoadTheme("")
+	if err != nil || th.Name != "phosphor" {
+		t.Fatalf("toml theme 键必须生效, got %s err=%v", th.Name, err)
+	}
+
+	th, _, err = LoadTheme("spectrum") // 旗标 > toml
+	if err != nil || th.Name != "spectrum" {
+		t.Fatalf("旗标必须覆盖 toml, got %s err=%v", th.Name, err)
+	}
+}
+
+// 用户主题 = 基座 + 覆盖:没写的字段继承基座;同名覆盖内置需显式 base。
+func TestLoadThemeUserThemeDerivesFromBase(t *testing.T) {
+	writeConfig(t, `
+theme = "mine"
+
+[themes.mine]
+base = "spectrum"
+prompt = "» "
+
+[themes.mine.colors]
+accent = "#FF0000"
+`)
+	th, all, err := LoadTheme("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if th.Name != "mine" || th.Prompt != "» " || th.Colors.Accent != "#FF0000" {
+		t.Fatalf("覆盖字段必须生效: %+v", th)
+	}
+	if th.Banner != "wordmark" || th.Colors.Fg != "#EAE6FF" {
+		t.Fatal("未写字段必须继承 spectrum 基座")
+	}
+	if _, ok := all["mine"]; !ok {
+		t.Fatal("自定义主题必须出现在可用清单里(/theme 热切用)")
+	}
+	if _, ok := all["phosphor"]; !ok {
+		t.Fatal("内置主题仍在清单里")
+	}
+}
+
+// 未知主题名:报错并列出全部可用名(错误即下一步指引)。
+func TestLoadThemeUnknownNameListsAvailable(t *testing.T) {
+	writeConfig(t, "theme = \"neon\"\n")
+	_, _, err := LoadTheme("")
+	if err == nil || !strings.Contains(err.Error(), "plain") || !strings.Contains(err.Error(), "spectrum") {
+		t.Fatalf("必须列出可用主题, got %v", err)
+	}
+}
+
+// 非法值点名报错:坏颜色、缺占位符、坏段名;typo 字段由 Undecoded 拦截。
+func TestLoadThemeRejectsBadValuesAndTypos(t *testing.T) {
+	writeConfig(t, `
+[themes.bad]
+base = "plain"
+[themes.bad.colors]
+fg = "#12345"
+`)
+	if _, _, err := LoadTheme(""); err == nil || !strings.Contains(err.Error(), "colors.fg") {
+		t.Fatalf("坏颜色必须点名: %v", err)
+	}
+
+	writeConfig(t, `
+[themes.bad2]
+base = "plain"
+tool_line = "  {name}() → x"
+`)
+	if _, _, err := LoadTheme(""); err == nil || !strings.Contains(err.Error(), "tool_line") {
+		t.Fatalf("缺占位符必须点名: %v", err)
+	}
+
+	writeConfig(t, `
+[themes.bad3]
+base = "plain"
+status_segments = ["model", "ctx"]
+`)
+	if _, _, err := LoadTheme(""); err == nil || !strings.Contains(err.Error(), "status_segments") {
+		t.Fatalf("未知段必须点名: %v", err)
+	}
+
+	writeConfig(t, `
+[themes.typo]
+base = "plain"
+promt = "» "
+`)
+	if _, _, err := LoadTheme(""); err == nil || !strings.Contains(err.Error(), "未知配置字段") {
+		t.Fatalf("typo 字段必须被 Undecoded 拦截: %v", err)
+	}
+}
+
+// base 指向非内置名:显式报错(用户主题暂不支持链式派生,v1 边界)。
+func TestLoadThemeRejectsNonBuiltinBase(t *testing.T) {
+	writeConfig(t, `
+[themes.a]
+prompt = "a> "
+
+[themes.b]
+base = "a"
+`)
+	_, _, err := LoadTheme("")
+	if err == nil || !strings.Contains(err.Error(), "base") {
+		t.Fatalf("非内置 base 必须报错: %v", err)
+	}
+}
+
+// 同名覆盖内置:显式 base = 同名 → 从该内置派生再覆盖。
+func TestLoadThemeOverridesBuiltinByName(t *testing.T) {
+	writeConfig(t, `
+[themes.phosphor]
+base = "phosphor"
+prompt = "▌ "
+`)
+	th, _, err := LoadTheme("phosphor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if th.Prompt != "▌ " || th.Banner != "boot" {
+		t.Fatalf("同名覆盖必须从内置派生: prompt=%q banner=%q", th.Prompt, th.Banner)
+	}
+}

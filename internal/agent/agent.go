@@ -47,6 +47,14 @@ type StreamSink interface {
 	ThinkingDelta(string)
 }
 
+// Chrome 进度行外观口(主题系统):nil = 历史纯文本格式(评测/测试口径不动);
+// REPL 注入主题渲染器,工具/回合行按主题着色。接口长在消费方(agent),
+// 与 EventSink/StreamSink 同款约定:agent 不感知主题,只感知"谁替我画进度行"。
+type Chrome interface {
+	ToolCalled(name string, input map[string]any, preview string)
+	TurnStats(turn, max, in, out int)
+}
+
 type Agent struct {
 	Model    llm.LanguageModel
 	System   string
@@ -55,6 +63,7 @@ type Agent struct {
 	Out      io.Writer      // 进度输出([turn]/[tool] 行);测试接 io.Discard
 	Events   EventSink      // 会话事件流(t16);nil = 静默
 	Opts     map[string]any // Generate 逃生舱参数(#18);nil = 全默认
+	Chrome   Chrome         // 进度行渲染器(主题);nil = 历史纯文本
 }
 
 // Run 处理一轮用户输入(非流式):就地扩展 messages(历史跨轮保留,模型唯一的记忆)。
@@ -115,7 +124,11 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 			fmt.Fprintln(a.Out)
 		}
 		// usage 让"历史在膨胀"看得见:每轮的 in 都比上一轮大
-		fmt.Fprintf(a.Out, "  [turn %d/%d] in=%d out=%d\n", turn, a.MaxTurns, gen.Usage.Input, gen.Usage.Output)
+		if a.Chrome != nil {
+			a.Chrome.TurnStats(turn, a.MaxTurns, gen.Usage.Input, gen.Usage.Output)
+		} else {
+			fmt.Fprintf(a.Out, "  [turn %d/%d] in=%d out=%d\n", turn, a.MaxTurns, gen.Usage.Input, gen.Usage.Output)
+		}
 
 		// assistant 消息(text + tool_call)进历史
 		am := llm.Message{Role: "assistant"}
@@ -151,7 +164,11 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 			if len(preview) > 60 {
 				preview = textcut.Cut(preview, 60)
 			}
-			fmt.Fprintf(a.Out, "  [tool] %s(%v) → %q\n", tc.Name, tc.Input, preview)
+			if a.Chrome != nil {
+				a.Chrome.ToolCalled(tc.Name, tc.Input, preview)
+			} else {
+				fmt.Fprintf(a.Out, "  [tool] %s(%v) → %q\n", tc.Name, tc.Input, preview)
+			}
 			um.Blocks = append(um.Blocks, llm.Block{
 				Type: llm.BlockToolResult, ID: tc.ID, Text: output, IsError: isErr,
 			})

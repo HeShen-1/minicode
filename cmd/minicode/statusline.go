@@ -1,16 +1,16 @@
-// REPL 状态行(#24):回合结束与启动时刷一行底部状态,
+// REPL 状态行(#24 + 主题系统):回合结束与启动时刷一行底部状态,
 //
 //	model | profile | 权限档位 | 会话累计 in/out tokens | turn n/N
 //
+// 段序、分隔符、两级颜色全部来自当前主题(theme.Theme);plain 主题
+// 用 SGR 2 faint 标签 + 256 色 243 值,与主题系统引入前逐字节一致。
 // 渲染是纯函数(statusState → string),是测试缝;往终端写只有薄薄一层。
 // token 口径只认 input+output(#4):各轮 RunResult 的 TokensIn/TokensOut 会话内累加,
-// 其余 usage 字段(缓存类)一律不进数。turn n 是当前/上一问的 loop 轮次 ——
-// 与回合日志 [turn n/20] 同一个数字、同一语义(#25);N 是单轮循环上限(config.MaxTurns)。
+// 其余 usage 字段(缓存类)一律不进数。turn n 是当前/上一问的 loop 轮次 —— 与
+// 回合日志 [turn n/20] 同一个数字、同一语义(#25);N 是单轮循环上限(config.MaxTurns)。
 //
-// 样式走 lipgloss v2:恒渲染 faint + 深灰的暗色行;打印经 colorprofile.Writer
-// 自动降级——非 TTY(管道/评测/测试)拿到纯文本,真终端才有暗色。
-// 依赖说明:#24 立票时写的是 github.com/charmbracelet/lipgloss/v2,
-// 该模块 v2 系已迁到 charm.land(github 路径只剩 beta tag),按现地址引入。
+// 打印经 colorprofile.Writer(lipgloss.Writer)自动降级——非 TTY(管道/评测/测试)
+// 拿到纯文本,真终端才有颜色。/theme 热切时调 SetStatusTheme 换装。
 package main
 
 import (
@@ -23,13 +23,15 @@ import (
 
 	"github.com/HeShen-1/minicode/internal/agent"
 	"github.com/HeShen-1/minicode/internal/permission"
+	"github.com/HeShen-1/minicode/internal/theme"
 )
 
-// 状态行样式:标签与分隔线暗淡(faint),值深灰(256 色 243)——暗色行不抢正文。
-var (
-	statusDimStyle   = lipgloss.NewStyle().Faint(true)
-	statusValueStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("243"))
-)
+// statusTheme 是 REPL 当前主题(包级单点:状态行、提示词、横幅、/theme 热切共用)。
+// 默认 plain:不设置主题时,一切输出与主题系统引入前一致。
+var statusTheme = theme.Plain()
+
+// SetStatusTheme 热切主题(/theme);下一次渲染即生效。
+func SetStatusTheme(t theme.Theme) { statusTheme = t }
 
 // statusState 是状态行的全部输入(纯数据)。
 type statusState struct {
@@ -38,8 +40,8 @@ type statusState struct {
 	Mode      permission.Mode // 当前权限档位(Shift+Tab 热切)
 	TokensIn  int             // 会话累计输入 tokens(input 口径,#4)
 	TokensOut int             // 会话累计输出 tokens(output 口径)
-	Turn      int             // 当前/上一问的 loop 轮次(与回合日志 [turn n/20] 同口径,#25)
-	MaxTurns  int             // 单轮循环上限(config.MaxTurns)
+	Turn      int             // 当前/上一问的 loop 轮次(与回合日志同口径,#25)
+	MaxTurns  int             // 单轮循环上限
 }
 
 // foldRun 把一轮结果折进状态行(#25):token 是会话累计(input+output 口径,#4),
@@ -58,17 +60,42 @@ func resetSessionCounters(s *statusState) {
 }
 
 // renderStatusLine 纯渲染:state → 样式化字符串。测试缝,不碰终端。
+// 段序与颜色取自 statusTheme;标签/值两级 = 主题的 label/value 色。
 func renderStatusLine(s statusState) string {
-	dim := statusDimStyle.Render
-	val := statusValueStyle.Render
-	segs := []string{
-		val(s.Model),
-		val(s.Profile),
-		val(string(s.Mode)),
-		dim("in ") + val(strconv.Itoa(s.TokensIn)) + dim(" out ") + val(strconv.Itoa(s.TokensOut)),
-		dim("turn ") + val(strconv.Itoa(s.Turn)) + dim("/") + val(strconv.Itoa(s.MaxTurns)),
+	t := statusTheme
+	label := lipgloss.NewStyle()
+	if t.FaintAttr {
+		label = label.Faint(true) // plain 兼容:历史行为是 SGR 2 属性而非颜色
+	} else if t.StatusLabelColor != "" {
+		label = label.Foreground(lipgloss.Color(t.StatusLabelColor))
 	}
-	return dim(strings.Join(segs, " | "))
+	var value lipgloss.Style
+	if t.StatusValueColor != "" {
+		value = lipgloss.NewStyle().Foreground(lipgloss.Color(t.StatusValueColor))
+	} else {
+		value = lipgloss.NewStyle()
+	}
+	dim, val := label.Render, value.Render
+
+	seg := func(name string) string {
+		switch name {
+		case "model":
+			return val(s.Model)
+		case "profile":
+			return val(s.Profile)
+		case "mode":
+			return val(string(s.Mode))
+		case "tokens":
+			return dim("in ") + val(strconv.Itoa(s.TokensIn)) + dim(" out ") + val(strconv.Itoa(s.TokensOut))
+		default: // turn
+			return dim("turn ") + val(strconv.Itoa(s.Turn)) + dim("/") + val(strconv.Itoa(s.MaxTurns))
+		}
+	}
+	segs := make([]string, 0, len(t.StatusSegments))
+	for _, name := range t.StatusSegments {
+		segs = append(segs, seg(name))
+	}
+	return label.Render(strings.Join(segs, t.StatusSep))
 }
 
 // statusOut 是状态行的唯一写出口:默认接 lipgloss.Writer(经 colorprofile

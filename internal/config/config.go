@@ -180,11 +180,14 @@ type Selection struct {
 }
 
 // fileConfig 是 .minicode.toml 的解码目标。schema 收敛在 provider 路由 +
-// permissions 规则(#17);未知字段经 md.Undecoded() 直接报错列出,绝不静默吞。
+// permissions 规则(#17)+ 主题(theme.go);未知字段经 md.Undecoded() 直接
+// 报错列出,绝不静默吞。
 type fileConfig struct {
 	DefaultProvider string                  `toml:"default_provider"`
 	Providers       map[string]providerSpec `toml:"provider"`
 	Permissions     permissionsSpec         `toml:"permissions"`
+	Theme           string                  `toml:"theme"`
+	Themes          map[string]themeSpec    `toml:"themes"`
 }
 
 // permissionsSpec 是 [permissions] 段:命令前缀规则与禁写 glob(#17)。
@@ -306,7 +309,7 @@ func loadFile() (fileConfig, error) {
 			keys = append(keys, k.String())
 		}
 		return fileConfig{}, fmt.Errorf(
-			"%s: 未知配置字段: %s(合法字段: default_provider / provider.<name>.protocol|base_url_env|api_key_env|model / permissions.allow_commands|deny_commands|protect_paths)",
+			"%s: 未知配置字段: %s(合法字段: default_provider / provider.<name>.protocol|base_url_env|api_key_env|model / permissions.allow_commands|deny_commands|protect_paths / theme / themes.<name> 的 base|light|colors.*|banner|banner_gradient|prompt|answer|exit_line|tool_line|turn_line|status_segments|status_sep|status_label_color|status_value_color)",
 			ConfigPath(), strings.Join(keys, ", "))
 	}
 	return fc, nil
