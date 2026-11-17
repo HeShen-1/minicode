@@ -273,3 +273,41 @@ func TestOpenOmitsParentSessionIDWhenEmpty(t *testing.T) {
 		t.Fatalf("main session must not carry a parent_session_id column, got %v", lines[0])
 	}
 }
+
+// Reset(/new,#25):关闭当前会话文件并复位记录器——下一个 Open 必须开出
+// 全新的会话文件(带自己的 session_meta),旧文件原样保留、不再被追加。
+// 未开会话 / 已停用的记录器同样安全:Reset 是幂等 no-op + 复位重试。
+func TestRecorderResetStartsFreshSession(t *testing.T) {
+	root := t.TempDir()
+	rec := New(root)
+	defer rec.Close()
+	meta1 := Meta{Cwd: "/tmp/proj", StartedAt: time.Date(2026, 11, 16, 15, 30, 45, 0, fixedTZ), Profile: "default", Model: "m"}
+	rec.Open(meta1, "第一场会话")
+	p1 := rec.Path()
+	if p1 == "" {
+		t.Fatal("first session must be recorded")
+	}
+	rec.Message(llm.Message{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "第一场的内容"}}})
+
+	rec.Reset()
+	if rec.Path() != "" {
+		t.Fatalf("Reset 后 Path 必须清空, got %q", rec.Path())
+	}
+
+	meta2 := Meta{Cwd: "/tmp/proj", StartedAt: time.Date(2026, 11, 16, 15, 31, 45, 0, fixedTZ), Profile: "default", Model: "m"}
+	rec.Open(meta2, "第二场会话")
+	p2 := rec.Path()
+	if p2 == "" || p2 == p1 {
+		t.Fatalf("Reset 后必须开出全新会话文件, got %q (旧 %q)", p2, p1)
+	}
+	// 旧文件封存:原样保留两行(meta + message),Reset 不追加不破坏
+	old := readLines(t, p1)
+	if len(old) != 2 || old[0]["type"] != "session_meta" || old[1]["type"] != "message" {
+		t.Fatalf("旧会话文件必须原样保留, got %d events: %v", len(old), old)
+	}
+	// 新文件从零开始:只有自己的 session_meta
+	fresh := readLines(t, p2)
+	if len(fresh) != 1 || fresh[0]["type"] != "session_meta" {
+		t.Fatalf("新会话文件必须只有自己的 session_meta, got %d events", len(fresh))
+	}
+}
