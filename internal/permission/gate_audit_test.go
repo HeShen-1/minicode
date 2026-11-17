@@ -1,6 +1,8 @@
 package permission
 
 import (
+	"errors"
+	"strings"
 	"testing"
 )
 
@@ -137,5 +139,109 @@ func TestAuditDefaultAskYN(t *testing.T) {
 	}
 	if ev2.Reason != reason2 {
 		t.Fatalf("N 事件 reason 必须与问询原因一致: %+v vs %q", ev2, reason2)
+	}
+}
+
+// answer=a 且切段持久化成功(#28):reason 必须带上持久化标记——审计行直接
+// 看得出"这次批准落了项目配置"。
+func TestAuditAlwaysReflectsPersistence(t *testing.T) {
+	g, events := newAuditGate(ModeDefault, Rules{}, func(Request, string) (bool, bool) {
+		return true, true
+	}, func([]string) error { return nil })
+	req := Request{Tool: "run_command", Action: ActionExecute, Command: "go test ./..."}
+	if !g.Prompt(req, "命令默认逐条确认(default 档)") {
+		t.Fatalf("a 应放行")
+	}
+	evs := events()
+	if len(evs) != 1 {
+		t.Fatalf("a 终局应恰好一条事件, got %d: %+v", len(evs), evs)
+	}
+	ev := evs[0]
+	if ev.Decision != Allow || !ev.Asked || ev.Answer != "a" {
+		t.Fatalf("a 应记 allow/asked/answer=a: %+v", ev)
+	}
+	if !strings.Contains(ev.Reason, "持久化") {
+		t.Fatalf("持久化成功的 a 必须在 reason 里留痕: %+v", ev)
+	}
+}
+
+// a 但规则没落配置:切分失败(切不动的命令不写配置)与持久化失败都只本次放行,
+// reason 不带持久化标记——审计不虚报。
+func TestAuditAlwaysWithoutPersistencePlain(t *testing.T) {
+	// 切分失败:a 放行但无从持久化
+	g, events := newAuditGate(ModeDefault, Rules{}, func(Request, string) (bool, bool) {
+		return true, true
+	}, func([]string) error { return nil })
+	req := Request{Tool: "run_command", Action: ActionExecute, Command: `echo "未闭合`}
+	if !g.Prompt(req, "命令切分失败,整条降级为人工确认") {
+		t.Fatalf("切分失败的 a 应放行")
+	}
+	ev := events()[0]
+	if ev.Answer != "a" || strings.Contains(ev.Reason, "持久化") {
+		t.Fatalf("切分失败的 a 不得报持久化: %+v", ev)
+	}
+	if ev.Detail != `echo "未闭合` {
+		t.Fatalf("detail 应保留切分失败命令原文: %+v", ev)
+	}
+
+	// 持久化写盘失败:放行不回滚,审计也不得虚报落盘
+	g2, events2 := newAuditGate(ModeDefault, Rules{}, func(Request, string) (bool, bool) {
+		return true, true
+	}, func([]string) error { return errors.New("disk on fire") })
+	ok := Request{Tool: "run_command", Action: ActionExecute, Command: "go vet"}
+	if !g2.Prompt(ok, "问询") {
+		t.Fatalf("持久化失败不得推翻放行")
+	}
+	if ev2 := events2()[0]; ev2.Answer != "a" || strings.Contains(ev2.Reason, "持久化") {
+		t.Fatalf("持久化失败的 a 不得报持久化: %+v", ev2)
+	}
+}
+
+// 会话 grant 提升(#28):同调用第二次 Check 的自动放行也留痕——asked=false、
+// answer="-",这是"批准过什么在多跑了几次"的频率数据。
+func TestAuditGrantPromotionAutoAllow(t *testing.T) {
+	g, events := newAuditGate(ModeDefault, Rules{}, func(Request, string) (bool, bool) {
+		return true, true
+	}, nil)
+	req := Request{Tool: "run_command", Action: ActionExecute, Command: "go build ./..."}
+	if d, _ := g.Check(req); d != Ask {
+		t.Fatalf("首次应问, got %s", d)
+	}
+	if !g.Prompt(req, "问询") {
+		t.Fatalf("a 应放行")
+	}
+	if d, reason := g.Check(req); d != Allow {
+		t.Fatalf("grant 后应放行, got %s(%s)", d, reason)
+	}
+	evs := events()
+	if len(evs) != 2 {
+		t.Fatalf("a 落地 + grant 提升应恰好两条事件, got %d: %+v", len(evs), evs)
+	}
+	promoted := evs[1]
+	if promoted.Decision != Allow || promoted.Asked || promoted.Answer != "-" {
+		t.Fatalf("grant 提升应记 allow/未问/answer=-: %+v", promoted)
+	}
+	if promoted.Reason != "本会话已人工放行过相同调用" {
+		t.Fatalf("grant 提升 reason 应指明来源: %+v", promoted)
+	}
+}
+
+// 切分失败降级的全链路(#28):切不动 → 降级为问 → 人工 y → 终局事件的
+// reason 带着降级原因,拒绝原因分布才统计得到"切分失败"这一类。
+func TestAuditSplitFailureDemotionRecorded(t *testing.T) {
+	g, events := newAuditGate(ModeDefault, Rules{}, func(Request, string) (bool, bool) {
+		return true, false
+	}, nil)
+	req := Request{Tool: "run_command", Action: ActionExecute, Command: `echo "未闭合`}
+	d, reason := g.Check(req)
+	if d != Ask || !strings.Contains(reason, "切分失败") {
+		t.Fatalf("切分失败应降级为问, got %s(%s)", d, reason)
+	}
+	if !g.Prompt(req, reason) {
+		t.Fatalf("y 应放行")
+	}
+	ev := events()[0]
+	if ev.Decision != Allow || ev.Answer != "y" || ev.Reason != reason {
+		t.Fatalf("切分失败降级的终局应保留降级原因: %+v vs %q", ev, reason)
 	}
 }

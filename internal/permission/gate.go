@@ -156,16 +156,24 @@ func (g *Gate) Prompt(req Request, reason string) bool {
 		return false
 	}
 	if always {
-		g.grant(req)
+		persisted := g.grant(req)
+		// a 终局(#28):规则真落了项目配置时 reason 必须留痕——审计直接
+		// 看得出"这次批准写了配置";没落(黑名单恒问/切分失败/写盘失败)
+		// 就不虚报,reason 保持问询文案原样。
+		if persisted {
+			reason += ";allow 规则已持久化到项目配置"
+		}
+		g.report(auditOf(req, g.Mode(), Allow, true, "a", reason))
 	} else {
 		g.report(auditOf(req, g.Mode(), Allow, true, "y", reason))
 	}
 	return true
 }
 
-// grant 落授权。execute:会话 grant 原始命令 + 尽力持久化各段;
+// grant 落授权,返回规则是否真的写进了项目配置(#28 审计要区分"a 落了配置"
+// 与"a 只本次放行")。execute:会话 grant 原始命令 + 尽力持久化各段;
 // write:仅会话 grant(以绝对路径为身份)。read 永不问,无需 grant。
-func (g *Gate) grant(req Request) {
+func (g *Gate) grant(req Request) bool {
 	switch req.Action {
 	case ActionExecute:
 		// 黑名单恒问:人工这次放行不产生任何授权。切段逐条查(整条 + 各段 +
@@ -174,16 +182,16 @@ func (g *Gate) grant(req Request) {
 		// 还把裸 "sh" 这类段写进 allow_commands)。
 		segs, _ := Split(req.Command)
 		if _, hit := blacklistHit(req.Command, segs); hit {
-			return
+			return false
 		}
 		g.mu.Lock()
 		g.grants[grantKey(req)] = true
 		g.mu.Unlock()
 		if g.persist == nil {
-			return
+			return false
 		}
 		if len(segs) == 0 {
-			return // 切不动的命令不写进配置(写进去也永远匹配不上)
+			return false // 切不动的命令不写进配置(写进去也永远匹配不上)
 		}
 		// 逐段持久化:切段复用上面的结果,每段都能对上前缀规则
 		var ruleList []string
@@ -197,16 +205,20 @@ func (g *Gate) grant(req Request) {
 			ruleList = append(ruleList, seg.Text)
 		}
 		if len(ruleList) == 0 {
-			return
+			return false
 		}
 		if err := g.persist(ruleList); err != nil {
 			fmt.Fprintf(os.Stderr, "[permission] allow 规则持久化失败(本会话仍生效): %v\n", err)
+			return false
 		}
+		return true
 	case ActionWrite:
 		g.mu.Lock()
 		g.grants[grantKey(req)] = true
 		g.mu.Unlock()
+		return false // 文件批准仅本会话(#14):无配置可落,审计不报持久化
 	}
+	return false
 }
 
 // hasGrant 查会话授权。
