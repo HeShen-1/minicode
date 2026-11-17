@@ -1,0 +1,55 @@
+package sessions
+
+import (
+	"testing"
+	"time"
+
+	"github.com/HeShen-1/mini-agent/internal/llm"
+)
+
+// writeUsageSession 写一场带 usage 的会话,与 REPL 同款事件序:session_meta +
+// 首问 message + 每个 turn 的 turn_start + turn_end。
+func writeUsageSession(t *testing.T, root, cwd, question string, startedAt time.Time, turns ...llm.Usage) {
+	t.Helper()
+	rec := New(root)
+	rec.Open(Meta{Cwd: cwd, StartedAt: startedAt, Profile: "default", Model: "glm-5.3-flash"}, question)
+	rec.Message(llm.Message{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: question}}})
+	for i, u := range turns {
+		rec.TurnStart(i + 1)
+		rec.TurnEnd(i+1, u)
+	}
+	rec.Close()
+}
+
+// stats 的数据源 = 逐文件重放事件流:session_meta.started_at 是会话时间真值,
+// 每 turn_end 的 usage 求和是该会话的 token 消耗,首条带文本的 user 消息是摘要。
+func TestCollectUsageSumsTurnEndUsage(t *testing.T) {
+	root, cwd := t.TempDir(), "/home/river/work/proj-x"
+	q := "怎么解析 JSON 文件?"
+	writeUsageSession(t, root, cwd, q,
+		time.Date(2026, 11, 16, 15, 30, 45, 0, fixedTZ),
+		llm.Usage{Input: 100, Output: 10},
+		llm.Usage{Input: 50, Output: 5},
+	)
+
+	recs, warns, err := CollectUsage(root, cwd)
+	if err != nil {
+		t.Fatalf("CollectUsage: %v", err)
+	}
+	if len(warns) != 0 {
+		t.Fatalf("干净文件不该有警告, got %v", warns)
+	}
+	if len(recs) != 1 {
+		t.Fatalf("want 1 record, got %d: %+v", len(recs), recs)
+	}
+	r := recs[0]
+	if r.Input != 150 || r.Output != 15 {
+		t.Fatalf("usage 求和 = in %d / out %d, want 150 / 15", r.Input, r.Output)
+	}
+	if !r.StartedAt.Equal(time.Date(2026, 11, 16, 15, 30, 45, 0, fixedTZ)) {
+		t.Fatalf("StartedAt 必须取自 session_meta, got %v", r.StartedAt)
+	}
+	if r.Summary != q {
+		t.Fatalf("Summary 必须是首问真值, got %q", r.Summary)
+	}
+}
