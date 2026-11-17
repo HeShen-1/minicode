@@ -26,12 +26,20 @@ func NewReadFileTracked(base string, gate *permission.Gate, reads *ReadTracker) 
 	base, _ = filepath.Abs(base)
 	return Tool{
 		Name:        "read_file",
-		Description: "读取工作目录内的一个文本文件,返回其内容(过长会截断)。",
+		Description: "读取工作目录内的一个文本文件。单次最多 45 行;长文件用 offset 翻页,返回带「共 N 行 + 下一步 offset」指引。",
 		Action:      permission.ActionRead,
 		Properties: map[string]any{
 			"path": map[string]any{
 				"type":        "string",
 				"description": "相对工作目录的路径,如 'sample.txt'",
+			},
+			"offset": map[string]any{
+				"type":        "integer",
+				"description": "起始行号(1 起始),默认 1",
+			},
+			"limit": map[string]any{
+				"type":        "integer",
+				"description": "本次读取行数,默认 45,最大 45",
 			},
 		},
 		Required: []string{"path"},
@@ -59,11 +67,54 @@ func NewReadFileTracked(base string, gate *permission.Gate, reads *ReadTracker) 
 			if err != nil {
 				return fmt.Sprintf("错误: 文件不存在或不可读: %s", path), true
 			}
-			reads.Mark(target) // 读成功才登记(#20):截断的读也算读过,防呆靠 edit 唯一性兜底
-			return history.Truncate(string(data)), false
+			reads.Mark(target) // 读成功才登记(#20):分页读也算读过,防呆靠 edit 唯一性兜底
+
+			// 分页(#30,#5 建议):窗口读取 + 下一步指引。
+			// 窗口 ≤45 行,保证指引行落在 history.Truncate 的 50 行窗内不被吃掉。
+			lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+			// 直接调用传 Go int,JSON 解码给 float64——两种都收。
+			toInt := func(v any) (int, bool) {
+				switch n := v.(type) {
+				case int:
+					return n, true
+				case int64:
+					return int(n), true
+				case float64:
+					return int(n), true
+				}
+				return 0, false
+			}
+			offset := 1
+			if v, ok := toInt(input["offset"]); ok && v >= 1 {
+				offset = v
+			}
+			limit := readMaxLines
+			if v, ok := toInt(input["limit"]); ok && v >= 1 {
+				limit = v
+			}
+			if limit > readMaxLines {
+				limit = readMaxLines
+			}
+			total := len(lines)
+			if offset > total {
+				return fmt.Sprintf("错误: offset=%d 超出范围,该文件共 %d 行;用 offset≤%d 重读", offset, total, total), true
+			}
+			end := offset + limit - 1
+			if end > total {
+				end = total
+			}
+			window := strings.Join(lines[offset-1:end], "\n")
+			if end < total {
+				window += fmt.Sprintf("\n[共 %d 行,已读 %d-%d;继续读:offset=%d]", total, offset, end, end+1)
+			}
+			return history.Truncate(window), false
 		},
 	}
 }
+
+// readMaxLines 单次读取上限:45 行 + 1 行指引 = 46 行,留在
+// history.Truncate 的 50 行窗口内(指引永不被截断器吃掉)。
+const readMaxLines = 45
 
 // ResolveIn 是 resolveIn 的导出面:read-before-edit 的 resume 重建(#20)
 // 需要把事件流里的原始 path 归一成与活会话相同的绝对路径身份。

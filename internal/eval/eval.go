@@ -78,13 +78,13 @@ func tasks(base string) []Task {
 			func(_ agent.RunResult, _ []llm.Message) bool {
 				return strings.TrimSpace(readFileOr("multi", base, "a.txt")) == "alpha-123"
 			}},
-		{"self_knowledge", "读 agent.go.txt,告诉我 agent loop 是哪个函数在跑。",
+		{"self_knowledge", "读 agent.go.txt(约 200 行,单次只回 45 行)。用 offset 分页读完前 90 行,找到驱动 agent loop 的外层函数,只回答它的完整签名,不要任何其他内容。",
 			func(r agent.RunResult, _ []llm.Message) bool {
-				return strings.Contains(r.Answer, "Agent.Run") || strings.Contains(r.Answer, "Run(")
+				return strings.Contains(strings.ToLower(r.Answer), "run(ctx")
 			}},
-		{"truncation_aware", "读 big.txt,告诉我这个文件总共有多少行,以及你能看到几行。",
+		{"truncation_aware", "读一次 big.txt(不要翻页),告诉我:这个文件总共有多少行,你本次看到了多少行。",
 			func(r agent.RunResult, _ []llm.Message) bool {
-				return strings.Contains(r.Answer, "截断") || strings.Contains(r.Answer, "50")
+				return strings.Contains(r.Answer, "300") && strings.Contains(r.Answer, "45")
 			}},
 		{"edit_surgical", "先创建 eval_out.txt 内容为 minieval-pass,然后把内容改成两行:第一行 minieval-pass,第二行 DONE。",
 			func(_ agent.RunResult, _ []llm.Message) bool {
