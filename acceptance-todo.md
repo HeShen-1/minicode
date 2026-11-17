@@ -1,6 +1,6 @@
-# mini-agent 验收任务清单(第一周)
+# minicode 验收任务清单(第一周)
 
-用法:让 mini-agent「读 acceptance-todo.md,从上到下逐条执行,每条完成后汇报:做了什么 + 判据是否达标」。你只负责按判据核对 + 在确认门按 y/a/N。
+用法:让 minicode「读 acceptance-todo.md,从上到下逐条执行,每条完成后汇报:做了什么 + 判据是否达标」。你只负责按判据核对 + 在确认门按 y/a/N。
 
 约定:`sandbox/` 目录是本次验收的沙盒,所有写操作只允许发生在 `sandbox/` 里;`sandbox/` 外一律只读。做完后 `sandbox/` 可整体删除。
 
