@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"github.com/HeShen-1/mini-agent/internal/textcut"
 )
 
 // OpenAICompatModel 手写 HTTP 实现 LanguageModel,吃遍所有 OpenAI 兼容后端
@@ -255,7 +257,7 @@ func decodeChatError(status int, body []byte) error {
 	} else {
 		trimmed := strings.TrimSpace(string(body))
 		if len(trimmed) > 500 {
-			trimmed = trimmed[:500]
+			trimmed = textcut.Cut(trimmed, 500)
 		}
 		msg = trimmed
 	}
