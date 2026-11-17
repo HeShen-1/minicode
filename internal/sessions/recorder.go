@@ -46,6 +46,29 @@ type event struct {
 	Message         *llm.Message  `json:"message,omitempty"`
 	Replaced        *span         `json:"replaced,omitempty"`
 	Messages        []llm.Message `json:"messages,omitempty"`
+	// permission_decision 拍平列(仅该事件填写;Asked 用指针——false 也是数据)
+	AuditTool     string `json:"tool,omitempty"`
+	AuditAction   string `json:"action,omitempty"`
+	AuditMode     string `json:"mode,omitempty"`
+	AuditDecision string `json:"decision,omitempty"`
+	AuditAsked    *bool  `json:"asked,omitempty"`
+	AuditAnswer   string `json:"answer,omitempty"`
+	AuditReason   string `json:"reason,omitempty"`
+	AuditDetail   string `json:"detail,omitempty"`
+}
+
+// PermissionDecision permission_decision 事件的载荷(#28 权限审计):一次权限
+// 判定终局。字段与 permission.PermissionAudit 一一对应,但结构归本包所有——
+// 会话文件格式是 sessions 的领地,不反向依赖决策包(两个类型各自演进)。
+type PermissionDecision struct {
+	Tool     string // 工具自报名,如 run_command
+	Action   string // read|write|execute
+	Mode     string // 落槌时的权限档位
+	Decision string // 最终结果:allow|deny
+	Asked    bool   // 是否真问过人(问询端 nil = 未问的 fail-safe 拒绝)
+	Answer   string // "y"|"a"|"N";未问 = "-"
+	Reason   string // 决策原因(确认行展示给用户的那条)
+	Detail   string // ≤80 rune 的命令或路径摘要
 }
 
 // span compact 事件的被替换范围 [From, To),下标对应替换前的 messages。
@@ -212,6 +235,25 @@ func (r *Recorder) Compact(from, to int, replacement []llm.Message) {
 		TS:       time.Now(),
 		Replaced: &span{From: from, To: to},
 		Messages: replacement,
+	})
+}
+
+// PermissionDecision 记录一条 permission_decision 事件(#28 权限审计):
+// 权限门的判定终局落进会话事件流。载荷是拍平列(Asked 以指针落列,false
+// 也要出现在 JSONL 行上);未开会话/已停用一律 no-op,审计绝不拖垮调用方。
+func (r *Recorder) PermissionDecision(d PermissionDecision) {
+	asked := d.Asked
+	r.emit(event{
+		Type:          "permission_decision",
+		TS:            time.Now(),
+		AuditTool:     d.Tool,
+		AuditAction:   d.Action,
+		AuditMode:     d.Mode,
+		AuditDecision: d.Decision,
+		AuditAsked:    &asked,
+		AuditAnswer:   d.Answer,
+		AuditReason:   d.Reason,
+		AuditDetail:   d.Detail,
 	})
 }
 
