@@ -17,7 +17,8 @@ type Gate struct {
 	mode    Mode
 	rules   Rules
 	ask     AskFunc
-	persist func([]string) error // 命令 always-allow 持久化到项目配置;nil = 只记会话
+	persist func([]string) error  // 命令 always-allow 持久化到项目配置;nil = 只记会话
+	audit   func(PermissionAudit) // 审计 sink(#28);nil = 无审计,决策路径零变化
 
 	mu     sync.Mutex
 	grants map[string]bool
@@ -31,6 +32,59 @@ func NewGate(mode Mode, rules Rules, ask AskFunc, persist func([]string) error) 
 		ask:     ask,
 		persist: persist,
 		grants:  make(map[string]bool),
+	}
+}
+
+// PermissionAudit 一次权限判定的终局(#28 审计):Gate 在 Check 流水线的每个
+// "落槌"出口喂给审计 sink——auto 放行(含只读工具与 grant 提升)、自动拒
+// (plan 写、protect_paths、黑名单外的 deny 规则)、问询落地(y/a/N,含非交互
+// fail-safe 拒绝)。Ask 决策本身不即时上报:终局等 Prompt 落地,一次判定恰好
+// 一条事件。
+type PermissionAudit struct {
+	Tool     string   // 工具自报名,如 run_command
+	Action   Action   // read|write|execute
+	Mode     Mode     // 落槌时的权限档位
+	Decision Decision // 最终结果:allow|deny(ask 经问询端落地后也归入这两值)
+	Asked    bool     // 是否真问过人(问询端 nil = 未问的 fail-safe 拒绝)
+	Answer   string   // "y"|"a"|"N";未问 = "-"
+	Reason   string   // 决策原因(与 Check/Prompt 返回给调用方的文案一致)
+	Detail   string   // ≤80 rune 的命令或路径摘要
+}
+
+// SetAudit 挂审计 sink(#28):每次判定终局回调一次。nil(缺省)= 无审计,
+// 决策路径与没有这个特性时逐字节一致。审计是旁路:sink 干什么(写盘、告警)
+// 都不影响决策本身。并发安全:与 SetMode/Check/Prompt 同锁互斥。
+func (g *Gate) SetAudit(fn func(PermissionAudit)) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	g.audit = fn
+	g.mu.Unlock()
+}
+
+// report 落槌:喂审计 sink。sink 在锁外调用——它可能写盘、可能慢,绝不能
+// 持着门的锁干这些;nil sink 直接短路。
+func (g *Gate) report(a PermissionAudit) {
+	g.mu.Lock()
+	fn := g.audit
+	g.mu.Unlock()
+	if fn != nil {
+		fn(a)
+	}
+}
+
+// auditOf 组装终局审计:请求与档位上下文 + 落槌结果 + 命令/路径摘要列。
+func auditOf(req Request, mode Mode, d Decision, asked bool, answer, reason string) PermissionAudit {
+	return PermissionAudit{
+		Tool:     req.Tool,
+		Action:   req.Action,
+		Mode:     mode,
+		Decision: d,
+		Asked:    asked,
+		Answer:   answer,
+		Reason:   reason,
+		Detail:   auditDetail(req),
 	}
 }
 
@@ -58,6 +112,7 @@ func (g *Gate) Mode() Mode {
 
 // Check 决策一次调用:纯函数 DecideDetail + 会话 grant 提升(仅 Ask → Allow)。
 // Deny 永不被 grant 覆盖;黑名单从不落 grant,所以 yolo 下黑名单照样问。
+// 审计(#28):allow/deny 是终局,当场留痕;ask 不上报——终局等 Prompt 落地。
 func (g *Gate) Check(req Request) (Decision, string) {
 	if g == nil {
 		return Deny, "权限门未配置,拒绝执行(fail-safe)"
@@ -67,7 +122,12 @@ func (g *Gate) Check(req Request) (Decision, string) {
 	g.mu.Unlock()
 	d, reason := DecideDetail(mode, g.rules, req)
 	if d == Ask && g.hasGrant(req) {
-		return Allow, "本会话已人工放行过相同调用"
+		d, reason = Allow, "本会话已人工放行过相同调用"
+		g.report(auditOf(req, mode, d, false, "-", reason))
+		return d, reason
+	}
+	if d != Ask {
+		g.report(auditOf(req, mode, d, false, "-", reason))
 	}
 	return d, reason
 }
@@ -83,7 +143,11 @@ func (g *Gate) Prompt(req Request, reason string) bool {
 		return false
 	}
 	if g.ask == nil {
-		return false // 没有问询端 = 非交互环境:拒绝(fail-safe,同评测的 EOF 语义)
+		// 没有问询端 = 非交互环境:拒绝(fail-safe,同评测的 EOF 语义)。
+		// 这也是终局(#28):未问的拒绝照记,切分失败降级这类"降级为问"
+		// 的最终归宿全在这条路径上。
+		g.report(auditOf(req, g.Mode(), Deny, false, "-", reason))
+		return false
 	}
 	allow, always := g.ask(req, reason)
 	if !allow {
@@ -155,4 +219,22 @@ func grantKey(req Request) string {
 		return "cmd\x00" + req.Command
 	}
 	return "path\x00" + req.AbsPath
+}
+
+// auditDetail 摘要列:命令或路径,超 80 rune 截断——审计行保持 jq 可读,
+// 一条超长命令不能把 JSONL 行变成日志灾难。
+func auditDetail(req Request) string {
+	s := req.Command
+	if s == "" {
+		s = req.AbsPath
+	}
+	if s == "" {
+		s = req.RelPath
+	}
+	const max = 80
+	rs := []rune(s)
+	if len(rs) <= max {
+		return s
+	}
+	return string(rs[:max])
 }
