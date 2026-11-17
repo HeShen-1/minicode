@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/HeShen-1/mini-agent/internal/config"
+	"github.com/HeShen-1/mini-agent/internal/textcut"
 )
 
 // Truncate 上下文截断:工具输出封顶,砍尾并标注。
@@ -19,7 +20,7 @@ func Truncate(text string) string {
 	}
 	kept := strings.Join(lines[:config.MaxToolLines], "\n")
 	if len(kept) > config.MaxToolChars {
-		kept = kept[:config.MaxToolChars]
+		kept = textcut.Cut(kept, config.MaxToolChars)
 	}
 	return fmt.Sprintf("%s\n\n[... 已截断:原本共 %d 行 ...]", kept, len(lines))
 }

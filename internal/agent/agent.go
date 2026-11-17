@@ -12,6 +12,7 @@ import (
 
 	"github.com/HeShen-1/mini-agent/internal/config"
 	"github.com/HeShen-1/mini-agent/internal/llm"
+	"github.com/HeShen-1/mini-agent/internal/textcut"
 	"github.com/HeShen-1/mini-agent/internal/tools"
 )
 
@@ -148,7 +149,7 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 			output, isErr := a.Tools.Run(ctx, tc.Name, tc.Input)
 			preview := output
 			if len(preview) > 60 {
-				preview = preview[:60]
+				preview = textcut.Cut(preview, 60)
 			}
 			fmt.Fprintf(a.Out, "  [tool] %s(%v) → %q\n", tc.Name, tc.Input, preview)
 			um.Blocks = append(um.Blocks, llm.Block{
