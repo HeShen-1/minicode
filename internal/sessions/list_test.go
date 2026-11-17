@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/HeShen-1/mini-agent/internal/llm"
+	"github.com/HeShen-1/minicode/internal/llm"
 )
 
 // writeSessionAt 与 writeSession 同源,但允许指定 started_at:列表排序要有可分辨的新旧。

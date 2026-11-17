@@ -10,7 +10,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/HeShen-1/mini-agent/internal/permission"
+	"github.com/HeShen-1/minicode/internal/permission"
 )
 
 // grepMaxFileBytes 超过此大小的文件跳过不搜:grep 是上下文经济学的产物,

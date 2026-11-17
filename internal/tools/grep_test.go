@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/HeShen-1/mini-agent/internal/permission"
+	"github.com/HeShen-1/minicode/internal/permission"
 )
 
 func newTestGrep(t *testing.T, files map[string]string) (Tool, string) {

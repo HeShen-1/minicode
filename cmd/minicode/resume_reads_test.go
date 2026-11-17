@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/HeShen-1/mini-agent/internal/permission"
-	"github.com/HeShen-1/mini-agent/internal/sessions"
-	"github.com/HeShen-1/mini-agent/internal/tools"
+	"github.com/HeShen-1/minicode/internal/permission"
+	"github.com/HeShen-1/minicode/internal/sessions"
+	"github.com/HeShen-1/minicode/internal/tools"
 )
 
 // --resume 后 read-before-edit 依然生效(#20 验收):原会话 read_file 过的
@@ -25,7 +25,7 @@ func TestFeedReadsInheritsReadStateAcrossResume(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(base, "notes", "a.txt"), []byte("hello\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(root, ".mini-agent", "sessions", sessions.ProjectSlug(base))
+	dir := filepath.Join(root, ".minicode", "sessions", sessions.ProjectSlug(base))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

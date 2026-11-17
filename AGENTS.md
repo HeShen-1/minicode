@@ -6,7 +6,7 @@
 
 ### Issue tracker
 
-GitHub Issues(HeShen-1/mini-agent,`gh` CLI;wayfinder 图 = issue #1)。See `docs/agents/issue-tracker.md`.
+GitHub Issues(HeShen-1/minicode,`gh` CLI;wayfinder 图 = issue #1)。See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

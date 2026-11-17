@@ -140,12 +140,12 @@ default_provider = "glm"
 protocol = "anthropic"
 model = "glm-5.3-flash"
 `)
-	before, _ := os.ReadFile(filepath.Join(dir, ".mini-agent.toml"))
+	before, _ := os.ReadFile(filepath.Join(dir, ".minicode.toml"))
 
 	if err := AppendAllowCommands([]string{"rg"}); err != nil {
 		t.Fatalf("got %v", err)
 	}
-	after, _ := os.ReadFile(filepath.Join(dir, ".mini-agent.toml"))
+	after, _ := os.ReadFile(filepath.Join(dir, ".minicode.toml"))
 
 	afterText := string(after)
 	if !strings.HasPrefix(afterText, string(before)) {
@@ -208,7 +208,7 @@ func TestAppendRefusesCorruptFile(t *testing.T) {
 [provider.glm
 protocol = "anthropic"
 `)
-	path := filepath.Join(dir, ".mini-agent.toml")
+	path := filepath.Join(dir, ".minicode.toml")
 	before, _ := os.ReadFile(path)
 	if err := AppendAllowCommands([]string{"ls"}); err == nil {
 		t.Fatalf("损坏配置必须报错")
@@ -250,7 +250,7 @@ model = "glm-5.3-flash"
 	if err := AppendAllowCommands([]string{"go test"}); err != nil {
 		t.Fatalf("got %v", err)
 	}
-	data, _ := os.ReadFile(filepath.Join(dir, ".mini-agent.toml"))
+	data, _ := os.ReadFile(filepath.Join(dir, ".minicode.toml"))
 	text := string(data)
 	if strings.Contains(text, "permissions.allow_commands") {
 		t.Fatalf("点分键应被替换成 [permissions] 段, not keep both:\n%s", text)
@@ -287,7 +287,7 @@ protocol = "anthropic"
 	if err := AppendAllowCommands([]string{"rg"}); err != nil {
 		t.Fatalf("got %v", err)
 	}
-	data, _ := os.ReadFile(filepath.Join(dir, ".mini-agent.toml"))
+	data, _ := os.ReadFile(filepath.Join(dir, ".minicode.toml"))
 	text := string(data)
 	if !strings.Contains(text, `default_provider = "glm"`) {
 		t.Fatalf("区域后的顶层键应保留:\n%s", text)
@@ -314,7 +314,7 @@ func TestAppendSplicesDottedMultilineArray(t *testing.T) {
 	if err := AppendAllowCommands([]string{"go test"}); err != nil {
 		t.Fatalf("got %v", err)
 	}
-	data, _ := os.ReadFile(filepath.Join(dir, ".mini-agent.toml"))
+	data, _ := os.ReadFile(filepath.Join(dir, ".minicode.toml"))
 	text := string(data)
 	rules, err := LoadPermissions()
 	if err != nil || !equal(rules.AllowCommands, []string{"ls", "rg pattern", "go test"}) {

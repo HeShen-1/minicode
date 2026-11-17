@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/HeShen-1/mini-agent/internal/config"
-	"github.com/HeShen-1/mini-agent/internal/textcut"
+	"github.com/HeShen-1/minicode/internal/config"
+	"github.com/HeShen-1/minicode/internal/textcut"
 )
 
 // Truncate 上下文截断:工具输出封顶,砍尾并标注。

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/HeShen-1/mini-agent/internal/permission"
+	"github.com/HeShen-1/minicode/internal/permission"
 )
 
 // writeToml 在隔离工作目录里落一份配置,返回目录路径。
@@ -16,13 +16,13 @@ func writeToml(t *testing.T, content string) string {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("MINI_AGENT_DIR", dir)
-	if err := os.WriteFile(filepath.Join(dir, ".mini-agent.toml"), []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".minicode.toml"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return dir
 }
 
-// 无 .mini-agent.toml 时,Load 必须复刻今日行为(#15 验收:行为逐字节一致):
+// 无 .minicode.toml 时,Load 必须复刻今日行为(#15 验收:行为逐字节一致):
 // 内置 default provider、anthropic 协议、模型走 env 兜底链、BaseURL 留空(SDK 默认)。
 func TestLoadNoTomlKeepsLegacyBehavior(t *testing.T) {
 	t.Setenv("MINI_AGENT_DIR", t.TempDir())
@@ -236,7 +236,7 @@ api_key = "sk-should-never-live-here"
 			if err == nil {
 				t.Fatalf("未知字段必须显式报错,却静默通过了")
 			}
-			for _, want := range []string{".mini-agent.toml", "未知配置字段"} {
+			for _, want := range []string{".minicode.toml", "未知配置字段"} {
 				if !strings.Contains(err.Error(), want) {
 					t.Fatalf("报错要包含 %q(定位到文件), got %v", want, err)
 				}
@@ -317,7 +317,7 @@ protocol = "anthropic"
 `)
 
 	_, err := Load()
-	if err == nil || !strings.Contains(err.Error(), ".mini-agent.toml") {
+	if err == nil || !strings.Contains(err.Error(), ".minicode.toml") {
 		t.Fatalf("语法错误必须报错并定位文件, got %v", err)
 	}
 }
@@ -483,5 +483,40 @@ model = "m"
 	t.Setenv("MISSING_KEY", "")
 	if _, err := LoadProvider("strict"); err == nil || !strings.Contains(err.Error(), "MISSING_KEY") {
 		t.Fatalf("named provider must run the same env validation, got %v", err)
+	}
+}
+
+// 改名迁移(#26 后续,2026-11-17):新名 .minicode.toml 优先;
+// 只有旧名 .mini-agent.toml 时沿用并兼容读取,不静默丢配置。
+func TestConfigLegacyFallback(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MINI_AGENT_DIR", dir)
+
+	legacy := filepath.Join(dir, ".mini-agent.toml")
+	body := `
+default_provider = "old"
+
+[provider.old]
+protocol = "anthropic"
+model = "glm-old"
+`
+	if err := os.WriteFile(legacy, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sel, err := Load()
+	if err != nil {
+		t.Fatalf("旧配置应被沿用: %v", err)
+	}
+	if sel.Model != "glm-old" {
+		t.Fatalf("旧配置内容应生效, got %+v", sel)
+	}
+
+	// 两名并存 → 新名赢
+	newer := filepath.Join(dir, ".minicode.toml")
+	if err := os.WriteFile(newer, []byte(strings.Replace(body, "glm-old", "glm-new", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if sel, err := Load(); err != nil || sel.Model != "glm-new" {
+		t.Fatalf("新名优先, got %+v err=%v", sel, err)
 	}
 }

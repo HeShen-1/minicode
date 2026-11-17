@@ -10,10 +10,10 @@ import (
 	"io"
 	"strings"
 
-	"github.com/HeShen-1/mini-agent/internal/config"
-	"github.com/HeShen-1/mini-agent/internal/llm"
-	"github.com/HeShen-1/mini-agent/internal/textcut"
-	"github.com/HeShen-1/mini-agent/internal/tools"
+	"github.com/HeShen-1/minicode/internal/config"
+	"github.com/HeShen-1/minicode/internal/llm"
+	"github.com/HeShen-1/minicode/internal/textcut"
+	"github.com/HeShen-1/minicode/internal/tools"
 )
 
 // RunResult 一次用户输入的完整执行结果。CLI 只用 Answer;评测(#12)要全部。

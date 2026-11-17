@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/HeShen-1/mini-agent/internal/llm"
+	"github.com/HeShen-1/minicode/internal/llm"
 )
 
 // Replay 是 resume 的纯函数核心(seam 4,#14):事件流 → []llm.Message。

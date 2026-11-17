@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/HeShen-1/mini-agent/internal/history"
-	"github.com/HeShen-1/mini-agent/internal/permission"
+	"github.com/HeShen-1/minicode/internal/history"
+	"github.com/HeShen-1/minicode/internal/permission"
 )
 
 // NewReadFile 构造 read_file 工具,读写圈死在 base 目录内。

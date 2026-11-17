@@ -13,12 +13,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/HeShen-1/mini-agent/internal/agent"
-	"github.com/HeShen-1/mini-agent/internal/config"
-	"github.com/HeShen-1/mini-agent/internal/llm"
-	"github.com/HeShen-1/mini-agent/internal/permission"
-	"github.com/HeShen-1/mini-agent/internal/sessions"
-	"github.com/HeShen-1/mini-agent/internal/tools"
+	"github.com/HeShen-1/minicode/internal/agent"
+	"github.com/HeShen-1/minicode/internal/config"
+	"github.com/HeShen-1/minicode/internal/llm"
+	"github.com/HeShen-1/minicode/internal/permission"
+	"github.com/HeShen-1/minicode/internal/sessions"
+	"github.com/HeShen-1/minicode/internal/tools"
 )
 
 // MaxConcurrent task 子代理并发上限:第 4 个并发调用阻塞等位。
@@ -36,7 +36,7 @@ const truncationNote = "\n[报告超限截断]"
 // ChildSystemPrompt 子代理的精简中文 system prompt:只保留干活必需的
 // 身份、边界与报告格式。主历史不进子上下文——prompt 即全部背景。
 func ChildSystemPrompt(base string) string {
-	return "你是 mini-agent 的子代理,完成主代理派来的单一任务。" +
+	return "你是 minicode 的子代理,完成主代理派来的单一任务。" +
 		"工作目录: " + base + "(读写只限此目录;Linux,Python 用 python3)。\n" +
 		"规则:\n" +
 		"- prompt 就是全部背景,直接干活,不要向用户提问;\n" +
@@ -111,7 +111,7 @@ func NewTool(deps Deps) tools.Tool {
 			},
 			"model": map[string]any{
 				"type":        "string",
-				"description": "可选,provider 名(.mini-agent.toml [provider.<name>]);缺省用主模型",
+				"description": "可选,provider 名(.minicode.toml [provider.<name>]);缺省用主模型",
 			},
 		},
 		Required: []string{"prompt"},

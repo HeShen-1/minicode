@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LUMEN — 让光重新遇见字</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@400;700;900&family=ZCOOL+XiaoWei&display=swap');
+
+  :root {
+    --ink: #1a1712;
+    --paper: #f5f0e6;
+    --vermilion: #c8372d;
+    --gold: #b8924a;
+    --shadow: rgba(26, 23, 18, 0.15);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: 'Noto Serif SC', serif;
+    overflow-x: hidden;
+  }
+
+  /* 纸张纹理 */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.05;
+    background-image: repeating-linear-gradient(0deg, transparent, transparent 2px, var(--ink) 2px, var(--ink) 3px);
+    z-index: 999;
+  }
+
+  .seal {
+    position: fixed;
+    top: 24px;
+    right: 24px;
+    width: 64px;
+    height: 64px;
+    background: var(--vermilion);
+    color: var(--paper);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: 'ZCOOL XiaoWei', serif;
+    font-size: 22px;
+    line-height: 1.1;
+    text-align: center;
+    border-radius: 6px;
+    box-shadow: 3px 3px 0 var(--shadow);
+    writing-mode: vertical-rl;
+    letter-spacing: 4px;
+    z-index: 100;
+  }
+
+  nav {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 24px 48px;
+    z-index: 90;
+    mix-blend-mode: multiply;
+  }
+
+  .logo {
+    font-family: 'ZCOOL XiaoWei', serif;
+    font-size: 28px;
+    letter-spacing: 8px;
+    font-weight: 700;
+  }
+
+  .nav-links a {
+    color: var(--ink);
+    text-decoration: none;
+    margin-left: 32px;
+    font-size: 15px;
+    letter-spacing: 2px;
+    position: relative;
+  }
+
+  .nav-links a::after {
+    content: '';
+    position: absolute;
+    bottom: -4px;
+    left: 0;
+    width: 0;
+    height: 2px;
+    background: var(--vermilion);
+    transition: width 0.3s;
+  }
+
+  .nav-links a:hover::after { width: 100%; }
+
+  /* 主视觉 */
+  .hero {
+    min-height: 100vh;
+    display: grid;
+    grid-template-columns: 1.2fr 1fr;
+    align-items: center;
+    padding: 120px 64px 80px;
+    position: relative;
+  }
+
+  .hero-vertical {
+    position: absolute;
+    left: 40px;
+    top: 50%;
+    transform: translateY(-50%);
+    writing-mode: vertical-rl;
+    font-family: 'ZCOOL XiaoWei', serif;
+    font-size: 16px;
+    letter-spacing: 12px;
+    color: var(--gold);
+    opacity: 0.7;
+  }
+
+  .hero-title {
+    font-size: clamp(56px, 8vw, 120px);
+    font-weight: 900;
+    line-height: 1.15;
+    letter-spacing: 4px;
+  }
+
+  .hero-title .accent {
+    color: var(--vermilion);
+    position: relative;
+  }
+
+  .hero-title .accent::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    bottom: 8px;
+    width: 100%;
+    height: 12px;
+    background: var(--gold);
+    opacity: 0.35;
+    z-index: -1;
+  }
+
+  .hero-sub {
+    margin-top: 32px;
+    font-size: 18px;
+    line-height: 2;
+    color: #4a4438;
+    max-width: 480px;
+  }
+
+  .hero-cta {
+    margin-top: 48px;
+    display: inline-block;
+    padding: 16px 48px;
+    background: var(--ink);
+    color: var(--paper);
+    text-decoration: none;
+    font-size: 16px;
+    letter-spacing: 6px;
+    border-radius: 2px;
+    box-shadow: 4px 4px 0 var(--vermilion);
+    transition: transform 0.2s, box-shadow 0.2s;
+  }
+
+  .hero-cta:hover {
+    transform: translate(2px, 2px);
+    box-shadow: 2px 2px 0 var(--vermilion);
+  }
+
+  /* 墨圆装饰 */
+  .ink-circle {
+    position: relative;
+    width: 380px;
+    height: 380px;
+    justify-self: center;
+  }
+
+  .ink-circle::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #2e2921, var(--ink) 70%);
+    box-shadow: 12px 12px 0 var(--shadow);
+  }
+
+  .ink-circle::after {
+    content: '光';
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--paper);
+    font-family: 'ZCOOL XiaoWei', serif;
+    font-size: 160px;
+  }
+
+  .ink-ring {
+    position: absolute;
+    inset: -32px;
+    border: 1px solid var(--gold);
+    border-radius: 50%;
+    opacity: 0.5;
+    animation: breathe 6s ease-in-out infinite;
+  }
+
+  @keyframes breathe {
+    0%, 100% { transform: scale(1); opacity: 0.5; }
+    50% { transform: scale(1.06); opacity: 0.25; }
+  }
+
+  /* 特性区 */
+  .features {
+    padding: 120px 64px;
+    border-top: 1px solid rgba(26,23,18,0.15);
+    background: linear-gradient(180deg, var(--paper), #efe7d6);
+  }
+
+  .section-label {
+    font-family: 'ZCOOL XiaoWei', serif;
+    color: var(--vermilion);
+    letter-spacing: 8px;
+    font-size: 15px;
+    margin-bottom: 16px;
+  }
+
+  .features h2 {
+    font-size: 40px;
+    font-weight: 700;
+    letter-spacing: 3px;
+    margin-bottom: 64px;
+  }
+
+  .feature-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 32px;
+  }
+
+  .feature-card {
+    background: var(--paper);
+    border: 1px solid rgba(26,23,18,0.2);
+    padding: 40px 32px;
+    position: relative;
+    transition: transform 0.3s, box-shadow 0.3s;
+  }
+
+  .feature-card:hover {
+    transform: translateY(-6px);
+    box-shadow: 8px 8px 0 var(--shadow);
+  }
+
+  .feature-num {
+    font-family: 'ZCOOL XiaoWei', serif;
+    font-size: 56px;
+    color: var(--gold);
+    opacity: 0.5;
+    line-height: 1;
+  }
+
+  .feature-card h3 {
+    margin-top: 24px;
+    font-size: 22px;
+    letter-spacing: 3px;
+  }
+
+  .feature-card p {
+    margin-top: 16px;
+    line-height: 1.9;
+    color: #5a5344;
+    font-size: 15px;
+  }
+
+  .feature-card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 32px;
+    height: 4px;
+    background: var(--vermilion);
+  }
+
+  /* 页脚 */
+  footer {
+    padding: 64px;
+    text-align: center;
+    border-top: 1px solid rgba(26,23,18,0.15);
+    font-size: 14px;
+    letter-spacing: 4px;
+    color: #7a7261;
+  }
+
+  footer .seal-mark {
+    display: inline-block;
+    margin-top: 16px;
+    padding: 8px 12px;
+    background: var(--vermilion);
+    color: var(--paper);
+    font-family: 'ZCOOL XiaoWei', serif;
+    border-radius: 4px;
+  }
+
+  @media (max-width: 900px) {
+    .hero { grid-template-columns: 1fr; padding-top: 140px; }
+    .ink-circle { display: none; }
+    .feature-grid { grid-template-columns: 1fr; }
+    nav { padding: 20px 24px; }
+    .hero-vertical { display: none; }
+  }
+</style>
+</head>
+<body>
+  <div class="seal">光读</div>
+  <nav>
+    <div class="logo">LUMEN</div>
+    <div class="nav-links">
+      <a href="#features">理念</a>
+      <a href="#">刊物</a>
+      <a href="#">关于</a>
+    </div>
+  </nav>
+
+  <section class="hero">
+    <div class="hero-vertical">纸上得来终觉浅 · 绝知此事要躬行</div>
+    <div>
+      <h1 class="hero-title">
+        让<span class="accent">光</span><br>重新遇见字
+      </h1>
+      <p class="hero-sub">
+        LUMEN 是一盏为阅读者点亮的灯。我们把长文、诗歌与思想，
+        重新装订成值得凝视的纸页——在这个刷不完的信息流时代，
+        还给你慢下来的权利。
+      </p>
+      <a class="hero-cta" href="#">开始阅读</a>
+    </div>
+    <div class="ink-circle">
+      <div class="ink-ring"></div>
+    </div>
+  </section>
+
+  <section class="features" id="features">
+    <div class="section-label">叁 · 本色</div>
+    <h2>三个不改的原则</h2>
+    <div class="feature-grid">
+      <div class="feature-card">
+        <div class="feature-num">壹</div>
+        <h3>无推送到死</h3>
+        <p>没有红点，没有焦虑。内容按周更刊物的节奏到来，像杂志一样出现在你的案头。</p>
+      </div>
+      <div class="feature-card">
+        <div class="feature-num">贰</div>
+        <h3>字号即尊重</h3>
+        <p>正文不小于 18px，行距 1.9，段落之间留白充分。好的排版本身就是对读者的礼遇。</p>
+      </div>
+      <div class="feature-card">
+        <div class="feature-num">叁</div>
+        <h3>离线亦完整</h3>
+        <p>每一期刊物都可下载为纯文本与 PDF。断网之后，文字依然在纸上等你。</p>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    LUMEN · 光读 © 2026 — 慢一点，字才看得清
+    <br><span class="seal-mark">光读出品</span>
+  </footer>
+</body>
+</html>

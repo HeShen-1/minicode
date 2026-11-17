@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/HeShen-1/mini-agent/internal/permission"
+	"github.com/HeShen-1/minicode/internal/permission"
 )
 
 // globMaxResults 单次返回的文件数上限(#21,CC 同款 100):

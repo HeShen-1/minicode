@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/HeShen-1/mini-agent/internal/llm"
+	"github.com/HeShen-1/minicode/internal/llm"
 )
 
 // StaleHintText 过时提示(#14 决议原文):resume 后上一会话的工具副作用
@@ -107,7 +107,7 @@ func ResolvePath(root, cwd, id string) (string, error) {
 	}
 	switch len(hits) {
 	case 0:
-		return "", fmt.Errorf("会话 %q 不存在(mini-agent sessions 可列出本项目历史会话)", id)
+		return "", fmt.Errorf("会话 %q 不存在(minicode sessions 可列出本项目历史会话)", id)
 	case 1:
 		return filepath.Join(dir, hits[0]+".jsonl"), nil
 	default:

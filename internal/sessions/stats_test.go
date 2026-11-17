@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/HeShen-1/mini-agent/internal/llm"
+	"github.com/HeShen-1/minicode/internal/llm"
 )
 
 // writeUsageSession 写一场带 usage 的会话,与 REPL 同款事件序:session_meta +

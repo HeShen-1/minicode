@@ -81,7 +81,7 @@ type Request struct {
 	Command string
 }
 
-// Rules 是 .mini-agent.toml [permissions] 解析出的规则集。
+// Rules 是 .minicode.toml [permissions] 解析出的规则集。
 // 命令规则为前缀匹配(词边界:规则 "ls" 命中 "ls -la",不命中 "lsblk");
 // ProtectPaths 为禁写 glob(命中即拒写,任何档位含 yolo);读不受规则限制。
 type Rules struct {

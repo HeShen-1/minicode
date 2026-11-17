@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DRIFT.os — 在噪声中航行</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Noto+Sans+SC:wght@300;400;700&display=swap');
+
+  :root {
+    --bg: #07090d;
+    --panel: #0d1117;
+    --line: #1e2630;
+    --cyan: #00f0c8;
+    --amber: #ffb454;
+    --dim: #5c6a7a;
+    --text: #d5dde6;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Noto Sans SC', 'Space Mono', monospace, sans-serif;
+    overflow-x: hidden;
+  }
+
+  /* 网格背景 + 扫描线 */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    background-image:
+      linear-gradient(var(--line) 1px, transparent 1px),
+      linear-gradient(90deg, var(--line) 1px, transparent 1px);
+    background-size: 48px 48px;
+    opacity: 0.3;
+    mask-image: radial-gradient(ellipse at 50% 0%, black 30%, transparent 75%);
+  }
+
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 999;
+    background: repeating-linear-gradient(0deg, transparent, transparent 3px, rgba(0,0,0,0.15) 3px, rgba(0,0,0,0.15) 4px);
+    opacity: 0.4;
+  }
+
+  header {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 20px 40px;
+    border-bottom: 1px solid var(--line);
+    background: rgba(7, 9, 13, 0.85);
+    backdrop-filter: blur(8px);
+    z-index: 100;
+  }
+
+  .logo {
+    font-family: 'Space Mono', monospace;
+    font-weight: 700;
+    font-size: 18px;
+    letter-spacing: 2px;
+    color: var(--cyan);
+  }
+
+  .logo::before { content: '▍'; color: var(--amber); }
+
+  .status {
+    font-family: 'Space Mono', monospace;
+    font-size: 12px;
+    color: var(--dim);
+    letter-spacing: 1px;
+  }
+
+  .status .dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    background: var(--cyan);
+    border-radius: 50%;
+    margin-right: 8px;
+    animation: pulse 2s infinite;
+    box-shadow: 0 0 8px var(--cyan);
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.3; }
+  }
+
+  /* Hero 终端 */
+  .hero {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+    padding: 120px 24px 80px;
+    position: relative;
+    z-index: 1;
+  }
+
+  .terminal {
+    width: min(760px, 100%);
+    background: var(--panel);
+    border: 1px solid var(--line);
+    box-shadow: 0 0 60px rgba(0, 240, 200, 0.07), inset 0 1px 0 rgba(255,255,255,0.04);
+    text-align: left;
+  }
+
+  .terminal-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .terminal-bar span {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+
+  .terminal-bar .r { background: #ff5f56; }
+  .terminal-bar .y { background: #ffbd2e; }
+  .terminal-bar .g { background: #27c93f; }
+  .terminal-bar .title {
+    width: auto; height: auto; border-radius: 0;
+    margin-left: 12px;
+    font-family: 'Space Mono', monospace;
+    font-size: 12px;
+    color: var(--dim);
+  }
+
+  .terminal-body {
+    padding: 32px 36px;
+    font-family: 'Space Mono', monospace;
+    font-size: 14px;
+    line-height: 2.1;
+  }
+
+  .prompt { color: var(--amber); }
+  .ok { color: var(--cyan); }
+  .comment { color: var(--dim); }
+
+  .cmd { color: var(--text); }
+
+  .hero h1 {
+    margin-top: 56px;
+    font-size: clamp(32px, 5vw, 56px);
+    font-weight: 700;
+    letter-spacing: 4px;
+    line-height: 1.4;
+  }
+
+  .hero h1 em {
+    font-style: normal;
+    color: var(--cyan);
+    text-shadow: 0 0 20px rgba(0, 240, 200, 0.5);
+  }
+
+  .hero p {
+    margin-top: 24px;
+    color: var(--dim);
+    font-weight: 300;
+    line-height: 2;
+    max-width: 520px;
+  }
+
+  .hero-actions {
+    margin-top: 40px;
+    display: flex;
+    gap: 20px;
+  }
+
+  .btn {
+    font-family: 'Space Mono', monospace;
+    font-size: 14px;
+    letter-spacing: 2px;
+    padding: 14px 36px;
+    text-decoration: none;
+    border: 1px solid var(--cyan);
+    color: var(--cyan);
+    transition: all 0.2s;
+    position: relative;
+  }
+
+  .btn.primary {
+    background: var(--cyan);
+    color: var(--bg);
+    font-weight: 700;
+    box-shadow: 0 0 24px rgba(0, 240, 200, 0.35);
+  }
+
+  .btn:hover { transform: translateY(-2px); box-shadow: 0 4px 24px rgba(0, 240, 200, 0.4); }
+
+  /* 模块区 */
+  .modules {
+    position: relative;
+    z-index: 1;
+    padding: 80px 40px 120px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 24px;
+    max-width: 1200px;
+    margin: 0 auto;
+  }
+
+  .module {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    padding: 32px;
+    position: relative;
+    transition: border-color 0.3s, transform 0.3s;
+  }
+
+  .module:hover {
+    border-color: var(--cyan);
+    transform: translateY(-4px);
+  }
+
+  .module-tag {
+    font-family: 'Space Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 2px;
+    color: var(--amber);
+    border: 1px solid var(--amber);
+    padding: 4px 10px;
+    display: inline-block;
+    margin-bottom: 20px;
+  }
+
+  .module h3 {
+    font-size: 20px;
+    letter-spacing: 2px;
+    margin-bottom: 14px;
+  }
+
+  .module p {
+    font-size: 14px;
+    font-weight: 300;
+    line-height: 1.9;
+    color: var(--dim);
+  }
+
+  .module .metric {
+    margin-top: 24px;
+    font-family: 'Space Mono', monospace;
+    font-size: 13px;
+    color: var(--cyan);
+  }
+
+  .module .metric::before { content: '> '; color: var(--dim); }
+
+  footer {
+    border-top: 1px solid var(--line);
+    padding: 40px;
+    text-align: center;
+    font-family: 'Space Mono', monospace;
+    font-size: 12px;
+    color: var(--dim);
+    letter-spacing: 2px;
+    position: relative;
+    z-index: 1;
+  }
+</style>
+</head>
+<body>
+  <header>
+    <div class="logo">DRIFT.os</div>
+    <div class="status"><span class="dot"></span>SYSTEM ONLINE · v2.6.1</div>
+  </header>
+
+  <section class="hero">
+    <div class="terminal">
+      <div class="terminal-bar">
+        <span class="r"></span><span class="y"></span><span class="g"></span>
+        <span class="title">drift — focus_shell</span>
+      </div>
+      <div class="terminal-body">
+        <div><span class="prompt">$</span> <span class="cmd">drift init --mode=deep-work</span></div>
+        <div class="comment"># 正在过滤 47 个干扰源…</div>
+        <div><span class="ok">✓</span> 通知已静默</div>
+        <div><span class="ok">✓</span> 任务栈已装载：3 个深水任务</div>
+        <div><span class="ok">✓</span> 时间舱已启动：90 分钟</div>
+        <div><span class="prompt">$</span> <span class="cmd">drift sail</span> <span class="comment">— 专注于唯一重要的那件事</span></div>
+      </div>
+    </div>
+
+    <h1>在信息噪声中<br><em>精准航行</em></h1>
+    <p>DRIFT.os 是一套深度工作操作系统。它替你挡住碎片，只让真正重要的任务浮出水面——像雷达一样扫描，像潜艇一样潜行。</p>
+    <div class="hero-actions">
+      <a class="btn primary" href="#">开始航行</a>
+      <a class="btn" href="#">查看文档</a>
+    </div>
+  </section>
+
+  <section class="modules">
+    <div class="module">
+      <span class="module-tag">MODULE 01</span>
+      <h3>干扰雷达</h3>
+      <p>实时扫描所有通知源，按注意力成本分级。高成本干扰自动延迟投递，低价值噪声直接沉底。</p>
+      <div class="metric">日均拦截干扰 312 次</div>
+    </div>
+    <div class="module">
+      <span class="module-tag">MODULE 02</span>
+      <h3>时间舱</h3>
+      <p>90 分钟深度工作舱，启动后全系统锁定。舱内只有当前任务与倒计时，出舱后自动生成专注报告。</p>
+      <div class="metric">平均专注时长 87 分钟</div>
+    </div>
+    <div class="module">
+      <span class="module-tag">MODULE 03</span>
+      <h3>任务潜望镜</h3>
+      <p>不给你看全部待办，只浮出「当下唯一该做的一件事」。其余任务沉入深海，按需上浮。</p>
+      <div class="metric">任务完成率提升 2.4×</div>
+    </div>
+  </section>
+
+  <footer>DRIFT.os © 2026 · DEEP WORK // SHALLOW WORLD</footer>
+</body>
+</html>

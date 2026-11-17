@@ -1,4 +1,4 @@
-module github.com/HeShen-1/mini-agent
+module github.com/HeShen-1/minicode
 
 go 1.27.0
 

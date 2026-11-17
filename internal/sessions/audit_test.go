@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/HeShen-1/mini-agent/internal/llm"
+	"github.com/HeShen-1/minicode/internal/llm"
 )
 
 // permission_decision 事件(#28 权限审计):一次权限判定终局一行,jq 直读,

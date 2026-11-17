@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/HeShen-1/mini-agent/internal/llm"
-	"github.com/HeShen-1/mini-agent/internal/tools"
+	"github.com/HeShen-1/minicode/internal/llm"
+	"github.com/HeShen-1/minicode/internal/tools"
 )
 
 // scriptModel 按剧本回放 Result,不打 API。

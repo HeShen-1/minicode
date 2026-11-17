@@ -8,8 +8,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/HeShen-1/mini-agent/internal/llm"
-	"github.com/HeShen-1/mini-agent/internal/tools"
+	"github.com/HeShen-1/minicode/internal/llm"
+	"github.com/HeShen-1/minicode/internal/tools"
 )
 
 // recSink 记录流式增量:断言 RunStream 推给渲染口的内容。

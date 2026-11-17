@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/HeShen-1/mini-agent/internal/llm"
+	"github.com/HeShen-1/minicode/internal/llm"
 )
 
 // 用真实写路径(Recorder)造会话文件,保证读写两端始终对得上。

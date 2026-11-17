@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/HeShen-1/mini-agent/internal/permission"
+	"github.com/HeShen-1/minicode/internal/permission"
 )
 
 // NewWriteFile 构造 write_file 工具(整文件覆盖,和 read_file 同一道路径门)。
@@ -51,7 +51,7 @@ func NewWriteFile(base string, gate *permission.Gate) Tool {
 			d, reason := gate.Check(req)
 			switch d {
 			case permission.Deny:
-				return fmt.Sprintf("错误: 权限拒绝: %s(如需写入,请让用户调整权限档位或 .mini-agent.toml [permissions] 规则)", reason), true
+				return fmt.Sprintf("错误: 权限拒绝: %s(如需写入,请让用户调整权限档位或 .minicode.toml [permissions] 规则)", reason), true
 			case permission.Ask:
 				if !gate.Prompt(req, reason) {
 					return "用户拒绝写入该文件。", false

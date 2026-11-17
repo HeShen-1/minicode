@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/HeShen-1/mini-agent/internal/config"
+	"github.com/HeShen-1/minicode/internal/config"
 )
 
 // GitBranch 项目当前 git 分支:cwd 下跑 git rev-parse。

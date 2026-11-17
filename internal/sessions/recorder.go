@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/HeShen-1/mini-agent/internal/llm"
+	"github.com/HeShen-1/minicode/internal/llm"
 )
 
 // Meta 会话元信息:session_meta 事件的载荷。拍平进事件行,jq 直读。
@@ -80,7 +80,7 @@ type span struct {
 // Recorder 会话记录器:全程打开同一个文件句柄,append-only(O_APPEND+每事件 fsync)。
 // 所有方法幂等且失败即停用:落盘失败绝不拖垮会话本身。
 type Recorder struct {
-	root   string // sessions 根目录(如 ~/.mini-agent/sessions);空串 = 禁用
+	root   string // sessions 根目录(如 ~/.minicode/sessions);空串 = 禁用
 	mu     sync.Mutex
 	f      *os.File
 	path   string
@@ -92,13 +92,26 @@ func New(root string) *Recorder {
 	return &Recorder{root: root}
 }
 
-// Dir 默认会话根目录:~/.mini-agent/sessions。
+// Dir 默认会话根目录:~/.minicode/sessions。
+// 首次以 minicode 运行时,若 ~/.mini-agent 存在则整体并入 ~/.minicode
+// (改名迁移,2026-11-17:历史会话不丢);新目录已存在时绝不动旧目录。
 func Dir() string {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return ""
 	}
-	return filepath.Join(home, ".mini-agent", "sessions")
+	newRoot := filepath.Join(home, ".minicode")
+	legacyRoot := filepath.Join(home, ".mini-agent")
+	if _, statErr := os.Stat(newRoot); os.IsNotExist(statErr) {
+		if _, legacyErr := os.Stat(legacyRoot); legacyErr == nil {
+			if renameErr := os.Rename(legacyRoot, newRoot); renameErr == nil {
+				fmt.Fprintln(os.Stderr, "提示: 旧会话存储已迁移 ~/.mini-agent → ~/.minicode")
+			} else {
+				fmt.Fprintf(os.Stderr, "警告: 旧会话存储迁移失败(%v),本次从空记录开始\n", renameErr)
+			}
+		}
+	}
+	return filepath.Join(newRoot, "sessions")
 }
 
 // Path 已打开的会话文件路径;未打开(未提问/已失败)返回空串。

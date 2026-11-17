@@ -6,8 +6,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/HeShen-1/mini-agent/internal/config"
-	"github.com/HeShen-1/mini-agent/internal/llm"
+	"github.com/HeShen-1/minicode/internal/config"
+	"github.com/HeShen-1/minicode/internal/llm"
 )
 
 // CompactSink 压缩事件出口(#16):历史在哪被替换,事件就在哪发射。

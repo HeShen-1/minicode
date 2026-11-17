@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/HeShen-1/mini-agent/internal/llm"
+	"github.com/HeShen-1/minicode/internal/llm"
 )
 
 // SessionInfo 一行列表:ID 是 --resume 的 id(文件名 stem),

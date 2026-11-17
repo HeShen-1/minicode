@@ -20,7 +20,7 @@
 ## B. 写与编辑(只在 sandbox/)
 
 4. **写文件**:在 sandbox/todo-demo.md 写一个三行清单(内容自拟,主题"本周要做的事")。
-   判据:文件落盘且内容一致;`mini-agent sessions` 能看到本场会话。
+   判据:文件落盘且内容一致;`minicode sessions` 能看到本场会话。
 
 5. **精准编辑**:把 sandbox/todo-demo.md 的第一行替换成"第一行:已改"。
    判据:用 edit_file 完成,只改了第一行。

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/HeShen-1/mini-agent/internal/history"
-	"github.com/HeShen-1/mini-agent/internal/permission"
+	"github.com/HeShen-1/minicode/internal/history"
+	"github.com/HeShen-1/minicode/internal/permission"
 )
 
 // NewRunCommand 构造 run_command 工具:权限门升级版确认门(#17)。
@@ -40,7 +40,7 @@ func NewRunCommand(base string, gate *permission.Gate) Tool {
 			d, reason := gate.Check(req)
 			switch d {
 			case permission.Deny:
-				return fmt.Sprintf("错误: 权限拒绝: %s(如需执行,请让用户调整 --mode 档位或 .mini-agent.toml [permissions] 规则)", reason), true
+				return fmt.Sprintf("错误: 权限拒绝: %s(如需执行,请让用户调整 --mode 档位或 .minicode.toml [permissions] 规则)", reason), true
 			case permission.Ask:
 				fmt.Printf("  [确认] 要执行: %s\n         原因: %s\n         允许吗? [y=一次/a=总是允许/N=拒绝] ", command, reason)
 				if !gate.Prompt(req, reason) {

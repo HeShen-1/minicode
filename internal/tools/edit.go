@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/HeShen-1/mini-agent/internal/permission"
+	"github.com/HeShen-1/minicode/internal/permission"
 )
 
 // NewEditFile 构造 edit_file 工具(#20,str_replace 范式,CC 派):
@@ -79,7 +79,7 @@ func NewEditFile(base string, gate *permission.Gate, reads *ReadTracker) Tool {
 			d, reason := gate.Check(req)
 			switch d {
 			case permission.Deny:
-				return fmt.Sprintf("错误: 权限拒绝: %s(如需写入,请让用户调整权限档位或 .mini-agent.toml [permissions] 规则)", reason), true
+				return fmt.Sprintf("错误: 权限拒绝: %s(如需写入,请让用户调整权限档位或 .minicode.toml [permissions] 规则)", reason), true
 			case permission.Ask:
 				if !gate.Prompt(req, reason) {
 					return "用户拒绝编辑该文件。", false

@@ -9,8 +9,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/HeShen-1/mini-agent/internal/config"
-	"github.com/HeShen-1/mini-agent/internal/sessions"
+	"github.com/HeShen-1/minicode/internal/config"
+	"github.com/HeShen-1/minicode/internal/sessions"
 )
 
 // runStats stats 子命令入口:真目录/真时间在这里注入,statsReport 可整体测试。

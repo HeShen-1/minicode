@@ -6,8 +6,8 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/HeShen-1/mini-agent/internal/agent"
-	"github.com/HeShen-1/mini-agent/internal/permission"
+	"github.com/HeShen-1/minicode/internal/agent"
+	"github.com/HeShen-1/minicode/internal/permission"
 )
 
 // 状态行五项(#24):model | profile | 权限档位 | 会话累计 in/out tokens | turn n/N。

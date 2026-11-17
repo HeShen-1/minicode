@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/HeShen-1/mini-agent/internal/llm"
+	"github.com/HeShen-1/minicode/internal/llm"
 )
 
 // SessionStat 一场会话的统计载荷:重放一个会话文件得到的最小真值集合。

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/HeShen-1/mini-agent/internal/permission"
+	"github.com/HeShen-1/minicode/internal/permission"
 )
 
 // edit_file 主路径(#20):读过的文件 + 唯一命中的 old_string → 精准替换。

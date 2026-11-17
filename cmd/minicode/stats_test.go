@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/HeShen-1/mini-agent/internal/llm"
-	"github.com/HeShen-1/mini-agent/internal/sessions"
+	"github.com/HeShen-1/minicode/internal/llm"
+	"github.com/HeShen-1/minicode/internal/sessions"
 )
 
 // statsTZ 固定时区:断言的日期与时间不随机器时区漂移。

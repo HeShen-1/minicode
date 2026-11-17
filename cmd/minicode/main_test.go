@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/HeShen-1/mini-agent/internal/sessions"
+	"github.com/HeShen-1/minicode/internal/sessions"
 )
 
 // 打字机:TextDelta 原文直通(边到边出,不做缓冲/合并)。
@@ -71,7 +71,7 @@ func TestListSessionsOutput(t *testing.T) {
 	t.Setenv("MINI_AGENT_DIR", filepath.Join(root, "proj"))
 
 	cwd := filepath.Join(root, "proj")
-	dir := filepath.Join(root, ".mini-agent", "sessions", sessions.ProjectSlug(cwd))
+	dir := filepath.Join(root, ".minicode", "sessions", sessions.ProjectSlug(cwd))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestListSessionsCapsLongSummary(t *testing.T) {
 	t.Setenv("MINI_AGENT_DIR", filepath.Join(root, "proj"))
 
 	cwd := filepath.Join(root, "proj")
-	dir := filepath.Join(root, ".mini-agent", "sessions", sessions.ProjectSlug(cwd))
+	dir := filepath.Join(root, ".minicode", "sessions", sessions.ProjectSlug(cwd))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

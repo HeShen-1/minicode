@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/HeShen-1/mini-agent/internal/llm"
+	"github.com/HeShen-1/minicode/internal/llm"
 )
 
 // fixedTZ 固定时区:文件名与 started_at 断言不随机器时区漂移。
@@ -38,7 +38,7 @@ func TestOpenWritesSessionMeta(t *testing.T) {
 	root := t.TempDir()
 	rec := New(root)
 	meta := Meta{
-		Cwd:       "/home/river/work/Python/mini-agent",
+		Cwd:       "/home/river/work/Python/minicode",
 		GitBranch: "worktree-agent-a88433f1cb5cb7d14",
 		StartedAt: time.Date(2026, 11, 16, 15, 30, 45, 0, fixedTZ),
 		Profile:   "careful",
@@ -46,7 +46,7 @@ func TestOpenWritesSessionMeta(t *testing.T) {
 	}
 	rec.Open(meta, "怎么解析 JSON 文件?")
 
-	wantPath := filepath.Join(root, "home-river-work-python-mini-agent", "20261116-153045_怎么解析-JSON-文件.jsonl")
+	wantPath := filepath.Join(root, "home-river-work-python-minicode", "20261116-153045_怎么解析-JSON-文件.jsonl")
 	if rec.Path() != wantPath {
 		t.Fatalf("session file at wrong path: got %q want %q", rec.Path(), wantPath)
 	}
@@ -59,7 +59,7 @@ func TestOpenWritesSessionMeta(t *testing.T) {
 		t.Fatalf("first event must be session_meta, got %v", m["type"])
 	}
 	for k, want := range map[string]any{
-		"cwd":        "/home/river/work/Python/mini-agent",
+		"cwd":        "/home/river/work/Python/minicode",
 		"git_branch": "worktree-agent-a88433f1cb5cb7d14",
 		"started_at": "2026-11-16T15:30:45+08:00",
 		"profile":    "careful",
@@ -126,7 +126,7 @@ func TestOpenFailureDisablesRecorderSilently(t *testing.T) {
 
 func TestDirUnderHomeMiniAgent(t *testing.T) {
 	t.Setenv("HOME", "/home/fakeuser")
-	if got, want := Dir(), "/home/fakeuser/.mini-agent/sessions"; got != want {
+	if got, want := Dir(), "/home/fakeuser/.minicode/sessions"; got != want {
 		t.Fatalf("Dir() = %q, want %q", got, want)
 	}
 }
@@ -242,7 +242,7 @@ func TestOpenRecordsParentSessionID(t *testing.T) {
 	root := t.TempDir()
 	rec := New(root)
 	meta := Meta{
-		Cwd:             "/home/river/work/Python/mini-agent",
+		Cwd:             "/home/river/work/Python/minicode",
 		StartedAt:       time.Date(2026, 11, 16, 16, 0, 0, 0, fixedTZ),
 		Profile:         "default",
 		Model:           "glm-5.3-flash",
@@ -263,7 +263,7 @@ func TestOpenOmitsParentSessionIDWhenEmpty(t *testing.T) {
 	root := t.TempDir()
 	rec := New(root)
 	rec.Open(Meta{
-		Cwd:       "/home/river/work/Python/mini-agent",
+		Cwd:       "/home/river/work/Python/minicode",
 		StartedAt: time.Date(2026, 11, 16, 16, 0, 0, 0, fixedTZ),
 		Profile:   "default",
 		Model:     "glm-5.3-flash",

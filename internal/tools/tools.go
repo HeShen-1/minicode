@@ -7,7 +7,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/HeShen-1/mini-agent/internal/permission"
+	"github.com/HeShen-1/minicode/internal/permission"
 )
 
 // Tool = 说明书 + 实现。Run 返回 (结果文本, 是否出错)。

@@ -14,11 +14,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/HeShen-1/mini-agent/internal/agent"
-	"github.com/HeShen-1/mini-agent/internal/config"
-	"github.com/HeShen-1/mini-agent/internal/llm"
-	"github.com/HeShen-1/mini-agent/internal/permission"
-	"github.com/HeShen-1/mini-agent/internal/tools"
+	"github.com/HeShen-1/minicode/internal/agent"
+	"github.com/HeShen-1/minicode/internal/config"
+	"github.com/HeShen-1/minicode/internal/llm"
+	"github.com/HeShen-1/minicode/internal/permission"
+	"github.com/HeShen-1/minicode/internal/tools"
 )
 
 // Task 一道评测题:固定 prompt + 确定性 checker。
@@ -78,7 +78,7 @@ func tasks(base string) []Task {
 			func(_ agent.RunResult, _ []llm.Message) bool {
 				return strings.TrimSpace(readFileOr("multi", base, "a.txt")) == "alpha-123"
 			}},
-		{"self_knowledge", "读 agent.go,告诉我 agent loop 是哪个函数在跑。",
+		{"self_knowledge", "读 agent.go.txt,告诉我 agent loop 是哪个函数在跑。",
 			func(r agent.RunResult, _ []llm.Message) bool {
 				return strings.Contains(r.Answer, "Agent.Run") || strings.Contains(r.Answer, "Run(")
 			}},
@@ -128,7 +128,7 @@ func Run(out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("self_knowledge 夹具: 读 internal/agent/agent.go: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(base, "agent.go"), agentSrc, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(base, "agent.go.txt"), agentSrc, 0o644); err != nil {
 		return err
 	}
 	for _, name := range []string{"eval_out.txt", "a.txt"} {
@@ -158,6 +158,7 @@ func Run(out io.Writer) error {
 		TokensIn  int    `json:"tokens_in"`
 		TokensOut int    `json:"tokens_out"`
 		Error     string `json:"error,omitempty"`
+		Answer    string `json:"answer,omitempty"` // 失败时记录模型回答前 400 字,可事后诊断
 	}
 	var records []record
 	for _, t := range tasks(base) {
@@ -175,6 +176,10 @@ func Run(out io.Writer) error {
 		mark := "✅"
 		if !rec.Pass {
 			mark = "❌"
+			rec.Answer = res.Answer
+			if len(rec.Answer) > 400 {
+				rec.Answer = rec.Answer[:400]
+			}
 		}
 		fmt.Fprintf(out, "%s %s  turns=%d tokens_in=%d%s\n", mark, t.Name, res.Turns, res.TokensIn, errSuffix(rec.Error))
 		records = append(records, rec)

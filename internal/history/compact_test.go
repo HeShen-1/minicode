@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/HeShen-1/mini-agent/internal/config"
-	"github.com/HeShen-1/mini-agent/internal/llm"
+	"github.com/HeShen-1/minicode/internal/config"
+	"github.com/HeShen-1/minicode/internal/llm"
 )
 
 // fakeModel 不打 API:固定返回摘要文本,让 compaction 逻辑可单测。

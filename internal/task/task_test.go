@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/HeShen-1/mini-agent/internal/agent"
-	"github.com/HeShen-1/mini-agent/internal/llm"
-	"github.com/HeShen-1/mini-agent/internal/permission"
-	"github.com/HeShen-1/mini-agent/internal/tools"
+	"github.com/HeShen-1/minicode/internal/agent"
+	"github.com/HeShen-1/minicode/internal/llm"
+	"github.com/HeShen-1/minicode/internal/permission"
+	"github.com/HeShen-1/minicode/internal/tools"
 )
 
 // ===== 测试脚手架 =====
@@ -435,7 +435,7 @@ func TestTaskModelRouting(t *testing.T) {
 	t.Setenv("MINI_AGENT_DIR", dir)
 	write := func(content string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, ".mini-agent.toml"), []byte(content), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, ".minicode.toml"), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -15,7 +15,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/HeShen-1/mini-agent/internal/permission"
+	"github.com/HeShen-1/minicode/internal/permission"
 )
 
 const (
@@ -115,7 +115,7 @@ func GenerateOpts() map[string]any {
 // SystemPrompt 五段骨架:身份 / 环境事实 / 工具策略 / 输出风格 / 约束。
 // 想改 agent 行为,第一杠杆是这里,不是改代码。
 func SystemPrompt(profile string) string {
-	identity := "你是 mini-agent,运行在用户终端里的编程助手。"
+	identity := "你是 minicode,运行在用户终端里的编程助手。"
 	environment := fmt.Sprintf(
 		"工作目录: %s(读写只限此目录)\n操作系统: Linux;Python 命令是 python3(本机没有 python)\n今天: %s",
 		BaseDir(), time.Now().Format("2006-01-02"))
@@ -158,7 +158,11 @@ func SystemPromptFor(profile string, mode permission.Mode) string {
 // ===== provider 路由(#15/#18)=====
 
 // configFileName 是项目配置文件名,放工作目录(与 secret.env 同层)。
-const configFileName = ".mini-agent.toml"
+const configFileName = ".minicode.toml"
+
+// legacyConfigFileName 改名前的配置名(2026-11-17 mini-agent → minicode):
+// 新名不存在而旧名存在时沿用旧文件,迁移成本为零。
+const legacyConfigFileName = ".mini-agent.toml"
 
 // defaultProviderName 是内置默认 provider 的名字,保留今日 GLM/anthropic 行为;
 // toml 里显式写 [provider.default] 可以覆盖它。
@@ -175,7 +179,7 @@ type Selection struct {
 	Model      string // 已解析的模型 id("[1M]" 类客户端后缀已剥)
 }
 
-// fileConfig 是 .mini-agent.toml 的解码目标。schema 收敛在 provider 路由 +
+// fileConfig 是 .minicode.toml 的解码目标。schema 收敛在 provider 路由 +
 // permissions 规则(#17);未知字段经 md.Undecoded() 直接报错列出,绝不静默吞。
 type fileConfig struct {
 	DefaultProvider string                  `toml:"default_provider"`
@@ -229,13 +233,23 @@ type providerSpec struct {
 	Model      string `toml:"model"`
 }
 
-// ConfigPath 返回配置文件路径(工作目录下,与 secret.env 同层)。
+// ConfigPath 返回配置文件路径(工作目录下,与 secret.env 同层):
+// 新名 .minicode.toml 优先;仅存在旧名 .mini-agent.toml 时沿用旧文件并提示改名。
 func ConfigPath() string {
-	return filepath.Join(BaseDir(), configFileName)
+	newer := filepath.Join(BaseDir(), configFileName)
+	if _, err := os.Stat(newer); err == nil {
+		return newer
+	}
+	legacy := filepath.Join(BaseDir(), legacyConfigFileName)
+	if _, err := os.Stat(legacy); err == nil {
+		fmt.Fprintf(os.Stderr, "提示: 检测到旧配置 .mini-agent.toml,minicode 将沿用;建议改名为 .minicode.toml\n")
+		return legacy
+	}
+	return newer
 }
 
 // Load 加载并解析 provider 路由配置:
-//   - 无 .mini-agent.toml → 内置 default provider(与今日 GLM/anthropic 行为逐字节一致,#15 验收)
+//   - 无 .minicode.toml → 内置 default provider(与今日 GLM/anthropic 行为逐字节一致,#15 验收)
 //   - 有 toml → default_provider 选出后端;未知字段/缺段显式报错或安全默认,绝不静默吞
 //
 // env 与 secret.env 仍是兜底:toml 未写 model 时回落 MINI_AGENT_MODEL / ANTHROPIC_MODEL 链;

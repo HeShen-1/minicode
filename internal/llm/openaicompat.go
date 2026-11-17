@@ -12,7 +12,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/HeShen-1/mini-agent/internal/textcut"
+	"github.com/HeShen-1/minicode/internal/textcut"
 )
 
 // OpenAICompatModel 手写 HTTP 实现 LanguageModel,吃遍所有 OpenAI 兼容后端

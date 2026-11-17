@@ -5,7 +5,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/HeShen-1/mini-agent/internal/config"
+	"github.com/HeShen-1/minicode/internal/config"
 )
 
 func TestTruncateSmallPassesThrough(t *testing.T) {

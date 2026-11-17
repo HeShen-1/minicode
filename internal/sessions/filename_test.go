@@ -41,8 +41,8 @@ func TestFileNameEmptyQuestion(t *testing.T) {
 }
 
 func TestProjectSlugUsesFullPath(t *testing.T) {
-	got := ProjectSlug("/home/river/work/Python/mini-agent")
-	if got != "home-river-work-python-mini-agent" {
+	got := ProjectSlug("/home/river/work/Python/minicode")
+	if got != "home-river-work-python-minicode" {
 		t.Fatalf("slug should lowercase the full path, got %q", got)
 	}
 }

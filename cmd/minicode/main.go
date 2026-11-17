@@ -1,4 +1,4 @@
-// mini-agent 入口:cobra REPL + eval 子命令。
+// minicode 入口:cobra REPL + eval 子命令。
 // Ctrl-C 语义照 Python 版:等输入时按下 = 退出;agent 干活时按下 = 中断本轮,历史保留。
 package main
 
@@ -12,20 +12,20 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/HeShen-1/mini-agent/internal/agent"
-	"github.com/HeShen-1/mini-agent/internal/config"
-	"github.com/HeShen-1/mini-agent/internal/eval"
-	"github.com/HeShen-1/mini-agent/internal/history"
-	"github.com/HeShen-1/mini-agent/internal/llm"
-	"github.com/HeShen-1/mini-agent/internal/permission"
-	"github.com/HeShen-1/mini-agent/internal/sessions"
-	"github.com/HeShen-1/mini-agent/internal/task"
-	"github.com/HeShen-1/mini-agent/internal/tools"
+	"github.com/HeShen-1/minicode/internal/agent"
+	"github.com/HeShen-1/minicode/internal/config"
+	"github.com/HeShen-1/minicode/internal/eval"
+	"github.com/HeShen-1/minicode/internal/history"
+	"github.com/HeShen-1/minicode/internal/llm"
+	"github.com/HeShen-1/minicode/internal/permission"
+	"github.com/HeShen-1/minicode/internal/sessions"
+	"github.com/HeShen-1/minicode/internal/task"
+	"github.com/HeShen-1/minicode/internal/tools"
 )
 
 func main() {
 	root := &cobra.Command{
-		Use:   "mini-agent",
+		Use:   "minicode",
 		Short: "个人 CLI code agent(单用户,GLM 中转)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			modeFlag, _ := cmd.Flags().GetString("mode")
@@ -38,7 +38,7 @@ func main() {
 		},
 	}
 	root.Flags().String("mode", "default", "权限档位: default|work|plan|yolo")
-	root.Flags().StringP("resume", "r", "", "恢复历史会话(id 见 mini-agent sessions,可用唯一前缀)")
+	root.Flags().StringP("resume", "r", "", "恢复历史会话(id 见 minicode sessions,可用唯一前缀)")
 	root.AddCommand(&cobra.Command{
 		Use:   "eval",
 		Short: "跑 10 任务评测集(改完 prompt/代码后回归)",
@@ -328,7 +328,7 @@ func repl(mode permission.Mode, resumeID string) error {
 		Events: rec,                   // agent loop 的 turn/message 事件走同一记录器
 		Opts:   config.GenerateOpts(), // #18:默认 nil = GLM thinking 关;MINI_AGENT_THINKING=1 显式开
 	}
-	fmt.Printf("mini-agent 已启动 (provider=%s, model=%s, profile=%s, mode=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。\n",
+	fmt.Printf("minicode 已启动 (provider=%s, model=%s, profile=%s, mode=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。\n",
 		sel.Name, sel.Model, config.Profile(), mode, base)
 	// 状态行(#24):启动即刷一行;此前提后刷时机不变;回合结束与 Shift+Tab
 	// 换档时各刷一次;/new 立即刷归零行(#25)。

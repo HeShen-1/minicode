@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/HeShen-1/mini-agent/internal/config"
+	"github.com/HeShen-1/minicode/internal/config"
 )
 
 // writeToml 在隔离目录写配置(与 config 包测试同款 helper)。
@@ -18,7 +18,7 @@ func writeTomlLlm(t *testing.T, content string) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("MINI_AGENT_DIR", dir)
-	p := filepath.Join(dir, ".mini-agent.toml")
+	p := filepath.Join(dir, ".minicode.toml")
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}

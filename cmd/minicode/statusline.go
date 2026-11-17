@@ -21,8 +21,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"github.com/HeShen-1/mini-agent/internal/agent"
-	"github.com/HeShen-1/mini-agent/internal/permission"
+	"github.com/HeShen-1/minicode/internal/agent"
+	"github.com/HeShen-1/minicode/internal/permission"
 )
 
 // 状态行样式:标签与分隔线暗淡(faint),值深灰(256 色 243)——暗色行不抢正文。

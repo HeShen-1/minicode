@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/HeShen-1/mini-agent/internal/permission"
+	"github.com/HeShen-1/minicode/internal/permission"
 )
 
 // writeTree 在 dir 下按相对路径建一批文件(测试夹具,read/write 测试同款 temp-dir 先例)。
