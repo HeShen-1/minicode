@@ -121,6 +121,7 @@ func Aggregate(records []SessionStat, now time.Time, days int) Stats {
 	windowStart := today.AddDate(0, 0, -(days - 1))
 	var st Stats
 	byDay := map[string]*DayStat{}
+	var top []SessionStat
 	for _, r := range records {
 		if r.StartedAt.IsZero() {
 			continue // 时间真值缺失(文件名也解不出):无从归窗,不进报表
@@ -147,10 +148,22 @@ func Aggregate(records []SessionStat, now time.Time, days int) Stats {
 		day.Sessions++
 		day.Input += r.Input
 		day.Output += r.Output
+		top = append(top, r)
 	}
 	for _, d := range byDay {
 		st.Days = append(st.Days, *d)
 	}
+	sort.Slice(top, func(i, j int) bool {
+		ti, tj := top[i].Input+top[i].Output, top[j].Input+top[j].Output
+		if ti != tj {
+			return ti > tj
+		}
+		return top[i].StartedAt.After(top[j].StartedAt)
+	})
+	if len(top) > 5 {
+		top = top[:5]
+	}
+	st.Top = top
 	sort.Slice(st.Days, func(i, j int) bool {
 		return st.Days[i].Date.After(st.Days[j].Date)
 	})
@@ -171,6 +184,7 @@ type Stats struct {
 	Earliest time.Time
 	Latest   time.Time
 	Days     []DayStat
+	Top      []SessionStat
 }
 
 // DayStat 按天表的一行:日期 + 当天会话数与 token 求和。

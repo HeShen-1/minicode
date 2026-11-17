@@ -113,3 +113,40 @@ func TestAggregateDailyBucketsAndWindowBoundary(t *testing.T) {
 		t.Fatalf("Days = %+v, want %+v", st.Days, wantDays)
 	}
 }
+
+// Top 5:窗口内按 in+out 降序取前五;同总量时新会话在前,排序必须确定。
+func TestAggregateTopFiveByTotalUsage(t *testing.T) {
+	now := time.Date(2026, 11, 17, 20, 0, 0, 0, fixedTZ)
+	mk := func(id string, day int, in, out int) SessionStat {
+		return SessionStat{
+			ID:        id,
+			StartedAt: time.Date(2026, 11, day, 12, 0, 0, 0, fixedTZ),
+			Summary:   "q-" + id,
+			Input:     in,
+			Output:    out,
+		}
+	}
+	records := []SessionStat{
+		mk("tiny", 5, 10, 1),        // 总量最小,进不了 Top 5
+		mk("mid2", 8, 200, 20),      // 总量 220
+		mk("tie-new", 16, 300, 100), // 总量 400,与 tie-old 同量但更新
+		mk("big", 17, 900, 200),     // 总量 1100
+		mk("mid1", 6, 500, 150),     // 总量 650
+		mk("tie-old", 10, 350, 50),  // 总量 400
+	}
+
+	st := Aggregate(records, now, 30)
+
+	if len(st.Top) != 5 {
+		t.Fatalf("Top = %d 行, want 5(六取五)", len(st.Top))
+	}
+	wantOrder := []string{"big", "mid1", "tie-new", "tie-old", "mid2"}
+	for i, w := range wantOrder {
+		if st.Top[i].ID != w {
+			t.Fatalf("Top[%d] = %s, want %s(完整顺序 %v)", i, st.Top[i].ID, w, wantOrder)
+		}
+	}
+	if st.Top[0].Input != 900 || st.Top[0].Output != 200 {
+		t.Fatalf("Top[0] usage = %d/%d, want 900/200", st.Top[0].Input, st.Top[0].Output)
+	}
+}
