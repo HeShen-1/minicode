@@ -15,6 +15,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 
@@ -70,7 +71,12 @@ func renderStatusLine(s statusState) string {
 	return dim(strings.Join(segs, " | "))
 }
 
-// printStatus 把状态行写到 stdout(经 lipgloss.Writer 自动按终端能力降级)。
+// statusOut 是状态行的唯一写出口:默认接 lipgloss.Writer(经 colorprofile
+// 按终端能力自动降级)。测试缝:REPL 内部状态变化(如 /new 归零,#25)要
+// "立即体现",测试据此把它换成一个可观察的 buffer。
+var statusOut io.Writer = lipgloss.Writer
+
+// printStatus 把状态行写到 statusOut(默认经 lipgloss.Writer 自动按终端能力降级)。
 func printStatus(s statusState) {
-	fmt.Fprint(lipgloss.Writer, renderStatusLine(s)+"\n")
+	fmt.Fprint(statusOut, renderStatusLine(s)+"\n")
 }

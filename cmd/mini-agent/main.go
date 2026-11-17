@@ -169,6 +169,45 @@ func answerPrefix(line string) string {
 	return "\nagent> "
 }
 
+// ===== 内置 REPL 命令(#25)=====
+
+// slashState 是 /new 要摸到的 REPL 会话状态:指针直通 repl 的活局部量,
+// /new 在提问入口就地复位,不需要发明第二份状态。
+type slashState struct {
+	messages *[]llm.Message     // 跨轮对话历史(模型唯一的记忆)
+	rec      *sessions.Recorder // 会话事件流记录器
+	meta     *sessions.Meta     // 下一个会话文件的元信息(StartedAt 定文件名)
+	model    string             // provider 实际模型 id(元信息必须同源)
+	status   *statusState       // 状态行数据(token/turn 计数在这里归零)
+	out      io.Writer          // 本地回显(消息/清单/报错;状态行走 printStatus)
+}
+
+// runSlash 内置斜杠命令(#25):/new 真开新会话,/help 列清单,未知 /xxx
+// 本地报错。斜杠输入一律本地消化,返回 true = 已消化(调用方直接 continue,
+// 绝不进对话、绝不发给模型)。
+func runSlash(q string, st *slashState) bool {
+	switch q {
+	case "/new":
+		*st.messages = nil // 对话历史清空:模型从此只剩 system prompt
+		st.rec.Reset()     // 会话文件复位:下一个问题落进全新 JSONL(新 session_meta)
+		*st.meta = sessions.CollectMeta()
+		st.meta.Model = st.model // 元信息与 provider 实际模型同源(同启动时)
+		resetSessionCounters(st.status)
+		fmt.Fprintln(st.out, "已开启新会话:对话历史已清空,下一个问题落进全新会话文件;token/turn 已归零。")
+		printStatus(*st.status) // 状态行立即体现归零
+		return true
+	case "/help":
+		fmt.Fprintln(st.out, "内置命令(以 / 开头的输入都是本地命令,不会发给模型):")
+		fmt.Fprintln(st.out, "  /new   开新会话:清空对话历史,下一个问题落进全新会话文件,token/turn 计数归零")
+		fmt.Fprintln(st.out, "  /help  列出内置命令(本清单)")
+		fmt.Fprintln(st.out, "  退出:exit / quit,或等待输入时按 Ctrl-C")
+		return true
+	default:
+		fmt.Fprintf(st.out, "未知命令 %s(内置命令用 /help 查看;若要正常提问,请不要以 / 开头)。\n", q)
+		return true
+	}
+}
+
 // repl 与 eval 走同一条配置路径:LoadSecretEnv(兜底 env)→ config.Load(选 provider)
 // → llm.NewProvider(protocol 决定适配器)。密钥只在环境变量里,不落盘。
 func repl(mode permission.Mode, resumeID string) error {
@@ -255,7 +294,8 @@ func repl(mode permission.Mode, resumeID string) error {
 	}
 	fmt.Printf("mini-agent 已启动 (provider=%s, model=%s, profile=%s, mode=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。\n",
 		sel.Name, sel.Model, config.Profile(), mode, base)
-	// 状态行(#24):启动即刷一行;此后回合结束与 Shift+Tab 换档时各刷一次。
+	// 状态行(#24):启动即刷一行;此前提后刷时机不变;回合结束与 Shift+Tab
+	// 换档时各刷一次;/new 立即刷归零行(#25)。
 	status := statusState{
 		Model:    sel.Model,
 		Profile:  config.Profile(),
@@ -275,6 +315,16 @@ func repl(mode permission.Mode, resumeID string) error {
 		messages = msgs
 		feedReads(reads, base, resumeID) // 已读状态跨 resume(#20),best-effort
 		fmt.Printf("已恢复会话 %s:重建 %d 条历史消息;上一会话的工具副作用未重跑。\n", resumeID, len(msgs)-1)
+	}
+
+	// 内置斜杠命令(#25):指针直通 repl 的活局部量,/new 在提问入口就地复位。
+	slash := &slashState{
+		messages: &messages,
+		rec:      rec,
+		meta:     &meta,
+		model:    sel.Model,
+		status:   &status,
+		out:      os.Stdout,
 	}
 	for {
 		fmt.Print(replPrompt(src)) // 回到等输入态只从这一个出口重绘(Review #12/#13)
@@ -301,6 +351,10 @@ func repl(mode permission.Mode, resumeID string) error {
 		}
 		if q == "exit" || q == "quit" {
 			return nil
+		}
+		if strings.HasPrefix(q, "/") { // 内置命令(#25):斜杠一律本地消化,绝不发给模型
+			runSlash(q, slash)
+			continue
 		}
 		rec.Open(meta, q) // 首问定文件名并写 session_meta;后续调用是 no-op
 		userMsg := llm.Message{
