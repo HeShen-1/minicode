@@ -1,0 +1,38 @@
+package tools
+
+import "sync"
+
+// ReadTracker 会话内 read-before-edit 登记簿(#20):read_file 读成功即登记
+// 解析后的绝对路径,edit_file 动手前查簿——没读过的文件拒绝盲改。
+// 活会话由 NewReadFileTracked 喂;--resume 场景由 main.go 从会话事件流重放
+// (sessions.ReadPaths 出原始路径,tools.ResolveIn 归一成同一身份)。
+// nil 簿 = 什么都没读过(fail-safe:edit_file 一律拒,错误文案指路 read_file)。
+type ReadTracker struct {
+	mu    sync.Mutex
+	paths map[string]bool
+}
+
+// NewReadTracker 空登记簿。
+func NewReadTracker() *ReadTracker {
+	return &ReadTracker{paths: make(map[string]bool)}
+}
+
+// Mark 登记一次成功读取,身份是 resolve 后的绝对路径(与 edit_file 的查簿键一致)。
+func (t *ReadTracker) Mark(abs string) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.paths[abs] = true
+}
+
+// Seen 查询该绝对路径本会话是否读过;nil 簿恒 false。
+func (t *ReadTracker) Seen(abs string) bool {
+	if t == nil {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.paths[abs]
+}

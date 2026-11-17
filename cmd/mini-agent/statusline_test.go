@@ -1,0 +1,79 @@
+package main
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/HeShen-1/mini-agent/internal/agent"
+	"github.com/HeShen-1/mini-agent/internal/permission"
+)
+
+// 状态行五项(#24):model | profile | 权限档位 | 会话累计 in/out tokens | turn n/N。
+// 渲染是纯函数:state → string;测试用 ansi.Strip 剥掉 lipgloss 样式后比对纯文本。
+func TestRenderStatusLineContent(t *testing.T) {
+	st := statusState{
+		Model:     "glm-5.3-flash",
+		Profile:   "default",
+		Mode:      permission.ModeWork,
+		TokensIn:  120,
+		TokensOut: 45,
+		Turn:      3,
+		MaxTurns:  20,
+	}
+	plain := ansi.Strip(renderStatusLine(st))
+	want := "glm-5.3-flash | default | work | in 120 out 45 | turn 3/20"
+	if plain != want {
+		t.Fatalf("状态行五项:\n got %q\nwant %q", plain, want)
+	}
+}
+
+// 启动时(零状态)也要有一行:turn 0/20,tokens 为 0。
+func TestRenderStatusLineAtStartup(t *testing.T) {
+	st := statusState{Model: "glm-5.3-flash", Profile: "default",
+		Mode: permission.ModeDefault, MaxTurns: 20}
+	plain := ansi.Strip(renderStatusLine(st))
+	if !strings.HasSuffix(plain, "in 0 out 0 | turn 0/20") {
+		t.Fatalf("启动态状态行: got %q", plain)
+	}
+	if plain != "glm-5.3-flash | default | default | in 0 out 0 | turn 0/20" {
+		t.Fatalf("启动态完整行: got %q", plain)
+	}
+}
+
+// turn 口径统一(#25):同一回合,回合日志 [turn n/20] 与状态行必须显示同一个
+// 数字、同一语义。token 保持会话累计(input+output 口径);turn 不再会话累计,
+// 只保留当前/上一问的 loop 轮次 —— 恰好一个 turn 数字,口径唯一。
+func TestFoldRunUnifiesTurnSemantics(t *testing.T) {
+	st := statusState{Model: "m", Profile: "p", Mode: permission.ModeDefault, MaxTurns: 20}
+	foldRun(&st, agent.RunResult{Turns: 3, TokensIn: 100, TokensOut: 40})
+	foldRun(&st, agent.RunResult{Turns: 2, TokensIn: 50, TokensOut: 30})
+	plain := ansi.Strip(renderStatusLine(st))
+	if !strings.Contains(plain, "in 150 out 70 | turn 2/20") {
+		t.Fatalf("token 会话累计、turn 取当前/上一问的 loop 轮次:\n got %q", plain)
+	}
+	if strings.Contains(plain, "turn 5/") {
+		t.Fatalf("turn 不得会话累计(那是第二套口径): %q", plain)
+	}
+}
+
+// /new 归零(#25):新会话开始时 turn 与 token 一起回到 0,状态行立即体现。
+func TestFoldRunResetOnNewSession(t *testing.T) {
+	st := statusState{Model: "m", Profile: "p", Mode: permission.ModeDefault, MaxTurns: 20}
+	foldRun(&st, agent.RunResult{Turns: 7, TokensIn: 500, TokensOut: 200})
+	resetSessionCounters(&st)
+	plain := ansi.Strip(renderStatusLine(st))
+	if !strings.HasSuffix(plain, "in 0 out 0 | turn 0/20") {
+		t.Fatalf("/new 后状态行必须归零: %q", plain)
+	}
+}
+
+// lipgloss 暗色/暗淡样式:渲染输出必须携带 faint SGR(\x1b[2m);
+// 打印时经 colorprofile.Writer 自动降级(非 TTY 无码),渲染层恒有样式。
+func TestRenderStatusLineStyledDim(t *testing.T) {
+	st := statusState{Model: "m", Profile: "p", Mode: permission.ModeYolo, MaxTurns: 20}
+	if !strings.Contains(renderStatusLine(st), "\x1b[2m") {
+		t.Fatal("状态行必须带暗淡样式(ANSI faint)")
+	}
+}

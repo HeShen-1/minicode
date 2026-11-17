@@ -5,7 +5,10 @@
 // 这条边界让 #9(多 provider)能无痛加 OpenAI 兼容适配器。
 package llm
 
-import "context"
+import (
+	"context"
+	"iter"
+)
 
 // Block 类型:历史里住着三种东西(Python _render 的发现)。
 const (
@@ -15,20 +18,24 @@ const (
 )
 
 type Block struct {
-	Type    string
-	Text    string         // text / tool_result 的内容
-	ID      string         // tool_call 的 id;tool_result 回填同一个
-	Name    string         // 工具名
-	Input   map[string]any // 工具调用参数
-	IsError bool           // tool_result:错误标记
+	Type    string         `json:"type"`
+	Text    string         `json:"text,omitempty"`     // text / tool_result 的内容
+	ID      string         `json:"id,omitempty"`       // tool_call 的 id;tool_result 回填同一个
+	Name    string         `json:"name,omitempty"`     // 工具名
+	Input   map[string]any `json:"input,omitempty"`    // 工具调用参数
+	IsError bool           `json:"is_error,omitempty"` // tool_result:错误标记
 }
 
 type Message struct {
-	Role   string // "user" / "assistant"
-	Blocks []Block
+	Role   string  `json:"role"` // "user" / "assistant"
+	Blocks []Block `json:"blocks"`
 }
 
-type Usage struct{ Input, Output int }
+// Usage 带 JSON 标签:session 事件流(#16)直接内嵌它,jq 可读。
+type Usage struct {
+	Input  int `json:"input"`
+	Output int `json:"output"`
+}
 
 type ToolCall struct {
 	ID    string
@@ -36,11 +43,34 @@ type ToolCall struct {
 	Input map[string]any
 }
 
-// Result 是一次生成的全部产出:文本 + 工具调用 + 消耗。
+// Result 是一次生成的非流式产出:文本 + 工具调用 + 消耗。
+// 流式路径(#23)把它逐事件重建:TextDelta 累成 Text、ToolCall 追加、Usage 覆盖。
 type Result struct {
 	Text      string
 	ToolCalls []ToolCall
 	Usage     Usage
+}
+
+// 流式事件 Kind(stream event 的判别字段,密封联合的信封):
+// 每个 Kind 只填自己的字段,其余保持零值—— IR Block 的 Type 判别同款风格。
+const (
+	EventTextDelta     = "text_delta"     // Text:正文增量(打字机渲染单位)
+	EventThinkingDelta = "thinking_delta" // Text:思考增量(REPL 只渲染占位,不展开;thinking 默认关,#18)
+	EventToolCall      = "tool_call"      // Call:完整工具调用(input 已拼装解析,形状同 Generate 的 ToolCalls[])
+	EventUsage         = "usage"          // Usage:累计用量;同一流内可出现多次,消费方以最后一次为准
+	EventDone          = "done"           // StopReason:provider 原文(end_turn / tool_use / stop / tool_calls / ...),不归一
+	EventError         = "error"          // Err:流中途失败;此后事件流终止,不再有 Done
+)
+
+// StreamEvent 是 GenerateStream 事件流的单一事件。Kind 判别 + 每种 Kind
+// 只填对应字段,比 interface{} 信封少一层断言,JSON 可序列化(调试/session 流可内嵌)。
+type StreamEvent struct {
+	Kind       string   // Event* 常量之一
+	Text       string   // text_delta / thinking_delta 的载荷
+	Call       ToolCall // tool_call:完整调用(id 原样回传,含中转的 call_* 风格,#4)
+	Usage      Usage    // usage:累计口径 input+output(#4)
+	StopReason string   // done:provider 原文,不归一
+	Err        error    // error:流中途失败
 }
 
 // ToolInfo 是工具的"说明书"(tools.Tool 的传输形态)。
@@ -52,6 +82,15 @@ type ToolInfo struct {
 }
 
 // LanguageModel 是唯一的窄接口:一次生成,进 IR 出 IR。
+// opts 是 ProviderOptions 逃生舱(fantasy 模式,#18):协议私有参数不进统一形状,
+// 按约定键名透传给适配器;nil = 全默认(各适配器自行决定默认值)。
+// 约定键:anthropic 适配器 "thinking"(bool,默认 false=显式关)。
+// 未知键被适配器忽略,永不报错。
+//
+// GenerateStream 是 #23 的流式版本,与 Generate 同参数、同请求形状(含 opts 逃生舱);
+// 请求级失败(建连/鉴权/取消)走返回值 error,流中途失败走 EventError 事件
+// (iter.Seq 无法在流中途返回 error)。事件 Kind 语义见 StreamEvent。
 type LanguageModel interface {
-	Generate(ctx context.Context, system string, tools []ToolInfo, messages []Message) (Result, error)
+	Generate(ctx context.Context, system string, tools []ToolInfo, messages []Message, opts map[string]any) (Result, error)
+	GenerateStream(ctx context.Context, system string, tools []ToolInfo, messages []Message, opts map[string]any) (iter.Seq[StreamEvent], error)
 }

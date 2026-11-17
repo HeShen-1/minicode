@@ -17,6 +17,7 @@ import (
 	"github.com/HeShen-1/mini-agent/internal/agent"
 	"github.com/HeShen-1/mini-agent/internal/config"
 	"github.com/HeShen-1/mini-agent/internal/llm"
+	"github.com/HeShen-1/mini-agent/internal/permission"
 	"github.com/HeShen-1/mini-agent/internal/tools"
 )
 
@@ -95,7 +96,18 @@ func tasks(base string) []Task {
 // Run 跑全量评测,结果写 results/latest.json(与 Python 版同形状,可对比)。
 func Run(out io.Writer) error {
 	base := config.BaseDir()
-	config.LoadSecretEnv()
+	config.LoadSecretEnv() // 必须在 Load 之前(secret.env 兜底 env)
+
+	// 与 repl 同一条配置路径:无 toml → 内置 GLM/anthropic(与今日逐字节一致,评分不破);
+	// 有 toml → 评测也按 default_provider 路由(显式选择 > 默认)。
+	sel, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("provider 配置: %w", err)
+	}
+	model, err := llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL, sel.APIKeyEnv)
+	if err != nil {
+		return fmt.Errorf("provider 构造: %w", err)
+	}
 
 	// fixture:截断测试用大文件 + 清理上轮产物(可重复)
 	var big strings.Builder
@@ -109,14 +121,17 @@ func Run(out io.Writer) error {
 		_ = os.Remove(filepath.Join(base, name))
 	}
 
-	// 评测场景:确认门恒拒(非交互 = 拒绝,同 Python 的 devnull)
+	// 评测场景:确认门恒拒(非交互 = 拒绝,同 Python 的 devnull)。
+	// default 档 + 恒拒问询端,行为与历史版本逐字节一致(评分口径不动)。
+	gate := permission.NewGate(permission.ModeDefault, permission.Rules{},
+		func(permission.Request, string) (bool, bool) { return false, false }, nil)
 	reg := tools.NewRegistry(
-		tools.NewReadFile(base),
-		tools.NewWriteFile(base),
-		tools.NewRunCommand(base, func() bool { return false }),
+		tools.NewReadFile(base, gate),
+		tools.NewWriteFile(base, gate),
+		tools.NewRunCommand(base, gate),
 	)
 	ag := &agent.Agent{
-		Model:  llm.NewAnthropic(config.Model()),
+		Model:  model,
 		System: config.SystemPrompt("default"),
 		Tools:  reg,
 		Out:    out,

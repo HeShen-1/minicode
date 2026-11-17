@@ -12,16 +12,39 @@ import (
 
 	"github.com/HeShen-1/mini-agent/internal/config"
 	"github.com/HeShen-1/mini-agent/internal/llm"
+	"github.com/HeShen-1/mini-agent/internal/textcut"
 	"github.com/HeShen-1/mini-agent/internal/tools"
 )
 
 // RunResult 一次用户输入的完整执行结果。CLI 只用 Answer;评测(#12)要全部。
+// Failed 标记模型调用失败(非取消):task 子代理(#22)据此向主循环回 is_error,
+// "失败是世界新状态"——错误文本照旧回传,只是这次带错误标记。
+// Streamed=true 表示终轮正文已经由 sink 流出(REPL 据此不重复打印 Answer);
+// 失败/中断/无文本的回合状态文案未流过,恒为 false。
 type RunResult struct {
 	Answer      string
 	Turns       int
 	TokensIn    int
 	TokensOut   int
 	Interrupted bool
+	Failed      bool
+	Streamed    bool
+}
+
+// EventSink 会话事件流出口(#16):agent 在 loop 里发射 turn/消息事件,
+// 落盘由 internal/sessions 实现;nil = 不记录(评测路径)。
+// 接口长在消费方(agent),sessions.Recorder 天然满足它。
+type EventSink interface {
+	TurnStart(turn int)
+	Message(m llm.Message)
+	TurnEnd(turn int, usage llm.Usage)
+}
+
+// StreamSink 流式渲染口(#23,REPL 打字机):TextDelta 正文增量、ThinkingDelta
+// 思考增量(渲染层决定占位)。nil = 非流式路径(评测行为不变),Run 内部走 Generate。
+type StreamSink interface {
+	TextDelta(string)
+	ThinkingDelta(string)
 }
 
 type Agent struct {
@@ -29,11 +52,24 @@ type Agent struct {
 	System   string
 	Tools    *tools.Registry
 	MaxTurns int
-	Out      io.Writer // 进度输出([turn]/[tool] 行);测试接 io.Discard
+	Out      io.Writer      // 进度输出([turn]/[tool] 行);测试接 io.Discard
+	Events   EventSink      // 会话事件流(t16);nil = 静默
+	Opts     map[string]any // Generate 逃生舱参数(#18);nil = 全默认
 }
 
-// Run 处理一轮用户输入,就地扩展 messages(历史跨轮保留,模型唯一的记忆)。
+// Run 处理一轮用户输入(非流式):就地扩展 messages(历史跨轮保留,模型唯一的记忆)。
+// 评测路径不走 sink,行为与 #23 之前完全一致。
 func (a *Agent) Run(ctx context.Context, messages *[]llm.Message) RunResult {
+	return a.run(ctx, messages, nil)
+}
+
+// RunStream 处理一轮用户输入(流式,REPL 用):turn 文本经 sink 即时流出,
+// 工具调用缓冲后与非流式完全同形状地回到 loop——除增量渲染外,行为零差异。
+func (a *Agent) RunStream(ctx context.Context, messages *[]llm.Message, sink StreamSink) RunResult {
+	return a.run(ctx, messages, sink)
+}
+
+func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSink) RunResult {
 	if a.MaxTurns <= 0 {
 		a.MaxTurns = config.MaxTurns
 	}
@@ -51,7 +87,16 @@ func (a *Agent) Run(ctx context.Context, messages *[]llm.Message) RunResult {
 	var res RunResult
 	for turn := 1; turn <= a.MaxTurns; turn++ {
 		res.Turns = turn
-		gen, err := a.Model.Generate(ctx, a.System, infos, *messages)
+		if a.Events != nil {
+			a.Events.TurnStart(turn)
+		}
+		var gen llm.Result
+		var err error
+		if sink == nil {
+			gen, err = a.Model.Generate(ctx, a.System, infos, *messages, a.Opts)
+		} else {
+			gen, err = a.streamTurn(ctx, infos, *messages, sink)
+		}
 		if err != nil {
 			// 人按 Ctrl-C:取消本轮,历史保留,对话不废
 			if errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "context canceled") {
@@ -60,10 +105,15 @@ func (a *Agent) Run(ctx context.Context, messages *[]llm.Message) RunResult {
 				return res
 			}
 			res.Answer = fmt.Sprintf("(模型调用失败: %v)", err)
+			res.Failed = true
 			return res
 		}
 		res.TokensIn += gen.Usage.Input
 		res.TokensOut += gen.Usage.Output
+		// 打字机:正文已流完,进度行另起一行(否则黏在正文尾巴上)
+		if sink != nil && gen.Text != "" {
+			fmt.Fprintln(a.Out)
+		}
 		// usage 让"历史在膨胀"看得见:每轮的 in 都比上一轮大
 		fmt.Fprintf(a.Out, "  [turn %d/%d] in=%d out=%d\n", turn, a.MaxTurns, gen.Usage.Input, gen.Usage.Output)
 
@@ -78,9 +128,16 @@ func (a *Agent) Run(ctx context.Context, messages *[]llm.Message) RunResult {
 			})
 		}
 		*messages = append(*messages, am)
+		if a.Events != nil {
+			a.Events.Message(am) // 事件与历史同一条消息,原样内嵌
+		}
 
 		if len(gen.ToolCalls) == 0 { // 没有工具调用 → 模型认为答完
+			if a.Events != nil {
+				a.Events.TurnEnd(turn, gen.Usage)
+			}
 			res.Answer = gen.Text
+			res.Streamed = sink != nil && gen.Text != ""
 			if res.Answer == "" {
 				res.Answer = "(模型没有返回文本)"
 			}
@@ -92,7 +149,7 @@ func (a *Agent) Run(ctx context.Context, messages *[]llm.Message) RunResult {
 			output, isErr := a.Tools.Run(ctx, tc.Name, tc.Input)
 			preview := output
 			if len(preview) > 60 {
-				preview = preview[:60]
+				preview = textcut.Cut(preview, 60)
 			}
 			fmt.Fprintf(a.Out, "  [tool] %s(%v) → %q\n", tc.Name, tc.Input, preview)
 			um.Blocks = append(um.Blocks, llm.Block{
@@ -100,7 +157,44 @@ func (a *Agent) Run(ctx context.Context, messages *[]llm.Message) RunResult {
 			})
 		}
 		*messages = append(*messages, um) // 所有 tool_result 同一条 user 消息
+		if a.Events != nil {
+			a.Events.Message(um)
+			a.Events.TurnEnd(turn, gen.Usage)
+		}
 	}
 	res.Answer = fmt.Sprintf("(撞到 %d 轮循环上限,强制停止)", a.MaxTurns)
 	return res
+}
+
+// streamTurn 走 GenerateStream:TextDelta/ThinkingDelta 即时推给 sink,ToolCall/
+// Usage 缓冲;Done 后折算成与 Generate 同形状的 Result 交回 loop。流中途失败
+// (EventError)原样上抛,流式与非流式共享同一条错误路径(Ctrl-C 判定不变)。
+func (a *Agent) streamTurn(ctx context.Context, infos []llm.ToolInfo, msgs []llm.Message, sink StreamSink) (llm.Result, error) {
+	seq, err := a.Model.GenerateStream(ctx, a.System, infos, msgs, a.Opts)
+	if err != nil {
+		return llm.Result{}, err
+	}
+	var gen llm.Result
+	sawDone := false
+	for ev := range seq {
+		switch ev.Kind {
+		case llm.EventTextDelta:
+			gen.Text += ev.Text
+			sink.TextDelta(ev.Text)
+		case llm.EventThinkingDelta:
+			sink.ThinkingDelta(ev.Text)
+		case llm.EventToolCall:
+			gen.ToolCalls = append(gen.ToolCalls, ev.Call)
+		case llm.EventUsage:
+			gen.Usage = ev.Usage
+		case llm.EventDone:
+			sawDone = true
+		case llm.EventError:
+			return llm.Result{}, ev.Err
+		}
+	}
+	if !sawDone {
+		return llm.Result{}, fmt.Errorf("流式响应在 Done 事件前结束")
+	}
+	return gen, nil
 }

@@ -3,9 +3,9 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strings"
@@ -17,6 +17,9 @@ import (
 	"github.com/HeShen-1/mini-agent/internal/eval"
 	"github.com/HeShen-1/mini-agent/internal/history"
 	"github.com/HeShen-1/mini-agent/internal/llm"
+	"github.com/HeShen-1/mini-agent/internal/permission"
+	"github.com/HeShen-1/mini-agent/internal/sessions"
+	"github.com/HeShen-1/mini-agent/internal/task"
 	"github.com/HeShen-1/mini-agent/internal/tools"
 )
 
@@ -24,11 +27,18 @@ func main() {
 	root := &cobra.Command{
 		Use:   "mini-agent",
 		Short: "个人 CLI code agent(单用户,GLM 中转)",
-		RunE: func(*cobra.Command, []string) error {
-			repl()
-			return nil
+		RunE: func(cmd *cobra.Command, args []string) error {
+			modeFlag, _ := cmd.Flags().GetString("mode")
+			mode, err := permission.ParseMode(modeFlag)
+			if err != nil {
+				return err
+			}
+			resumeID, _ := cmd.Flags().GetString("resume")
+			return repl(mode, resumeID)
 		},
 	}
+	root.Flags().String("mode", "default", "权限档位: default|work|plan|yolo")
+	root.Flags().StringP("resume", "r", "", "恢复历史会话(id 见 mini-agent sessions,可用唯一前缀)")
 	root.AddCommand(&cobra.Command{
 		Use:   "eval",
 		Short: "跑 10 任务评测集(改完 prompt/代码后回归)",
@@ -36,93 +46,380 @@ func main() {
 			return eval.Run(os.Stdout)
 		},
 	})
+	root.AddCommand(&cobra.Command{
+		Use:   "sessions",
+		Short: "列出本项目的历史会话(新 → 旧;id 列喂给 --resume)",
+		RunE: func(*cobra.Command, []string) error {
+			return listSessions(os.Stdout)
+		},
+	})
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
 	}
 }
 
-func repl() {
-	config.LoadSecretEnv() // 必须在构造 client 之前(secret.env 兜底)
+// streamPrinter 是 REPL 的打字机渲染口(#23):TextDelta 原文直通 stdout,
+// 边到边出;thinking 一段只渲染一次暗色占位行,内容不展开(GLM 默认关,
+// MINI_AGENT_THINKING=1 可见占位)。占位样式由 #24 接手:lipgloss faint。
+type streamPrinter struct {
+	w         io.Writer
+	wroteText bool // 本轮是否已流出正文(REPL 据此决定状态文案前是否补换行)
+	inThink   bool // 当前思考段占位是否已渲染(每段一次,正文到来复位)
+}
+
+func (p *streamPrinter) TextDelta(s string) {
+	p.wroteText = true
+	p.inThink = false
+	fmt.Fprint(p.w, s)
+}
+
+func (p *streamPrinter) ThinkingDelta(string) {
+	if p.inThink {
+		return
+	}
+	p.inThink = true
+	fmt.Fprint(p.w, statusDimStyle.Render("  (thinking…)")+"\n")
+}
+
+// listSessions 会话列表:sessions 子命令的输出。一行 = 时间 + id + 首问摘要,
+// 时间与摘要取自文件内 session_meta / 首条 user 消息(真值),不信任文件名。
+func listSessions(out io.Writer) error {
+	rows, err := sessions.List(sessions.Dir(), config.BaseDir())
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		fmt.Fprintln(out, "本项目还没有历史会话(正常聊一场就有了)。")
+		return nil
+	}
+	for _, r := range rows {
+		ts := r.StartedAt.Format("2006-01-02 15:04:05")
+		if r.StartedAt.IsZero() {
+			ts = "-"
+		}
+		fmt.Fprintf(out, "%s  %s  %s\n", ts, r.ID, displaySummary(r.Summary))
+	}
+	return nil
+}
+
+// displaySummary 摘要限长显示(#26):超过 40 rune 截断加 …。
+// 只限显示层,List 返回的数据不截断;完整首问在会话文件本体里。
+func displaySummary(s string) string {
+	const max = 40
+	rs := []rune(s)
+	if len(rs) <= max {
+		return s
+	}
+	return string(rs[:max]) + "…"
+}
+
+// toolsetList REPL 的工具集清单(#22 改造:原 newToolRegistry 返回切片,
+// 主 registry 与 task 子代理工厂共用):read / write / edit / run_command + glob / grep。
+// edit_file(#20)与 write_file 同走权限门(Action=write);read_file
+// 是喂簿版——读成功即登记,edit_file 据此强制 read-before-edit。
+// glob/grep(#21)只读,所有权限档自动放行。
+// eval 保持自己的注册表,不带 edit_file 与登记簿。
+func toolsetList(base string, gate *permission.Gate, reads *tools.ReadTracker) []tools.Tool {
+	return []tools.Tool{
+		tools.NewReadFileTracked(base, gate, reads),
+		tools.NewWriteFile(base, gate),
+		tools.NewEditFile(base, gate, reads),
+		tools.NewRunCommand(base, gate),
+		tools.NewGlob(base, gate), // 检索两件套(#21):只读档自动放行
+		tools.NewGrep(base, gate),
+	}
+}
+
+// newToolRegistry 主会话 registry(toolsetList 的注册表形态,兼容既有调用方)。
+func newToolRegistry(base string, gate *permission.Gate, reads *tools.ReadTracker) *tools.Registry {
+	return tools.NewRegistry(toolsetList(base, gate, reads)...)
+}
+
+// feedReads 从会话事件流重建 read-before-edit 状态(#20):原会话 read_file
+// 过的文件,resume 后依然算"已读"。sessions.ReadPaths 出事件流里的原始
+// path,这里按同一 resolve 规则归一成绝对路径登记。best-effort:找不到
+// 会话文件或条目解不开就跳过——最坏结果是被 edit_file 要求重新 read,
+// 方向安全,不打断 resume。
+func feedReads(reads *tools.ReadTracker, base, resumeID string) {
+	path, err := sessions.ResolvePath(sessions.Dir(), base, resumeID)
+	if err != nil {
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	hits, err := sessions.ReadPaths(f)
+	if err != nil {
+		return
+	}
+	for raw := range hits {
+		if abs, err := tools.ResolveIn(base, raw); err == nil {
+			reads.Mark(abs)
+		}
+	}
+}
+
+// replPrompt REPL 的提示行 = 提示词 + 当前编辑缓冲。每次回到等输入态都从这
+// 一个出口重绘(单一事实来源,Review #12):Shift+Tab 换档分支不再自己打印,
+// 修掉"重绘后又双打一遍提示"的画面错位;回合结束后同样带出缓冲,干活期间
+// 预打的字不再从画面上消失但留在缓冲里(Review #13)。非交互路径缓冲恒空,
+// 输出与历史提示逐字节一致。
+func replPrompt(src *lineSource) string {
+	return "\n你> " + src.Current()
+}
+
+// answerPrefix 回答开始前的 "agent> " 前缀(#25):TTY 的 Enter 不回显换行,
+// 直接落 "agent> " 会粘在已键入文字后("你> helloagent>")。提交行不带换行尾
+// 时补一个行分隔;多行粘贴自带换行尾时不再补,避免回答前多出空行。
+func answerPrefix(line string) string {
+	if strings.HasSuffix(line, "\n") {
+		return "agent> "
+	}
+	return "\nagent> "
+}
+
+// ===== 内置 REPL 命令(#25)=====
+
+// slashState 是 /new 要摸到的 REPL 会话状态:指针直通 repl 的活局部量,
+// /new 在提问入口就地复位,不需要发明第二份状态。
+type slashState struct {
+	messages *[]llm.Message     // 跨轮对话历史(模型唯一的记忆)
+	rec      *sessions.Recorder // 会话事件流记录器
+	meta     *sessions.Meta     // 下一个会话文件的元信息(StartedAt 定文件名)
+	model    string             // provider 实际模型 id(元信息必须同源)
+	status   *statusState       // 状态行数据(token/turn 计数在这里归零)
+	out      io.Writer          // 本地回显(消息/清单/报错;状态行走 printStatus)
+}
+
+// runSlash 内置斜杠命令(#25):/new 真开新会话,/help 列清单,未知 /xxx
+// 本地报错。斜杠输入一律本地消化,返回 true = 已消化(调用方直接 continue,
+// 绝不进对话、绝不发给模型)。
+func runSlash(q string, st *slashState) bool {
+	switch q {
+	case "/new":
+		*st.messages = nil // 对话历史清空:模型从此只剩 system prompt
+		st.rec.Reset()     // 会话文件复位:下一个问题落进全新 JSONL(新 session_meta)
+		*st.meta = sessions.CollectMeta()
+		st.meta.Model = st.model // 元信息与 provider 实际模型同源(同启动时)
+		resetSessionCounters(st.status)
+		fmt.Fprintln(st.out, "已开启新会话:对话历史已清空,下一个问题落进全新会话文件;token/turn 已归零。")
+		printStatus(*st.status) // 状态行立即体现归零
+		return true
+	case "/help":
+		fmt.Fprintln(st.out, "内置命令(以 / 开头的输入都是本地命令,不会发给模型):")
+		fmt.Fprintln(st.out, "  /new   开新会话:清空对话历史,下一个问题落进全新会话文件,token/turn 计数归零")
+		fmt.Fprintln(st.out, "  /help  列出内置命令(本清单)")
+		fmt.Fprintln(st.out, "  退出:exit / quit,或等待输入时按 Ctrl-C")
+		return true
+	default:
+		fmt.Fprintf(st.out, "未知命令 %s(内置命令用 /help 查看;若要正常提问,请不要以 / 开头)。\n", q)
+		return true
+	}
+}
+
+// repl 与 eval 走同一条配置路径:LoadSecretEnv(兜底 env)→ config.Load(选 provider)
+// → llm.NewProvider(protocol 决定适配器)。密钥只在环境变量里,不落盘。
+func repl(mode permission.Mode, resumeID string) error {
+	config.LoadSecretEnv() // 必须在 Load 之前(secret.env 兜底终端缺的 env)
 	base := config.BaseDir()
-	model := llm.NewAnthropic(config.Model())
+	sel, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("provider 配置: %w", err)
+	}
+	model, err := llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL, sel.APIKeyEnv)
+	if err != nil {
+		return fmt.Errorf("provider 构造: %w", err)
+	}
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt)
-	lines := make(chan string)
-	go func() { // 独立 goroutine 读行,主循环才能同时 select 信号
-		sc := bufio.NewScanner(os.Stdin)
-		sc.Buffer(make([]byte, 64*1024), 1024*1024)
-		for sc.Scan() {
-			lines <- sc.Text()
-		}
-		close(lines)
-	}()
+	// 行源(#24):TTY 进 cbreak——Shift+Tab 换档、bracketed paste 多行输入、
+	// 自己回显才有这些键;非 TTY(管道/评测/测试)退回逐行 Scanner,
+	// 非交互路径零 TTY 假设。退出前必须还原终端:cbreak 不还原,
+	// 等于把无回显的终端留给用户 shell。
+	src := newLineSource(os.Stdin, os.Stdout)
+	defer src.Restore()
+	lines, modeKeys := src.Lines(), src.ModeKeys()
+	go src.run() // 独立 goroutine 读行,主循环才能同时 select 信号
 
-	// 确认门读同一 stdin:REPL 与工具共享一个行源(Python 版同款行为)。
-	// EOF(管道结束)= 拒绝,fail-safe。
-	ask := func() bool {
+	// 权限门(#17):档位来自 --mode,规则来自 [permissions] 配置段,
+	// 问询端读同一 stdin(REPL 与工具共享行源);命令 always-allow
+	// 永久写项目配置,文件批准仅本会话。EOF = 拒绝,fail-safe。
+	rules, err := config.LoadPermissions()
+	if err != nil {
+		return fmt.Errorf("permissions 配置: %w", err)
+	}
+	ask := func(_ permission.Request, _ string) (bool, bool) {
 		l, ok := <-lines
 		if !ok {
-			return false
+			return false, false
 		}
-		return strings.EqualFold(strings.TrimSpace(l), "y")
+		switch strings.ToLower(strings.TrimSpace(l)) {
+		case "y":
+			return true, false // 一次
+		case "a":
+			return true, true // 总是:命令规则永久落项目配置,文件批准仅本会话
+		default:
+			return false, false
+		}
 	}
-
-	reg := tools.NewRegistry(
-		tools.NewReadFile(base),
-		tools.NewWriteFile(base),
-		tools.NewRunCommand(base, ask),
-	)
+	gate := permission.NewGate(mode, rules, ask, config.AppendAllowCommands)
+	// read-before-edit 登记簿(#20):活会话由 read_file 喂,resume 时从
+	// 事件流继承(feedReads);edit_file 动手前查同一本簿。
+	reads := tools.NewReadTracker()
+	// toolset 工厂(#22):主 registry 与 task 子代理共用同一工厂——工具进工厂,
+	// 主会话与子代理两端同享(子代理侧 task 已剔除,禁止嵌套 spawn)。
+	toolset := func(gate *permission.Gate) []tools.Tool {
+		return toolsetList(base, gate, reads)
+	}
+	// 会话事件流(#16):首问落盘,一会话一 JSONL,append-only。
+	// 每个事件都 fsync,进程崩溃不丢已写入历史;落盘失败只停用记录,不影响会话。
+	// 提前建 recorder:task 子代理的血缘(parent_session_id)取自父会话文件。
+	rec := sessions.New(sessions.Dir())
+	defer rec.Close()
+	parentTools := append(toolset(gate), task.NewTool(task.Deps{
+		Base:          base,
+		Mode:          mode,
+		Rules:         rules,
+		Ask:           ask,
+		Persist:       config.AppendAllowCommands,
+		Toolset:       toolset,
+		MainModel:     model,
+		MainModelName: sel.Model,
+		SessionsRoot:  sessions.Dir(),
+		ParentID:      func() string { return task.SessionID(rec.Path()) },
+		Out:           os.Stdout,
+	}))
+	reg := tools.NewRegistry(parentTools...)
+	meta := sessions.CollectMeta()
+	meta.Model = sel.Model // #15 之后实际用的模型来自 provider 配置,元信息必须同源
 	ag := &agent.Agent{
 		Model:  model,
-		System: config.SystemPrompt(config.Profile()),
+		System: config.SystemPromptFor(config.Profile(), mode),
 		Tools:  reg,
 		Out:    os.Stdout,
+		Events: rec,                   // agent loop 的 turn/message 事件走同一记录器
+		Opts:   config.GenerateOpts(), // #18:默认 nil = GLM thinking 关;MINI_AGENT_THINKING=1 显式开
 	}
-	fmt.Printf("mini-agent 已启动 (model=%s, profile=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。\n",
-		config.Model(), config.Profile(), base)
+	fmt.Printf("mini-agent 已启动 (provider=%s, model=%s, profile=%s, mode=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。\n",
+		sel.Name, sel.Model, config.Profile(), mode, base)
+	// 状态行(#24):启动即刷一行;此前提后刷时机不变;回合结束与 Shift+Tab
+	// 换档时各刷一次;/new 立即刷归零行(#25)。
+	status := statusState{
+		Model:    sel.Model,
+		Profile:  config.Profile(),
+		Mode:     gate.Mode(),
+		MaxTurns: config.MaxTurns,
+	}
+	printStatus(status)
 
 	messages := []llm.Message{} // 跨轮历史:模型唯一的记忆
+	if resumeID != "" {
+		// --resume(#19):只重建对话,不重跑工具副作用。重放历史经过
+		// sessions.Resume:悬空的 tool_call 已裁掉,末尾挂了过时提示。
+		msgs, err := sessions.Resume(sessions.Dir(), base, resumeID)
+		if err != nil {
+			return fmt.Errorf("恢复会话: %w", err)
+		}
+		messages = msgs
+		feedReads(reads, base, resumeID) // 已读状态跨 resume(#20),best-effort
+		fmt.Printf("已恢复会话 %s:重建 %d 条历史消息;上一会话的工具副作用未重跑。\n", resumeID, len(msgs)-1)
+	}
+
+	// 内置斜杠命令(#25):指针直通 repl 的活局部量,/new 在提问入口就地复位。
+	slash := &slashState{
+		messages: &messages,
+		rec:      rec,
+		meta:     &meta,
+		model:    sel.Model,
+		status:   &status,
+		out:      os.Stdout,
+	}
 	for {
-		fmt.Print("\n你> ")
+		fmt.Print(replPrompt(src)) // 回到等输入态只从这一个出口重绘(Review #12/#13)
 		var line string
 		select {
 		case l, ok := <-lines:
 			if !ok {
 				fmt.Println("\n再见!")
-				return
+				return nil
 			}
 			line = l
+		case <-modeKeys: // Shift+Tab(#24):default → work → plan → yolo 循环,即时生效
+			status.Mode = permission.NextMode(gate.Mode())
+			gate.SetMode(status.Mode)
+			printStatus(status) // 状态行立刻反映新档位;提示行由循环顶统一重绘
+			continue
 		case <-sig:
 			fmt.Println("\n(已中断退出)")
-			return
+			return nil
 		}
 		q := strings.TrimSpace(line)
 		if q == "" {
 			continue
 		}
 		if q == "exit" || q == "quit" {
-			return
+			return nil
 		}
-		messages = append(messages, llm.Message{
+		if strings.HasPrefix(q, "/") { // 内置命令(#25):斜杠一律本地消化,绝不发给模型
+			runSlash(q, slash)
+			continue
+		}
+		rec.Open(meta, q) // 首问定文件名并写 session_meta;后续调用是 no-op
+		userMsg := llm.Message{
 			Role:   "user",
 			Blocks: []llm.Block{{Type: llm.BlockText, Text: q}},
-		})
+		}
+		messages = append(messages, userMsg)
+		rec.Message(userMsg) // IR 消息原样内嵌进事件行
 
 		// 对话边界压缩:动手前先瘦身(切点安全,见 history.MaybeCompact)
-		history.MaybeCompact(context.Background(), model, &messages, os.Stdout)
+		history.MaybeCompact(context.Background(), model, &messages, os.Stdout, rec)
 
+		// 每轮动手前按当前档位重建 system prompt(#24):Shift+Tab 换档对模型
+		// 同样即时生效。只在 Run 间隙的主 goroutine 写,不与 agent goroutine 竞态。
+		ag.System = config.SystemPromptFor(config.Profile(), gate.Mode())
+		fmt.Print(answerPrefix(line)) // 回答另起一行(#25);提示词先落,正文/进度随后流入(打字机)
 		runCtx, cancel := context.WithCancel(context.Background())
+		printer := &streamPrinter{w: os.Stdout}
 		done := make(chan agent.RunResult, 1)
-		go func() { done <- ag.Run(runCtx, &messages) }()
-		select {
-		case res := <-done:
-			cancel()
-			fmt.Printf("agent> %s\n", res.Answer)
-		case <-sig: // 干活时按 Ctrl-C:取消本轮,等收尾,对话继续
-			cancel()
-			<-done
-			fmt.Println("\n(本轮已中断,可继续提问)")
+		go func() { done <- ag.RunStream(runCtx, &messages, printer) }()
+		var res agent.RunResult
+		interrupted := false
+		for finished := false; !finished; {
+			select {
+			case res = <-done:
+				cancel()
+				finished = true
+			case <-sig: // 干活时按 Ctrl-C:取消本轮,等收尾,对话继续
+				cancel()
+				res = <-done
+				interrupted = true
+				fmt.Println("\n(本轮已中断,可继续提问)")
+				finished = true
+			case <-modeKeys: // 干活中换档照样即时生效(#24):门已切,刷状态行
+				status.Mode = permission.NextMode(gate.Mode())
+				gate.SetMode(status.Mode)
+				printStatus(status)
+			}
 		}
+		cancel() // 本轮显式收口,幂等(Review #14:defer 在 for 里一轮堆一个,直到 repl 退出才释放)
+		if !interrupted {
+			if res.Streamed && !strings.HasSuffix(res.Answer, "\n") {
+				fmt.Println() // 正文已流完,收尾换行
+			}
+			if !res.Streamed {
+				if printer.wroteText {
+					fmt.Println() // 流了一半被打断/失败,状态文案另起一行
+				}
+				fmt.Println(res.Answer)
+			}
+		}
+		// 状态行折账(#25):token 会话累计;turn 取当前/上一问的 loop 轮次,
+		// 与回合日志 [turn n/20] 同一个数字、同一语义(口径唯一,不再是两套数字)。
+		foldRun(&status, res)
+		printStatus(status)
 	}
 }
