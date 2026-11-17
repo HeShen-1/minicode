@@ -174,6 +174,21 @@ func (r *Recorder) Close() {
 	}
 }
 
+// Reset 结束当前会话并复位记录器(/new 内置命令,#25):下一个 Open 开出
+// 全新的会话文件(带自己的 session_meta),旧文件原样保留、不再被追加。
+// 未开会话时是安全 no-op;已停用(failed)的记录器也一并复位 —— 新会话
+// 重新尝试落盘。会话记录是旁路,复位绝不拖垮 REPL。
+func (r *Recorder) Reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.f != nil {
+		r.f.Close()
+		r.f = nil
+	}
+	r.path = ""
+	r.failed = false
+}
+
 // TurnStart turn 边界事件:agent 每次调 Generate 前发一条。
 func (r *Recorder) TurnStart(turn int) {
 	r.emit(event{Type: "turn_start", TS: time.Now(), Turn: turn})

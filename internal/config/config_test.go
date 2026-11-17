@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/HeShen-1/mini-agent/internal/permission"
 )
 
 // writeToml 在隔离工作目录里落一份配置,返回目录路径。
@@ -386,6 +388,26 @@ func TestGenerateOptsThinkingSwitch(t *testing.T) {
 	t.Setenv("MINI_AGENT_THINKING", "0")
 	if opts := GenerateOpts(); opts != nil {
 		t.Fatalf("乱值/0 必须按关处理(nil), got %v", opts)
+	}
+}
+
+// 项目状态认知(#25):system prompt 必须带一条指引——回答项目进度类问题前,
+// 先读 AGENTS.md 与相关 issue 的评论(gh issue view <n> --comments)再下结论,
+// issue 显示 OPEN 不等于未实施(首晚试用:OPEN 的 #14 被误读为"待实施")。
+func TestSystemPromptProjectStatusAwareness(t *testing.T) {
+	p := SystemPrompt("default")
+	for _, want := range []string{"AGENTS.md", "--comments", "OPEN"} {
+		if !strings.Contains(p, want) {
+			t.Fatalf("system prompt 缺项目状态指引 %q:\n%s", want, p)
+		}
+	}
+	// SystemPromptFor 在基线上追加档位说明:各档都必须保留这条指引
+	for _, mode := range []permission.Mode{
+		permission.ModeDefault, permission.ModeWork, permission.ModePlan, permission.ModeYolo,
+	} {
+		if got := SystemPromptFor("default", mode); !strings.Contains(got, "--comments") {
+			t.Fatalf("SystemPromptFor(mode=%s) 丢了项目状态指引:\n%s", mode, got)
+		}
 	}
 }
 

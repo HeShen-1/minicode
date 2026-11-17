@@ -122,7 +122,8 @@ func SystemPrompt(profile string) string {
 	toolPolicy := "工具使用策略:\n" +
 		"- 先读再改:修改任何文件前,先 read_file 确认现状;write_file 是整文件覆盖,写入前想清楚完整内容\n" +
 		"- run_command 每条都需要用户按 y 确认,可能被拒\n" +
-		"- 被拒或报错:换思路或问用户,不要原样重试"
+		"- 被拒或报错:换思路或问用户,不要原样重试\n" +
+		"- 回答项目进度类问题前,先读 AGENTS.md,并用 gh issue view <n> --comments 查相关 issue 的评论再下结论;issue 状态 OPEN 不等于未实施"
 	outputStyle := "回答用中文,先结论后细节,简洁。"
 	constraints := "不碰工作目录外的任何东西;不确定就问,不猜。"
 	base := identity + "\n\n" + environment + "\n\n" + toolPolicy + "\n\n" + outputStyle + "\n\n" + constraints

@@ -51,6 +51,18 @@ func TestStreamPrinterThinkingPlaceholder(t *testing.T) {
 	}
 }
 
+// 回答前另起一行(#25):TTY 的 Enter 不回显换行,流式回答的 "agent> " 会直接
+// 粘在已键入文字后("你> helloagent>")。提交行不带换行尾时补一个;多行粘贴
+// 自带换行尾时不再补,避免回答前多出空行。
+func TestAnswerPrefixStartsAnswerOnItsOwnLine(t *testing.T) {
+	if got, want := answerPrefix("hello"), "\nagent> "; got != want {
+		t.Fatalf("普通提交行必须补换行再出 agent>, got %q want %q", got, want)
+	}
+	if got, want := answerPrefix("hello\n"), "agent> "; got != want {
+		t.Fatalf("粘贴自带换行尾时不得重复补行, got %q want %q", got, want)
+	}
+}
+
 // sessions 子命令的输出契约:一行 = 时间 + id + 首问,新 → 旧;
 // 空项目给一句指引而不是空屏。
 func TestListSessionsOutput(t *testing.T) {
