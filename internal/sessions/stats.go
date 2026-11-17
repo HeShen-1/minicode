@@ -110,14 +110,24 @@ func collectFile(path string) (SessionStat, error) {
 	return rec, nil
 }
 
-// Aggregate 把逐会话统计载荷折成报表数据(纯函数,无 IO):总览 = 会话数 +
-// 累计 in/out tokens + 最早 → 最近会话时间范围。窗口按本地自然日计,
-// 含今天,共 days 天;窗口外的会话不进任何一列。
+// Aggregate 把逐会话统计载荷折成报表数据(纯函数,无 IO):--days 是整个
+// 报表的窗口(总览/按天/Top 同一过滤),按自然日计、含今天共 days 天;
+// 窗口外(或时间真值缺失)的会话不进任何一列。
 func Aggregate(records []SessionStat, now time.Time, days int) Stats {
+	if days < 1 {
+		days = 1 // 防御:CLI 层已校验,纯函数自身也不允许空窗口
+	}
+	today := midnightOfDay(now)
+	windowStart := today.AddDate(0, 0, -(days - 1))
 	var st Stats
+	byDay := map[string]*DayStat{}
 	for _, r := range records {
 		if r.StartedAt.IsZero() {
 			continue // 时间真值缺失(文件名也解不出):无从归窗,不进报表
+		}
+		date := midnightOfDay(r.StartedAt)
+		if date.Before(windowStart) || date.After(today) {
+			continue // 窗口外:总览/按天/Top 全部排除
 		}
 		st.Sessions++
 		st.Input += r.Input
@@ -128,8 +138,29 @@ func Aggregate(records []SessionStat, now time.Time, days int) Stats {
 		if r.StartedAt.After(st.Latest) {
 			st.Latest = r.StartedAt
 		}
+		key := date.Format("2006-01-02")
+		day := byDay[key]
+		if day == nil {
+			day = &DayStat{Date: date}
+			byDay[key] = day
+		}
+		day.Sessions++
+		day.Input += r.Input
+		day.Output += r.Output
 	}
+	for _, d := range byDay {
+		st.Days = append(st.Days, *d)
+	}
+	sort.Slice(st.Days, func(i, j int) bool {
+		return st.Days[i].Date.After(st.Days[j].Date)
+	})
 	return st
+}
+
+// midnightOfDay 返回 t 所在自然日的零点,t 自带时区:窗口与归桶同一口径,
+// 不偷偷换时区——会话时间来自写入时的时区,自然日按它自己算。
+func midnightOfDay(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
 }
 
 // Stats stats 子命令的报表数据(纯数据,渲染在 cmd 层)。
@@ -139,4 +170,13 @@ type Stats struct {
 	Output   int
 	Earliest time.Time
 	Latest   time.Time
+	Days     []DayStat
+}
+
+// DayStat 按天表的一行:日期 + 当天会话数与 token 求和。
+type DayStat struct {
+	Date     time.Time
+	Sessions int
+	Input    int
+	Output   int
 }

@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -77,5 +78,38 @@ func TestAggregateTotalsAndRange(t *testing.T) {
 	}
 	if !st.Latest.Equal(records[2].StartedAt) {
 		t.Fatalf("Latest = %v, want %v", st.Latest, records[2].StartedAt)
+	}
+}
+
+// 按天表:窗口内按本地自然日分桶,新 → 旧;--days 是整个报表的窗口
+// (总览/按天/Top 同一过滤),边界 = 窗口首日零点起算,含今天。
+func TestAggregateDailyBucketsAndWindowBoundary(t *testing.T) {
+	now := time.Date(2026, 11, 17, 20, 0, 0, 0, fixedTZ)
+	inWindow := []SessionStat{
+		{ID: "a", StartedAt: time.Date(2026, 11, 17, 9, 0, 0, 0, fixedTZ), Summary: "q1", Input: 300, Output: 100},
+		{ID: "b", StartedAt: time.Date(2026, 11, 17, 15, 0, 0, 0, fixedTZ), Summary: "q2", Input: 700, Output: 200},
+		{ID: "c", StartedAt: time.Date(2026, 11, 15, 12, 0, 0, 0, fixedTZ), Summary: "q3", Input: 500, Output: 50},
+		{ID: "d", StartedAt: time.Date(2026, 11, 11, 0, 0, 30, 0, fixedTZ), Summary: "q4", Input: 100, Output: 10},
+	}
+	outOfWindow := []SessionStat{
+		// 窗口首日(11-11)前一天 23:59 —— 只差一天也必须排除
+		{ID: "old", StartedAt: time.Date(2026, 11, 10, 23, 59, 0, 0, fixedTZ), Summary: "old", Input: 99000, Output: 99000},
+	}
+
+	st := Aggregate(append(append([]SessionStat{}, inWindow...), outOfWindow...), now, 7)
+
+	if st.Sessions != 4 {
+		t.Fatalf("Sessions = %d, want 4 (窗口外会话不进总览)", st.Sessions)
+	}
+	if st.Input != 1600 || st.Output != 360 {
+		t.Fatalf("totals = in %d / out %d, want 1600 / 360", st.Input, st.Output)
+	}
+	wantDays := []DayStat{
+		{Date: time.Date(2026, 11, 17, 0, 0, 0, 0, fixedTZ), Sessions: 2, Input: 1000, Output: 300},
+		{Date: time.Date(2026, 11, 15, 0, 0, 0, 0, fixedTZ), Sessions: 1, Input: 500, Output: 50},
+		{Date: time.Date(2026, 11, 11, 0, 0, 0, 0, fixedTZ), Sessions: 1, Input: 100, Output: 10},
+	}
+	if !reflect.DeepEqual(st.Days, wantDays) {
+		t.Fatalf("Days = %+v, want %+v", st.Days, wantDays)
 	}
 }
