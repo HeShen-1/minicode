@@ -53,6 +53,16 @@ func main() {
 			return listSessions(os.Stdout)
 		},
 	})
+	statsCmd := &cobra.Command{
+		Use:   "stats",
+		Short: "统计本项目最近 N 天的使用量(会话数/token,只读;--days 调窗口)",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			days, _ := cmd.Flags().GetInt("days")
+			return runStats(os.Stdout, days)
+		},
+	}
+	statsCmd.Flags().Int("days", 30, "统计最近多少个自然日(含今天)")
+	root.AddCommand(statsCmd)
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
 	}
