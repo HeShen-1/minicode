@@ -95,3 +95,47 @@ func TestAuditAskDefersToPrompt(t *testing.T) {
 		t.Fatalf("终局事件上下文不全: %+v", ev)
 	}
 }
+
+// default 档人工答复(#28 验收):y 记 allow/asked/answer=y,N 记
+// deny/asked/answer=N;reason 与问询时展示给用户的原因一致。
+func TestAuditDefaultAskYN(t *testing.T) {
+	req := Request{Tool: "run_command", Action: ActionExecute, Command: "go test ./..."}
+
+	g, events := newAuditGate(ModeDefault, Rules{}, func(Request, string) (bool, bool) {
+		return true, false // y:一次放行
+	}, nil)
+	_, reason := g.Check(req)
+	if !g.Prompt(req, reason) {
+		t.Fatalf("y 应放行")
+	}
+	evs := events()
+	if len(evs) != 1 {
+		t.Fatalf("y 终局应恰好一条事件, got %d: %+v", len(evs), evs)
+	}
+	ev := evs[0]
+	if ev.Decision != Allow || !ev.Asked || ev.Answer != "y" {
+		t.Fatalf("y 应记 allow/asked/answer=y: %+v", ev)
+	}
+	if ev.Reason != reason || ev.Detail != "go test ./..." || ev.Mode != ModeDefault {
+		t.Fatalf("y 事件上下文不全: %+v", ev)
+	}
+
+	g2, events2 := newAuditGate(ModeDefault, Rules{}, func(Request, string) (bool, bool) {
+		return false, false // N:拒绝
+	}, nil)
+	_, reason2 := g2.Check(req)
+	if g2.Prompt(req, reason2) {
+		t.Fatalf("N 应拒绝")
+	}
+	evs2 := events2()
+	if len(evs2) != 1 {
+		t.Fatalf("N 终局应恰好一条事件, got %d: %+v", len(evs2), evs2)
+	}
+	ev2 := evs2[0]
+	if ev2.Decision != Deny || !ev2.Asked || ev2.Answer != "N" {
+		t.Fatalf("N 应记 deny/asked/answer=N: %+v", ev2)
+	}
+	if ev2.Reason != reason2 {
+		t.Fatalf("N 事件 reason 必须与问询原因一致: %+v vs %q", ev2, reason2)
+	}
+}

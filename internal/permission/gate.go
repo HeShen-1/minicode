@@ -151,10 +151,14 @@ func (g *Gate) Prompt(req Request, reason string) bool {
 	}
 	allow, always := g.ask(req, reason)
 	if !allow {
+		// 人工拒绝:终局 deny(#28),原因就是问询时展示的那条。
+		g.report(auditOf(req, g.Mode(), Deny, true, "N", reason))
 		return false
 	}
 	if always {
 		g.grant(req)
+	} else {
+		g.report(auditOf(req, g.Mode(), Allow, true, "y", reason))
 	}
 	return true
 }
