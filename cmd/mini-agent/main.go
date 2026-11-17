@@ -352,10 +352,9 @@ func repl(mode permission.Mode, resumeID string) error {
 				fmt.Println(res.Answer)
 			}
 		}
-		// 会话累计(#24):input+output 口径(#4),各轮 RunResult 累加;turn 同理。
-		status.TokensIn += res.TokensIn
-		status.TokensOut += res.TokensOut
-		status.Turn += res.Turns
+		// 状态行折账(#25):token 会话累计;turn 取当前/上一问的 loop 轮次,
+		// 与回合日志 [turn n/20] 同一个数字、同一语义(口径唯一,不再是两套数字)。
+		foldRun(&status, res)
 		printStatus(status)
 	}
 }
