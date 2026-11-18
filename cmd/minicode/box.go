@@ -85,7 +85,7 @@ func renderBoxRows(th theme.Theme, width int, buffer string) []string {
 	} else {
 		lines = strings.Split(buffer, "\n")
 	}
-	rows := make([]string, 0, len(lines)+2)
+	rows := make([]string, 0, len(lines)+6)
 	rows = append(rows, topRow)
 	for _, ln := range lines {
 		var content string
@@ -96,8 +96,22 @@ func renderBoxRows(th theme.Theme, width int, buffer string) []string {
 		}
 		rows = append(rows, border.Render(cs.v)+" "+fitTail(content, inner)+" "+border.Render(cs.v))
 	}
+	// 命令菜单(#31 实机反馈:敲 / 看不到有什么命令):"/" 开头且未带
+	// 参数时,内容与底边之间垫最多 4 行短说明,随前缀过滤逐键收窄。
+	for _, c := range slashMenuEntries(buffer, 4) {
+		menu := faint.Render(c.Name) + " " + dim(th).Render(c.Short)
+		rows = append(rows, border.Render(cs.v)+" "+fitTail(menu, inner)+" "+border.Render(cs.v))
+	}
 	rows = append(rows, border.Render(cs.botL+strings.Repeat(cs.h, inner+2)+cs.botR))
 	return rows
+}
+
+// dim 取主题的次级色样式(菜单说明行用)。
+func dim(th theme.Theme) lipgloss.Style {
+	if th.Colors.Dim != "" {
+		return lipgloss.NewStyle().Foreground(lipgloss.Color(th.Colors.Dim))
+	}
+	return lipgloss.NewStyle()
 }
 
 // fitTail 把(可能带 SGR 的)内容裁进 inner 显示宽:超宽掐头留尾加 …;
@@ -147,8 +161,9 @@ func cursorCol(th theme.Theme, buffer string, inner int) int {
 }
 
 // redrawSeq 原地重画:先回到 prevH 行的顶(prevH>1 时上移),逐行清行写新行,
-// 最后把光标放回内容行打字点(底边上移一行 + 列定位)。
-func redrawSeq(rows []string, prevH int, cursorCol int) string {
+// 最后把光标放回内容行打字点(从底边行上移 upFromBottom 行——底边与
+// 命令菜单都算在内——再定位列)。
+func redrawSeq(rows []string, prevH int, cursorCol, upFromBottom int) string {
 	var b strings.Builder
 	if prevH > 1 {
 		fmt.Fprintf(&b, "\x1b[%dA", prevH-1)
@@ -160,8 +175,11 @@ func redrawSeq(rows []string, prevH int, cursorCol int) string {
 			b.WriteString("\r\n")
 		}
 	}
-	// 光标归位:从底边行上移一行到最后一行内容,再定位列
-	b.WriteString("\x1b[1A\r")
+	// 光标归位:离开底边回到最后一行内容,再定位列
+	if upFromBottom < 1 {
+		upFromBottom = 1
+	}
+	fmt.Fprintf(&b, "\x1b[%dA\r", upFromBottom)
 	if cursorCol > 0 {
 		fmt.Fprintf(&b, "\x1b[%dC", cursorCol)
 	}
@@ -308,9 +326,9 @@ func (b *inputBox) IsActive() bool {
 }
 
 // draw 无锁本体:渲染 + 原地重画 + 记录新高度。
-// 宽度留一格余量(usable = 探测宽 - 1):行宽恰好贴满终端时,最后一列的
-// pending-wrap 状态会让逐行重画每次漂移一行,屏上叠出一列幽灵边框
-// (2026-11-18 实机截图实锤);留白一格彻底避开。
+// 宽度留一格余量(usable = 探测宽 - 1,封顶 100):行宽恰好贴满终端时,
+// 最后一列的 pending-wrap 状态会让逐行重画每次漂移一行,屏上叠出一列
+// 幽灵边框(2026-11-18 实机截图实锤);留白一格彻底避开,封顶守住阅读宽度。
 func (b *inputBox) draw(buffer string) {
 	w := 80
 	if b.width != nil {
@@ -319,10 +337,18 @@ func (b *inputBox) draw(buffer string) {
 		}
 	}
 	usable := w - 1
+	if usable > 100 {
+		usable = 100
+	}
 	if usable < 40 {
 		usable = 40
 	}
 	rows := renderBoxRows(b.th, usable, buffer)
-	fmt.Fprint(b.out, redrawSeq(rows, b.height, cursorCol(b.th, buffer, usable-4)))
+	contentRows := 1
+	if buffer != "" {
+		contentRows = len(strings.Split(buffer, "\n"))
+	}
+	up := len(rows) - 1 - contentRows // 底边 + 菜单行都在内容行下方
+	fmt.Fprint(b.out, redrawSeq(rows, b.height, cursorCol(b.th, buffer, usable-4), up))
 	b.height = len(rows)
 }

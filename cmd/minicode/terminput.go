@@ -28,6 +28,7 @@ const (
 	evErase                  // Text:退格的回显抹除序列(按被删 rune 的显示宽度构造)
 	evLine                   // Text:提交的一行(含粘贴进来的内嵌换行)
 	evShiftTab               // Shift+Tab:权限档位循环(#24)
+	evTab                    // Tab:斜杠命令补全(#31 实机反馈);绝不进缓冲
 	evEOF                    // 空行上的 Ctrl-D:输入流结束(同非 TTY 路径的 EOF)
 )
 
@@ -113,6 +114,8 @@ func (p *inputParser) step() (int, *inputEvent) {
 	case b == 0x03: // Ctrl-D 语义兜底:ISIG 开着时 Ctrl-C 走信号,到不了这里
 		p.runes = p.runes[:0]
 		return 1, &inputEvent{Kind: evEOF}
+	case b == '\t': // Tab:补全事件,不进缓冲(制表符混进缓冲会炸框排版)
+		return 1, &inputEvent{Kind: evTab}
 	case b < 0x20 && b != '\t': // 其余控制字符:忽略
 		return 1, nil
 	default: // 可见字节:按 rune 解码(跨块半截留到下次)

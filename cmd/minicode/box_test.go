@@ -27,7 +27,7 @@ func TestRenderBoxRowsSkeleton(t *testing.T) {
 	if !strings.HasPrefix(rows[0], "╭") || !strings.HasSuffix(rows[0], "╮") {
 		t.Fatalf("round 顶边, got %q", rows[0])
 	}
-	if !strings.Contains(ansi.Strip(rows[1]), `试试 "帮我看看这个仓库的结构"`) {
+	if !strings.Contains(ansi.Strip(rows[1]), `试试:帮我看看这个仓库的结构`) {
 		t.Fatalf("空缓冲显示占位符, got %q", ansi.Strip(rows[1]))
 	}
 	if !strings.HasPrefix(rows[2], "╰") || !strings.HasSuffix(rows[2], "╯") {
@@ -82,11 +82,11 @@ func TestRenderBoxRowsTruncatesTail(t *testing.T) {
 // 收尾光标上移一行(离开底边)并定位列。
 func TestRedrawSeq(t *testing.T) {
 	rows := []string{"top", "mid", "bot"}
-	first := redrawSeq(rows, 0, 5)
+	first := redrawSeq(rows, 0, 5, 1)
 	if strings.Contains(first, "\x1b[A") {
 		t.Fatalf("首画不得上移, got %q", first)
 	}
-	again := redrawSeq(rows, 3, 5)
+	again := redrawSeq(rows, 3, 5, 1)
 	if !strings.HasPrefix(again, "\x1b[2A") {
 		t.Fatalf("重画先上移 prevH-1, got %q", again)
 	}
@@ -135,7 +135,7 @@ func TestInputBoxDispatchFlow(t *testing.T) {
 	src := newLineSource(inR, &out)
 	src.EnableBox(newInputBox(&out, func() int { return 40 }))
 	src.DrawPromptBox() // 等待输入态:画框(空缓冲 → 占位符)
-	if drawn := out.String(); !strings.Contains(drawn, "╭") || !strings.Contains(drawn, `试试 "帮我看看这个仓库的结构"`) {
+	if drawn := out.String(); !strings.Contains(drawn, "╭") || !strings.Contains(drawn, `试试:帮我看看这个仓库的结构`) {
 		t.Fatalf("入场画含边框与占位符, got %q", drawn)
 	}
 
@@ -175,5 +175,103 @@ func TestInputBoxDispatchFlow(t *testing.T) {
 	}
 	if last := out.String(); strings.Contains(last, "\x1b[2K") {
 		t.Fatalf("无框可清(高度已归零), got %q", last)
+	}
+}
+
+// 斜杠补全与菜单(#31 实机反馈):/ 弹菜单(前缀过滤、最多 4 条)、
+// Tab 唯一命中补全 + 尾随空格、多命中补公共前缀、无命中 no-op。
+func TestCompleteSlash(t *testing.T) {
+	if got, ok := completeSlash("/the"); !ok || got != "/theme " {
+		t.Fatalf("唯一命中补全, got %q %v", got, ok)
+	}
+	if got, ok := completeSlash("/s"); ok || got != "/s" {
+		t.Fatalf("多命中且公共前缀=自身 → no-op, got %q %v", got, ok)
+	}
+	if got, ok := completeSlash("/"); ok || got != "/" {
+		t.Fatalf("裸 / 无可补, got %q %v", got, ok)
+	}
+	if got, ok := completeSlash("/theme x"); ok || got != "/theme x" {
+		t.Fatalf("带参数不补, got %q %v", got, ok)
+	}
+	if got, ok := completeSlash("普通输入"); ok || got != "普通输入" {
+		t.Fatalf("非命令上下文 no-op, got %q %v", got, ok)
+	}
+}
+
+// 菜单条目:/ 开头且未带参数才弹;前缀过滤;上限截断。
+func TestSlashMenuEntries(t *testing.T) {
+	if got := slashMenuEntries("你好", 4); got != nil {
+		t.Fatalf("非命令不弹菜单, got %v", got)
+	}
+	if got := slashMenuEntries("/theme arg", 4); got != nil {
+		t.Fatalf("带参数不弹菜单, got %v", got)
+	}
+	all := slashMenuEntries("/", 4)
+	if len(all) != 4 { // 裸 / 列满上限(命令多于 4 条)
+		t.Fatalf("上限截断, got %d", len(all))
+	}
+	one := slashMenuEntries("/stats", 4)
+	if len(one) != 1 || one[0].Name != "/stats" {
+		t.Fatalf("前缀过滤, got %v", one)
+	}
+}
+
+// Tab 事件接线:框内 Tab 就地补缓冲并整框重画(菜单行随之收窄)。
+func TestDispatchTabCompletesInBox(t *testing.T) {
+	inR, inW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { inR.Close(); inW.Close() }()
+	var out bytes.Buffer
+	src := newLineSource(inR, &out)
+	src.EnableBox(newInputBox(&out, func() int { return 60 }))
+	src.DrawPromptBox()
+	out.Reset()
+
+	// 敲 "/the" 后按 Tab:走真解析路径(runes 进缓冲,事件由 feed 产生)
+	src.mu.Lock()
+	evs := src.parser.feed([]byte("/the"))
+	src.mu.Unlock()
+	src.dispatch(evs)
+	out.Reset()
+	src.mu.Lock()
+	tabEvs := src.parser.feed([]byte{'\t'})
+	src.mu.Unlock()
+	src.dispatch(tabEvs)
+	all := out.String()
+	if !strings.Contains(all, "你> /theme ") {
+		t.Fatalf("Tab 后缓冲补全为 /theme+空格, got %q", ansi.Strip(all))
+	}
+	// 收框提交:行内容是补全后的
+	lineCh := make(chan string, 1)
+	go func() { lineCh <- (<-src.Lines()) }()
+	src.dispatch([]inputEvent{{Kind: evLine, Text: "/theme "}})
+	if l := <-lineCh; l != "/theme " {
+		t.Fatalf("提交行带补全结果, got %q", l)
+	}
+}
+
+// 流式 markdown:TTY 逐段落渲染落屏(标记吃掉、结构在);管道原文直通。
+func TestStreamPrinterMarkdown(t *testing.T) {
+	var buf bytes.Buffer
+	p := &streamPrinter{w: &buf, tty: true, th: theme.Plain()}
+	p.TextDelta("## 标题\n\n**粗** 正文")
+	p.TextDelta("继续\n\n- 列表项\n")
+	p.Flush()
+	got := buf.String()
+	if strings.Contains(got, "##") || strings.Contains(got, "**") {
+		t.Fatalf("标记吃掉, got %q", got)
+	}
+	if !strings.Contains(got, "标题") || !strings.Contains(got, "• 列表项") {
+		t.Fatalf("结构保留, got %q", got)
+	}
+
+	buf.Reset()
+	pipe := &streamPrinter{w: &buf, tty: false}
+	pipe.TextDelta("**raw**\n")
+	pipe.Flush()
+	if got := buf.String(); got != "**raw**\n" {
+		t.Fatalf("管道路径原文直通, got %q", got)
 	}
 }

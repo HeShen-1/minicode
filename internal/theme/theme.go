@@ -85,7 +85,7 @@ func Plain() Theme {
 		Prompt:            "你> ",
 		Answer:            "agent> ",
 		InputFrame:        "round", // CC 形态边框输入框(#31);管道/测试永不画框
-		Placeholder:       `试试 "帮我看看这个仓库的结构"`,
+		Placeholder:       "试试:帮我看看这个仓库的结构",
 		ExitLine:          "再见!",
 		ToolLine:          "  [tool] {name}({input}) → {preview}",
 		TurnLine:          "  [turn {turn}/{max}] in={in} out={out}",
@@ -487,7 +487,8 @@ func (t Theme) BannerLines(info BannerInfo) []string {
 		return []string{
 			"▄▀▀▀▀▄",
 			"█ ●● █  minicode v" + info.Version,
-			"▀▄▄▄▄▀  " + fmt.Sprintf("%s · %s 档 · %s · exit 退出", info.Model, info.Mode, info.dirShort()),
+			// 信息不重复:cwd/git/档位底栏都有,横幅只留身份与退出提示
+			"▀▄▄▄▄▀  " + fmt.Sprintf("%s · exit 退出", info.Model),
 		}
 	}
 }

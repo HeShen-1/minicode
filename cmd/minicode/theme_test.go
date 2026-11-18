@@ -213,16 +213,17 @@ func TestCursorColEmptyBufferAtLineStart(t *testing.T) {
 	}
 }
 
-// TTY 横幅用短目录且不再出现 profile(修 "default · default 档" 冗余)。
-func TestMascotBannerUsesShortDirNoProfile(t *testing.T) {
+// TTY 横幅瘦身(实机反馈"形态冗余"):信息不与底栏重复——只留模型与退出
+// 提示;目录/档位/git 全在底栏。
+func TestMascotBannerSlim(t *testing.T) {
 	info := theme.BannerInfo{Version: "0.1.0", Model: "glm-5.3-flash", Profile: "default",
 		Mode: "default", Dir: "/home/river/work/Python/minicode", DirShort: "~/w/P/minicode", IsTTY: true}
 	lines := theme.Plain().BannerLines(info)
 	joined := strings.Join(lines, "\n")
-	if !strings.Contains(joined, "~/w/P/minicode") || strings.Contains(joined, "/home/river/work/Python/minicode") {
-		t.Fatalf("TTY 横幅用短目录, got %q", joined)
+	if strings.Contains(joined, "default · default") || strings.Contains(joined, "minicode · default") {
+		t.Fatalf("横幅不重复底栏信息, got %q", joined)
 	}
-	if strings.Contains(joined, "default · default") {
-		t.Fatalf("profile 不再与 mode 连排, got %q", joined)
+	if !strings.Contains(joined, "glm-5.3-flash · exit 退出") {
+		t.Fatalf("身份与退出提示保留, got %q", joined)
 	}
 }

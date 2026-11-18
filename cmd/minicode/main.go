@@ -20,6 +20,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/eval"
 	"github.com/HeShen-1/minicode/internal/history"
 	"github.com/HeShen-1/minicode/internal/llm"
+	"github.com/HeShen-1/minicode/internal/mdrender"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/sessions"
 	"github.com/HeShen-1/minicode/internal/task"
@@ -74,19 +75,77 @@ func main() {
 	}
 }
 
-// streamPrinter 是 REPL 的打字机渲染口(#23):TextDelta 原文直通 stdout,
-// 边到边出;thinking 一段只渲染一次暗色占位行,内容不展开(GLM 默认关,
-// MINI_AGENT_THINKING=1 可见占位)。占位样式由 #24 接手:lipgloss faint。
+// streamPrinter 是 REPL 的打字机渲染口(#23 + 实机反馈"markdown 未渲染"):
+// TTY 路径按段落缓冲,整段经 mdrender 渲染后落屏(标题/列表/行内码有形态,
+// 又不重排已流出屏幕的行——行式终端收不回);管道路径原文直通,逐字节
+// 保持历史行为。thinking 一段只渲染一次暗色占位行,内容不展开。
 type streamPrinter struct {
 	w         io.Writer
-	wroteText bool // 本轮是否已流出正文(REPL 据此决定状态文案前是否补换行)
-	inThink   bool // 当前思考段占位是否已渲染(每段一次,正文到来复位)
+	wroteText bool         // 本轮是否已流出正文(REPL 据此决定状态文案前是否补换行)
+	inThink   bool         // 当前思考段占位是否已渲染(每段一次,正文到来复位)
+	tty       bool         // TTY:段落缓冲 + markdown 渲染;管道:直通
+	th        theme.Theme  // 本轮主题快照(热切在下一轮生效)
+	pend      []string     // 已完整的段落行
+	cur       strings.Builder // 当前未完行
+	inFence   bool         // 围栏码块内:空行是内容不是段落边界
 }
 
 func (p *streamPrinter) TextDelta(s string) {
 	p.wroteText = true
 	p.inThink = false
-	fmt.Fprint(p.w, s)
+	if !p.tty {
+		fmt.Fprint(p.w, s)
+		return
+	}
+	p.cur.WriteString(s)
+	for {
+		str := p.cur.String()
+		nl := strings.IndexByte(str, '\n')
+		if nl < 0 {
+			break
+		}
+		line := str[:nl]
+		p.cur.Reset()
+		p.cur.WriteString(str[nl+1:])
+		p.lineDone(line)
+	}
+}
+
+// lineDone 一行到齐:码块内累积;空行冲段落;其余入段落缓冲。
+func (p *streamPrinter) lineDone(line string) {
+	trimmed := strings.TrimSpace(line)
+	if strings.HasPrefix(trimmed, "```") {
+		p.inFence = !p.inFence
+		p.pend = append(p.pend, line)
+		return
+	}
+	if p.inFence || trimmed != "" {
+		p.pend = append(p.pend, line)
+		return
+	}
+	p.flushPara()
+}
+
+// flushPara 把缓冲中的整段渲染落屏(空缓冲 = no-op)。
+func (p *streamPrinter) flushPara() {
+	if len(p.pend) == 0 {
+		return
+	}
+	block := strings.Join(p.pend, "\n")
+	p.pend = nil
+	fmt.Fprintln(p.w, mdrender.Render(block, p.th))
+}
+
+// Flush 收尾:流完/中断后冲出未完的段与半行。幂等;管道路径恒 no-op。
+func (p *streamPrinter) Flush() {
+	if !p.tty {
+		return
+	}
+	p.flushPara()
+	if rest := p.cur.String(); rest != "" {
+		p.cur.Reset()
+		fmt.Fprintln(p.w, mdrender.Render(rest, p.th))
+	}
 }
 
 func (p *streamPrinter) ThinkingDelta(string) {
@@ -264,14 +323,11 @@ func runSlash(q string, st *slashState) bool {
 		printStatus(*st.status) // 状态行立即体现归零
 		return true
 	case "/help":
-		fmt.Fprintln(st.out, "内置命令(以 / 开头的输入都是本地命令,不会发给模型):")
-		fmt.Fprintln(st.out, "  /new        开新会话:清空对话历史,下一个问题落进全新会话文件,token/turn 计数归零")
-		fmt.Fprintln(st.out, "  /resume     续聊历史会话:/resume 列出可选,/resume <id或前缀> 就地重建(不重跑副作用)")
-		fmt.Fprintln(st.out, "  /sessions   列出本项目历史会话(同 minicode sessions)")
-		fmt.Fprintln(st.out, "  /stats      使用量聚合(默认 30 天;/stats <n> 改窗口)")
-		fmt.Fprintln(st.out, "  /theme      列出全部主题;/theme <名> 热切(内置四款,可在 .minicode.toml [themes.*] 自定义)")
-		fmt.Fprintln(st.out, "  /help       列出内置命令(本清单)")
-		fmt.Fprintln(st.out, "  /exit /quit 退出(同 exit / quit,或等待输入时按 Ctrl-C)")
+		fmt.Fprintln(st.out, "内置命令(以 / 开头的输入都是本地命令,不会发给模型;输入 / 后框内有菜单,Tab 补全):")
+		for _, c := range slashCommandList() {
+			fmt.Fprintf(st.out, "  %-11s %s\n", c.Name, c.Desc)
+		}
+		fmt.Fprintln(st.out, "  退出也可:exit / quit,或等待输入时按 Ctrl-C")
 		return true
 	case "/sessions":
 		if err := listSessions(st.out); err != nil {
@@ -577,7 +633,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		// 同样经 lipgloss.Writer:非 TTY 剥色。
 		fmt.Fprint(lipgloss.Writer, answerPrefix(line))
 		runCtx, cancel := context.WithCancel(context.Background())
-		printer := &streamPrinter{w: os.Stdout}
+		printer := &streamPrinter{w: os.Stdout, tty: src.IsTTY(), th: statusTheme}
 		done := make(chan agent.RunResult, 1)
 		go func() { done <- ag.RunStream(runCtx, &messages, printer) }()
 		var res agent.RunResult
@@ -600,6 +656,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			}
 		}
 		cancel() // 本轮显式收口,幂等(Review #14:defer 在 for 里一轮堆一个,直到 repl 退出才释放)
+		printer.Flush() // 冲出最后一段(中断/失败也冲,已渲染的部分不留半截)
 		if !interrupted {
 			if res.Streamed && !strings.HasSuffix(res.Answer, "\n") {
 				fmt.Println() // 正文已流完,收尾换行
@@ -608,7 +665,11 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				if printer.wroteText {
 					fmt.Println() // 流了一半被打断/失败,状态文案另起一行
 				}
-				fmt.Println(res.Answer)
+				if src.IsTTY() {
+					fmt.Println(mdrender.Render(res.Answer, statusTheme)) // 非流式整答同走渲染
+				} else {
+					fmt.Println(res.Answer)
+				}
 			}
 		}
 		// 状态行折账(#25):token 会话累计;turn 取当前/上一问的 loop 轮次,

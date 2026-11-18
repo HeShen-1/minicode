@@ -1,0 +1,79 @@
+// slash_table.go:斜杠命令的单一事实来源(#31 后续:Tab 补全与 / 菜单要
+// 与 /help 同一张表,不再各写一份清单)。
+package main
+
+import (
+	"strings"
+)
+
+// slashCmd 一条内置命令:Name 含斜杠;Desc 是 /help 的长说明;Short 是
+// 输入框菜单里的短说明(一行塞得下多个)。
+type slashCmd struct {
+	Name  string
+	Desc  string
+	Short string
+}
+
+// slashCommandList 内置命令表。顺序即 /help 与菜单的展示序。
+func slashCommandList() []slashCmd {
+	return []slashCmd{
+		{"/new", "开新会话:清空对话历史,下一个问题落进全新会话文件,token/turn 计数归零", "开新会话"},
+		{"/resume", "续聊历史会话:/resume 列出可选,/resume <id或前缀> 就地重建(不重跑副作用)", "续聊会话"},
+		{"/sessions", "列出本项目历史会话(同 minicode sessions)", "会话列表"},
+		{"/stats", "使用量聚合(默认 30 天;/stats <n> 改窗口)", "用量统计"},
+		{"/theme", "列出全部主题;/theme <名> 热切(内置四款,可在 .minicode.toml [themes.*] 自定义)", "主题热切"},
+		{"/help", "列出内置命令(本清单)", "本清单"},
+		{"/exit", "退出(同 exit / quit,或等待输入时按 Ctrl-C)", "退出"},
+		{"/quit", "退出(同 exit / quit,或等待输入时按 Ctrl-C)", "退出"},
+	}
+}
+
+// completeSlash 对 "/" 开头且未带参数的缓冲做补全:
+// 唯一命中 → 补全名 + 尾随空格;多命中 → 补到最长公共前缀(比缓冲长才算);
+// 无命中 / 不在命令上下文 → 原样返回 ok=false(Tab 此时是 no-op,
+// 绝不把制表符塞进缓冲)。
+func completeSlash(buffer string) (string, bool) {
+	if !strings.HasPrefix(buffer, "/") || strings.Contains(buffer, " ") {
+		return buffer, false
+	}
+	var matches []string
+	for _, c := range slashCommandList() {
+		if strings.HasPrefix(c.Name, buffer) {
+			matches = append(matches, c.Name)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return buffer, false
+	case 1:
+		return matches[0] + " ", true
+	}
+	prefix := matches[0]
+	for _, m := range matches[1:] {
+		for !strings.HasPrefix(m, prefix) {
+			prefix = prefix[:len(prefix)-1]
+		}
+	}
+	if prefix == buffer {
+		return buffer, false // 公共前缀没比缓冲长:没有可补的
+	}
+	return prefix, true
+}
+
+// slashMenuEntries 输入框菜单条目:"/" 开头且未带参数时按前缀过滤,
+// 上限 max 条(多于一屏就 …)。
+func slashMenuEntries(buffer string, max int) []slashCmd {
+	if !strings.HasPrefix(buffer, "/") || strings.Contains(buffer, " ") {
+		return nil
+	}
+	var out []slashCmd
+	for _, c := range slashCommandList() {
+		if strings.HasPrefix(c.Name, buffer) {
+			out = append(out, c)
+			if len(out) >= max {
+				break
+			}
+		}
+	}
+	return out
+}
