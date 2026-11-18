@@ -31,7 +31,7 @@ func TestRenderStructures(t *testing.T) {
 	if !strings.Contains(out, "\x1b[1;") { // 加粗属性与颜色合并成单个 SGR
 		t.Fatalf("主题色板下标题加粗, got %q", out)
 	}
-	if !strings.Contains(out, "38;2;159;138;255mH1") { // H1 走 accent(与加粗合并成单个 SGR)
+	if !strings.Contains(out, "38;2;92;224;255mH1") { // H1 走 accent(与加粗合并成单个 SGR)
 		t.Fatalf("H1 用 accent 色, got %q", out)
 	}
 	if !strings.Contains(out, "code") || strings.Contains(out, "`") {

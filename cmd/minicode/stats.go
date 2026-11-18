@@ -45,16 +45,19 @@ func statsReport(out, errOut io.Writer, root, cwd string, now time.Time, days in
 		fmt.Fprintf(out, "最近 %d 天没有会话(历史共 %d 场,可用 --days 放宽窗口)。\n", days, len(recs))
 		return nil
 	}
-	// 主题化重排(#33 反馈,参考 OpenCode/CC 的用量报表):标题 Accent、
-	// 标签 Dim、按天带比例条;plain 主题色为空 = 无 SGR,文本层级靠缩进。
+	// 面板化(#33 反馈,参考 CC /status 的版式):圆角边框面板,标题行 +
+	// 标签行 + 按天比例条 + Top 5;plain 主题色为空 = 无 SGR,层级靠版式。
 	base := lipgloss.NewStyle()
 	accent, dim, faint := base.Foreground(lipgloss.Color(statusTheme.Colors.Accent)),
 		base.Foreground(lipgloss.Color(statusTheme.Colors.Dim)), base.Foreground(lipgloss.Color(statusTheme.Colors.Faint))
-	fmt.Fprintln(out, accent.Render(fmt.Sprintf("用量 · 近 %d 天 · %d 场", days, st.Sessions)))
-	fmt.Fprintln(out, dim.Render(fmt.Sprintf("in %s · out %s tokens · %s → %s",
-		comma(st.Input), comma(st.Output),
-		st.Earliest.Format("01-02 15:04"), st.Latest.Format("01-02 15:04"))))
-	fmt.Fprintln(out, faint.Render("按天(新 → 旧)"))
+	label := func(k, v string) string { return dim.Render(k+" ") + v }
+	var body []string
+	body = append(body, accent.Render(fmt.Sprintf("minicode 用量 · 近 %d 天", days)))
+	body = append(body, label("会话", comma(st.Sessions)+" 场"),
+		label("输入", comma(st.Input)+" tokens"),
+		label("输出", comma(st.Output)+" tokens"),
+		label("范围", st.Earliest.Format("2006-01-02 15:04")+" → "+st.Latest.Format("01-02 15:04")))
+	body = append(body, "", faint.Render("按天(新 → 旧)"))
 	maxIn := 0
 	for _, d := range st.Days {
 		if d.Input > maxIn {
@@ -68,18 +71,23 @@ func statsReport(out, errOut io.Writer, root, cwd string, now time.Time, days in
 			if w == 0 {
 				w = 1
 			}
-			bar = strings.Repeat("█", w) + " "
+			bar = accent.Render(strings.Repeat("█", w)) + " "
 		}
-		fmt.Fprintf(out, "  %s %s%s in · %s out · %d 场\n",
-			dim.Render(d.Date.Format("01-02")), accent.Render(bar), comma(d.Input), comma(d.Output), d.Sessions)
+		body = append(body, fmt.Sprintf("  %s %s%s in · %s out · %d 场",
+			dim.Render(d.Date.Format("01-02")), bar, comma(d.Input), comma(d.Output), d.Sessions))
 	}
-	fmt.Fprintln(out, faint.Render("Top 5(按 in+out)"))
+	body = append(body, "", faint.Render("Top 5(按 in+out)"))
 	for _, s := range st.Top {
-		fmt.Fprintf(out, "  %s  %s  %s\n",
+		body = append(body, fmt.Sprintf("  %s  %s  %s",
 			dim.Render(s.StartedAt.Format("01-02 15:04")), displaySummary(s.Summary),
-			dim.Render(comma(s.Input+s.Output)),
-		)
+			dim.Render(comma(s.Input+s.Output))))
 	}
+	panel := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color(statusTheme.Colors.Faint)).
+		Padding(0, 1).
+		Render(strings.Join(body, "\n"))
+	fmt.Fprintln(out, panel)
 	return nil
 }
 

@@ -33,8 +33,9 @@ import (
 // statusTTY 标记状态行是否跑在真终端(#33):档位色只上 TTY,管道逐字节不动。
 var statusTTY bool
 
-// uiMode 当前权限档位展示值(#33):键位行内联指示,换档不再打提示行。
-var uiMode string
+// statusInBox 框形态主题(#33):状态行钉在输入框下方随框渲染,
+// 独立 printStatus 静默(paperwhite 无框与管道路径保持打印)。
+var statusInBox bool
 
 // statusTheme 是 REPL 当前主题(包级单点:状态行、提示词、横幅、/theme 热切共用)。
 // 默认 plain:不设置主题时,一切输出与主题系统引入前一致。
@@ -185,6 +186,9 @@ var statusOut io.Writer = lipgloss.Writer
 // printStatus 把状态行写到 statusOut(默认经 lipgloss.Writer 自动按终端能力降级)。
 // 宽度探测生效时按终端宽截断,绝不折行。
 func printStatus(s statusState) {
+	if statusInBox {
+		return // 状态行在框下随框刷新;这里不再打印
+	}
 	fmt.Fprint(statusOut, renderStatusLineW(s, probeStatusWidth())+"\n")
 }
 

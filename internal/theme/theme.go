@@ -53,10 +53,7 @@ type Theme struct {
 	PromptGlyph string // TTY display glyph (#33); empty falls back to Prompt
 
 	// EchoBar:提交回显走反色条(Claude Code 同款,#33);仅 plain 开。
-	EchoBar bool
-	// KeyHints 是边框输入框底下的键位提示行(空 = 不显示)。
-	KeyHints string
-
+	EchoBar  bool
 	Answer   string // 回答前缀("" = 正文直接开始,纸白/光谱的世界观)
 	ExitLine string // 退出语
 
@@ -88,9 +85,9 @@ type Theme struct {
 // Plain 是默认主题:颜色全空、模板 = 历史格式,渲染输出与主题系统引入前逐字节一致。
 func Plain() Theme {
 	return Theme{
-		Name:             "plain",
-		Desc:             "无主题(历史输出,评测/管道口径)",
-		Light:            false,
+		Name:  "plain",
+		Desc:  "无主题(历史输出,评测/管道口径)",
+		Light: false,
 		// Ok/Warn/Err 仅 TTY 档位指示用(渲染路径不碰,管道逐字节不受影响)
 		Colors:           Colors{Fg: "", Dim: "", Faint: "", Accent: "", Ok: "green", Warn: "yellow", Err: "red"},
 		Banner:           "line",
@@ -99,12 +96,11 @@ func Plain() Theme {
 		Answer:           "agent> ",
 		InputFrame:       "round", // CC 形态边框输入框(#31);管道/测试永不画框
 		EchoBar:          true,
-		KeyHints:         "⏎ 发送 · TAB 补全 · / 命令 · SHIFT+TAB 档位 · ^C 退出",
 		Placeholder:      "试试:帮我看看这个仓库的结构",
 		ExitLine:         "再见!",
 		ToolLine:         "  [tool] {name}({input}) → {preview}",
 		TurnLine:         "  [turn {turn}/{max}] in={in} out={out}",
-		StatusSegments:   []string{"host", "cwd", "git", "model", "profile", "mode", "tokens", "turn"},
+		StatusSegments:   []string{"host", "cwd", "git", "model", "mode", "tokens", "turn"},
 		StatusSep:        " | ",
 		FaintAttr:        true, // SGR 2,历史行为(host/cwd/git 空字段整段隐去,旧断言只见 5 段)
 		StatusLabelColor: "",
@@ -127,14 +123,13 @@ func Phosphor() Theme {
 		Prompt:           "▸ ",
 		PromptGlyph:      "▸ ",
 		InputFrame:       "double",
-		KeyHints:         "^C QUIT · TAB MODE · / CMDS · ⏎ SEND",
 		Placeholder:      "AWAITING INPUT ─ 试试问点什么",
 		InputLabel:       "INPUT",
 		Answer:           "├─ ",
 		ExitLine:         "─ SYSTEM HALT",
 		ToolLine:         "│ TOOL │ {name}({input}) → {preview}",
 		TurnLine:         "├─ TURN {turn}/{max} · IN {in} · OUT {out}",
-		StatusSegments:   []string{"host", "cwd", "git", "model", "profile", "mode", "tokens", "turn"},
+		StatusSegments:   []string{"host", "cwd", "git", "model", "mode", "tokens", "turn"},
 		StatusSep:        " │ ",
 		FaintAttr:        false,
 		StatusLabelColor: "#1D6B3B",
@@ -189,14 +184,13 @@ func Spectrum() Theme {
 		PromptGlyph:      "❯ ",
 		Answer:           "",
 		InputFrame:       "round",
-		KeyHints:         "/ 命令 · TAB 补全 · ⏎ 发送",
 		Placeholder:      "想做什么?",
 		ExitLine:         "✦ bye",
 		ToolLine:         "  ⌁ {name}({input}) → {preview}",
 		TurnLine:         "  ✦ turn {turn}/{max} · in {in} out {out}",
 		ToolColors:       map[string]string{"grep": "#00E5FF", "bash": "#B8FF5C", "read_file": "#FF60FF", "edit_file": "#FF5C8A"},
 		StatusChips:      map[string]string{"mode": "#FF9CFF", "model": "#6FE3FF", "tokens": "#C9FCAA", "turn": "#FFD3A6"},
-		StatusSegments:   []string{"host", "cwd", "git", "model", "profile", "mode", "tokens", "turn"},
+		StatusSegments:   []string{"host", "cwd", "git", "model", "mode", "tokens", "turn"},
 		StatusSep:        " · ",
 		FaintAttr:        false,
 		StatusLabelColor: "#5E5580",
@@ -274,9 +268,6 @@ func (t Theme) Overlay(src Theme) Theme {
 	}
 	if src.InputFrame != "" {
 		out.InputFrame = src.InputFrame
-	}
-	if src.KeyHints != "" {
-		out.KeyHints = src.KeyHints
 	}
 	if src.EchoBar {
 		out.EchoBar = true
@@ -373,9 +364,9 @@ func (t Theme) Validate() error {
 	}
 	for _, seg := range t.StatusSegments {
 		switch seg {
-		case "host", "cwd", "git", "model", "profile", "mode", "tokens", "turn":
+		case "host", "cwd", "git", "model", "mode", "tokens", "turn":
 		default:
-			return fmt.Errorf("theme %q: 未知 status_segments 段 %q(合法段: model|profile|mode|tokens|turn)", t.Name, seg)
+			return fmt.Errorf("theme %q: 未知 status_segments 段 %q(合法段: host|cwd|git|model|profile|mode|tokens|turn)", t.Name, seg)
 		}
 	}
 	return nil
@@ -518,17 +509,18 @@ func (t Theme) BannerLines(info BannerInfo) []string {
 		)
 		return lines
 	case "wordmark":
-		// 点阵大字标(#33 反馈:要图 2 那种 ASCII 门面):5 行 MINICODE,
-		// 行级垂直渐变(色标自上而下插值),信息行压轴。
-		dim := styleOf(t.Colors.Dim)
+		// 点阵大字标(#33 反馈):5 行 MINICODE 行级垂直渐变;版本号贴末行
+		// 右侧,其余信息(模型/目录/档位/退出)一概不留——状态行已有。
 		n := len(blockBanner)
-		lines := make([]string, 0, n+2)
+		lines := make([]string, 0, n)
 		for i, row := range blockBanner {
+			if i == n-1 {
+				lines = append(lines, t.rowGradient(row, i, n)+
+					styleOf(t.Colors.Dim).Render("  v"+info.Version))
+				continue
+			}
 			lines = append(lines, t.rowGradient(row, i, n))
 		}
-		// 不带 minicode 前缀(点阵大字就是名字),防窄终端折行(#33 截图 13)
-		lines = append(lines, dim.Render(fmt.Sprintf(
-			"v%s · %s · %s · %s 档 · exit 退出", info.Version, info.Model, info.dirShort(), info.Mode)))
 		return lines
 	default: // line:管道 = 历史一行(评测/测试口径);TTY = CC 形态吉祥物横幅
 		if !info.IsTTY {

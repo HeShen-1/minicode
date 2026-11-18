@@ -49,17 +49,21 @@ func TestStatsReportRendersTotalsDaysTop(t *testing.T) {
 	}
 	text := out.String()
 	wantLines := []string{
-		// 新版面(#33):千位分隔 + 主题化层级;plain 主题无色,只看文本
-		"用量 · 近 30 天 · 2 场",
-		"in 1,150 · out 260 tokens · 11-15 09:00 → 11-17 18:00",
+		// 面板版式(#33,参考 CC /status):圆角边框 + 标签行;plain 无色只看文本
+		"╭",
+		"minicode 用量 · 近 30 天",
+		"会话 2 场",
+		"输入 1,150 tokens",
+		"输出 260 tokens",
+		"范围 2026-11-15 09:00 → 11-17 18:00",
 		"按天(新 → 旧)",
-		"  11-17 ",
+		"11-17",
 		"150 in · 60 out · 1 场",
-		"  11-15 ",
+		"11-15",
 		"1,000 in · 200 out · 1 场",
 		"Top 5(按 in+out)",
-		"  11-17 18:00  第二个问题",
-		"  11-15 09:00  帮我看看这段代码的边界条件",
+		"11-17 18:00  第二个问题",
+		"11-15 09:00  帮我看看这段代码的边界条件",
 	}
 	for _, w := range wantLines {
 		if !strings.Contains(text, w) {

@@ -318,6 +318,8 @@ type slashState struct {
 	quit     *bool                  // /exit|/quit 置位,REPL 主循环据此退场
 	out      io.Writer              // 本地回显(消息/清单/报错;状态行走 printStatus)
 	box      *inputBox              // TTY 输入框:/resume 候选子框挂它(#33);非 TTY nil
+	refresh  func()                 // 状态行快照刷新(#33 评审:/new、/theme 后立即生效)
+	banner   func()                 // TTY 重印横幅(#33:主题切换后顶部标识跟着换)
 }
 
 // resumeInto 就地重建历史会话(--resume 与 /resume 共用一条语义):只重建
@@ -345,6 +347,9 @@ func runSlash(q string, st *slashState) bool {
 		*st.meta = sessions.CollectMeta()
 		st.meta.Model = st.model // 元信息与 provider 实际模型同源(同启动时)
 		resetSessionCounters(st.status)
+		if st.refresh != nil {
+			st.refresh() // 框下状态行立即归零(评审:否则滞后一轮)
+		}
 		fmt.Fprintln(st.out, "已开启新会话:对话历史已清空,下一个问题落进全新会话文件;token/turn 已归零。")
 		printStatus(*st.status) // 状态行立即体现归零
 		return true
@@ -359,7 +364,7 @@ func runSlash(q string, st *slashState) bool {
 		// 子框选择(#33):选中即续聊,同 /resume 语义
 		if st.box != nil {
 			if rows := sessionPickerRows(); len(rows) > 0 {
-				st.box.OpenPicker(rows, sessionPickerIDs())
+				st.box.OpenPicker(rows, sessionPickerIDs(), "/resume ")
 				return true
 			}
 		}
@@ -377,7 +382,7 @@ func runSlash(q string, st *slashState) bool {
 		// DrawPromptBox 会带着子框重新画;Esc 取消,Enter 取 ID。
 		if st.box != nil {
 			if rows := sessionPickerRows(); len(rows) > 0 {
-				st.box.OpenPicker(rows, sessionPickerIDs())
+				st.box.OpenPicker(rows, sessionPickerIDs(), "/resume ")
 				return true
 			}
 		}
@@ -387,6 +392,20 @@ func runSlash(q string, st *slashState) bool {
 		*st.quit = true
 		return true
 	case "/theme":
+		// 子框上下选(#33 反馈):名字+一句话,⏎ 即热切;清单打印留非 TTY
+		if st.box != nil {
+			names := sortedThemeNames(st.themes)
+			items := make([]string, 0, len(names))
+			for _, n := range names {
+				mark := "  "
+				if n == statusTheme.Name {
+					mark = "▸ "
+				}
+				items = append(items, mark+n+"  "+st.themes[n].Desc)
+			}
+			st.box.OpenPicker(items, names, "/theme ")
+			return true
+		}
 		fmt.Fprintf(st.out, "当前主题:%s。可用主题:\n", statusTheme.Name)
 		for _, name := range sortedThemeNames(st.themes) {
 			t := st.themes[name]
@@ -418,8 +437,15 @@ func runSlash(q string, st *slashState) bool {
 				return true
 			}
 			SetStatusTheme(t)
-			fmt.Fprintf(st.out, "已切换主题:%s(%s)。提示词/状态行即刻生效。\n", t.Name, t.Desc)
-			printStatus(*st.status)
+			if st.banner != nil {
+				st.banner() // TTY:清屏重印新主题横幅(#33 反馈:顶部标识跟着换)
+				if st.refresh != nil {
+					st.refresh() // 状态行换新主题色立即生效
+				}
+			} else {
+				fmt.Fprintf(st.out, "已切换主题:%s(%s)。提示词/状态行即刻生效。\n", t.Name, t.Desc)
+				printStatus(*st.status)
+			}
 			return true
 		}
 		if id, ok := strings.CutPrefix(q, "/resume "); ok {
@@ -580,7 +606,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	// 一致,真终端换成吉祥物形态 #31;其余主题 quiet/boot/wordmark)。
 	// TTY 横幅用短形目录防整行折行(2026-11-18 实机截图:满路径把第三行顶爆)。
 	// 经 lipgloss.Writer:非 TTY 自动剥色。
-	statusTheme.WriteBanner(lipgloss.Writer, theme.BannerInfo{
+	bannerInfo := theme.BannerInfo{
 		Version:  config.Version,
 		Provider: sel.Name,
 		Model:    sel.Model,
@@ -590,7 +616,8 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		DirShort: displayCwd(base),
 		IsTTY:    src.IsTTY(),
 		Clock:    time.Now().Format("15:04:05"),
-	})
+	}
+	statusTheme.WriteBanner(lipgloss.Writer, bannerInfo)
 	// 状态行(#24):启动即刷一行;此前提后刷时机不变;回合结束与 Shift+Tab
 	// 换档时各刷一次;/new 立即刷归零行(#25)。宽度探测接终端:底栏超宽
 	// 从右整段丢弃,绝不折行(折行会撕碎单行底栏的形态)。
@@ -602,7 +629,19 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		MaxTurns: config.MaxTurns,
 	}
 	fillHostCwdGit(&status, base) // 底栏环境段(#31):user@host / cwd / git 分支
-	uiMode = string(status.Mode)
+	if bx != nil {                // 状态行钉在框下随框渲染(#33 反馈)
+		statusInBox = true // 框形态:独立 printStatus 静默
+	}
+	refreshBoxStatus := func() { // 主 goroutine 快照状态行;读 goroutine 只读字符串(防数据竞争)
+		if bx != nil {
+			w := probeStatusWidth() - 1 // 与框同款 w-1 余量(评审:全宽会触发 pending-wrap 漂移)
+			if w < 40 {
+				w = 40
+			}
+			bx.SetStatusText(renderStatusLineW(status, w))
+		}
+	}
+	refreshBoxStatus()
 	if ui, uierr := config.LoadUI(); uierr != nil {
 		return fmt.Errorf("ui 配置: %w", uierr)
 	} else if ui.ContextWindow > 0 {
@@ -632,6 +671,13 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		quit:     &quit,
 		out:      os.Stdout,
 		box:      bx,
+		refresh:  refreshBoxStatus,
+		banner: func() { // TTY 清屏重印新主题横幅(#33 反馈:顶部标识跟着换)
+			if src.IsTTY() {
+				fmt.Print("\x1b[2J\x1b[H")
+				statusTheme.WriteBanner(lipgloss.Writer, bannerInfo)
+			}
+		},
 	}
 	for {
 		// 回到等输入态只从这一个出口重绘(Review #12/#13)。框形态(#31)
@@ -657,11 +703,11 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		case <-modeKeys: // Shift+Tab(#24):default → work → plan → yolo 循环,即时生效
 			status.Mode = permission.NextMode(gate.Mode())
 			gate.SetMode(status.Mode)
-			uiMode = string(status.Mode) // 档位指示进键位行,框重画即在屏;不再打提示行(#33)
+			refreshBoxStatus()
 			continue
-		case id := <-picks: // /resume 子框选中(#33):复用带参路径
-			if id != "" {
-				runSlash("/resume "+id, slash)
+		case cmd := <-picks: // 子框选中(#33 /resume、/theme):取到的已是完整命令
+			if cmd != "" {
+				runSlash(cmd, slash)
 				if quit {
 					return nil
 				}
@@ -730,7 +776,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			case <-modeKeys: // 干活中换档照样即时生效(#24):门已切,刷状态行
 				status.Mode = permission.NextMode(gate.Mode())
 				gate.SetMode(status.Mode)
-				uiMode = string(status.Mode)
+				refreshBoxStatus()
 				printStatus(status)
 			}
 		}
@@ -754,6 +800,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		// 状态行折账(#25):token 会话累计;turn 取当前/上一问的 loop 轮次,
 		// 与回合日志 [turn n/20] 同一个数字、同一语义(口径唯一,不再是两套数字)。
 		foldRun(&status, res)
+		refreshBoxStatus()
 		printStatus(status)
 	}
 }

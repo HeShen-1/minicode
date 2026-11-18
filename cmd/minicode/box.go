@@ -130,17 +130,6 @@ func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState, men
 		}
 	}
 	rows = append(rows, border.Render(cs.botL+strings.Repeat(cs.h, inner+2)+cs.botR))
-	if th.KeyHints != "" {
-		hintRow := faint.Render(th.KeyHints)
-		if uiMode != "" && uiMode != "default" { // 档位内联指示(#33):换档不再打提示行
-			warn := lipgloss.NewStyle()
-			if th.Colors.Warn != "" {
-				warn = warn.Foreground(lipgloss.Color(th.Colors.Warn))
-			}
-			hintRow += faint.Render(" · ") + warn.Render(uiMode+" 档")
-		}
-		rows = append(rows, hintRow)
-	}
 	return rows
 }
 
@@ -304,20 +293,22 @@ func ansiStrip(s string) string {
 
 // inputBox 有状态壳:记住屏上物理行数,串行化读/主两个 goroutine 的画框动作。
 type inputBox struct {
-	mu          sync.Mutex
-	out         io.Writer
-	width       func() int // 终端宽探测(测试注入假实现)
-	vis         int        // 可视行数预算(菜单/子框窗口高度,#33);0=未探测
-	th          theme.Theme
-	height      int
-	active      bool
-	prevUp      int  // cursor rest rows above last row (redraw pre-move math)
-	menuSel     int  // slash menu selection (#33)
-	menuClosed  bool // menu collapsed by Esc (#33)
-	pickerOpen  bool
-	pickerSel   int
-	pickerItems []string // 候选行(展示用)
-	pickerVals  []string // 与候选行同序的取值(PickerPick 返回)
+	mu           sync.Mutex
+	out          io.Writer
+	width        func() int // 终端宽探测(测试注入假实现)
+	vis          int        // 可视行数预算(菜单/子框窗口高度,#33);0=未探测
+	statusText   string     // 状态行快照(#33):主 goroutine 算好文本存这,读 goroutine 只读(闭包直读 statusState 有数据竞争)
+	th           theme.Theme
+	height       int
+	active       bool
+	prevUp       int  // cursor rest rows above last row (redraw pre-move math)
+	menuSel      int  // slash menu selection (#33)
+	menuClosed   bool // menu collapsed by Esc (#33)
+	pickerOpen   bool
+	pickerSel    int
+	pickerItems  []string // 候选行(展示用)
+	pickerVals   []string // 与候选行同序的取值
+	pickerPrefix string   // 选中后拼命令的前缀(/theme | /resume )
 }
 
 func newInputBox(out io.Writer, width func() int) *inputBox {
@@ -411,6 +402,9 @@ func (b *inputBox) draw(buffer string) {
 		menuVis = 3
 	}
 	rows := renderBoxRows(b.th, usable, buffer, b.menuStateOf(buffer), menuVis, b.pickerStateOf())
+	if b.statusText != "" { // 状态行钉在框底边之下(随框起落,#33 反馈)
+		rows = append(rows, b.statusText)
+	}
 	contentRows := 1
 	if buffer != "" {
 		contentRows = len(strings.Split(buffer, "\n"))
@@ -526,10 +520,18 @@ func displayPrompt(th theme.Theme) string {
 	return th.Prompt
 }
 
-// OpenPicker 打开候选子框(#33 /resume):items 展示,vals 同序,Enter 取值。
-func (b *inputBox) OpenPicker(items, vals []string) {
+// SetStatusText 主 goroutine 专用:换入状态行快照(宽按当前终端)。
+func (b *inputBox) SetStatusText(text string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.statusText = text
+}
+
+// OpenPicker 打开候选子框(#33 /resume、/theme):Enter 取 prefix+val 成完整命令。
+func (b *inputBox) OpenPicker(items, vals []string, prefix string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.pickerPrefix = prefix // 评审:锁内写(此前锁外与 PickerPick 竞争)
 	if len(items) == 0 || len(items) != len(vals) {
 		return
 	}
@@ -574,7 +576,7 @@ func (b *inputBox) PickerPick() (string, bool) {
 	if !b.pickerOpen || len(b.pickerItems) == 0 {
 		return "", false
 	}
-	v := b.pickerVals[b.pickerSel]
+	v := b.pickerPrefix + b.pickerVals[b.pickerSel]
 	b.pickerOpen = false
 	return v, true
 }

@@ -21,8 +21,8 @@ import (
 func TestRenderBoxRowsSkeleton(t *testing.T) {
 	th := theme.Plain() // round
 	rows := renderBoxRows(th, 40, "", menuState{}, 4, pickerState{})
-	if len(rows) != 4 { // top+content+bottom+hints(#33)
-		t.Fatalf("空缓冲四行(含键位行), got %d", len(rows))
+	if len(rows) != 3 { // top+content+bottom(键位行已移除,#33)
+		t.Fatalf("空缓冲三行, got %d", len(rows))
 	}
 	if !strings.HasPrefix(rows[0], "╭") || !strings.HasSuffix(rows[0], "╮") {
 		t.Fatalf("round 顶边, got %q", rows[0])
@@ -47,7 +47,7 @@ func TestRenderBoxRowsSkeleton(t *testing.T) {
 	}
 
 	w := uniseg.StringWidth(ansi.Strip(rows[0]))
-	for i, r := range rows[:len(rows)-1] { // 末行是键位提示,不参与框宽
+	for i, r := range rows { // 全部行都是框行
 		if got := uniseg.StringWidth(ansi.Strip(r)); got != w {
 			t.Fatalf("第 %d 行宽 %d ≠ %d, got %q", i, got, w, ansi.Strip(r))
 		}
@@ -57,8 +57,8 @@ func TestRenderBoxRowsSkeleton(t *testing.T) {
 // 多行粘贴:缓冲里每个 \n 一行内容行,框自然长高。
 func TestRenderBoxRowsMultiLine(t *testing.T) {
 	rows := renderBoxRows(theme.Plain(), 40, "a\nb\nc", menuState{}, 4, pickerState{})
-	if len(rows) != 6 { // 顶 + 3 内容 + 底 + 键位行(#33)
-		t.Fatalf("三行内容+键位行, got %d 行: %q", len(rows), rows)
+	if len(rows) != 5 { // 顶 + 3 内容 + 底(#33)
+		t.Fatalf("三行内容, got %d 行: %q", len(rows), rows)
 	}
 	if !strings.Contains(ansi.Strip(rows[3]), "c") {
 		t.Fatalf("末行内容在场, got %q", ansi.Strip(rows[3]))

@@ -57,7 +57,7 @@ accent = "#FF0000"
 	if th.Name != "mine" || th.Prompt != "» " || th.Colors.Accent != "#FF0000" {
 		t.Fatalf("覆盖字段必须生效: %+v", th)
 	}
-	if th.Banner != "wordmark" || th.Colors.Fg != "#EAE6FF" {
+	if th.Banner != "wordmark" || th.Colors.Fg != "#DDE4F2" {
 		t.Fatal("未写字段必须继承 spectrum 基座")
 	}
 	if _, ok := all["mine"]; !ok {

@@ -23,7 +23,7 @@ func TestRenderStatusLineContent(t *testing.T) {
 		MaxTurns:  20,
 	}
 	plain := ansi.Strip(renderStatusLine(st))
-	want := "glm-5.3-flash | default | work | in 120 out 45 | turn 3/20"
+	want := "glm-5.3-flash | work | in 120 out 45 | turn 3/20"
 	if plain != want {
 		t.Fatalf("状态行五项:\n got %q\nwant %q", plain, want)
 	}
@@ -37,7 +37,7 @@ func TestRenderStatusLineAtStartup(t *testing.T) {
 	if !strings.HasSuffix(plain, "in 0 out 0 | turn 0/20") {
 		t.Fatalf("启动态状态行: got %q", plain)
 	}
-	if plain != "glm-5.3-flash | default | default | in 0 out 0 | turn 0/20" {
+	if plain != "glm-5.3-flash | default | in 0 out 0 | turn 0/20" {
 		t.Fatalf("启动态完整行: got %q", plain)
 	}
 }
