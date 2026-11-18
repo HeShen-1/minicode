@@ -21,6 +21,28 @@ type CompactSink interface {
 // 对话边界永远落在安全切点上。压缩后只剩 3 条;最新一句原样保留。
 // 失败 → 放弃压缩:宁可贵,不可崩(同 Python 版)。
 // sink 记录被替换范围 [0, len-1) 与两条替换消息,#19 的 resume 靠它复原压缩。
+// CompactNow 手动压缩(/compact,#33):跳过阈值,有历史就摘要;
+// 单条消息(只有当前提问)无事可做。
+func CompactNow(ctx context.Context, model llm.LanguageModel, messages *[]llm.Message, out io.Writer, sink CompactSink) {
+	if len(*messages) < 2 {
+		return
+	}
+	latest := (*messages)[len(*messages)-1]
+	summary, err := summarize(ctx, model, (*messages)[:len(*messages)-1])
+	if err != nil {
+		fmt.Fprintln(out, "  [compact] 摘要调用失败,历史保留原样")
+		return
+	}
+	summaryMsg := llm.Message{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "[之前对话的摘要]\n" + summary}}}
+	ackMsg := llm.Message{Role: "assistant", Blocks: []llm.Block{{Type: llm.BlockText, Text: "收到,我在这个基础上继续。"}}}
+	last := len(*messages) - 1
+	*messages = []llm.Message{summaryMsg, ackMsg, latest}
+	if sink != nil {
+		sink.Compact(0, last, []llm.Message{summaryMsg, ackMsg})
+	}
+	fmt.Fprintf(out, "  [compact] 历史已压缩为摘要(%d 字符)\n", len(summary))
+}
+
 func MaybeCompact(ctx context.Context, model llm.LanguageModel, messages *[]llm.Message, out io.Writer, sink CompactSink) {
 	total := 0
 	for _, m := range *messages {

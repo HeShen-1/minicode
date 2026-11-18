@@ -73,9 +73,13 @@ type Deps struct {
 	Toolset       ToolsetFunc          // 子代理工具工厂(镜像主工具集)
 	MainModel     llm.LanguageModel    // 缺省子模型 = 主模型
 	MainModelName string               // 主模型 id(session meta 用)
-	SessionsRoot  string               // 子会话 JSONL root;空 = 子会话不落盘
-	ParentID      func() string        // 主会话 id(血缘);nil/空 = 无血缘列
-	Out           io.Writer            // 子代理进度输出([task] 前缀);nil = 静默
+	// MainModelGet/MainModelNameGet 是懒取版(#33 /model 热切):给了就优先于
+	// 上面两个静态值,子代理每次 spawn 都拿到当前主模型。
+	MainModelGet     func() llm.LanguageModel
+	MainModelNameGet func() string
+	SessionsRoot     string        // 子会话 JSONL root;空 = 子会话不落盘
+	ParentID         func() string // 主会话 id(血缘);nil/空 = 无血缘列
+	Out              io.Writer     // 子代理进度输出([task] 前缀);nil = 静默
 }
 
 // ToolsetFunc 子代理工具工厂:给一扇新的权限门,产出与主会话同款的工具集。
@@ -202,6 +206,13 @@ func (t *tool) modelFor(name string) (llm.LanguageModel, string, error) {
 	if name == "" || name == "default" {
 		if t.deps.MainModel == nil {
 			return nil, "", errors.New("主模型未配置")
+		}
+		if t.deps.MainModelGet != nil {
+			name := ""
+			if t.deps.MainModelNameGet != nil {
+				name = t.deps.MainModelNameGet()
+			}
+			return t.deps.MainModelGet(), name, nil
 		}
 		return t.deps.MainModel, t.deps.MainModelName, nil
 	}

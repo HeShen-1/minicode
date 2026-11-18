@@ -16,6 +16,10 @@ func effortColor(level string) string {
 		return "#FFC888"
 	case "high":
 		return "#FF60FF"
+	case "xhigh":
+		return "#FF8CAC"
+	case "max":
+		return "#FF5555"
 	}
 	return "" // off/空:不着色(段本身也隐藏)
 }

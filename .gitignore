@@ -6,3 +6,4 @@ test/
 !.claude/tui-preview.html
 .handoff/
 cmd/minicode/minicode
+minicode

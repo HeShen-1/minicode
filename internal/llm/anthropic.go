@@ -37,10 +37,16 @@ func thinkingFromOpts(opts map[string]any) anthropic.ThinkingConfigParamUnion {
 		return anthropic.ThinkingConfigParamUnion{OfDisabled: &anthropic.ThinkingConfigDisabledParam{}}
 	}
 	budget := int64(defaultThinkingBudget)
+	// 上限按请求实际 max_tokens 计:effort 高档(#33 xhigh/max)同步抬高
+	// 了生成上限,预算边界随之放宽(仍需 < max_tokens)。
+	ceil := int64(defaultMaxTokens)
+	if v, ok := opts["max_tokens"].(int); ok && v > 0 {
+		ceil = int64(v)
+	}
 	if v, ok := opts["thinking_budget"].(int); ok {
 		budget = int64(v)
 	}
-	if budget < 1024 || budget >= defaultMaxTokens {
+	if budget < 1024 || budget >= ceil {
 		budget = defaultThinkingBudget
 	}
 	return anthropic.ThinkingConfigParamUnion{OfEnabled: &anthropic.ThinkingConfigEnabledParam{BudgetTokens: budget}}
@@ -90,9 +96,13 @@ func (m *AnthropicModel) Generate(ctx context.Context, system string, tis []Tool
 // model / max_tokens / system / tools / thinking(#23 流式与非流式必须同形状,
 // 差异只有 stream:true,由 SDK 的 NewStreaming 自动附加)。
 func (m *AnthropicModel) buildParams(system string, tis []ToolInfo, msgs []Message, opts map[string]any) anthropic.MessageNewParams {
+	maxTokens := int64(defaultMaxTokens)
+	if v, ok := opts["max_tokens"].(int); ok && v > 0 {
+		maxTokens = int64(v) // effort 高档抬高生成上限(#33)
+	}
 	params := anthropic.MessageNewParams{
 		Model:     m.model,
-		MaxTokens: defaultMaxTokens,
+		MaxTokens: maxTokens,
 		System:    []anthropic.TextBlockParam{{Text: system}},
 		Messages:  toSDKMessages(msgs),
 		Thinking:  thinkingFromOpts(opts),

@@ -122,6 +122,7 @@ func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState, men
 	// 两端夹取(数轴不回绕);帧号读全局 effortTick(ticker 驱动重画)。
 	if gauge.open && len(gauge.items) > 0 {
 		var segs []string
+		w := 0
 		for i, it := range gauge.items {
 			if i == gauge.sel {
 				st := lipgloss.NewStyle()
@@ -133,7 +134,23 @@ func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState, men
 			}
 			segs = append(segs, dim(th).Render(it))
 		}
-		row := strings.Join(segs, " ── ") + "   " + dim(th).Render("←→ 移动 · ⏎ 选定 · Esc 取消")
+		for _, seg := range segs {
+			w += uniseg.StringWidth(ansiStrip(seg))
+		}
+		// 自适应(#33 反馈:数轴贴界面宽):宽裕用 " ── ",收窄逐级缩到 "─",
+		// 还放不下交给 fitTail 截断(末位保真)。
+		sep := " ── "
+		if w+(len(segs)-1)*4+len("   ←→ 移动 · ⏎ 选定 · Esc 取消") > inner {
+			sep = " ─ "
+		}
+		if w+(len(segs)-1)*3+len("   ←→ ⏎ Esc") > inner {
+			sep = "─"
+		}
+		hint := "   " + dim(th).Render("←→ 移动 · ⏎ 选定 · Esc 取消")
+		if uniseg.StringWidth(ansiStrip(strings.Join(segs, sep)))+uniseg.StringWidth("←→ 移动 · ⏎ 选定 · Esc 取消")+3 > inner {
+			hint = "   " + dim(th).Render("←→ ⏎ Esc")
+		}
+		row := strings.Join(segs, sep) + hint
 		rows = append(rows, border.Render(cs.v)+" "+fitTail(row, inner)+" "+border.Render(cs.v))
 	}
 
@@ -427,7 +444,12 @@ func (b *inputBox) draw(buffer string) {
 	if b.statusText != "" { // 状态行钉在框底边之下(随框起落,#33 反馈)
 		rows = append(rows, b.statusText)
 	}
-	if !b.active && b.vis > len(rows)+1 {
+	if !b.active && boxFlowNext {
+		// 命令刚打过输出(#33):贴底绝对定位会盖掉输出尾行——改随文流,
+		// 框落在输出正下方;下一次无输出的落位再回贴底。
+		fmt.Fprint(b.out, "\n")
+		boxFlowNext = false
+	} else if !b.active && b.vis > len(rows)+1 {
 		// 贴底首落位(#33 反馈:输入框默认在最下方):光标沉到屏幕底行
 		// (下移不进 scrollback、触底自停),再上移框高回到框顶行——
 		// 确定性贴底:不滚屏、不覆盖历史、不留空行。
@@ -451,6 +473,10 @@ type pickerState struct {
 	sel   int
 	items []string
 }
+
+// boxFlowNext 下一次框落位走「随文流」而非贴底(#33:命令输出后贴底
+// 重画会覆盖输出尾行)。斜杠命令的输出写出口置位,DrawPrompt 消费。
+var boxFlowNext bool
 
 // menuWindow 滚动窗口(菜单与子框共用,#33):选中行尽量居中,按总数与
 // 可视行数夹取,返回 [start, end)。

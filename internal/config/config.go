@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -103,19 +104,24 @@ func Profile() string {
 // GenerateOpts 是发给 LanguageModel.Generate 的逃生舱参数(#18)。
 // 默认 nil = 全默认(anthropic 适配器里 GLM thinking 显式关);
 // MINI_AGENT_THINKING=1/on/true/yes 时显式开 thinking(吃 max_tokens 与延迟,想清楚再开)。
-// ValidEfforts effort 档位(#33):off=关 thinking;low/medium/high 映射
-// anthropic thinking_budget(1024/2048/3072,SDK 上限内)。
-var ValidEfforts = []string{"off", "low", "medium", "high"}
+// ValidEfforts effort 档位(#33):off=关 thinking;强度五档
+// low/medium/high/xhigh/max = thinking_budget 1024/2048/3072/6144/12288,
+// 高档同步抬高 max_tokens(预算+生成余量)。
+var ValidEfforts = []string{"off", "low", "medium", "high", "xhigh", "max"}
 
 // effortOpts effort → Generate 逃生舱参数(#33 /effort)。
 func effortOpts(level string) map[string]any {
 	switch level {
 	case "low":
-		return map[string]any{"thinking": true, "thinking_budget": 1024}
+		return map[string]any{"thinking": true, "thinking_budget": 1024, "max_tokens": 5120}
 	case "medium":
-		return map[string]any{"thinking": true, "thinking_budget": 2048}
+		return map[string]any{"thinking": true, "thinking_budget": 2048, "max_tokens": 6144}
 	case "high":
-		return map[string]any{"thinking": true, "thinking_budget": 3072}
+		return map[string]any{"thinking": true, "thinking_budget": 3072, "max_tokens": 7168}
+	case "xhigh":
+		return map[string]any{"thinking": true, "thinking_budget": 6144, "max_tokens": 12288}
+	case "max":
+		return map[string]any{"thinking": true, "thinking_budget": 12288, "max_tokens": 20480}
 	}
 	return nil // off/未知:显式关(不写 = anthropic 默认关,#4 纪律)
 }
@@ -679,3 +685,26 @@ func LoadUI() (UISpec, error) {
 
 // UISpec 是 LoadUI 的导出形态。
 type UISpec = uiSpec
+
+// ProviderEntry /model 选择器的候选(#33):name 是 [provider.<名>] 段名。
+type ProviderEntry struct {
+	Name, Protocol, Model, BaseURL, APIKeyEnv string
+}
+
+// ListProviders 列出配置里的全部 provider(含 default 兜底,#33 /model)。
+func ListProviders() []ProviderEntry {
+	fc, err := loadFile()
+	if err != nil {
+		fc = fileConfig{}
+	}
+	out := []ProviderEntry{}
+	for name, sp := range fc.Providers {
+		out = append(out, ProviderEntry{Name: name, Protocol: sp.Protocol,
+			Model: sp.Model, BaseURL: sp.BaseURLEnv, APIKeyEnv: sp.APIKeyEnv})
+	}
+	if len(out) == 0 || fc.DefaultProvider == "" || fc.DefaultProvider == "default" {
+		out = append([]ProviderEntry{{Name: "default"}}, out...)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
