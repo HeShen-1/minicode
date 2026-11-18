@@ -180,6 +180,30 @@ func (c replChrome) TurnStats(turn, max, in, out int) {
 
 // listSessions 会话列表:sessions 子命令的输出。一行 = 时间 + id + 首问摘要,
 // 时间与摘要取自文件内 session_meta / 首条 user 消息(真值),不信任文件名。
+// sessionPickerRows /resume 子框候选行(#33):时间 + 摘要一行。
+func sessionPickerRows() []string {
+	rows, _ := sessions.List(sessions.Dir(), config.BaseDir())
+	out := make([]string, 0, len(rows))
+	for _, r := range rows {
+		ts := r.StartedAt.Format("01-02 15:04")
+		if r.StartedAt.IsZero() {
+			ts = "-----"
+		}
+		out = append(out, ts+"  "+displaySummary(r.Summary))
+	}
+	return out
+}
+
+// sessionPickerIDs 与候选行同序的会话 ID(PickerPick 的返回值)。
+func sessionPickerIDs() []string {
+	rows, _ := sessions.List(sessions.Dir(), config.BaseDir())
+	ids := make([]string, 0, len(rows))
+	for _, r := range rows {
+		ids = append(ids, r.ID)
+	}
+	return ids
+}
+
 func listSessions(out io.Writer) error {
 	rows, err := sessions.List(sessions.Dir(), config.BaseDir())
 	if err != nil {
@@ -293,6 +317,7 @@ type slashState struct {
 	reads    *tools.ReadTracker     // 已读登记簿(/resume 继承 read-before-edit 状态)
 	quit     *bool                  // /exit|/quit 置位,REPL 主循环据此退场
 	out      io.Writer              // 本地回显(消息/清单/报错;状态行走 printStatus)
+	box      *inputBox              // TTY 输入框:/resume 候选子框挂它(#33);非 TTY nil
 }
 
 // resumeInto 就地重建历史会话(--resume 与 /resume 共用一条语义):只重建
@@ -341,7 +366,15 @@ func runSlash(q string, st *slashState) bool {
 		}
 		return true
 	case "/resume":
-		listSessions(st.out) // 无参:列出可选,下一步自然是有参
+		// 子框选择(#33):只挂 box 即开——提交路径已收框,loop-top 的
+		// DrawPromptBox 会带着子框重新画;Esc 取消,Enter 取 ID。
+		if st.box != nil {
+			if rows := sessionPickerRows(); len(rows) > 0 {
+				st.box.OpenPicker(rows, sessionPickerIDs())
+				return true
+			}
+		}
+		listSessions(st.out) // 非 TTY/无候选:列出可选,下一步自然是有参
 		return true
 	case "/exit", "/quit":
 		*st.quit = true
@@ -443,10 +476,14 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	defer src.Restore()
 	// 边框输入框(#31):真终端 + 主题带框才装配;管道/评测/测试路径
 	// box 恒为 nil,回显逐字节保持历史行为。
+	var bx *inputBox
 	if src.IsTTY() && (statusTheme.InputFrame == "round" || statusTheme.InputFrame == "double") {
-		src.EnableBox(newInputBox(os.Stdout, src.Width))
+		bx = newInputBox(os.Stdout, src.Width)
+		src.EnableBox(bx)
 	}
+	statusTTY = src.IsTTY()
 	lines, modeKeys := src.Lines(), src.ModeKeys()
+	picks := src.Picks()
 	go src.run() // 独立 goroutine 读行,主循环才能同时 select 信号
 
 	// 权限门(#17):档位来自 --mode,规则来自 [permissions] 配置段,
@@ -550,6 +587,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		MaxTurns: config.MaxTurns,
 	}
 	fillHostCwdGit(&status, base) // 底栏环境段(#31):user@host / cwd / git 分支
+	uiMode = string(status.Mode)
 	if ui, uierr := config.LoadUI(); uierr != nil {
 		return fmt.Errorf("ui 配置: %w", uierr)
 	} else if ui.ContextWindow > 0 {
@@ -578,6 +616,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		reads:    reads,
 		quit:     &quit,
 		out:      os.Stdout,
+		box:      bx,
 	}
 	for {
 		// 回到等输入态只从这一个出口重绘(Review #12/#13)。框形态(#31)
@@ -601,8 +640,15 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		case <-modeKeys: // Shift+Tab(#24):default → work → plan → yolo 循环,即时生效
 			status.Mode = permission.NextMode(gate.Mode())
 			gate.SetMode(status.Mode)
-			printStatus(status)
-			fmt.Fprintln(lipgloss.Writer, statusTheme.RenderWhisper(fmt.Sprintf("已切换到 %s 档", status.Mode)))
+			uiMode = string(status.Mode) // 档位指示进键位行,框重画即在屏;不再打提示行(#33)
+			continue
+		case id := <-picks: // /resume 子框选中(#33):复用带参路径
+			if id != "" {
+				runSlash("/resume "+id, slash)
+				if quit {
+					return nil
+				}
+			}
 			continue
 		case <-sig:
 			src.ClearBox() // 等待输入时 Ctrl-C:框退场不留残影
@@ -667,6 +713,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			case <-modeKeys: // 干活中换档照样即时生效(#24):门已切,刷状态行
 				status.Mode = permission.NextMode(gate.Mode())
 				gate.SetMode(status.Mode)
+				uiMode = string(status.Mode)
 				printStatus(status)
 			}
 		}

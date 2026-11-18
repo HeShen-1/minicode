@@ -40,7 +40,7 @@ var (
 // width 是终端总宽;内容区 = width-4(左右边框+内边距各一)。内容超宽时
 // 尾部对齐保留(prompt 在行首,长文本掐头留尾,打字位置永远可见)。
 // 空缓冲显示 Placeholder(暗色);InputLabel 嵌在顶边(磷光的段落标签)。
-func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState) []string {
+func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState, picker pickerState) []string {
 	cs := roundFrame
 	if th.InputFrame == "double" {
 		cs = doubleFrame
@@ -99,8 +99,8 @@ func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState) []s
 	// 命令菜单(#31 实机反馈:敲 / 看不到有什么命令):"/" 开头且未带
 	// 参数时,内容与底边之间垫最多 4 行短说明,随前缀过滤逐键收窄。
 	entries := slashMenuEntries(buffer, 4)
-	if menu.closed {
-		entries = nil
+	if menu.closed || picker.open {
+		entries = nil // 子框开着时不叠 slash 菜单
 	}
 	for i, c := range entries {
 		text := c.Name + " " + c.Short
@@ -112,9 +112,42 @@ func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState) []s
 		}
 		rows = append(rows, border.Render(cs.v)+" "+fitTail(row, inner)+" "+border.Render(cs.v))
 	}
+	// 候选子框(#33 /resume):滚动窗口,选中行反色
+	if picker.open && len(picker.items) > 0 {
+		const vis = 8
+		start := picker.sel - vis/2
+		if start < 0 {
+			start = 0
+		}
+		if maxStart := len(picker.items) - vis; start > maxStart {
+			start = maxStart
+		}
+		if start < 0 {
+			start = 0
+		}
+		end := start + vis
+		if end > len(picker.items) {
+			end = len(picker.items)
+		}
+		for i := start; i < end; i++ {
+			row := dim(th).Render(picker.items[i])
+			if i == picker.sel {
+				row = lipgloss.NewStyle().Reverse(true).Render(picker.items[i])
+			}
+			rows = append(rows, border.Render(cs.v)+" "+fitTail(row, inner)+" "+border.Render(cs.v))
+		}
+	}
 	rows = append(rows, border.Render(cs.botL+strings.Repeat(cs.h, inner+2)+cs.botR))
 	if th.KeyHints != "" {
-		rows = append(rows, faint.Render(th.KeyHints)) // 键位提示行:随框起落,提交即消
+		hintRow := faint.Render(th.KeyHints)
+		if uiMode != "" && uiMode != "default" { // 档位内联指示(#33):换档不再打提示行
+			warn := lipgloss.NewStyle()
+			if th.Colors.Warn != "" {
+				warn = warn.Foreground(lipgloss.Color(th.Colors.Warn))
+			}
+			hintRow += faint.Render(" · ") + warn.Render(uiMode+" 档")
+		}
+		rows = append(rows, hintRow)
 	}
 	return rows
 }
@@ -279,15 +312,19 @@ func ansiStrip(s string) string {
 
 // inputBox 有状态壳:记住屏上物理行数,串行化读/主两个 goroutine 的画框动作。
 type inputBox struct {
-	mu         sync.Mutex
-	out        io.Writer
-	width      func() int // 终端宽探测(测试注入假实现)
-	th         theme.Theme
-	height     int
-	active     bool
-	prevUp     int  // cursor rest rows above last row (redraw pre-move math)
-	menuSel    int  // slash menu selection (#33)
-	menuClosed bool // menu collapsed by Esc (#33)
+	mu          sync.Mutex
+	out         io.Writer
+	width       func() int // 终端宽探测(测试注入假实现)
+	th          theme.Theme
+	height      int
+	active      bool
+	prevUp      int  // cursor rest rows above last row (redraw pre-move math)
+	menuSel     int  // slash menu selection (#33)
+	menuClosed  bool // menu collapsed by Esc (#33)
+	pickerOpen  bool
+	pickerSel   int
+	pickerItems []string // 候选行(展示用)
+	pickerVals  []string // 与候选行同序的取值(PickerPick 返回)
 }
 
 func newInputBox(out io.Writer, width func() int) *inputBox {
@@ -374,7 +411,7 @@ func (b *inputBox) draw(buffer string) {
 	if usable < 40 {
 		usable = 40
 	}
-	rows := renderBoxRows(b.th, usable, buffer, b.menuStateOf(buffer))
+	rows := renderBoxRows(b.th, usable, buffer, b.menuStateOf(buffer), b.pickerStateOf())
 	contentRows := 1
 	if buffer != "" {
 		contentRows = len(strings.Split(buffer, "\n"))
@@ -383,6 +420,13 @@ func (b *inputBox) draw(buffer string) {
 	fmt.Fprint(b.out, redrawSeq(rows, b.height, b.prevUp, cursorCol(b.th, buffer, usable-4), up))
 	b.height = len(rows)
 	b.prevUp = up
+}
+
+// pickerState 候选子框状态:传给 renderBoxRows(纯渲染)。
+type pickerState struct {
+	open  bool
+	sel   int
+	items []string
 }
 
 // menuState 菜单状态:传给 renderBoxRows。
@@ -462,4 +506,68 @@ func displayPrompt(th theme.Theme) string {
 		return th.PromptGlyph
 	}
 	return th.Prompt
+}
+
+// OpenPicker 打开候选子框(#33 /resume):items 展示,vals 同序,Enter 取值。
+func (b *inputBox) OpenPicker(items, vals []string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(items) == 0 || len(items) != len(vals) {
+		return
+	}
+	b.pickerOpen, b.pickerSel, b.pickerItems, b.pickerVals = true, 0, items, vals
+}
+
+// ClosePicker 收掉子框(Esc 取消/开始打字)。
+func (b *inputBox) ClosePicker() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.pickerOpen = false
+}
+
+// PickerActive 报告子框是否开着。
+func (b *inputBox) PickerActive() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.pickerOpen
+}
+
+// PickerMove 子框选中移动(↑↓),按候选数夹取。
+func (b *inputBox) PickerMove(d int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := len(b.pickerItems)
+	if n == 0 {
+		return
+	}
+	b.pickerSel += d
+	if b.pickerSel < 0 {
+		b.pickerSel = 0
+	}
+	if b.pickerSel >= n {
+		b.pickerSel = n - 1
+	}
+}
+
+// PickerPick 取选中值并收框;子框没开 ok=false。
+func (b *inputBox) PickerPick() (string, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.pickerOpen || len(b.pickerItems) == 0 {
+		return "", false
+	}
+	v := b.pickerVals[b.pickerSel]
+	b.pickerOpen = false
+	return v, true
+}
+
+// pickerStateOf 汇总子框状态(draw 锁内专用)。
+func (b *inputBox) pickerStateOf() pickerState {
+	if !b.pickerOpen || len(b.pickerItems) == 0 {
+		return pickerState{}
+	}
+	if b.pickerSel >= len(b.pickerItems) {
+		b.pickerSel = len(b.pickerItems) - 1
+	}
+	return pickerState{open: true, sel: b.pickerSel, items: b.pickerItems}
 }

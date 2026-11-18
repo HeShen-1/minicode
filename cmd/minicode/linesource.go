@@ -28,8 +28,9 @@ type lineSource struct {
 	out      io.Writer
 	lines    chan string
 	modeKeys chan struct{}
-	restore  func()    // TTY 时还原 termios;非 TTY(或 cbreak 失败)为 nil → Scanner 路径
-	box      *inputBox // TTY 且主题带框时的输入框渲染器(#31);nil = 传统行回显
+	picks    chan string // 候选子框的选中值(/resume,#33)
+	restore  func()      // TTY 时还原 termios;非 TTY(或 cbreak 失败)为 nil → Scanner 路径
+	box      *inputBox   // TTY 且主题带框时的输入框渲染器(#31);nil = 传统行回显
 
 	mu       sync.Mutex   // 保护 parser:读循环与 Current() 并发访问
 	escTimer *time.Timer  // 孤立 ESC 判定器(30ms;fd deadline 对 TTY 不可靠)
@@ -43,6 +44,7 @@ func newLineSource(in *os.File, out io.Writer) *lineSource {
 		out:      out,
 		lines:    make(chan string),
 		modeKeys: make(chan struct{}, 1),
+		picks:    make(chan string, 1),
 		parser:   newInputParser(),
 	}
 	src.restore = enableCbreak(in.Fd()) // nil = 非 TTY 或 ioctl 失败 → Scanner 路径
@@ -90,6 +92,9 @@ func (s *lineSource) ClearBox() {
 		s.box.Clear()
 	}
 }
+
+// Picks 候选子框选中值通道(容量 1;Esc 取消则不投递)。
+func (s *lineSource) Picks() <-chan string { return s.picks }
 
 // ModeKeys Shift+Tab 换档信号通道。
 func (s *lineSource) ModeKeys() <-chan struct{} { return s.modeKeys }
@@ -160,12 +165,26 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 				s.mu.Lock()
 				buf := string(s.parser.runes)
 				s.mu.Unlock()
-				s.box.ReopenMenu() // 输入变化重开菜单(Esc 收起后,再敲键重现)
+				s.box.ClosePicker() // 开始打字即收子框(#33)
+				s.box.ReopenMenu()  // 输入变化重开菜单(Esc 收起后,再敲键重现)
 				s.box.Redraw(buf)
 			} else {
 				fmt.Fprint(s.out, e.Text)
 			}
 		case evLine:
+			if s.box != nil && s.box.IsActive() && s.box.PickerActive() {
+				if v, ok := s.box.PickerPick(); ok {
+					s.mu.Lock()
+					s.parser.runes = nil // 缓冲里的 "/resume" 一并清掉
+					s.mu.Unlock()
+					s.box.Collapse(v)
+					select {
+					case s.picks <- v:
+					default: // 已有未取值:丢弃,主循环稍后自会消费
+					}
+					continue
+				}
+			}
 			text := e.Text
 			if s.box != nil && s.box.IsActive() {
 				if name, ok := s.box.TakeSelected(e.Text); ok {
@@ -179,12 +198,20 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 			case s.modeKeys <- struct{}{}:
 			default: // 已有未消费信号:合并,解析不停摆
 			}
-		case evUp, evDown: // 菜单导航(#33)
+		case evUp, evDown: // 子框优先,其次菜单导航(#33)
 			if s.box != nil && s.box.IsActive() {
 				s.mu.Lock()
 				buf := string(s.parser.runes)
 				s.mu.Unlock()
-				if s.box.MenuOpen(buf) {
+				switch {
+				case s.box.PickerActive():
+					d := 1
+					if e.Kind == evUp {
+						d = -1
+					}
+					s.box.PickerMove(d)
+					s.box.Redraw(buf)
+				case s.box.MenuOpen(buf):
 					d := 1
 					if e.Kind == evUp {
 						d = -1
@@ -193,12 +220,16 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 					s.box.Redraw(buf)
 				}
 			}
-		case evEsc: // 收起菜单(#33);波 2 兼打断
+		case evEsc: // 子框取消 > 收起菜单(#33);波 2 兼打断
 			if s.box != nil && s.box.IsActive() {
 				s.mu.Lock()
 				buf := string(s.parser.runes)
 				s.mu.Unlock()
-				if s.box.MenuOpen(buf) {
+				switch {
+				case s.box.PickerActive():
+					s.box.ClosePicker()
+					s.box.Redraw(buf)
+				case s.box.MenuOpen(buf):
 					s.box.CloseMenu()
 					s.box.Redraw(buf)
 				}

@@ -91,7 +91,8 @@ func Plain() Theme {
 		Name:             "plain",
 		Desc:             "无主题(历史输出,评测/管道口径)",
 		Light:            false,
-		Colors:           Colors{Fg: "", Dim: "", Faint: "", Accent: "", Ok: "", Warn: "", Err: ""},
+		// Ok/Warn/Err 仅 TTY 档位指示用(渲染路径不碰,管道逐字节不受影响)
+		Colors:           Colors{Fg: "", Dim: "", Faint: "", Accent: "", Ok: "green", Warn: "yellow", Err: "red"},
 		Banner:           "line",
 		Prompt:           "你> ",
 		PromptGlyph:      "> ",
@@ -628,6 +629,19 @@ func (t Theme) WriteBanner(w io.Writer, info BannerInfo) {
 	for _, line := range t.BannerLines(info) {
 		fmt.Fprintln(w, line)
 	}
+}
+
+// ModeColor 档位色(#33):work=Ok plan=Warn yolo=Err;未知/空 = 不着色。
+func (t Theme) ModeColor(mode string) string {
+	switch mode {
+	case "work":
+		return t.Colors.Ok
+	case "plan":
+		return t.Colors.Warn
+	case "yolo":
+		return t.Colors.Err
+	}
+	return ""
 }
 
 // RenderWhisper 耳语行(#33):状态变化时的一行暗级提示,不淡出(line-mode 纪律)。

@@ -46,7 +46,8 @@ func completeSlash(buffer string) (string, bool) {
 	case 0:
 		return buffer, false
 	case 1:
-		return matches[0] + " ", true
+		// 不补尾随空格:空格在框里不可见,用户会以为 Tab 没反应(#33 实机反馈)
+		return matches[0], true
 	}
 	prefix := matches[0]
 	for _, m := range matches[1:] {

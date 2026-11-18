@@ -30,6 +30,12 @@ import (
 	"github.com/HeShen-1/minicode/internal/theme"
 )
 
+// statusTTY 标记状态行是否跑在真终端(#33):档位色只上 TTY,管道逐字节不动。
+var statusTTY bool
+
+// uiMode 当前权限档位展示值(#33):键位行内联指示,换档不再打提示行。
+var uiMode string
+
 // statusTheme 是 REPL 当前主题(包级单点:状态行、提示词、横幅、/theme 热切共用)。
 // 默认 plain:不设置主题时,一切输出与主题系统引入前一致。
 var statusTheme = theme.Plain()
@@ -119,7 +125,13 @@ func renderStatusLineW(s statusState, w int) string {
 		case "profile":
 			return val(s.Profile)
 		case "mode":
-			return val(string(s.Mode))
+			m := string(s.Mode)
+			if statusTTY && m != "default" {
+				if c := statusTheme.ModeColor(m); c != "" {
+					return lipgloss.NewStyle().Foreground(lipgloss.Color(c)).Render(m)
+				}
+			}
+			return val(m)
 		case "tokens":
 			return dim("in ") + val(strconv.Itoa(s.TokensIn)) + dim(" out ") + val(strconv.Itoa(s.TokensOut))
 		default: // turn
