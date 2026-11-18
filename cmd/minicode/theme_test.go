@@ -221,9 +221,10 @@ func TestMascotBannerSlim(t *testing.T) {
 	lines := theme.Plain().BannerLines(info)
 	joined := strings.Join(lines, "\n")
 	if strings.Contains(joined, "default · default") || strings.Contains(joined, "minicode · default") {
-		t.Fatalf("横幅不重复底栏信息, got %q", joined)
+		t.Fatalf("横幅不重复档位信息, got %q", joined)
 	}
-	if !strings.Contains(joined, "glm-5.3-flash · exit 退出") {
-		t.Fatalf("身份与退出提示保留, got %q", joined)
+	// CC 同款横幅:身份行下带模型与目录(#33 样式对齐)
+	if !strings.Contains(joined, "glm-5.3-flash · ~/w/P/minicode · exit 退出") {
+		t.Fatalf("模型+目录+退出提示齐备, got %q", joined)
 	}
 }

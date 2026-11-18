@@ -28,11 +28,12 @@ type lineSource struct {
 	out      io.Writer
 	lines    chan string
 	modeKeys chan struct{}
-	restore  func() // TTY 时还原 termios;非 TTY(或 cbreak 失败)为 nil → Scanner 路径
+	restore  func()    // TTY 时还原 termios;非 TTY(或 cbreak 失败)为 nil → Scanner 路径
 	box      *inputBox // TTY 且主题带框时的输入框渲染器(#31);nil = 传统行回显
 
-	mu     sync.Mutex   // 保护 parser:读循环与 Current() 并发访问
-	parser *inputParser // TTY 路径的字节→事件状态机(含编辑缓冲)
+	mu       sync.Mutex   // 保护 parser:读循环与 Current() 并发访问
+	escTimer *time.Timer  // 孤立 ESC 判定器(30ms;fd deadline 对 TTY 不可靠)
+	parser   *inputParser // TTY 路径的字节→事件状态机(含编辑缓冲)
 }
 
 // newLineSource 造行源并探测终端:termios 可读可写才进 cbreak。
@@ -129,16 +130,9 @@ func (s *lineSource) runTTY() {
 	for {
 		n, err := s.in.Read(buf)
 		if n > 0 {
-			s.mu.Lock()
-			evs := s.parser.feed(buf[:n]) // 与 Current() 互斥,防读循环竞态
-			s.mu.Unlock()
+			evs := s.feedBytes(buf[:n]) // 加锁喂入,孤立 ESC 起 30ms 判定
 			if s.dispatch(evs) {
 				return // Ctrl-D 空行:输入流结束
-			}
-			for s.escArmed() { // 孤立 ESC:30ms 限期读判定(见 resolveEsc)
-				if !s.resolveEsc() {
-					break
-				}
 			}
 		}
 		if err != nil {
@@ -230,43 +224,31 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 	return false
 }
 
-// feedBytes 喂字节给 parser(与 Current() 互斥)并返回事件。
+// feedBytes 喂字节给 parser(与 Current() 互斥)并返回事件;喂出孤立 ESC
+// 就起 30ms 判定器——期间来了后续字节,序列被消费,判定自然落空。
+// 不用 fd SetReadDeadline:实测对部分 TTY 不生效,会把读循环挂死。
 func (s *lineSource) feedBytes(b []byte) []inputEvent {
 	s.mu.Lock()
 	evs := s.parser.feed(b)
+	armed := s.parser.EscArmed()
+	if armed && s.escTimer == nil {
+		s.escTimer = time.AfterFunc(30*time.Millisecond, s.fireEsc)
+	}
 	s.mu.Unlock()
 	return evs
 }
 
-// escArmed 报告 parser 是否攥着孤立 ESC。
-func (s *lineSource) escArmed() bool {
+// fireEsc 孤立 ESC 判定到点:仍孤立才消费出 evEsc(锁内复核)。
+func (s *lineSource) fireEsc() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.parser.EscArmed()
-}
-
-// resolveEsc 孤立 ESC 的限期读判定:30ms 内来了后续字节就继续按转义序列解析
-// (返回 true);超时仍无字节 = 用户真按了 Esc,出 evEsc(返回 false)。
-// 依赖 os.File 的 pollable SetReadDeadline,TTY 句柄满足。
-func (s *lineSource) resolveEsc() bool {
-	_ = s.in.SetReadDeadline(time.Now().Add(30 * time.Millisecond))
-	var b [16]byte
-	n, _ := s.in.Read(b[:])
-	_ = s.in.SetReadDeadline(time.Time{})
-	if n > 0 {
-		evs := s.feedBytes(b[:n])
-		s.dispatch(evs)
-		return true
+	s.escTimer = nil
+	if !s.parser.EscArmed() {
+		s.mu.Unlock()
+		return
 	}
-	if ev := s.takeEsc(); ev != nil {
+	ev := s.parser.TakeEsc()
+	s.mu.Unlock()
+	if ev != nil {
 		s.dispatch([]inputEvent{*ev})
 	}
-	return false
-}
-
-// takeEsc 消费孤立 ESC 出事件(锁内)。
-func (s *lineSource) takeEsc() *inputEvent {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.parser.TakeEsc()
 }

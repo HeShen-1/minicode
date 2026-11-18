@@ -21,8 +21,8 @@ import (
 func TestRenderBoxRowsSkeleton(t *testing.T) {
 	th := theme.Plain() // round
 	rows := renderBoxRows(th, 40, "", menuState{})
-	if len(rows) != 3 {
-		t.Fatalf("空缓冲三行, got %d", len(rows))
+	if len(rows) != 4 { // top+content+bottom+hints(#33)
+		t.Fatalf("空缓冲四行(含键位行), got %d", len(rows))
 	}
 	if !strings.HasPrefix(rows[0], "╭") || !strings.HasSuffix(rows[0], "╮") {
 		t.Fatalf("round 顶边, got %q", rows[0])
@@ -47,7 +47,7 @@ func TestRenderBoxRowsSkeleton(t *testing.T) {
 	}
 
 	w := uniseg.StringWidth(ansi.Strip(rows[0]))
-	for i, r := range rows {
+	for i, r := range rows[:len(rows)-1] { // 末行是键位提示,不参与框宽
 		if got := uniseg.StringWidth(ansi.Strip(r)); got != w {
 			t.Fatalf("第 %d 行宽 %d ≠ %d, got %q", i, got, w, ansi.Strip(r))
 		}
@@ -57,8 +57,8 @@ func TestRenderBoxRowsSkeleton(t *testing.T) {
 // 多行粘贴:缓冲里每个 \n 一行内容行,框自然长高。
 func TestRenderBoxRowsMultiLine(t *testing.T) {
 	rows := renderBoxRows(theme.Plain(), 40, "a\nb\nc", menuState{})
-	if len(rows) != 5 { // 顶 + 3 内容 + 底
-		t.Fatalf("三行内容, got %d 行: %q", len(rows), rows)
+	if len(rows) != 6 { // 顶 + 3 内容 + 底 + 键位行(#33)
+		t.Fatalf("三行内容+键位行, got %d 行: %q", len(rows), rows)
 	}
 	if !strings.Contains(ansi.Strip(rows[3]), "c") {
 		t.Fatalf("末行内容在场, got %q", ansi.Strip(rows[3]))
@@ -82,13 +82,13 @@ func TestRenderBoxRowsTruncatesTail(t *testing.T) {
 // 收尾光标上移一行(离开底边)并定位列。
 func TestRedrawSeq(t *testing.T) {
 	rows := []string{"top", "mid", "bot"}
-	first := redrawSeq(rows, 0, 5, 1)
+	first := redrawSeq(rows, 0, 0, 5, 1)
 	if strings.Contains(first, "\x1b[A") {
 		t.Fatalf("首画不得上移, got %q", first)
 	}
-	again := redrawSeq(rows, 3, 5, 1)
-	if !strings.HasPrefix(again, "\x1b[2A") {
-		t.Fatalf("重画先上移 prevH-1, got %q", again)
+	again := redrawSeq(rows, 3, 1, 5, 1)
+	if !strings.HasPrefix(again, "\x1b[1A") {
+		t.Fatalf("重画从内容行回到框顶 = prevH-1-prevUp = 1, got %q", again)
 	}
 	if strings.Count(again, "\r\x1b[2K") != 3 || !strings.Contains(again, "mid\r\n") {
 		t.Fatalf("逐行清行重写, got %q", again)
@@ -100,23 +100,23 @@ func TestRedrawSeq(t *testing.T) {
 
 // 收框序列:框区域改写为回显文本,多余物理行抹除(ED),光标回到文本末行。
 func TestCollapseSeq(t *testing.T) {
-	seq := collapseSeq([]string{"> hi"}, 3)
-	if !strings.HasPrefix(seq, "\x1b[2A") {
-		t.Fatalf("先回到框顶, got %q", seq)
+	seq := collapseSeq([]string{"> hi"}, 3, 1)
+	if !strings.HasPrefix(seq, "\x1b[1A") {
+		t.Fatalf("从内容行回到框顶, got %q", seq)
 	}
 	if !strings.Contains(seq, "> hi") || !strings.Contains(seq, "\x1b[J") {
 		t.Fatalf("写回显文本并抹残留, got %q", seq)
 	}
-	if !strings.HasSuffix(seq, "\x1b[2A\x1b[J") {
-		t.Fatalf("光标送回文本末行(3 物理行 - 1 文本行 = 上移 2)再抹下方, got %q", seq)
+	if !strings.HasSuffix(seq, "\x1b[J\x1b[2A\r\n") {
+		t.Fatalf("ED 后落到回显末行下一行, got %q", seq)
 	}
 }
 
 // 清框序列(EOF):全部行清空,光标回框顶,ED 抹尾。
 func TestClearSeq(t *testing.T) {
-	seq := clearSeq(3)
-	if !strings.HasPrefix(seq, "\x1b[2A") || strings.Count(seq, "\x1b[2K") != 3 {
-		t.Fatalf("逐行清空, got %q", seq)
+	seq := clearSeq(3, 1)
+	if !strings.HasPrefix(seq, "\x1b[1A") || strings.Count(seq, "\x1b[2K") != 3 {
+		t.Fatalf("从内容行回框顶再逐行清空, got %q", seq)
 	}
 	if !strings.HasSuffix(seq, "\x1b[2A\x1b[J") {
 		t.Fatalf("光标送回框顶抹尾, got %q", seq)
@@ -317,5 +317,18 @@ func TestRenderBoxRowsMenuStates(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("selected row should carry reverse video")
+	}
+}
+
+// 高度收缩(#33 幽灵帧回归):prevH=7(prevUp=5,含 4 菜单行)缩到 3 行,
+// 预移动=1(不是 6),且写完 3 行后必须 ED 清掉下方 4 行残留。
+func TestRedrawSeqShrinkClearsGhost(t *testing.T) {
+	rows := []string{"top", "mid", "bot"}
+	seq := redrawSeq(rows, 7, 5, 5, 1)
+	if !strings.HasPrefix(seq, "\x1b[1A") {
+		t.Fatalf("预移动 = prevH-1-prevUp = 1, got %q", seq)
+	}
+	if !strings.Contains(seq, "bot\x1b[J") {
+		t.Fatalf("收缩后必须清下方残留, got %q", seq)
 	}
 }

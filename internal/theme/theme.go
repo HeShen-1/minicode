@@ -51,8 +51,14 @@ type Theme struct {
 
 	Prompt      string // REPL 提示词(不含前导换行;调用方补 "\n")
 	PromptGlyph string // TTY display glyph (#33); empty falls back to Prompt
-	Answer      string // 回答前缀("" = 正文直接开始,纸白/光谱的世界观)
-	ExitLine    string // 退出语
+
+	// EchoBar:提交回显走反色条(Claude Code 同款,#33);仅 plain 开。
+	EchoBar bool
+	// KeyHints 是边框输入框底下的键位提示行(空 = 不显示)。
+	KeyHints string
+
+	Answer   string // 回答前缀("" = 正文直接开始,纸白/光谱的世界观)
+	ExitLine string // 退出语
 
 	// 边框输入框(#31):InputFrame 形态,none = 传统行回显(纸白的世界观)。
 	// Placeholder 是空缓冲时框内的暗色占位;InputLabel 嵌在顶边(磷光的段落标签)。
@@ -91,6 +97,8 @@ func Plain() Theme {
 		PromptGlyph:      "> ",
 		Answer:           "agent> ",
 		InputFrame:       "round", // CC 形态边框输入框(#31);管道/测试永不画框
+		EchoBar:          true,
+		KeyHints:         "⏎ 发送 · TAB 补全 · / 命令 · SHIFT+TAB 档位 · ^C 退出",
 		Placeholder:      "试试:帮我看看这个仓库的结构",
 		ExitLine:         "再见!",
 		ToolLine:         "  [tool] {name}({input}) → {preview}",
@@ -118,6 +126,7 @@ func Phosphor() Theme {
 		Prompt:           "▸ ",
 		PromptGlyph:      "▸ ",
 		InputFrame:       "double",
+		KeyHints:         "^C QUIT · TAB MODE · / CMDS · ⏎ SEND",
 		Placeholder:      "AWAITING INPUT ─ 试试问点什么",
 		InputLabel:       "INPUT",
 		Answer:           "├─ ",
@@ -178,6 +187,7 @@ func Spectrum() Theme {
 		PromptGlyph:      "❯ ",
 		Answer:           "",
 		InputFrame:       "round",
+		KeyHints:         "/ 命令 · TAB 补全 · ⏎ 发送",
 		Placeholder:      "想做什么?",
 		ExitLine:         "✦ bye",
 		ToolLine:         "  ⌁ {name}({input}) → {preview}",
@@ -262,6 +272,12 @@ func (t Theme) Overlay(src Theme) Theme {
 	}
 	if src.InputFrame != "" {
 		out.InputFrame = src.InputFrame
+	}
+	if src.KeyHints != "" {
+		out.KeyHints = src.KeyHints
+	}
+	if src.EchoBar {
+		out.EchoBar = true
 	}
 	if src.Placeholder != "" {
 		out.Placeholder = src.Placeholder
@@ -515,8 +531,8 @@ func (t Theme) BannerLines(info BannerInfo) []string {
 		return []string{
 			"▄▀▀▀▀▄",
 			"█ ●● █  minicode v" + info.Version,
-			// 信息不重复:cwd/git/档位底栏都有,横幅只留身份与退出提示
-			"▀▄▄▄▄▀  " + fmt.Sprintf("%s · exit 退出", info.Model),
+			// CC 同款:身份行下带模型与目录;退出提示压轴
+			"▀▄▄▄▄▀  " + fmt.Sprintf("%s · %s · exit 退出", info.Model, info.dirShort()),
 		}
 	}
 }

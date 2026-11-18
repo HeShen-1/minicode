@@ -113,6 +113,9 @@ func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState) []s
 		rows = append(rows, border.Render(cs.v)+" "+fitTail(row, inner)+" "+border.Render(cs.v))
 	}
 	rows = append(rows, border.Render(cs.botL+strings.Repeat(cs.h, inner+2)+cs.botR))
+	if th.KeyHints != "" {
+		rows = append(rows, faint.Render(th.KeyHints)) // 键位提示行:随框起落,提交即消
+	}
 	return rows
 }
 
@@ -173,10 +176,12 @@ func cursorCol(th theme.Theme, buffer string, inner int) int {
 // redrawSeq 原地重画:先回到 prevH 行的顶(prevH>1 时上移),逐行清行写新行,
 // 最后把光标放回内容行打字点(从底边行上移 upFromBottom 行——底边与
 // 命令菜单都算在内——再定位列)。
-func redrawSeq(rows []string, prevH int, cursorCol, upFromBottom int) string {
+func redrawSeq(rows []string, prevH, prevUp, cursorCol, upFromBottom int) string {
 	var b strings.Builder
-	if prevH > 1 {
-		fmt.Fprintf(&b, "\x1b[%dA", prevH-1)
+	// 光标停在上次渲染的内容行:回到框顶只需 contentRows = prevH-1-prevUp,
+	// 不是 prevH-1(多走 prevUp 行会整框逐键漂移,屏上叠幽灵帧)。
+	if n := prevH - 1 - prevUp; n > 0 {
+		fmt.Fprintf(&b, "\x1b[%dA", n)
 	}
 	for i, r := range rows {
 		b.WriteString("\r\x1b[2K")
@@ -184,6 +189,10 @@ func redrawSeq(rows []string, prevH int, cursorCol, upFromBottom int) string {
 		if i < len(rows)-1 {
 			b.WriteString("\r\n")
 		}
+	}
+	// 高度收缩(菜单收窄/关闭):旧渲染多出的尾部行整段清掉。
+	if prevH > len(rows) {
+		b.WriteString("\x1b[J")
 	}
 	// 光标归位:离开底边回到最后一行内容,再定位列
 	if upFromBottom < 1 {
@@ -199,10 +208,10 @@ func redrawSeq(rows []string, prevH int, cursorCol, upFromBottom int) string {
 // collapseSeq 提交时收框:把框区域改写成回显文本(首行带 prompt,续行对齐
 // 缩进),多余物理行整段抹除(ED),光标落在最后一行文本末尾——后续
 // answerPrefix 的 "\n" 语义与旧路径完全一致。
-func collapseSeq(textRows []string, prevH int) string {
+func collapseSeq(textRows []string, prevH, prevUp int) string {
 	var b strings.Builder
-	if prevH > 1 {
-		fmt.Fprintf(&b, "\x1b[%dA", prevH-1)
+	if n := prevH - 1 - prevUp; n > 0 {
+		fmt.Fprintf(&b, "\x1b[%dA", n)
 	}
 	n := prevH
 	if len(textRows) > n {
@@ -217,20 +226,23 @@ func collapseSeq(textRows []string, prevH int) string {
 			b.WriteString("\r\n")
 		}
 	}
-	// 光标到最后一行文本的末尾,并抹掉下方残留
+	// 先从底部行首 ED 抹掉全部残留,再落到回显末行的下一行行首——
+	// 收框自带行分隔:斜杠提交不走 answerPrefix,后续输出从回显下一行
+	// 开始,绝不盖掉回显(旧实现两条路都把光标留在回显行上)。
+	b.WriteString("\x1b[J")
 	if n > len(textRows) {
 		fmt.Fprintf(&b, "\x1b[%dA", n-len(textRows))
 	}
-	b.WriteString("\x1b[J")
+	b.WriteString("\r\n")
 	return b.String()
 }
 
 // clearSeq 整框消失(EOF 退场):清掉全部物理行并把光标送回框顶,
 // 后续退出语落在框原来的位置,不留三行空白。
-func clearSeq(prevH int) string {
+func clearSeq(prevH, prevUp int) string {
 	var b strings.Builder
-	if prevH > 1 {
-		fmt.Fprintf(&b, "\x1b[%dA", prevH-1)
+	if n := prevH - 1 - prevUp; n > 0 {
+		fmt.Fprintf(&b, "\x1b[%dA", n)
 	}
 	for i := 0; i < prevH; i++ {
 		b.WriteString("\r\x1b[2K")
@@ -273,6 +285,7 @@ type inputBox struct {
 	th         theme.Theme
 	height     int
 	active     bool
+	prevUp     int  // cursor rest rows above last row (redraw pre-move math)
 	menuSel    int  // slash menu selection (#33)
 	menuClosed bool // menu collapsed by Esc (#33)
 }
@@ -316,7 +329,13 @@ func (b *inputBox) Collapse(text string) {
 		}
 		rows = append(rows, indent+ln)
 	}
-	fmt.Fprint(b.out, collapseSeq(rows, b.height))
+	if b.th.EchoBar { // 提交回显反色条(Claude Code 同款,#33)
+		bar := lipgloss.NewStyle().Reverse(true)
+		for i := range rows {
+			rows[i] = bar.Render(rows[i])
+		}
+	}
+	fmt.Fprint(b.out, collapseSeq(rows, b.height, b.prevUp))
 	b.height, b.active = 0, false
 }
 
@@ -325,7 +344,7 @@ func (b *inputBox) Clear() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.height > 0 {
-		fmt.Fprint(b.out, clearSeq(b.height))
+		fmt.Fprint(b.out, clearSeq(b.height, b.prevUp))
 	}
 	b.height, b.active = 0, false
 }
@@ -361,8 +380,9 @@ func (b *inputBox) draw(buffer string) {
 		contentRows = len(strings.Split(buffer, "\n"))
 	}
 	up := len(rows) - 1 - contentRows // 底边 + 菜单行都在内容行下方
-	fmt.Fprint(b.out, redrawSeq(rows, b.height, cursorCol(b.th, buffer, usable-4), up))
+	fmt.Fprint(b.out, redrawSeq(rows, b.height, b.prevUp, cursorCol(b.th, buffer, usable-4), up))
 	b.height = len(rows)
+	b.prevUp = up
 }
 
 // menuState 菜单状态:传给 renderBoxRows。

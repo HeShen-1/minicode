@@ -639,10 +639,13 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		ag.System = config.SystemPromptFor(config.Profile(), gate.Mode())
 		// 回答另起一行(#25);提示词先落,正文/进度随后流入(打字机)。
 		// 同样经 lipgloss.Writer:非 TTY 剥色。
-		if src.IsTTY() {
-			fmt.Fprint(lipgloss.Writer, "\n") // TTY: no answer prefix (#33)
-		} else {
-			fmt.Fprint(lipgloss.Writer, answerPrefix(line))
+		switch {
+		case src.UseBox():
+			// 收框序列已自带行分隔(Collapse 光标落在回显下一行)
+		case src.IsTTY():
+			fmt.Fprint(lipgloss.Writer, "\n") // TTY 无框(paperwhite):补行分隔,无前缀
+		default:
+			fmt.Fprint(lipgloss.Writer, answerPrefix(line)) // 管道:历史口径
 		}
 		runCtx, cancel := context.WithCancel(context.Background())
 		printer := &streamPrinter{w: os.Stdout, tty: src.IsTTY(), th: statusTheme}
