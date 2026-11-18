@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -219,16 +220,33 @@ func answerPrefix(line string) string {
 
 // ===== 内置 REPL 命令(#25)=====
 
-// slashState 是 /new、/theme 要摸到的 REPL 会话状态:指针直通 repl 的活局部量,
-// /new 在提问入口就地复位,不需要发明第二份状态。
+// slashState 是 /new、/theme、/resume 要摸到的 REPL 会话状态:指针直通 repl
+// 的活局部量,/new 在提问入口就地复位,不需要发明第二份状态。
 type slashState struct {
-	messages *[]llm.Message          // 跨轮对话历史(模型唯一的记忆)
+	messages *[]llm.Message          // 跨轮对话历史(模型唯一的记忆;/resume 就地重建)
 	rec      *sessions.Recorder      // 会话事件流记录器
 	meta     *sessions.Meta          // 下一个会话文件的元信息(StartedAt 定文件名)
 	model    string                  // provider 实际模型 id(元信息必须同源)
 	status   *statusState            // 状态行数据(token/turn 计数在这里归零)
 	themes   map[string]theme.Theme  // 全部可用主题(/theme 清单与热切)
+	base     string                  // 沙箱根(/resume 的路径解析)
+	reads    *tools.ReadTracker      // 已读登记簿(/resume 继承 read-before-edit 状态)
+	quit     *bool                   // /exit|/quit 置位,REPL 主循环据此退场
 	out      io.Writer               // 本地回显(消息/清单/报错;状态行走 printStatus)
+}
+
+// resumeInto 就地重建历史会话(--resume 与 /resume 共用一条语义):只重建
+// 对话,不重跑工具副作用;read-before-edit 登记从事件流继承(best-effort);
+// 重建历史末尾由 sessions.Resume 挂"结果可能过时"提示。
+func resumeInto(out io.Writer, messages *[]llm.Message, reads *tools.ReadTracker, base, resumeID string) error {
+	msgs, err := sessions.Resume(sessions.Dir(), base, resumeID)
+	if err != nil {
+		return fmt.Errorf("恢复会话: %w", err)
+	}
+	*messages = msgs
+	feedReads(reads, base, resumeID)
+	fmt.Fprintf(out, "已恢复会话 %s:重建 %d 条历史消息;上一会话的工具副作用未重跑。\n", resumeID, len(msgs)-1)
+	return nil
 }
 
 // runSlash 内置斜杠命令(#25):/new 真开新会话,/help 列清单,未知 /xxx
@@ -247,10 +265,29 @@ func runSlash(q string, st *slashState) bool {
 		return true
 	case "/help":
 		fmt.Fprintln(st.out, "内置命令(以 / 开头的输入都是本地命令,不会发给模型):")
-		fmt.Fprintln(st.out, "  /new   开新会话:清空对话历史,下一个问题落进全新会话文件,token/turn 计数归零")
-		fmt.Fprintln(st.out, "  /theme 列出全部主题;/theme <名> 热切当前主题(内置四款,可在 .minicode.toml [themes.*] 自定义)")
-		fmt.Fprintln(st.out, "  /help  列出内置命令(本清单)")
-		fmt.Fprintln(st.out, "  退出:exit / quit,或等待输入时按 Ctrl-C")
+		fmt.Fprintln(st.out, "  /new        开新会话:清空对话历史,下一个问题落进全新会话文件,token/turn 计数归零")
+		fmt.Fprintln(st.out, "  /resume     续聊历史会话:/resume 列出可选,/resume <id或前缀> 就地重建(不重跑副作用)")
+		fmt.Fprintln(st.out, "  /sessions   列出本项目历史会话(同 minicode sessions)")
+		fmt.Fprintln(st.out, "  /stats      使用量聚合(默认 30 天;/stats <n> 改窗口)")
+		fmt.Fprintln(st.out, "  /theme      列出全部主题;/theme <名> 热切(内置四款,可在 .minicode.toml [themes.*] 自定义)")
+		fmt.Fprintln(st.out, "  /help       列出内置命令(本清单)")
+		fmt.Fprintln(st.out, "  /exit /quit 退出(同 exit / quit,或等待输入时按 Ctrl-C)")
+		return true
+	case "/sessions":
+		if err := listSessions(st.out); err != nil {
+			fmt.Fprintf(st.out, "会话列表读取失败: %v\n", err)
+		}
+		return true
+	case "/stats":
+		if err := runStats(st.out, 30); err != nil {
+			fmt.Fprintf(st.out, "统计读取失败: %v\n", err)
+		}
+		return true
+	case "/resume":
+		listSessions(st.out) // 无参:列出可选,下一步自然是有参
+		return true
+	case "/exit", "/quit":
+		*st.quit = true
 		return true
 	case "/theme":
 		fmt.Fprintf(st.out, "当前主题:%s。可用主题:\n", statusTheme.Name)
@@ -265,6 +302,17 @@ func runSlash(q string, st *slashState) bool {
 		fmt.Fprintln(st.out, "切换:/theme <名>;自定义:在 .minicode.toml 写 [themes.<名>](base 派生,改哪个字段写哪个字段)。")
 		return true
 	default:
+		if arg, ok := strings.CutPrefix(q, "/stats "); ok {
+			n, err := strconv.Atoi(strings.TrimSpace(arg))
+			if err != nil || n < 1 {
+				fmt.Fprintf(st.out, "/stats 参数必须是正整数天数,得到 %q。\n", strings.TrimSpace(arg))
+				return true
+			}
+			if err := runStats(st.out, n); err != nil {
+				fmt.Fprintf(st.out, "统计读取失败: %v\n", err)
+			}
+			return true
+		}
 		if name, ok := strings.CutPrefix(q, "/theme "); ok {
 			name = strings.TrimSpace(name)
 			t, ok := st.themes[name]
@@ -274,6 +322,21 @@ func runSlash(q string, st *slashState) bool {
 			}
 			SetStatusTheme(t)
 			fmt.Fprintf(st.out, "已切换主题:%s(%s)。提示词/状态行即刻生效。\n", t.Name, t.Desc)
+			printStatus(*st.status)
+			return true
+		}
+		if id, ok := strings.CutPrefix(q, "/resume "); ok {
+			id = strings.TrimSpace(id)
+			if id == "" {
+				listSessions(st.out)
+				return true
+			}
+			if err := resumeInto(st.out, st.messages, st.reads, st.base, id); err != nil {
+				fmt.Fprintf(st.out, "%v\n", err)
+				return true
+			}
+			// 计数口径:重建的是历史,不是本场的用量——token/turn 保持现状,
+			// 下一个问题的回合从当前计数继续累加(与 /new 的显式归零相区分)。
 			printStatus(*st.status)
 			return true
 		}
@@ -420,16 +483,12 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	printStatus(status)
 
 	messages := []llm.Message{} // 跨轮历史:模型唯一的记忆
+	quit := false
 	if resumeID != "" {
-		// --resume(#19):只重建对话,不重跑工具副作用。重放历史经过
-		// sessions.Resume:悬空的 tool_call 已裁掉,末尾挂了过时提示。
-		msgs, err := sessions.Resume(sessions.Dir(), base, resumeID)
-		if err != nil {
-			return fmt.Errorf("恢复会话: %w", err)
+		// --resume(#19):只重建对话,不重跑工具副作用(与 /resume 同一条语义)。
+		if err := resumeInto(os.Stdout, &messages, reads, base, resumeID); err != nil {
+			return err
 		}
-		messages = msgs
-		feedReads(reads, base, resumeID) // 已读状态跨 resume(#20),best-effort
-		fmt.Printf("已恢复会话 %s:重建 %d 条历史消息;上一会话的工具副作用未重跑。\n", resumeID, len(msgs)-1)
 	}
 
 	// 内置斜杠命令(#25):指针直通 repl 的活局部量,/new 在提问入口就地复位。
@@ -440,6 +499,9 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		model:    sel.Model,
 		status:   &status,
 		themes:   themes,
+		base:     base,
+		reads:    reads,
+		quit:     &quit,
 		out:      os.Stdout,
 	}
 	for {
@@ -472,6 +534,9 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		}
 		if strings.HasPrefix(q, "/") { // 内置命令(#25):斜杠一律本地消化,绝不发给模型
 			runSlash(q, slash)
+			if quit {
+				return nil
+			}
 			continue
 		}
 		rec.Open(meta, q) // 首问定文件名并写 session_meta;后续调用是 no-op
