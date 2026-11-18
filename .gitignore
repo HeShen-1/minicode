@@ -4,3 +4,4 @@ __pycache__/
 test/
 .claude/*
 !.claude/tui-preview.html
+.handoff/
