@@ -20,7 +20,7 @@ import (
 // 空缓冲显示占位符,每行等宽(边框列不歪)。
 func TestRenderBoxRowsSkeleton(t *testing.T) {
 	th := theme.Plain() // round
-	rows := renderBoxRows(th, 40, "", menuState{}, 4, pickerState{})
+	rows := renderBoxRows(th, 40, "", menuState{}, 4, pickerState{}, gaugeState{})
 	if len(rows) != 3 { // top+content+bottom(键位行已移除,#33)
 		t.Fatalf("空缓冲三行, got %d", len(rows))
 	}
@@ -35,7 +35,7 @@ func TestRenderBoxRowsSkeleton(t *testing.T) {
 	}
 
 	ph := theme.Phosphor() // double + INPUT 标签(带 SGR,断言前剥色)
-	rows = renderBoxRows(ph, 40, "你好", menuState{}, 4, pickerState{})
+	rows = renderBoxRows(ph, 40, "你好", menuState{}, 4, pickerState{}, gaugeState{})
 	if top := ansi.Strip(rows[0]); !strings.HasPrefix(top, "╔") || !strings.Contains(top, "INPUT") || !strings.HasSuffix(top, "╗") {
 		t.Fatalf("double 顶边嵌标签, got %q", top)
 	}
@@ -56,7 +56,7 @@ func TestRenderBoxRowsSkeleton(t *testing.T) {
 
 // 多行粘贴:缓冲里每个 \n 一行内容行,框自然长高。
 func TestRenderBoxRowsMultiLine(t *testing.T) {
-	rows := renderBoxRows(theme.Plain(), 40, "a\nb\nc", menuState{}, 4, pickerState{})
+	rows := renderBoxRows(theme.Plain(), 40, "a\nb\nc", menuState{}, 4, pickerState{}, gaugeState{})
 	if len(rows) != 5 { // 顶 + 3 内容 + 底(#33)
 		t.Fatalf("三行内容, got %d 行: %q", len(rows), rows)
 	}
@@ -68,7 +68,7 @@ func TestRenderBoxRowsMultiLine(t *testing.T) {
 // 超长内容:掐头留尾 + 前导 …,截断行仍与边框同宽。
 func TestRenderBoxRowsTruncatesTail(t *testing.T) {
 	long := strings.Repeat("字", 40) // 80 显示宽 > inner
-	rows := renderBoxRows(theme.Plain(), 30, long, menuState{}, 4, pickerState{})
+	rows := renderBoxRows(theme.Plain(), 30, long, menuState{}, 4, pickerState{}, gaugeState{})
 	content := ansi.Strip(rows[1])
 	if !strings.HasPrefix(content, "│ …") {
 		t.Fatalf("掐头留尾带 …, got %q", content)
@@ -304,12 +304,12 @@ func TestInputBoxMenuSelection(t *testing.T) {
 
 // 收起态不渲染菜单行;选中行走反色。
 func TestRenderBoxRowsMenuStates(t *testing.T) {
-	open := renderBoxRows(theme.Plain(), 60, "/s", menuState{}, 4, pickerState{})
-	shut := renderBoxRows(theme.Plain(), 60, "/s", menuState{closed: true}, 4, pickerState{})
+	open := renderBoxRows(theme.Plain(), 60, "/s", menuState{}, 4, pickerState{}, gaugeState{})
+	shut := renderBoxRows(theme.Plain(), 60, "/s", menuState{closed: true}, 4, pickerState{}, gaugeState{})
 	if len(shut) >= len(open) {
 		t.Fatalf("closed menu should render fewer rows: %d vs %d", len(shut), len(open))
 	}
-	sel := renderBoxRows(theme.Plain(), 60, "/s", menuState{sel: 1}, 4, pickerState{})
+	sel := renderBoxRows(theme.Plain(), 60, "/s", menuState{sel: 1}, 4, pickerState{}, gaugeState{})
 	found := false
 	for _, r := range sel {
 		if strings.Contains(r, "\x1b[7m") {
@@ -346,5 +346,38 @@ func TestCycleSelWraps(t *testing.T) {
 	}
 	if name, _ := b.CycleSel("/"); name != slashCommandList()[0].Name {
 		t.Fatalf("末条再 Tab 绕回首条, got %q", name)
+	}
+}
+
+// effort 横版数轴(#33):两端夹取、拼命令、渲染成 LR 一行。
+func TestEffortGauge(t *testing.T) {
+	b := newInputBox(&strings.Builder{}, nil)
+	b.OpenGauge([]string{"off", "low", "medium", "high"}, "/effort ")
+	if !b.GaugeActive() {
+		t.Fatal("gauge should open")
+	}
+	b.GaugeMove(-5) // 夹在左端
+	if v, ok := b.GaugePick(); !ok || v != "/effort off" {
+		t.Fatalf("left clamp, got %q ok=%v", v, ok)
+	}
+	b.OpenGauge([]string{"off", "low", "medium", "high"}, "/effort ")
+	b.GaugeMove(9) // 夹在右端
+	if v, _ := b.GaugePick(); v != "/effort high" {
+		t.Fatalf("right clamp, got %q", v)
+	}
+	b.OpenGauge([]string{"off", "low", "medium", "high"}, "/effort ")
+	b.CloseGauge()
+	if _, ok := b.GaugePick(); ok {
+		t.Fatal("closed gauge must not pick")
+	}
+	// 渲染:一行内 4 档 + 连接线 + 提示
+	rows := renderBoxRows(theme.Plain(), 88, "", menuState{}, 4, pickerState{},
+		gaugeState{open: true, sel: 2, items: []string{"off", "low", "medium", "high"}})
+	joined := ansi.Strip(strings.Join(rows, "\n"))
+	if !strings.Contains(joined, "off ── low") || !strings.Contains(joined, "medium ── high") {
+		t.Fatalf("LR 数轴一行, got %q", joined)
+	}
+	if !strings.Contains(joined, "Esc 取消") {
+		t.Fatalf("数轴带键位提示, got %q", joined)
 	}
 }

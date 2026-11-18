@@ -40,7 +40,7 @@ var (
 // width 是终端总宽;内容区 = width-4(左右边框+内边距各一)。内容超宽时
 // 尾部对齐保留(prompt 在行首,长文本掐头留尾,打字位置永远可见)。
 // 空缓冲显示 Placeholder(暗色);InputLabel 嵌在顶边(磷光的段落标签)。
-func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState, menuVis int, picker pickerState) []string {
+func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState, menuVis int, picker pickerState, gauge gaugeState) []string {
 	cs := roundFrame
 	if th.InputFrame == "double" {
 		cs = doubleFrame
@@ -103,8 +103,8 @@ func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState, men
 	// 命令菜单(#33 反馈:命令必须全部可达):"/" 开头且未带参数时渲染
 	// 滚动窗口(选中行尽量居中,↑↓ 可达每一条),随前缀过滤逐键收窄。
 	entries := slashMenuEntries(buffer)
-	if menu.closed || picker.open {
-		entries = nil // 子框开着时不叠 slash 菜单
+	if menu.closed || picker.open || gauge.open {
+		entries = nil // 子框/数轴开着时不叠 slash 菜单
 	}
 	ms, me := menuWindow(menu.sel, len(entries), menuVis)
 	for i := ms; i < me; i++ {
@@ -118,6 +118,25 @@ func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState, men
 		}
 		rows = append(rows, border.Render(cs.v)+" "+fitTail(row, inner)+" "+border.Render(cs.v))
 	}
+	// effort 横版数轴(#33 反馈:LR 滑动):档位一字排开,当前档着色+旋转帧,
+	// 两端夹取(数轴不回绕);帧号读全局 effortTick(ticker 驱动重画)。
+	if gauge.open && len(gauge.items) > 0 {
+		var segs []string
+		for i, it := range gauge.items {
+			if i == gauge.sel {
+				st := lipgloss.NewStyle()
+				if c := effortColor(it); c != "" {
+					st = st.Foreground(lipgloss.Color(c))
+				}
+				segs = append(segs, st.Render(effortFrame(effortTick)+it))
+				continue
+			}
+			segs = append(segs, dim(th).Render(it))
+		}
+		row := strings.Join(segs, " ── ") + "   " + dim(th).Render("←→ 移动 · ⏎ 选定 · Esc 取消")
+		rows = append(rows, border.Render(cs.v)+" "+fitTail(row, inner)+" "+border.Render(cs.v))
+	}
+
 	// 候选子框(#33 /resume):滚动窗口,选中行反色;行数自适应屏高
 	if picker.open && len(picker.items) > 0 {
 		start, end := menuWindow(picker.sel, len(picker.items), menuVis)
@@ -311,6 +330,10 @@ type inputBox struct {
 	pickerItems  []string // 候选行(展示用)
 	pickerVals   []string // 与候选行同序的取值
 	pickerPrefix string   // 选中后拼命令的前缀(/theme | /resume )
+	gaugeOpen    bool     // effort 横版数轴(#33)
+	gaugeSel     int
+	gaugeItems   []string
+	gaugePrefix  string
 }
 
 func newInputBox(out io.Writer, width func() int) *inputBox {
@@ -400,7 +423,7 @@ func (b *inputBox) draw(buffer string) {
 	if menuVis < 3 {
 		menuVis = 3
 	}
-	rows := renderBoxRows(b.th, usable, buffer, b.menuStateOf(buffer), menuVis, b.pickerStateOf())
+	rows := renderBoxRows(b.th, usable, buffer, b.menuStateOf(buffer), menuVis, b.pickerStateOf(), b.gaugeStateOf())
 	if b.statusText != "" { // 状态行钉在框底边之下(随框起落,#33 反馈)
 		rows = append(rows, b.statusText)
 	}
@@ -446,6 +469,13 @@ func menuWindow(sel, total, vis int) (int, int) {
 		start = maxStart
 	}
 	return start, start + vis
+}
+
+// gaugeState 横版数轴状态:传给 renderBoxRows(纯渲染)。
+type gaugeState struct {
+	open  bool
+	sel   int
+	items []string
 }
 
 // menuState 菜单状态:传给 renderBoxRows。
@@ -612,4 +642,66 @@ func (b *inputBox) CycleSel(buffer string) (string, bool) {
 	}
 	b.menuSel = (b.menuSel + 1) % len(entries) // 回绕(#33 反馈:Tab 首尾相接)
 	return entries[b.menuSel].Name, true
+}
+
+// OpenGauge 打开横版数轴(#33 /effort):items 即档位序列,⏎ 取 prefix+item。
+func (b *inputBox) OpenGauge(items []string, prefix string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(items) == 0 {
+		return
+	}
+	b.gaugePrefix = prefix
+	b.gaugeOpen, b.gaugeSel, b.gaugeItems = true, 0, items
+}
+
+// GaugeActive 报告数轴是否开着。
+func (b *inputBox) GaugeActive() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.gaugeOpen
+}
+
+// GaugeMove 数轴移动(←→/↑↓):两端夹取——数轴是刻度,不回绕(#33)。
+func (b *inputBox) GaugeMove(d int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := len(b.gaugeItems)
+	if n == 0 {
+		return
+	}
+	b.gaugeSel += d
+	if b.gaugeSel < 0 {
+		b.gaugeSel = 0
+	}
+	if b.gaugeSel >= n {
+		b.gaugeSel = n - 1
+	}
+}
+
+// GaugePick 取当前档位拼命令并收轴;没开 ok=false。
+func (b *inputBox) GaugePick() (string, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.gaugeOpen || len(b.gaugeItems) == 0 {
+		return "", false
+	}
+	v := b.gaugePrefix + b.gaugeItems[b.gaugeSel]
+	b.gaugeOpen = false
+	return v, true
+}
+
+// CloseGauge 收掉数轴(Esc 取消/开始打字)。
+func (b *inputBox) CloseGauge() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.gaugeOpen = false
+}
+
+// gaugeStateOf 汇总数轴状态(draw 锁内专用)。
+func (b *inputBox) gaugeStateOf() gaugeState {
+	if !b.gaugeOpen || len(b.gaugeItems) == 0 {
+		return gaugeState{}
+	}
+	return gaugeState{open: true, sel: b.gaugeSel, items: b.gaugeItems}
 }

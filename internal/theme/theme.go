@@ -487,26 +487,25 @@ func (t Theme) BannerLines(info BannerInfo) []string {
 			"minicode 已启动 (provider=%s, model=%s, profile=%s, mode=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。",
 			info.Provider, info.Model, info.Profile, info.Mode, info.Dir)}
 	}
-	// TTY 字标全主题统一(#33 反馈:与霓虹同款)= 点阵 MINICODE + 末行版本;
-	// 渐变色标缺省取霓虹四色,主题自带渐变(如 spectrum)用自带的。
-	stops := t.BannerGradient
-	if len(stops) < 2 {
-		stops = neonStops
-	}
+	// TTY 字标统一的是「形态」(#33:和霓虹款一样只留 minicode+版本号),
+	// 配色仍归各主题:自带渐变用渐变(spectrum),否则 Accent 实心
+	// (phosphor 绿、paperwhite 墨、plain 无色)。
 	n := len(blockBanner)
+	solid := styleOf(t.Colors.Accent)
 	lines := make([]string, 0, n)
 	for i, row := range blockBanner {
+		r := solid.Render(row)
+		if len(t.BannerGradient) >= 2 {
+			r = gradientRows(t.BannerGradient, row, i, n)
+		}
 		if i == n-1 {
-			lines = append(lines, gradientRows(stops, row, i, n)+styleOf(t.Colors.Dim).Render("  v"+info.Version))
+			lines = append(lines, r+styleOf(t.Colors.Dim).Render("  v"+info.Version))
 			continue
 		}
-		lines = append(lines, gradientRows(stops, row, i, n))
+		lines = append(lines, r)
 	}
 	return lines
 }
-
-// neonStops 霓虹四色(字标统一用,#33)。
-var neonStops = []string{"#00E5FF", "#FF60FF", "#B8FF5C"}
 
 // dirShort 展示短形目录:没填 DirShort 时退回 Dir(兼容只填必填字段的调用方)。
 func (i BannerInfo) dirShort() string {

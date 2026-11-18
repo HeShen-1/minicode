@@ -431,22 +431,13 @@ func runSlash(q string, st *slashState) bool {
 		// 思考档位(#33):子框选 off/low/medium/high,热切即改 agent opts;
 		// 清单+说明留非 TTY。anthropic 协议映射 thinking_budget(1024/2048/3072)。
 		levels := config.ValidEfforts
-		descs := map[string]string{"off": "关 thinking(默认,#4 纪律)", "low": "budget 1024",
-			"medium": "budget 2048", "high": "budget 3072"}
 		if st.box != nil {
-			base := lipgloss.NewStyle()
-			items := make([]string, 0, len(levels))
-			for _, l := range levels {
-				name := base.Render(l) // 档位色(#33:off 灰 low 青 medium 琥珀 high 品红)
-				if c := effortColor(l); c != "" {
-					name = base.Foreground(lipgloss.Color(c)).Render(l)
-				}
-				items = append(items, name+"  "+descs[l])
-			}
-			st.box.OpenPicker(items, levels, "/effort ")
+			// 横版数轴(#33 反馈:LR 滑动):档位一字排开,←→/↑↓ 移动,
+			// 当前档着色+旋转帧,⏎ 选定;颜色在渲染层按档位上。
+			st.box.OpenGauge(levels, "/effort ")
 			return true
 		}
-		fmt.Fprintf(st.out, "当前 effort: %s。可选:off|low|medium|high(/effort <档>)。\n", *st.effort)
+		fmt.Fprintf(st.out, "当前 effort: %s(off=关 thinking;low/medium/high=budget 1024/2048/3072)。/effort <档> 直切。\n", *st.effort)
 		return true
 	case "/theme":
 		// 子框上下选(#33 反馈):名字+一句话,⏎ 即热切;清单打印留非 TTY
@@ -745,8 +736,8 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				case <-stopTick:
 					return
 				case <-tk.C:
-					if effortPtr == nil || *effortPtr == "" || *effortPtr == "off" {
-						continue
+					if (effortPtr == nil || *effortPtr == "" || *effortPtr == "off") && !bx.GaugeActive() {
+						continue // effort 关且数轴没开:不动
 					}
 					effortTick++
 					snap, w := bx.StatusSnapshot()

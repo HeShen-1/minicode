@@ -659,7 +659,8 @@ PHOSPHOR BUILD v0.1.0 · 60HZ · CRT-1</span>
     <li><b>spectrum 文本禁紫</b>(#33 反馈):正文/次级/强调走中性+青(#DDE4F2/#8A94A8/#5CE0FF),渐变去紫段(青→品红→柠);紫只留在主题历史里。</li>
     <li><b>/ 菜单全量滚动</b>:不再截断 4 条——全部命中命令进滚动窗口(选中居中,↑↓ 可达每一条),窗口高度按终端高自适应(去掉 100 列宽封顶,框随终端宽走)。</li>
     <li><b>TTY 默认主题 = spectrum</b>(#33 反馈「只有白色」):显式选择(--theme/toml theme 键)之外,真终端默认进 spectrum;管道/评测仍 plain。启动字标 = 5 行 MINICODE 点阵、行级垂直渐变(取自 C 色标),版本/模型/目录信息行压轴——即对比图 2 的 ASCII 门面。</li>
-    <li><b>字标全主题统一 = 霓虹款</b>(#33 反馈):所有主题 TTY 横幅同一形态——点阵 MINICODE + 末行版本,渐变缺省取霓虹三色(主题自带渐变用自带的);管道仍历史一行。</li>
+    <li><b>字标统一「形态」而非配色</b>(#33 反馈修订):所有主题 TTY 横幅 = 点阵 MINICODE + 末行版本,仅此两样;颜色归各主题——spectrum 自带渐变、phosphor 绿实心、paperwhite 墨实心、plain 无色;管道仍历史一行。</li>
+    <li><b>effort 横版数轴</b>(#33 反馈:LR 滑动):/effort 在框内渲染一行数轴 <code>off ── low ── ◐medium ── high</code>,←→/↑↓ 滑动(两端夹取,数轴不回绕),当前档着色+旋转帧(ticker 驱动),⏎ 选定、Esc 取消、打字即收;状态行 effort 段仍是持久指示。</li>
     <li><b>菜单首尾相接回绕</b>:↑↓ 与 Tab 在命令列表两端循环(首行↑到末行、末行↓到首行);退出命令只留 /exit。</li>
     <li><b>effort 视觉语言</b>(#33,参考 OpenCode/CC):off 灰(隐藏)、low 青 #5CE0FF、medium 琥珀 #FFC888、high 品红 #FF60FF;选择器行按档位着色;开启思考时底栏 effort 段带旋转帧(◐◓◑◒,400ms/帧 ticker 驱动框重画);ctx 段紧凑 k 记法(ctx 12.3k/1.7k,窗口已知时 42% ▰▰▱▱▱)保证六段在 100 列内全部可见。</li>
     <li><b>/new 真正新开</b>:TTY 清屏重印横幅(旧内容进 scrollback),token/turn 归零。</li>

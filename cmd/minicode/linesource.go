@@ -218,6 +218,7 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 				s.mu.Lock()
 				buf := string(s.parser.runes)
 				s.mu.Unlock()
+				s.box.CloseGauge()  // 开始打字即收数轴(#33)
 				s.box.ClosePicker() // 开始打字即收子框(#33)
 				s.box.ReopenMenu()  // 输入变化重开菜单(Esc 收起后,再敲键重现)
 				s.box.Redraw(buf)
@@ -225,6 +226,19 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 				fmt.Fprint(s.out, e.Text)
 			}
 		case evLine:
+			if s.box != nil && s.box.IsActive() && s.box.GaugeActive() { // 数轴优先(#33)
+				if v, ok := s.box.GaugePick(); ok {
+					s.mu.Lock()
+					s.parser.runes = nil
+					s.mu.Unlock()
+					s.box.Collapse(v)
+					select {
+					case s.picks <- v:
+					default:
+					}
+					continue
+				}
+			}
 			if s.box != nil && s.box.IsActive() && s.box.PickerActive() {
 				if v, ok := s.box.PickerPick(); ok {
 					s.mu.Lock()
@@ -251,11 +265,23 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 			case s.modeKeys <- struct{}{}:
 			default: // 已有未消费信号:合并,解析不停摆
 			}
-		case evUp, evDown: // 子框优先,其次菜单导航(#33)
+		case evUp, evDown, evLeft, evRight: // 数轴 > 子框 > 菜单(#33;←→ 只给数轴)
 			if s.box != nil && s.box.IsActive() {
 				s.mu.Lock()
 				buf := string(s.parser.runes)
 				s.mu.Unlock()
+				d := 1
+				if e.Kind == evUp || e.Kind == evLeft {
+					d = -1
+				}
+				if s.box.GaugeActive() {
+					s.box.GaugeMove(d)
+					s.box.Redraw(buf)
+					continue
+				}
+				if e.Kind == evLeft || e.Kind == evRight {
+					continue // 非数轴态的 ←→ 不做菜单导航
+				}
 				switch {
 				case s.box.PickerActive():
 					d := 1
@@ -273,12 +299,15 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 					s.box.Redraw(buf)
 				}
 			}
-		case evEsc: // 子框取消 > 收起菜单(#33);波 2 兼打断
+		case evEsc: // 数轴取消 > 子框取消 > 收起菜单(#33)
 			if s.box != nil && s.box.IsActive() {
 				s.mu.Lock()
 				buf := string(s.parser.runes)
 				s.mu.Unlock()
 				switch {
+				case s.box.GaugeActive():
+					s.box.CloseGauge()
+					s.box.Redraw(buf)
 				case s.box.PickerActive():
 					s.box.ClosePicker()
 					s.box.Redraw(buf)
