@@ -11,9 +11,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
-	"github.com/spf13/cobra"
 	"charm.land/lipgloss/v2"
+	"github.com/spf13/cobra"
 
 	"github.com/HeShen-1/minicode/internal/agent"
 	"github.com/HeShen-1/minicode/internal/config"
@@ -81,13 +82,13 @@ func main() {
 // 保持历史行为。thinking 一段只渲染一次暗色占位行,内容不展开。
 type streamPrinter struct {
 	w         io.Writer
-	wroteText bool         // 本轮是否已流出正文(REPL 据此决定状态文案前是否补换行)
-	inThink   bool         // 当前思考段占位是否已渲染(每段一次,正文到来复位)
-	tty       bool         // TTY:段落缓冲 + markdown 渲染;管道:直通
-	th        theme.Theme  // 本轮主题快照(热切在下一轮生效)
-	pend      []string     // 已完整的段落行
+	wroteText bool            // 本轮是否已流出正文(REPL 据此决定状态文案前是否补换行)
+	inThink   bool            // 当前思考段占位是否已渲染(每段一次,正文到来复位)
+	tty       bool            // TTY:段落缓冲 + markdown 渲染;管道:直通
+	th        theme.Theme     // 本轮主题快照(热切在下一轮生效)
+	pend      []string        // 已完整的段落行
 	cur       strings.Builder // 当前未完行
-	inFence   bool         // 围栏码块内:空行是内容不是段落边界
+	inFence   bool            // 围栏码块内:空行是内容不是段落边界
 }
 
 func (p *streamPrinter) TextDelta(s string) {
@@ -282,16 +283,16 @@ func answerPrefix(line string) string {
 // slashState 是 /new、/theme、/resume 要摸到的 REPL 会话状态:指针直通 repl
 // 的活局部量,/new 在提问入口就地复位,不需要发明第二份状态。
 type slashState struct {
-	messages *[]llm.Message          // 跨轮对话历史(模型唯一的记忆;/resume 就地重建)
-	rec      *sessions.Recorder      // 会话事件流记录器
-	meta     *sessions.Meta          // 下一个会话文件的元信息(StartedAt 定文件名)
-	model    string                  // provider 实际模型 id(元信息必须同源)
-	status   *statusState            // 状态行数据(token/turn 计数在这里归零)
-	themes   map[string]theme.Theme  // 全部可用主题(/theme 清单与热切)
-	base     string                  // 沙箱根(/resume 的路径解析)
-	reads    *tools.ReadTracker      // 已读登记簿(/resume 继承 read-before-edit 状态)
-	quit     *bool                   // /exit|/quit 置位,REPL 主循环据此退场
-	out      io.Writer               // 本地回显(消息/清单/报错;状态行走 printStatus)
+	messages *[]llm.Message         // 跨轮对话历史(模型唯一的记忆;/resume 就地重建)
+	rec      *sessions.Recorder     // 会话事件流记录器
+	meta     *sessions.Meta         // 下一个会话文件的元信息(StartedAt 定文件名)
+	model    string                 // provider 实际模型 id(元信息必须同源)
+	status   *statusState           // 状态行数据(token/turn 计数在这里归零)
+	themes   map[string]theme.Theme // 全部可用主题(/theme 清单与热切)
+	base     string                 // 沙箱根(/resume 的路径解析)
+	reads    *tools.ReadTracker     // 已读登记簿(/resume 继承 read-before-edit 状态)
+	quit     *bool                  // /exit|/quit 置位,REPL 主循环据此退场
+	out      io.Writer              // 本地回显(消息/清单/报错;状态行走 printStatus)
 }
 
 // resumeInto 就地重建历史会话(--resume 与 /resume 共用一条语义):只重建
@@ -536,6 +537,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		Dir:      base,
 		DirShort: displayCwd(base),
 		IsTTY:    src.IsTTY(),
+		Clock:    time.Now().Format("15:04:05"),
 	})
 	// 状态行(#24):启动即刷一行;此前提后刷时机不变;回合结束与 Shift+Tab
 	// 换档时各刷一次;/new 立即刷归零行(#25)。宽度探测接终端:底栏超宽
@@ -594,7 +596,8 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		case <-modeKeys: // Shift+Tab(#24):default → work → plan → yolo 循环,即时生效
 			status.Mode = permission.NextMode(gate.Mode())
 			gate.SetMode(status.Mode)
-			printStatus(status) // 状态行立刻反映新档位;提示行由循环顶统一重绘
+			printStatus(status)
+			fmt.Fprintln(lipgloss.Writer, statusTheme.RenderWhisper(fmt.Sprintf("已切换到 %s 档", status.Mode)))
 			continue
 		case <-sig:
 			src.ClearBox() // 等待输入时 Ctrl-C:框退场不留残影
@@ -659,7 +662,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				printStatus(status)
 			}
 		}
-		cancel() // 本轮显式收口,幂等(Review #14:defer 在 for 里一轮堆一个,直到 repl 退出才释放)
+		cancel()        // 本轮显式收口,幂等(Review #14:defer 在 for 里一轮堆一个,直到 repl 退出才释放)
 		printer.Flush() // 冲出最后一段(中断/失败也冲,已渲染的部分不留半截)
 		if !interrupted {
 			if res.Streamed && !strings.HasSuffix(res.Answer, "\n") {

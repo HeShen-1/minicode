@@ -147,7 +147,7 @@ func Paperwhite() Theme {
 		Answer:      "", // 正文直接开始:纸白的世界观没有 "agent>" 这个声音
 		ExitLine:    "— 再见 —",
 		ToolLine:    "  {name}({input}) → {preview}",
-		TurnLine:    "  · turn {turn}/{max} · in {in} out {out}",
+		TurnLine:    "──────────────────────────\\n  ¹ in {in} · out {out} · turn {turn}/{max}",
 		// 纸白的世界是安静脚注:不抄全套 CC 底栏,只留会话本身的事
 		StatusSegments:   []string{"model", "mode", "tokens", "turn"},
 		StatusSep:        " · ",
@@ -449,6 +449,7 @@ type BannerInfo struct {
 	Dir      string
 	DirShort string // 展示用短形(~ 折叠/… 尾两段):TTY 横幅用它防整行折行
 	IsTTY    bool   // 真终端才有的形态(吉祥物横幅)走这里;管道恒 false
+	Clock    string // boot 顶栏时钟(HH:MM:SS),调用方填真值
 }
 
 // BannerLines 渲染启动横幅(逐行;plain/line = 历史单行,无样式)。
@@ -466,7 +467,8 @@ func (t Theme) BannerLines(info BannerInfo) []string {
 	case "boot":
 		dim := styleOf(t.Colors.Dim)
 		acc := styleOf(t.Colors.Accent)
-		lines := []string{
+		bar := acc.Render("[0] minicode") + dim.Render(fmt.Sprintf(" │ %s │ %s │ %s", info.Model, info.dirShort(), info.Clock))
+		lines := []string{bar,
 			dim.Render(fmt.Sprintf("[00.02] CFG   provider=%s · tools armed", info.Provider)),
 			dim.Render(fmt.Sprintf("[00.03] LLM   %s linked", info.Model)),
 			dim.Render("[00.03] TUI   phosphor renderer ok"),
@@ -592,4 +594,9 @@ func (t Theme) WriteBanner(w io.Writer, info BannerInfo) {
 	for _, line := range t.BannerLines(info) {
 		fmt.Fprintln(w, line)
 	}
+}
+
+// RenderWhisper 耳语行(#33):状态变化时的一行暗级提示,不淡出(line-mode 纪律)。
+func (t Theme) RenderWhisper(s string) string {
+	return t.faintStyle().Render(s)
 }
