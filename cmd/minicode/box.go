@@ -20,8 +20,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/rivo/uniseg"
 	"charm.land/lipgloss/v2"
+	"github.com/rivo/uniseg"
 
 	"github.com/HeShen-1/minicode/internal/theme"
 )
@@ -40,7 +40,7 @@ var (
 // width 是终端总宽;内容区 = width-4(左右边框+内边距各一)。内容超宽时
 // 尾部对齐保留(prompt 在行首,长文本掐头留尾,打字位置永远可见)。
 // 空缓冲显示 Placeholder(暗色);InputLabel 嵌在顶边(磷光的段落标签)。
-func renderBoxRows(th theme.Theme, width int, buffer string) []string {
+func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState) []string {
 	cs := roundFrame
 	if th.InputFrame == "double" {
 		cs = doubleFrame
@@ -98,9 +98,19 @@ func renderBoxRows(th theme.Theme, width int, buffer string) []string {
 	}
 	// 命令菜单(#31 实机反馈:敲 / 看不到有什么命令):"/" 开头且未带
 	// 参数时,内容与底边之间垫最多 4 行短说明,随前缀过滤逐键收窄。
-	for _, c := range slashMenuEntries(buffer, 4) {
-		menu := faint.Render(c.Name) + " " + dim(th).Render(c.Short)
-		rows = append(rows, border.Render(cs.v)+" "+fitTail(menu, inner)+" "+border.Render(cs.v))
+	entries := slashMenuEntries(buffer, 4)
+	if menu.closed {
+		entries = nil
+	}
+	for i, c := range entries {
+		text := c.Name + " " + c.Short
+		var row string
+		if i == menu.sel {
+			row = lipgloss.NewStyle().Reverse(true).Render(text)
+		} else {
+			row = faint.Render(c.Name) + " " + dim(th).Render(c.Short)
+		}
+		rows = append(rows, border.Render(cs.v)+" "+fitTail(row, inner)+" "+border.Render(cs.v))
 	}
 	rows = append(rows, border.Render(cs.botL+strings.Repeat(cs.h, inner+2)+cs.botR))
 	return rows
@@ -257,12 +267,14 @@ func ansiStrip(s string) string {
 
 // inputBox 有状态壳:记住屏上物理行数,串行化读/主两个 goroutine 的画框动作。
 type inputBox struct {
-	mu     sync.Mutex
-	out    io.Writer
-	width  func() int // 终端宽探测(测试注入假实现)
-	th     theme.Theme
-	height int
-	active bool
+	mu         sync.Mutex
+	out        io.Writer
+	width      func() int // 终端宽探测(测试注入假实现)
+	th         theme.Theme
+	height     int
+	active     bool
+	menuSel    int  // slash menu selection (#33)
+	menuClosed bool // menu collapsed by Esc (#33)
 }
 
 func newInputBox(out io.Writer, width func() int) *inputBox {
@@ -343,7 +355,7 @@ func (b *inputBox) draw(buffer string) {
 	if usable < 40 {
 		usable = 40
 	}
-	rows := renderBoxRows(b.th, usable, buffer)
+	rows := renderBoxRows(b.th, usable, buffer, b.menuStateOf(buffer))
 	contentRows := 1
 	if buffer != "" {
 		contentRows = len(strings.Split(buffer, "\n"))
@@ -351,4 +363,75 @@ func (b *inputBox) draw(buffer string) {
 	up := len(rows) - 1 - contentRows // 底边 + 菜单行都在内容行下方
 	fmt.Fprint(b.out, redrawSeq(rows, b.height, cursorCol(b.th, buffer, usable-4), up))
 	b.height = len(rows)
+}
+
+// menuState 菜单状态:传给 renderBoxRows。
+type menuState struct {
+	sel    int
+	closed bool
+}
+
+// MenuOpen 报告缓冲处于斜杠菜单上下文(纯函数,不加锁)。
+func (b *inputBox) MenuOpen(buffer string) bool {
+	return len(slashMenuEntries(buffer, 4)) > 0
+}
+
+// MoveSel 移动菜单选中(↑↓),按过滤结果夹取。
+func (b *inputBox) MoveSel(buffer string, d int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	entries := slashMenuEntries(buffer, 4)
+	if len(entries) == 0 {
+		b.menuSel = 0
+		return
+	}
+	b.menuSel += d
+	if b.menuSel < 0 {
+		b.menuSel = 0
+	}
+	if b.menuSel >= len(entries) {
+		b.menuSel = len(entries) - 1
+	}
+}
+
+// TakeSelected 取选中命令名并复位;菜单收起或无上下文 ok=false。
+func (b *inputBox) TakeSelected(buffer string) (string, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	entries := slashMenuEntries(buffer, 4)
+	if b.menuClosed || len(entries) == 0 || b.menuSel >= len(entries) {
+		b.menuSel = 0
+		return "", false
+	}
+	name := entries[b.menuSel].Name
+	b.menuSel = 0
+	return name, true
+}
+
+// CloseMenu Esc 收起菜单(留文本)。
+func (b *inputBox) CloseMenu() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.menuClosed = true
+	b.menuSel = 0
+}
+
+// ReopenMenu 输入变化后重开菜单。
+func (b *inputBox) ReopenMenu() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.menuClosed = false
+}
+
+// menuStateOf 汇总菜单状态(draw 锁内专用,不再加锁)。
+func (b *inputBox) menuStateOf(buffer string) menuState {
+	entries := slashMenuEntries(buffer, 4)
+	if len(entries) == 0 {
+		b.menuSel = 0
+		return menuState{}
+	}
+	if b.menuSel >= len(entries) {
+		b.menuSel = len(entries) - 1
+	}
+	return menuState{sel: b.menuSel, closed: b.menuClosed}
 }

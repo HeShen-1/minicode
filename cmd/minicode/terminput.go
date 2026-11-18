@@ -30,6 +30,9 @@ const (
 	evShiftTab               // Shift+Tab:权限档位循环(#24)
 	evTab                    // Tab:斜杠命令补全(#31 实机反馈);绝不进缓冲
 	evEOF                    // 空行上的 Ctrl-D:输入流结束(同非 TTY 路径的 EOF)
+	evUp                     // ↑:菜单导航/草稿历史(#33)
+	evDown                   // ↓:同上
+	evEsc                    // 孤立 Esc(30ms 判定):收起菜单;波2兼打断
 )
 
 // inputEvent 是解析器的一个输出事件。Kind 判别,Text 只在 echo/erase/line 有值。
@@ -219,6 +222,10 @@ func (p *inputParser) stepEscape() (int, *inputEvent) {
 			switch {
 			case final == 'Z': // ESC [ Z = Shift+Tab(#24)
 				return i + 1, &inputEvent{Kind: evShiftTab}
+			case final == 'A' && params == "": // ESC [ A = ↑
+				return i + 1, &inputEvent{Kind: evUp}
+			case final == 'B' && params == "": // ESC [ B = ↓
+				return i + 1, &inputEvent{Kind: evDown}
 			case final == '~' && params == "200": // ESC [ 200 ~ = 粘贴开始
 				return i + 1, p.startPaste()
 			default: // 方向键、stray "201~" 等:吞掉
@@ -229,9 +236,15 @@ func (p *inputParser) stepEscape() (int, *inputEvent) {
 			return len(p.pend), nil
 		}
 		return 0, nil // 序列没完:等下一块
-	case 'O': // SS3(\x1bOB 一类):固定三字节,吞掉
+	case 'O': // SS3: \x1bOA/B = ↑↓, other 3-byte seqs swallowed
 		if len(p.pend) < 3 {
 			return 0, nil
+		}
+		switch p.pend[2] {
+		case 'A':
+			return 3, &inputEvent{Kind: evUp}
+		case 'B':
+			return 3, &inputEvent{Kind: evDown}
 		}
 		return 3, nil
 	default: // ESC + 单字节(Alt 键一类):吞掉
@@ -259,4 +272,18 @@ func (p *inputParser) erase() *inputEvent {
 	}
 	bs := strings.Repeat("\b", w)
 	return &inputEvent{Kind: evErase, Text: bs + strings.Repeat(" ", w) + bs}
+}
+
+// EscArmed 报告 pend 是否恰好攥着一个孤立 ESC:读循环据此做限期读判定。
+func (p *inputParser) EscArmed() bool {
+	return len(p.pend) == 1 && p.pend[0] == 0x1b
+}
+
+// TakeEsc 消费孤立 ESC(限期读超时后调用):出 evEsc 事件。
+func (p *inputParser) TakeEsc() *inputEvent {
+	if !p.EscArmed() {
+		return nil
+	}
+	p.pend = p.pend[:0]
+	return &inputEvent{Kind: evEsc}
 }

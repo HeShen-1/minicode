@@ -16,6 +16,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/charmbracelet/x/term"
 )
@@ -134,6 +135,11 @@ func (s *lineSource) runTTY() {
 			if s.dispatch(evs) {
 				return // Ctrl-D 空行:输入流结束
 			}
+			for s.escArmed() { // 孤立 ESC:30ms 限期读判定(见 resolveEsc)
+				if !s.resolveEsc() {
+					break
+				}
+			}
 		}
 		if err != nil {
 			return
@@ -160,19 +166,48 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 				s.mu.Lock()
 				buf := string(s.parser.runes)
 				s.mu.Unlock()
+				s.box.ReopenMenu() // 输入变化重开菜单(Esc 收起后,再敲键重现)
 				s.box.Redraw(buf)
 			} else {
 				fmt.Fprint(s.out, e.Text)
 			}
 		case evLine:
+			text := e.Text
 			if s.box != nil && s.box.IsActive() {
-				s.box.Collapse(e.Text)
+				if name, ok := s.box.TakeSelected(e.Text); ok {
+					text = name
+				}
+				s.box.Collapse(text)
 			}
-			s.lines <- e.Text
+			s.lines <- text
 		case evShiftTab:
 			select {
 			case s.modeKeys <- struct{}{}:
 			default: // 已有未消费信号:合并,解析不停摆
+			}
+		case evUp, evDown: // 菜单导航(#33)
+			if s.box != nil && s.box.IsActive() {
+				s.mu.Lock()
+				buf := string(s.parser.runes)
+				s.mu.Unlock()
+				if s.box.MenuOpen(buf) {
+					d := 1
+					if e.Kind == evUp {
+						d = -1
+					}
+					s.box.MoveSel(buf, d)
+					s.box.Redraw(buf)
+				}
+			}
+		case evEsc: // 收起菜单(#33);波 2 兼打断
+			if s.box != nil && s.box.IsActive() {
+				s.mu.Lock()
+				buf := string(s.parser.runes)
+				s.mu.Unlock()
+				if s.box.MenuOpen(buf) {
+					s.box.CloseMenu()
+					s.box.Redraw(buf)
+				}
 			}
 		case evTab: // 斜杠补全(#31 实机反馈):就地改缓冲并整框重画;
 			// 不在命令上下文时是 no-op——制表符永远不进缓冲。
@@ -193,4 +228,45 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 		}
 	}
 	return false
+}
+
+// feedBytes 喂字节给 parser(与 Current() 互斥)并返回事件。
+func (s *lineSource) feedBytes(b []byte) []inputEvent {
+	s.mu.Lock()
+	evs := s.parser.feed(b)
+	s.mu.Unlock()
+	return evs
+}
+
+// escArmed 报告 parser 是否攥着孤立 ESC。
+func (s *lineSource) escArmed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.parser.EscArmed()
+}
+
+// resolveEsc 孤立 ESC 的限期读判定:30ms 内来了后续字节就继续按转义序列解析
+// (返回 true);超时仍无字节 = 用户真按了 Esc,出 evEsc(返回 false)。
+// 依赖 os.File 的 pollable SetReadDeadline,TTY 句柄满足。
+func (s *lineSource) resolveEsc() bool {
+	_ = s.in.SetReadDeadline(time.Now().Add(30 * time.Millisecond))
+	var b [16]byte
+	n, _ := s.in.Read(b[:])
+	_ = s.in.SetReadDeadline(time.Time{})
+	if n > 0 {
+		evs := s.feedBytes(b[:n])
+		s.dispatch(evs)
+		return true
+	}
+	if ev := s.takeEsc(); ev != nil {
+		s.dispatch([]inputEvent{*ev})
+	}
+	return false
+}
+
+// takeEsc 消费孤立 ESC 出事件(锁内)。
+func (s *lineSource) takeEsc() *inputEvent {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.parser.TakeEsc()
 }

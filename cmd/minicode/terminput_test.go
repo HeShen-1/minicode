@@ -107,7 +107,7 @@ func TestParserPasteByteAtATime(t *testing.T) {
 // 未知转义序列(方向键 \x1b[A、SS3 \x1bOB)整段吞掉:不进缓冲、不出事件。
 func TestParserIgnoresUnknownEscape(t *testing.T) {
 	p := newInputParser()
-	evs := feedAll(t, p, "\x1b[A\x1bOB", "go\r")
+	evs := feedAll(t, p, "\x1b[1;5A\x1bOC", "go\r")
 	if got := lines(evs); !reflect.DeepEqual(got, []string{"go"}) {
 		t.Fatalf("未知序列吞掉后正常提交, got %v", got)
 	}
@@ -222,5 +222,38 @@ func TestParserSplitRune(t *testing.T) {
 	}
 	if got := lines(evs); !reflect.DeepEqual(got, []string{"你"}) {
 		t.Fatalf("跨块中文应完整提交, got %v", got)
+	}
+}
+
+// ↑↓ 方向键(#33):出 evUp/evDown,不进缓冲;SS3 同。
+func TestParserArrowKeys(t *testing.T) {
+	p := newInputParser()
+	evs := feedAll(t, p, "\x1b[A\x1b[B\x1bOA", "go\r")
+	var kinds []evKind
+	for _, e := range evs {
+		if e.Kind == evUp || e.Kind == evDown {
+			kinds = append(kinds, e.Kind)
+		}
+	}
+	if len(kinds) != 3 || kinds[0] != evUp || kinds[1] != evDown || kinds[2] != evUp {
+		t.Fatalf("want up,down,up(SS3), got %v", kinds)
+	}
+}
+
+// 孤立 Esc(#33):EscArmed 判定 + TakeEsc 出事件;带后续字节则不是孤立。
+func TestParserLoneEsc(t *testing.T) {
+	p := newInputParser()
+	feedAll(t, p, "\x1b")
+	if !p.EscArmed() {
+		t.Fatalf("lone esc should arm")
+	}
+	ev := p.TakeEsc()
+	if ev == nil || ev.Kind != evEsc {
+		t.Fatalf("want evEsc, got %+v", ev)
+	}
+	p2 := newInputParser()
+	feedAll(t, p2, "\x1b[")
+	if p2.EscArmed() {
+		t.Fatalf("esc+[ should not arm lone esc")
 	}
 }

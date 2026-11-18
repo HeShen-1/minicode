@@ -20,7 +20,7 @@ import (
 // 空缓冲显示占位符,每行等宽(边框列不歪)。
 func TestRenderBoxRowsSkeleton(t *testing.T) {
 	th := theme.Plain() // round
-	rows := renderBoxRows(th, 40, "")
+	rows := renderBoxRows(th, 40, "", menuState{})
 	if len(rows) != 3 {
 		t.Fatalf("空缓冲三行, got %d", len(rows))
 	}
@@ -35,7 +35,7 @@ func TestRenderBoxRowsSkeleton(t *testing.T) {
 	}
 
 	ph := theme.Phosphor() // double + INPUT 标签(带 SGR,断言前剥色)
-	rows = renderBoxRows(ph, 40, "你好")
+	rows = renderBoxRows(ph, 40, "你好", menuState{})
 	if top := ansi.Strip(rows[0]); !strings.HasPrefix(top, "╔") || !strings.Contains(top, "INPUT") || !strings.HasSuffix(top, "╗") {
 		t.Fatalf("double 顶边嵌标签, got %q", top)
 	}
@@ -56,7 +56,7 @@ func TestRenderBoxRowsSkeleton(t *testing.T) {
 
 // 多行粘贴:缓冲里每个 \n 一行内容行,框自然长高。
 func TestRenderBoxRowsMultiLine(t *testing.T) {
-	rows := renderBoxRows(theme.Plain(), 40, "a\nb\nc")
+	rows := renderBoxRows(theme.Plain(), 40, "a\nb\nc", menuState{})
 	if len(rows) != 5 { // 顶 + 3 内容 + 底
 		t.Fatalf("三行内容, got %d 行: %q", len(rows), rows)
 	}
@@ -68,7 +68,7 @@ func TestRenderBoxRowsMultiLine(t *testing.T) {
 // 超长内容:掐头留尾 + 前导 …,截断行仍与边框同宽。
 func TestRenderBoxRowsTruncatesTail(t *testing.T) {
 	long := strings.Repeat("字", 40) // 80 显示宽 > inner
-	rows := renderBoxRows(theme.Plain(), 30, long)
+	rows := renderBoxRows(theme.Plain(), 30, long, menuState{})
 	content := ansi.Strip(rows[1])
 	if !strings.HasPrefix(content, "│ …") {
 		t.Fatalf("掐头留尾带 …, got %q", content)
@@ -273,5 +273,49 @@ func TestStreamPrinterMarkdown(t *testing.T) {
 	pipe.Flush()
 	if got := buf.String(); got != "**raw**\n" {
 		t.Fatalf("管道路径原文直通, got %q", got)
+	}
+}
+
+// 菜单选中态(#33):↑↓ 夹取、反色选中行、Esc 收起、⏎ 取选中命令名。
+func TestInputBoxMenuSelection(t *testing.T) {
+	b := newInputBox(&strings.Builder{}, nil)
+	b.DrawPrompt(theme.Plain(), "/s")
+	if !b.MenuOpen("/s") {
+		t.Fatalf("/s should open menu")
+	}
+	b.MoveSel("/s", 5) // 夹到底
+	if name, ok := b.TakeSelected("/s"); !ok || name != "/stats" {
+		t.Fatalf("want /stats, got %q ok=%v", name, ok)
+	}
+	b.MoveSel("/s", -3) // 夹到顶
+	if name, _ := b.TakeSelected("/s"); name != "/sessions" {
+		t.Fatalf("want /sessions, got %q", name)
+	}
+	b.CloseMenu()
+	if _, ok := b.TakeSelected("/s"); ok {
+		t.Fatalf("closed menu should not select")
+	}
+	b.ReopenMenu()
+	if name, ok := b.TakeSelected("/s"); !ok || name != "/sessions" {
+		t.Fatalf("reopen should select first, got %q ok=%v", name, ok)
+	}
+}
+
+// 收起态不渲染菜单行;选中行走反色。
+func TestRenderBoxRowsMenuStates(t *testing.T) {
+	open := renderBoxRows(theme.Plain(), 60, "/s", menuState{})
+	shut := renderBoxRows(theme.Plain(), 60, "/s", menuState{closed: true})
+	if len(shut) >= len(open) {
+		t.Fatalf("closed menu should render fewer rows: %d vs %d", len(shut), len(open))
+	}
+	sel := renderBoxRows(theme.Plain(), 60, "/s", menuState{sel: 1})
+	found := false
+	for _, r := range sel {
+		if strings.Contains(r, "\x1b[7m") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("selected row should carry reverse video")
 	}
 }
