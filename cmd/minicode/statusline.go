@@ -16,6 +16,9 @@ package main
 import (
 	"fmt"
 	"io"
+	"os"
+	"os/user"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -35,13 +38,17 @@ func SetStatusTheme(t theme.Theme) { statusTheme = t }
 
 // statusState 是状态行的全部输入(纯数据)。
 type statusState struct {
-	Model     string          // provider 选出的模型 id
-	Profile   string          // 当前 prompt profile(config)
-	Mode      permission.Mode // 当前权限档位(Shift+Tab 热切)
-	TokensIn  int             // 会话累计输入 tokens(input 口径,#4)
-	TokensOut int             // 会话累计输出 tokens(output 口径)
-	Turn      int             // 当前/上一问的 loop 轮次(与回合日志同口径,#25)
-	MaxTurns  int             // 单轮循环上限
+	Model      string          // provider 选出的模型 id
+	Profile    string          // 当前 prompt profile(config)
+	Mode       permission.Mode // 当前权限档位(Shift+Tab 热切)
+	TokensIn   int             // 会话累计输入 tokens(input 口径,#4)
+	TokensOut  int             // 会话累计输出 tokens(output 口径)
+	Turn       int             // 当前/上一问的 loop 轮次(与回合日志同口径,#25)
+	MaxTurns   int             // 单轮循环上限
+	User       string          // 底栏 host 段的用户名(#31)
+	Host       string          // 底栏 host 段的主机名(#31)
+	Cwd        string          // 底栏 cwd 段(显示用短形,#31)
+	GitBranch  string          // 底栏 git 段;空(非 git 项目)整段隐去(#31)
 }
 
 // foldRun 把一轮结果折进状态行(#25):token 是会话累计(input+output 口径,#4),
@@ -79,6 +86,21 @@ func renderStatusLine(s statusState) string {
 
 	seg := func(name string) string {
 		switch name {
+		case "host":
+			if s.User == "" || s.Host == "" {
+				return "" // 字段缺失整段隐去,不留悬挂分隔符
+			}
+			return val(s.User + "@" + s.Host)
+		case "cwd":
+			if s.Cwd == "" {
+				return ""
+			}
+			return val(s.Cwd)
+		case "git":
+			if s.GitBranch == "" {
+				return ""
+			}
+			return dim("git ") + val(s.GitBranch)
 		case "model":
 			return val(s.Model)
 		case "profile":
@@ -93,7 +115,9 @@ func renderStatusLine(s statusState) string {
 	}
 	segs := make([]string, 0, len(t.StatusSegments))
 	for _, name := range t.StatusSegments {
-		segs = append(segs, seg(name))
+		if r := seg(name); r != "" {
+			segs = append(segs, r)
+		}
 	}
 	return label.Render(strings.Join(segs, t.StatusSep))
 }
@@ -106,4 +130,72 @@ var statusOut io.Writer = lipgloss.Writer
 // printStatus 把状态行写到 statusOut(默认经 lipgloss.Writer 自动按终端能力降级)。
 func printStatus(s statusState) {
 	fmt.Fprint(statusOut, renderStatusLine(s)+"\n")
+}
+
+// fillHostCwdGit 补齐底栏的环境段(#31):user@host、cwd 短形、git 分支。
+// 全部是本地读取,不 exec、不过权限门;拿不到的字段留空(渲染整段隐去)。
+func fillHostCwdGit(s *statusState, base string) {
+	if u, err := user.Current(); err == nil {
+		s.User = u.Username
+	}
+	if h, err := os.Hostname(); err == nil {
+		s.Host = h
+	}
+	s.Cwd = displayCwd(base)
+	s.GitBranch = gitBranch(base)
+}
+
+// displayCwd 底栏 cwd 段的显示短形:家目录折成 ~;超长只留 …/尾两段。
+func displayCwd(dir string) string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(dir, home) {
+		dir = "~" + strings.TrimPrefix(dir, home)
+	}
+	if len(dir) > 28 {
+		parts := strings.Split(dir, "/")
+		if len(parts) > 2 {
+			dir = "…/" + strings.Join(parts[len(parts)-2:], "/")
+		}
+	}
+	return dir
+}
+
+// gitBranch 读 base 的 git 分支(#31):.git/HEAD 是一次文件读取,不 exec、
+// 不过权限门。支持 worktree(.git 是 gitdir 指针文件);detached HEAD 给短
+// sha;非 git 目录返回空串(状态行整段隐去)。
+func gitBranch(base string) string {
+	head, err := readGitHead(base)
+	if err != nil || head == "" {
+		return ""
+	}
+	head = strings.TrimSpace(head)
+	if ref, ok := strings.CutPrefix(head, "ref: refs/heads/"); ok {
+		return ref
+	}
+	if len(head) > 7 {
+		return head[:7]
+	}
+	return head
+}
+
+func readGitHead(base string) (string, error) {
+	g := filepath.Join(base, ".git")
+	fi, err := os.Stat(g)
+	if err != nil {
+		return "", err
+	}
+	if fi.IsDir() {
+		b, err := os.ReadFile(filepath.Join(g, "HEAD"))
+		return string(b), err
+	}
+	// worktree / submodule:.git 是 "gitdir: <path>" 指针文件
+	b, err := os.ReadFile(g)
+	if err != nil {
+		return "", err
+	}
+	dir, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir:")
+	if !ok {
+		return "", nil
+	}
+	h, err := os.ReadFile(filepath.Join(strings.TrimSpace(dir), "HEAD"))
+	return string(h), err
 }

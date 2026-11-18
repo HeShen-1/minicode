@@ -59,7 +59,7 @@ type Theme struct {
 	// 状态行:段序 + 分隔符 + 两级颜色。FaintAttr 是 plain 的兼容位:
 	// 历史输出里"暗级"(状态行标签、思考占位)是 SGR 2 faint 属性而非颜色,
 	// plain 必须逐字节复刻;其余主题置 FaintAttr=false,暗级一律走颜色。
-	StatusSegments    []string // 词表: model | profile | mode | tokens | turn
+	StatusSegments    []string // 词表: host | cwd | git | model | profile | mode | tokens | turn
 	StatusSep         string
 	FaintAttr         bool
 	StatusLabelColor  string
@@ -81,9 +81,9 @@ func Plain() Theme {
 		ExitLine:          "再见!",
 		ToolLine:          "  [tool] {name}({input}) → {preview}",
 		TurnLine:          "  [turn {turn}/{max}] in={in} out={out}",
-		StatusSegments:    []string{"model", "profile", "mode", "tokens", "turn"},
+		StatusSegments:    []string{"host", "cwd", "git", "model", "profile", "mode", "tokens", "turn"},
 		StatusSep:         " | ",
-		FaintAttr:  true, // SGR 2,历史行为
+		FaintAttr:  true, // SGR 2,历史行为(host/cwd/git 空字段整段隐去,旧断言只见 5 段)
 		StatusLabelColor:  "",
 		StatusValueColor:  "243", // 256 色深灰,历史行为
 	}
@@ -106,7 +106,7 @@ func Phosphor() Theme {
 		ExitLine: "─ SYSTEM HALT",
 		ToolLine: "│ TOOL │ {name}({input}) → {preview}",
 		TurnLine: "├─ TURN {turn}/{max} · IN {in} · OUT {out}",
-		StatusSegments:    []string{"model", "profile", "mode", "tokens", "turn"},
+		StatusSegments:    []string{"host", "cwd", "git", "model", "profile", "mode", "tokens", "turn"},
 		StatusSep:         " │ ",
 		FaintAttr:  false,
 		StatusLabelColor:  "#1D6B3B",
@@ -131,6 +131,7 @@ func Paperwhite() Theme {
 		ExitLine: "— 再见 —",
 		ToolLine: "  {name}({input}) → {preview}",
 		TurnLine: "  · turn {turn}/{max} · in {in} out {out}",
+		// 纸白的世界是安静脚注:不抄全套 CC 底栏,只留会话本身的事
 		StatusSegments:    []string{"model", "mode", "tokens", "turn"},
 		StatusSep:         " · ",
 		FaintAttr:  false,
@@ -157,7 +158,7 @@ func Spectrum() Theme {
 		ExitLine:       "✦ bye",
 		ToolLine:       "  ⌁ {name}({input}) → {preview}",
 		TurnLine:       "  ✦ turn {turn}/{max} · in {in} out {out}",
-		StatusSegments:    []string{"model", "mode", "tokens", "turn"},
+		StatusSegments:    []string{"host", "cwd", "git", "model", "profile", "mode", "tokens", "turn"},
 		StatusSep:         " · ",
 		FaintAttr:  false,
 		StatusLabelColor:  "#5E5580",
@@ -299,7 +300,7 @@ func (t Theme) Validate() error {
 	}
 	for _, seg := range t.StatusSegments {
 		switch seg {
-		case "model", "profile", "mode", "tokens", "turn":
+		case "host", "cwd", "git", "model", "profile", "mode", "tokens", "turn":
 		default:
 			return fmt.Errorf("theme %q: 未知 status_segments 段 %q(合法段: model|profile|mode|tokens|turn)", t.Name, seg)
 		}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 
@@ -111,5 +112,65 @@ func TestReplChromeToolAndTurnLines(t *testing.T) {
 	}
 	if !strings.Contains(out, "  [turn 2/20] in=100 out=5") {
 		t.Fatalf("plain 回合行 = 历史格式, got %q", out)
+	}
+}
+
+// 底栏新段(#31):host/cwd/git 进词表;空字段整段隐去(旧状态、旧断言零变化);
+// 非空时按段序渲染,分隔符不悬挂。
+func TestStatusLineNewSegments(t *testing.T) {
+	withTheme(t, theme.Plain())
+	s := statusState{Model: "glm", Profile: "p", Mode: permission.ModeYolo, TokensIn: 1, TokensOut: 2, Turn: 3, MaxTurns: 20}
+	if got := ansi.Strip(renderStatusLine(s)); got != "glm | p | yolo | in 1 out 2 | turn 3/20" {
+		t.Fatalf("空环境字段必须退回旧五段, got %q", got)
+	}
+	s.User, s.Host, s.Cwd, s.GitBranch = "river", "box", "~/w/P/minicode", "main"
+	if got := ansi.Strip(renderStatusLine(s)); got != "river@box | ~/w/P/minicode | git main | glm | p | yolo | in 1 out 2 | turn 3/20" {
+		t.Fatalf("满配底栏形态, got %q", got)
+	}
+	// 半配:只有 host 没有 git → 两个段都干干净净地消失
+	s.GitBranch = ""
+	if got := ansi.Strip(renderStatusLine(s)); got != "river@box | ~/w/P/minicode | glm | p | yolo | in 1 out 2 | turn 3/20" {
+		t.Fatalf("空 git 段应隐去, got %q", got)
+	}
+}
+
+// gitBranch:常规 ref、detached、worktree 指针、非 git 目录四种现场。
+func TestGitBranch(t *testing.T) {
+	dir := t.TempDir()
+	if got := gitBranch(dir); got != "" {
+		t.Fatalf("非 git 目录给空串, got %q", got)
+	}
+	osMkdir := func(p string) { t.Helper(); _ = os.MkdirAll(p, 0o755) }
+	osWrite := func(p, body string) { t.Helper(); _ = os.WriteFile(p, []byte(body), 0o644) }
+
+	osMkdir(dir + "/.git")
+	osWrite(dir+"/.git/HEAD", "ref: refs/heads/feature/x\n")
+	if got := gitBranch(dir); got != "feature/x" {
+		t.Fatalf("分支名, got %q", got)
+	}
+	osWrite(dir+"/.git/HEAD", "0123456789abcdef\n")
+	if got := gitBranch(dir); got != "0123456" {
+		t.Fatalf("detached 短 sha, got %q", got)
+	}
+	// worktree:.git 是指针文件(新现场:目录不能原地改写成文件)
+	wtRoot := t.TempDir()
+	osMkdir(wtRoot + "/wt")
+	osWrite(wtRoot+"/wt/HEAD", "ref: refs/heads/wt\n")
+	osWrite(wtRoot+"/.git", "gitdir: "+wtRoot+"/wt\n")
+	if got := gitBranch(wtRoot); got != "wt" {
+		t.Fatalf("worktree 指针, got %q", got)
+	}
+}
+
+// displayCwd:家目录折 ~,超长折 …/尾两段。
+func TestDisplayCwd(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if got := displayCwd(home + "/work/Python/minicode"); got != "~/work/Python/minicode" {
+		t.Fatalf("家目录折叠, got %q", got)
+	}
+	long := "/very/long/path/that/goes/on/and/on/forever/project"
+	if got := displayCwd(long); got != "…/forever/project" {
+		t.Fatalf("超长折叠, got %q", got)
 	}
 }

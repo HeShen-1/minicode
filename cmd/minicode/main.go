@@ -480,6 +480,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		Mode:     gate.Mode(),
 		MaxTurns: config.MaxTurns,
 	}
+	fillHostCwdGit(&status, base) // 底栏环境段(#31):user@host / cwd / git 分支
 	printStatus(status)
 
 	messages := []llm.Message{} // 跨轮历史:模型唯一的记忆
