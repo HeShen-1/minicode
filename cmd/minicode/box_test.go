@@ -210,8 +210,8 @@ func TestSlashMenuEntries(t *testing.T) {
 	if len(all) < 5 { // 裸 / 全量列出(#33:滚动窗口可达每一条,不再截断)
 		t.Fatalf("全量列出, got %d", len(all))
 	}
-	one := slashMenuEntries("/stats")
-	if len(one) != 1 || one[0].Name != "/stats" {
+	one := slashMenuEntries("/status")
+	if len(one) != 1 || one[0].Name != "/status" {
 		t.Fatalf("前缀过滤, got %v", one)
 	}
 }
@@ -284,7 +284,7 @@ func TestInputBoxMenuSelection(t *testing.T) {
 		t.Fatalf("/s should open menu")
 	}
 	b.MoveSel("/s", 5) // 夹到底
-	if name, ok := b.TakeSelected("/s"); !ok || name != "/stats" {
+	if name, ok := b.TakeSelected("/s"); !ok || name != "/status" {
 		t.Fatalf("want /stats, got %q ok=%v", name, ok)
 	}
 	b.MoveSel("/s", -3) // 夹到顶

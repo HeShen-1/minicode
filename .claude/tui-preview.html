@@ -654,7 +654,8 @@ PHOSPHOR BUILD v0.1.0 · 60HZ · CRT-1</span>
     <li><b>键位提示行移除</b>:框下不再常驻「/ 命令 · TAB 补全 · ⏎ 发送」。</li>
     <li><b>字标信息行只留版本号</b>:vN.N.N 贴在点阵字标末行右侧,模型/目录/档位/退出提示全部移除(底栏/状态行已有)。</li>
     <li><b>/theme 上下选</b>:与 /sessions 同款候选子框(名字+一句话),⏎ 即热切;清单打印留非 TTY。</li>
-    <li><b>/stats 面板化</b>:圆角边框面板,标题+标签行(会话/in/out/时间范围)+按天比例条+Top 5,参考 CC /status 的版式。</li>
+    <li><b>/status、/usage 全屏查看器</b>(#33 反馈):alternate screen 四 tab 面板——status(运行状态)/usage(近 30 天用量+按天条+按模型)/overview(按天表格)/models(按模型聚合+占比条);←→ 或 Tab 切换、↑↓ 滚动、q/Esc/⏎ 退出并<b>还原屏幕,内容不进 scrollback</b>。/usage 直开用量 tab;非 TTY 退回文本报表(原 /stats 更名,CLI 子命令 <code>minicode stats</code> 不变)。</li>
+    <li><b>输入框贴底</b>:首落位沉到屏幕底行再上移框高——框底贴终端底行,不滚屏不覆盖;/theme 换装后清屏重印横幅,框仍贴底。</li>
     <li><b>spectrum 文本禁紫</b>(#33 反馈):正文/次级/强调走中性+青(#DDE4F2/#8A94A8/#5CE0FF),渐变去紫段(青→品红→柠);紫只留在主题历史里。</li>
     <li><b>/ 菜单全量滚动</b>:不再截断 4 条——全部命中命令进滚动窗口(选中居中,↑↓ 可达每一条),窗口高度按终端高自适应(去掉 100 列宽封顶,框随终端宽走)。</li>
     <li><b>TTY 默认主题 = spectrum</b>(#33 反馈「只有白色」):显式选择(--theme/toml theme 键)之外,真终端默认进 spectrum;管道/评测仍 plain。启动字标 = 5 行 MINICODE 点阵、行级垂直渐变(取自 C 色标),版本/模型/目录信息行压轴——即对比图 2 的 ASCII 门面。</li>

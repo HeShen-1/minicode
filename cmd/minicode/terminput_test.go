@@ -107,7 +107,7 @@ func TestParserPasteByteAtATime(t *testing.T) {
 // 未知转义序列(方向键 \x1b[A、SS3 \x1bOB)整段吞掉:不进缓冲、不出事件。
 func TestParserIgnoresUnknownEscape(t *testing.T) {
 	p := newInputParser()
-	evs := feedAll(t, p, "\x1b[1;5A\x1bOC", "go\r")
+	evs := feedAll(t, p, "\x1b[1;5A\x1bOP", "go\r") // 修饰方向键/其他 SS3 仍整段吞
 	if got := lines(evs); !reflect.DeepEqual(got, []string{"go"}) {
 		t.Fatalf("未知序列吞掉后正常提交, got %v", got)
 	}

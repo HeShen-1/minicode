@@ -42,7 +42,7 @@ func newSlashSuiteState(t *testing.T, base string, messages *[]llm.Message, read
 	}
 }
 
-// /sessions 与 /stats:空项目给指引而不是空屏;有会话时逐行可读。
+// /sessions 与 /usage(原 /stats):空项目给指引而不是空屏;有会话时逐行可读。
 func TestRunSlashSessionsAndStats(t *testing.T) {
 	slashSuiteEnv(t)
 	var out bytes.Buffer
@@ -51,8 +51,8 @@ func TestRunSlashSessionsAndStats(t *testing.T) {
 	quit := false
 	st := newSlashSuiteState(t, slashSuiteEnv(t), &msgs, reads, &quit, &out)
 
-	if !runSlash("/sessions", st) || !runSlash("/stats", st) {
-		t.Fatal("/sessions /stats 必须本地消化")
+	if !runSlash("/sessions", st) || !runSlash("/usage", st) {
+		t.Fatal("/sessions /usage 必须本地消化")
 	}
 	got := out.String()
 	if !strings.Contains(got, "还没有历史会话") {
@@ -67,7 +67,7 @@ func TestRunSlashSessionsAndStats(t *testing.T) {
 	rec.Message(llm.Message{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "第一场:统计一下"}}})
 	rec.Close()
 
-	if !runSlash("/sessions", st) || !runSlash("/stats", st) {
+	if !runSlash("/sessions", st) || !runSlash("/usage", st) {
 		t.Fatal("再次执行必须本地消化")
 	}
 	got = out.String()
@@ -76,13 +76,13 @@ func TestRunSlashSessionsAndStats(t *testing.T) {
 	}
 }
 
-// /stats 参数校验:非正整数本地报错,不炸不吞。
+// /usage 参数校验(原 /stats,#33 改名):非正整数本地报错,不炸不吞。
 func TestRunSlashStatsBadArg(t *testing.T) {
 	slashSuiteEnv(t)
 	var out bytes.Buffer
 	msgs := []llm.Message{}
 	st := newSlashSuiteState(t, slashSuiteEnv(t), &msgs, tools.NewReadTracker(), new(bool), &out)
-	if !runSlash("/stats zero", st) {
+	if !runSlash("/usage zero", st) {
 		t.Fatal("本地消化")
 	}
 	if !strings.Contains(out.String(), "正整数") {
@@ -156,7 +156,7 @@ func TestRunSlashHelpListsSuite(t *testing.T) {
 	msgs := []llm.Message{}
 	st := newSlashSuiteState(t, slashSuiteEnv(t), &msgs, tools.NewReadTracker(), new(bool), &out)
 	runSlash("/help", st)
-	for _, want := range []string{"/new", "/resume", "/sessions", "/stats", "/theme", "/help", "/exit"} {
+	for _, want := range []string{"/new", "/resume", "/sessions", "/status", "/usage", "/theme", "/help", "/exit"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("/help 缺 %s, got %q", want, out.String())
 		}

@@ -320,6 +320,9 @@ type slashState struct {
 	box      *inputBox              // TTY 输入框:/resume 候选子框挂它(#33);非 TTY nil
 	refresh  func()                 // 状态行快照刷新(#33 评审:/new、/theme 后立即生效)
 	banner   func()                 // TTY 重印横幅(#33:主题切换后顶部标识跟着换)
+	src      *lineSource            // 查看器要拿它切 overlay 路由(#33 /status)
+	info     *theme.BannerInfo      // 状态页数据源(#33)
+	statusSt *statusState           // 同上(别名避撞字段名 status)
 }
 
 // resumeInto 就地重建历史会话(--resume 与 /resume 共用一条语义):只重建
@@ -372,8 +375,32 @@ func runSlash(q string, st *slashState) bool {
 			fmt.Fprintf(st.out, "会话列表读取失败: %v\n", err)
 		}
 		return true
-	case "/stats":
-		if err := runStats(st.out, 30); err != nil {
+	case "/status", "/usage":
+		// 全屏面板(#33 反馈:查看才显示、退出不留屏):
+		// TTY 进 alt-screen 四 tab 查看器;管道退回文本报表。
+		if st.src != nil && st.src.IsTTY() && st.box != nil {
+			recs, warns, err := sessions.CollectUsage(sessions.Dir(), config.BaseDir())
+			for _, w := range warns {
+				fmt.Fprintln(os.Stderr, w)
+			}
+			if err != nil {
+				fmt.Fprintf(st.out, "用量数据读取失败: %v\n", err)
+				return true
+			}
+			tabs := []viewTab{
+				{Name: "status", Lines: statusTabLines(*st.info, *st.statusSt, statusTheme.Name)},
+				{Name: "usage", Lines: usageTabLines(recs, 30)},
+				{Name: "overview", Lines: overviewTabLines(recs, 30)},
+				{Name: "models", Lines: modelsTabLines(recs)},
+			}
+			initial := 0
+			if q == "/usage" {
+				initial = 1
+			}
+			runViewer(os.Stdout, st.src, tabs, initial)
+			return true
+		}
+		if err := runStats(st.out, 30); err != nil { // 非 TTY:文本报表
 			fmt.Fprintf(st.out, "统计读取失败: %v\n", err)
 		}
 		return true
@@ -418,10 +445,10 @@ func runSlash(q string, st *slashState) bool {
 		fmt.Fprintln(st.out, "切换:/theme <名>;自定义:在 .minicode.toml 写 [themes.<名>](base 派生,改哪个字段写哪个字段)。")
 		return true
 	default:
-		if arg, ok := strings.CutPrefix(q, "/stats "); ok {
+		if arg, ok := strings.CutPrefix(q, "/usage "); ok {
 			n, err := strconv.Atoi(strings.TrimSpace(arg))
 			if err != nil || n < 1 {
-				fmt.Fprintf(st.out, "/stats 参数必须是正整数天数,得到 %q。\n", strings.TrimSpace(arg))
+				fmt.Fprintf(st.out, "/usage 参数必须是正整数天数,得到 %q。\n", strings.TrimSpace(arg))
 				return true
 			}
 			if err := runStats(st.out, n); err != nil {
@@ -641,12 +668,12 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			bx.SetStatusText(renderStatusLineW(status, w))
 		}
 	}
-	refreshBoxStatus()
 	if ui, uierr := config.LoadUI(); uierr != nil {
 		return fmt.Errorf("ui 配置: %w", uierr)
 	} else if ui.ContextWindow > 0 {
 		status.CtxWindow = ui.ContextWindow
 	}
+	refreshBoxStatus() // 评审:CtxWindow 赋值后再快照,首帧就带 ▰▱ 计量
 	printStatus(status)
 
 	messages := []llm.Message{} // 跨轮历史:模型唯一的记忆
@@ -672,6 +699,9 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		out:      os.Stdout,
 		box:      bx,
 		refresh:  refreshBoxStatus,
+		src:      src,
+		info:     &bannerInfo,
+		statusSt: &status,
 		banner: func() { // TTY 清屏重印新主题横幅(#33 反馈:顶部标识跟着换)
 			if src.IsTTY() {
 				fmt.Print("\x1b[2J\x1b[H")

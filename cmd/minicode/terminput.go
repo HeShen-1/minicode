@@ -32,6 +32,8 @@ const (
 	evEOF                    // 空行上的 Ctrl-D:输入流结束(同非 TTY 路径的 EOF)
 	evUp                     // ↑:菜单导航/草稿历史(#33)
 	evDown                   // ↓:同上
+	evLeft                   // ←:查看器切页(#33)
+	evRight                  // →:同上
 	evEsc                    // 孤立 Esc(30ms 判定):收起菜单;波2兼打断
 )
 
@@ -226,6 +228,10 @@ func (p *inputParser) stepEscape() (int, *inputEvent) {
 				return i + 1, &inputEvent{Kind: evUp}
 			case final == 'B' && params == "": // ESC [ B = ↓
 				return i + 1, &inputEvent{Kind: evDown}
+			case final == 'C' && params == "": // ESC [ C = →(#33 查看器切页)
+				return i + 1, &inputEvent{Kind: evRight}
+			case final == 'D' && params == "": // ESC [ D = ←
+				return i + 1, &inputEvent{Kind: evLeft}
 			case final == '~' && params == "200": // ESC [ 200 ~ = 粘贴开始
 				return i + 1, p.startPaste()
 			default: // 方向键、stray "201~" 等:吞掉
@@ -245,6 +251,10 @@ func (p *inputParser) stepEscape() (int, *inputEvent) {
 			return 3, &inputEvent{Kind: evUp}
 		case 'B':
 			return 3, &inputEvent{Kind: evDown}
+		case 'C':
+			return 3, &inputEvent{Kind: evRight}
+		case 'D':
+			return 3, &inputEvent{Kind: evLeft}
 		}
 		return 3, nil
 	default: // ESC + 单字节(Alt 键一类):吞掉

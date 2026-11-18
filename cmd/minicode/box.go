@@ -320,10 +320,7 @@ func (b *inputBox) DrawPrompt(th theme.Theme, buffer string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.th = th
-	if !b.active {
-		fmt.Fprint(b.out, "\n") // Fresh placement after output finishes; pure redraw when box already on screen (shift+tab loop-back), no newline
-	}
-	b.draw(buffer)
+	b.draw(buffer) // 首落位的贴底/换行由 draw 内处理(shift+tab 回环是纯重画)
 	b.active = true
 }
 
@@ -404,6 +401,14 @@ func (b *inputBox) draw(buffer string) {
 	rows := renderBoxRows(b.th, usable, buffer, b.menuStateOf(buffer), menuVis, b.pickerStateOf())
 	if b.statusText != "" { // 状态行钉在框底边之下(随框起落,#33 反馈)
 		rows = append(rows, b.statusText)
+	}
+	if !b.active && b.vis > len(rows)+1 {
+		// 贴底首落位(#33 反馈:输入框默认在最下方):光标沉到屏幕底行
+		// (下移不进 scrollback、触底自停),再上移框高回到框顶行——
+		// 确定性贴底:不滚屏、不覆盖历史、不留空行。
+		fmt.Fprintf(b.out, "\x1b[%dB\x1b[%dA", b.vis-1, len(rows)-1)
+	} else if !b.active {
+		fmt.Fprint(b.out, "\n") // 屏太矮贴不了底:退回换行分隔
 	}
 	contentRows := 1
 	if buffer != "" {
@@ -531,10 +536,10 @@ func (b *inputBox) SetStatusText(text string) {
 func (b *inputBox) OpenPicker(items, vals []string, prefix string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.pickerPrefix = prefix // 评审:锁内写(此前锁外与 PickerPick 竞争)
 	if len(items) == 0 || len(items) != len(vals) {
-		return
+		return // 校验失败不动旧子框(评审:防新 prefix 配旧候选拼错命令)
 	}
+	b.pickerPrefix = prefix // 锁内写、校验后写(评审两轮意见)
 	b.pickerOpen, b.pickerSel, b.pickerItems, b.pickerVals = true, 0, items, vals
 }
 

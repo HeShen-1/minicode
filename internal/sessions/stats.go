@@ -24,6 +24,7 @@ type SessionStat struct {
 	ID        string // 会话 id(文件名 stem),与 sessions.List 同口径
 	StartedAt time.Time
 	Summary   string
+	Model     string // session_meta 的模型真值(#33 /usage models 页按模型聚合)
 	Input     int
 	Output    int
 }
@@ -89,6 +90,9 @@ func collectFile(path string) (SessionStat, error) {
 		switch {
 		case ev.Type == "session_meta" && ev.StartedAt != nil:
 			rec.StartedAt = *ev.StartedAt
+			if ev.Model != "" {
+				rec.Model = ev.Model
+			}
 		case ev.Type == "turn_end" && ev.Usage != nil:
 			rec.Input += ev.Usage.Input
 			rec.Output += ev.Usage.Output

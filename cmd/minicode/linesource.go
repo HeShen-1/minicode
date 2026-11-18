@@ -28,9 +28,10 @@ type lineSource struct {
 	out      io.Writer
 	lines    chan string
 	modeKeys chan struct{}
-	picks    chan string // 候选子框的选中值(/resume,#33)
-	restore  func()      // TTY 时还原 termios;非 TTY(或 cbreak 失败)为 nil → Scanner 路径
-	box      *inputBox   // TTY 且主题带框时的输入框渲染器(#31);nil = 传统行回显
+	picks    chan string     // 候选子框的选中值(/resume,#33)
+	overlay  chan inputEvent // 全屏查看器事件通道(#33);nil=关闭,非 nil 时 dispatch 全量转发
+	restore  func()          // TTY 时还原 termios;非 TTY(或 cbreak 失败)为 nil → Scanner 路径
+	box      *inputBox       // TTY 且主题带框时的输入框渲染器(#31);nil = 传统行回显
 
 	mu       sync.Mutex   // 保护 parser:读循环与 Current() 并发访问
 	escTimer *time.Timer  // 孤立 ESC 判定器(30ms;fd deadline 对 TTY 不可靠)
@@ -64,6 +65,13 @@ func (s *lineSource) EnableBox(b *inputBox) { s.box = b }
 
 // UseBox 报告是否走边框输入框形态(等待输入态画框,提交收框)。
 func (s *lineSource) UseBox() bool { return s.box != nil }
+
+// OverlayActive 报告查看器路由是否在场(读锁语义;dispatch 单线程调用)。
+func (s *lineSource) OverlayActive() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.overlay != nil
+}
 
 // Height 终端高探测(#33 菜单/子框窗口预算):失败给 24。
 func (s *lineSource) Height() int {
@@ -99,6 +107,24 @@ func (s *lineSource) ClearBox() {
 	if s.box != nil {
 		s.box.Clear()
 	}
+}
+
+// BeginOverlay 进入全屏查看器(#33):dispatch 把事件全量转发到返回的通道,
+// 框/行通道暂停;EndOverlay 复位(清缓冲,防查看器期间的按键漏进编辑)。
+func (s *lineSource) BeginOverlay() <-chan inputEvent {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ch := make(chan inputEvent, 64)
+	s.overlay = ch
+	return ch
+}
+
+// EndOverlay 退出查看器:关路由、清缓冲。
+func (s *lineSource) EndOverlay() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.overlay = nil
+	s.parser.runes = s.parser.runes[:0]
 }
 
 // Picks 候选子框选中值通道(容量 1;Esc 取消则不投递)。
@@ -166,6 +192,15 @@ func (s *lineSource) Current() string {
 // 通道;框不在场(非 TTY / 主题 none / agent 干活期间预打字)保持旧行回显,
 // 逐字节不变。返回 true = 输入流结束(evEOF,先清框再退)。
 func (s *lineSource) dispatch(evs []inputEvent) bool {
+	if s.OverlayActive() { // 查看器在场(#33):事件全量转发,编辑/框/行通道暂停
+		for _, e := range evs {
+			select {
+			case s.overlay <- e:
+			default: // 查看器卡住:丢事件不堵读循环
+			}
+		}
+		return false
+	}
 	for _, e := range evs {
 		switch e.Kind {
 		case evEcho, evErase:
