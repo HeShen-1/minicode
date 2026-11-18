@@ -130,14 +130,15 @@ func fitTail(s string, inner int) string {
 }
 
 // cursorCol 内容行上打字点的列号(0 基,含左边框与内边距):
-// 截断时贴右(2+inner);否则 = 2 + prompt(自带尾随空格)与最后一行
-// 文本的显示宽。
+// 空缓冲落在行首(col 2,压在占位符首字上——CC/fzf 同款语义,
+// 不再落进占位符中间);非空 = 2 + prompt 与最后一行文本的显示宽;
+// 截断时贴右(2+inner)。
 func cursorCol(th theme.Theme, buffer string, inner int) int {
-	last := ""
-	if buffer != "" {
-		ps := strings.Split(buffer, "\n")
-		last = ps[len(ps)-1]
+	if buffer == "" {
+		return 2
 	}
+	ps := strings.Split(buffer, "\n")
+	last := ps[len(ps)-1]
 	w := uniseg.StringWidth(th.Prompt) + uniseg.StringWidth(last)
 	if w > inner {
 		return 2 + inner
@@ -307,6 +308,9 @@ func (b *inputBox) IsActive() bool {
 }
 
 // draw 无锁本体:渲染 + 原地重画 + 记录新高度。
+// 宽度留一格余量(usable = 探测宽 - 1):行宽恰好贴满终端时,最后一列的
+// pending-wrap 状态会让逐行重画每次漂移一行,屏上叠出一列幽灵边框
+// (2026-11-18 实机截图实锤);留白一格彻底避开。
 func (b *inputBox) draw(buffer string) {
 	w := 80
 	if b.width != nil {
@@ -314,7 +318,11 @@ func (b *inputBox) draw(buffer string) {
 			w = got
 		}
 	}
-	rows := renderBoxRows(b.th, w, buffer)
-	fmt.Fprint(b.out, redrawSeq(rows, b.height, cursorCol(b.th, buffer, w-4)))
+	usable := w - 1
+	if usable < 40 {
+		usable = 40
+	}
+	rows := renderBoxRows(b.th, usable, buffer)
+	fmt.Fprint(b.out, redrawSeq(rows, b.height, cursorCol(b.th, buffer, usable-4)))
 	b.height = len(rows)
 }

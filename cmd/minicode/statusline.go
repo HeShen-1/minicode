@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rivo/uniseg"
 	"charm.land/lipgloss/v2"
 
 	"github.com/HeShen-1/minicode/internal/agent"
@@ -66,9 +67,20 @@ func resetSessionCounters(s *statusState) {
 	s.TokensIn, s.TokensOut, s.Turn = 0, 0, 0
 }
 
+// probeStatusWidth 底栏宽度探测钩子:REPL 接 src.Width(真终端宽);
+// 零值(测试/非交互)= 不截断,历史行为逐字节不变。
+var probeStatusWidth = func() int { return 0 }
+
 // renderStatusLine 纯渲染:state → 样式化字符串。测试缝,不碰终端。
 // 段序与颜色取自 statusTheme;标签/值两级 = 主题的 label/value 色。
 func renderStatusLine(s statusState) string {
+	return renderStatusLineW(s, 0)
+}
+
+// renderStatusLineW 带宽度预算的渲染(w ≤ 0 = 不限宽):
+// 超宽时先从右侧整段丢弃(turn/tokens 先牺牲,host/model 保到最后),
+// 只剩一段还超宽才硬截断加 …——绝不折行(折行会把底栏撕成两半)。
+func renderStatusLineW(s statusState, w int) string {
 	t := statusTheme
 	label := lipgloss.NewStyle()
 	if t.FaintAttr {
@@ -119,7 +131,37 @@ func renderStatusLine(s statusState) string {
 			segs = append(segs, r)
 		}
 	}
-	return label.Render(strings.Join(segs, t.StatusSep))
+	if w <= 0 {
+		return label.Render(strings.Join(segs, t.StatusSep))
+	}
+	for len(segs) > 1 {
+		line := label.Render(strings.Join(segs, t.StatusSep))
+		if uniseg.StringWidth(ansiStrip(line)) <= w {
+			return line
+		}
+		segs = segs[:len(segs)-1]
+	}
+	return label.Render(fitHead(strings.Join(segs, t.StatusSep), w))
+}
+
+// fitHead 按显示宽从头部保留并加 …(纯文本路径,只在单段仍超宽的退化场景)。
+func fitHead(s string, w int) string {
+	if w < 1 {
+		return ""
+	}
+	if uniseg.StringWidth(s) <= w {
+		return s
+	}
+	rs := []rune(s)
+	acc := 0
+	for i, r := range rs {
+		rw := uniseg.StringWidth(string(r))
+		if acc+rw > w-1 {
+			return string(rs[:i]) + "…"
+		}
+		acc += rw
+	}
+	return s
 }
 
 // statusOut 是状态行的唯一写出口:默认接 lipgloss.Writer(经 colorprofile
@@ -128,8 +170,9 @@ func renderStatusLine(s statusState) string {
 var statusOut io.Writer = lipgloss.Writer
 
 // printStatus 把状态行写到 statusOut(默认经 lipgloss.Writer 自动按终端能力降级)。
+// 宽度探测生效时按终端宽截断,绝不折行。
 func printStatus(s statusState) {
-	fmt.Fprint(statusOut, renderStatusLine(s)+"\n")
+	fmt.Fprint(statusOut, renderStatusLineW(s, probeStatusWidth())+"\n")
 }
 
 // fillHostCwdGit 补齐底栏的环境段(#31):user@host、cwd 短形、git 分支。

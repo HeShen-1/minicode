@@ -439,7 +439,8 @@ type BannerInfo struct {
 	Profile  string
 	Mode     string
 	Dir      string
-	IsTTY    bool // 真终端才有的形态(吉祥物横幅)走这里;管道恒 false
+	DirShort string // 展示用短形(~ 折叠/… 尾两段):TTY 横幅用它防整行折行
+	IsTTY    bool   // 真终端才有的形态(吉祥物横幅)走这里;管道恒 false
 }
 
 // BannerLines 渲染启动横幅(逐行;plain/line = 历史单行,无样式)。
@@ -452,7 +453,7 @@ func (t Theme) BannerLines(info BannerInfo) []string {
 		faint := styleOf(t.Colors.Faint)
 		return []string{
 			dim.Render(fmt.Sprintf("minicode %s — %s", info.Version, info.Model)),
-			faint.Render(fmt.Sprintf("%s · %s · %s 档 · %s · exit 退出", info.Provider, info.Profile, info.Mode, info.Dir)),
+			faint.Render(fmt.Sprintf("%s · %s 档 · %s · exit 退出", info.Provider, info.Mode, info.dirShort())),
 		}
 	case "boot":
 		dim := styleOf(t.Colors.Dim)
@@ -467,7 +468,7 @@ func (t Theme) BannerLines(info BannerInfo) []string {
 		}
 		lines = append(lines,
 			dim.Render(fmt.Sprintf("PHOSPHOR BUILD v%s · CRT-1", info.Version)),
-			dim.Render(fmt.Sprintf("PROFILE %s · %s 档 · %s · exit 退出", info.Profile, info.Mode, info.Dir)),
+			dim.Render(fmt.Sprintf("%s 档 · %s · exit 退出", info.Mode, info.dirShort())),
 		)
 		return lines
 	case "wordmark":
@@ -475,7 +476,7 @@ func (t Theme) BannerLines(info BannerInfo) []string {
 		faint := styleOf(t.Colors.Faint)
 		return []string{
 			t.Gradient("minicode") + " " + dim.Render("v"+info.Version),
-			faint.Render(fmt.Sprintf("%s · %s · %s 档 · %s · exit 退出", info.Model, info.Provider, info.Mode, info.Dir)),
+			faint.Render(fmt.Sprintf("%s · %s · %s 档 · exit 退出", info.Model, info.Provider, info.Mode)),
 		}
 	default: // line:管道 = 历史一行(评测/测试口径);TTY = CC 形态吉祥物横幅
 		if !info.IsTTY {
@@ -486,9 +487,17 @@ func (t Theme) BannerLines(info BannerInfo) []string {
 		return []string{
 			"▄▀▀▀▀▄",
 			"█ ●● █  minicode v" + info.Version,
-			"▀▄▄▄▄▀  " + fmt.Sprintf("%s · %s · %s 档 · %s · exit 退出", info.Model, info.Profile, info.Mode, info.Dir),
+			"▀▄▄▄▄▀  " + fmt.Sprintf("%s · %s 档 · %s · exit 退出", info.Model, info.Mode, info.dirShort()),
 		}
 	}
+}
+
+// dirShort 展示短形目录:没填 DirShort 时退回 Dir(兼容只填必填字段的调用方)。
+func (i BannerInfo) dirShort() string {
+	if i.DirShort != "" {
+		return i.DirShort
+	}
+	return i.Dir
 }
 
 // blockBanner 是 "MINICODE" 的 5 行点阵字模(磷光 boot 横幅用;程序内查表,

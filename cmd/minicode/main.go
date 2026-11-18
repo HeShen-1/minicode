@@ -469,6 +469,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	}
 	// 启动横幅 = 主题的第一屏(plain 的 "line" 形态:管道与历史 printf 逐字节
 	// 一致,真终端换成吉祥物形态 #31;其余主题 quiet/boot/wordmark)。
+	// TTY 横幅用短形目录防整行折行(2026-11-18 实机截图:满路径把第三行顶爆)。
 	// 经 lipgloss.Writer:非 TTY 自动剥色。
 	statusTheme.WriteBanner(lipgloss.Writer, theme.BannerInfo{
 		Version:  config.Version,
@@ -477,10 +478,13 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		Profile:  config.Profile(),
 		Mode:     string(gate.Mode()),
 		Dir:      base,
+		DirShort: displayCwd(base),
 		IsTTY:    src.IsTTY(),
 	})
 	// 状态行(#24):启动即刷一行;此前提后刷时机不变;回合结束与 Shift+Tab
-	// 换档时各刷一次;/new 立即刷归零行(#25)。
+	// 换档时各刷一次;/new 立即刷归零行(#25)。宽度探测接终端:底栏超宽
+	// 从右整段丢弃,绝不折行(折行会撕碎单行底栏的形态)。
+	probeStatusWidth = src.Width
 	status := statusState{
 		Model:    sel.Model,
 		Profile:  config.Profile(),

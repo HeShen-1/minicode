@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/rivo/uniseg"
 
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/theme"
@@ -172,5 +173,56 @@ func TestDisplayCwd(t *testing.T) {
 	long := "/very/long/path/that/goes/on/and/on/forever/project"
 	if got := displayCwd(long); got != "…/forever/project" {
 		t.Fatalf("超长折叠, got %q", got)
+	}
+}
+
+// 底栏宽度预算(#31 修):超宽从右整段丢弃(turn/tokens 先牺牲),单段仍超宽
+// 硬截断加 …;零宽 = 历史行为不截断。
+func TestStatusLineWidthBudget(t *testing.T) {
+	withTheme(t, theme.Plain())
+	s := statusState{Model: "glm-5.3-flash", Profile: "default", Mode: permission.ModeDefault,
+		TokensIn: 1, TokensOut: 2, Turn: 3, MaxTurns: 20,
+		User: "river", Host: "box", Cwd: "~/w/P/minicode", GitBranch: "main"}
+	full := ansi.Strip(renderStatusLineW(s, 0))
+	if !strings.Contains(full, "turn 3/20") {
+		t.Fatalf("零宽不截断, got %q", full)
+	}
+	// 卡在满行中部:丢掉右侧段落,保留左侧,无折行
+	w := uniseg.StringWidth(full) - 12
+	got := ansi.Strip(renderStatusLineW(s, w))
+	if uniseg.StringWidth(got) > w {
+		t.Fatalf("截断后必须 ≤ 预算, got %d > %d: %q", uniseg.StringWidth(got), w, got)
+	}
+	if strings.Contains(got, "turn 3/20") || !strings.Contains(got, "river@box") {
+		t.Fatalf("右侧先丢、host 保到最后, got %q", got)
+	}
+	// 极窄:单段硬截断加 …,仍不超宽
+	got = ansi.Strip(renderStatusLineW(s, 10))
+	if uniseg.StringWidth(got) > 10 || !strings.HasSuffix(got, "…") {
+		t.Fatalf("极窄硬截断, got %q", got)
+	}
+}
+
+// 空缓冲光标落行首(col 2),不落进占位符中间。
+func TestCursorColEmptyBufferAtLineStart(t *testing.T) {
+	if got := cursorCol(theme.Plain(), "", 60); got != 2 {
+		t.Fatalf("空缓冲光标 = 行首 2, got %d", got)
+	}
+	if got := cursorCol(theme.Plain(), "hi", 60); got != 2+uniseg.StringWidth("你> ")+2 {
+		t.Fatalf("非空 = 2 + prompt + 文本宽, got %d", got)
+	}
+}
+
+// TTY 横幅用短目录且不再出现 profile(修 "default · default 档" 冗余)。
+func TestMascotBannerUsesShortDirNoProfile(t *testing.T) {
+	info := theme.BannerInfo{Version: "0.1.0", Model: "glm-5.3-flash", Profile: "default",
+		Mode: "default", Dir: "/home/river/work/Python/minicode", DirShort: "~/w/P/minicode", IsTTY: true}
+	lines := theme.Plain().BannerLines(info)
+	joined := strings.Join(lines, "\n")
+	if !strings.Contains(joined, "~/w/P/minicode") || strings.Contains(joined, "/home/river/work/Python/minicode") {
+		t.Fatalf("TTY 横幅用短目录, got %q", joined)
+	}
+	if strings.Contains(joined, "default · default") {
+		t.Fatalf("profile 不再与 mode 连排, got %q", joined)
 	}
 }
