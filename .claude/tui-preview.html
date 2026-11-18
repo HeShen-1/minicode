@@ -344,6 +344,7 @@
   <a href="#paper">B 纸白 · 简约</a>
   <a href="#spectrum">C 光谱 · 全彩动效</a>
   <a href="#vs">对比与建议</a>
+  <a href="#grammar">交互语法</a>
 </nav>
 
 <!-- ================================================================ A -->
@@ -629,9 +630,31 @@ PHOSPHOR BUILD v0.1.0 · 60HZ · CRT-1</span>
   </div>
 </section>
 
-<footer class="colophon">
-  规格均为设计推演值,选定方向后按本页色板/字符/动效表出实现票;终端字形以等宽字体渲染为准。
-</footer>
+<!-- ================================================================ GRAMMAR -->
+<section class="vs" id="grammar">
+  <h2 class="vs-h">交互语法 · 开源共性</h2>
+  <p class="tagline">外观性格来自三个世界;交互语法取 OpenCode / Codex / Claude Code / Crush 的共同子集(2026-11-18 官方文档+源码调研),四主题统一套用。架构结论:inline line-mode 是主流(Codex 与 Claude Code classic 均默认原生 scrollback),minicode 不上 alt-screen,守 #14 不变量。</p>
+  <div class="matrix">
+    <table>
+      <tr><th>键位</th><th>行为</th><th>出处(共性)</th></tr>
+      <tr><td>Enter = 执行选中</td><td>提交;菜单开着时执行选中命令;关闭后 Enter 原样发送</td><td>四家一致</td></tr>
+      <tr><td>Tab</td><td>斜杠补全;菜单开着时补全到最长公共前缀</td><td>四家一致</td></tr>
+      <tr><td>↑ / ↓</td><td>菜单导航;无菜单时会话草稿历史(单行缓冲)</td><td>四家一致 / CC·Codex</td></tr>
+      <tr><td>Esc</td><td>收起菜单(留文本,再敲重新出现);输入态清空草稿;干活时打断(保留已完成工作)</td><td>四家一致</td></tr>
+      <tr><td>Ctrl+C</td><td>两段式:首按清缓冲/打断,再按退出;干活中=打断本回合</td><td>CC 两段式明文</td></tr>
+      <tr><td>Shift+Tab</td><td>循环权限档位</td><td>CC/OpenCode(已实现 #24)</td></tr>
+      <tr><td>?</td><td>空缓冲开快捷键面板;底栏常驻「? 快捷键」</td><td>CC + Codex footer</td></tr>
+      <tr><td>Ctrl+D</td><td>空行 = EOF 退出(现有)</td><td>readline 语义</td></tr>
+    </table>
+  </div>
+  <ul class="notes">
+    <li><b>菜单语法</b>:<code>/</code> 触发 → 输入即过滤 → ↑↓ 导航 → 选中行反色 → Enter 执行选中 → Esc 收起(留文本,再敲重新出现;关闭后 Enter 原样发送)</li>
+    <li><b>权限问询三段式</b>:显示工具名+参数摘要+目标路径;选项 允许一次 / 总是允许 / 拒绝;↑↓+Enter 选择,y/a/n 直按保留;⏎=批准、Esc=拒绝是四家共性。</li>
+    <li><b>回合标记</b>:回答一律无前缀直接开始;用户行用主题字形(plain <code>&gt; </code>、phosphor <code>▸ </code>、paperwhite <code>▏ </code>、spectrum <code>❯ </code>);管道/评测字节不动(plain = 历史输出)。</li>
+  </ul>
+</section>
+
+<footer class="colophon">规格均为设计推演值,选定方向后按本页色板/字符/动效表出实现票;终端字形以等宽字体渲染为准。</footer>
 
 </body>
 </html>

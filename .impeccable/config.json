@@ -1,0 +1,35 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "low-contrast",
+        "value": "*",
+        "files": [
+          ".claude/tui-preview.html"
+        ],
+        "createdAt": "2026-11-18T03:13:29.965Z",
+        "reason": "spec fixture: AGENTS.md declares this file the sanctioned design-truth spec; dim phosphor labels are the documented A-world aesthetic (user's chosen direction, issues #31-#33)"
+      },
+      {
+        "rule": "gradient-text",
+        "value": "*",
+        "files": [
+          ".claude/tui-preview.html"
+        ],
+        "createdAt": "2026-11-18T03:13:29.971Z",
+        "reason": "spec fixture: gradient wordmark is the documented C-world identity in the design-truth spec (user's chosen direction)"
+      },
+      {
+        "rule": "dark-glow",
+        "value": "*",
+        "files": [
+          ".claude/tui-preview.html"
+        ],
+        "createdAt": "2026-11-18T03:13:29.977Z",
+        "reason": "spec fixture: CRT phosphor text-shadow glow is the documented A-world identity in the design-truth spec (user's chosen direction)"
+      }
+    ]
+  }
+}
