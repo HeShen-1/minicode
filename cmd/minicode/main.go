@@ -356,6 +356,13 @@ func runSlash(q string, st *slashState) bool {
 		fmt.Fprintln(st.out, "  退出也可:exit / quit,或等待输入时按 Ctrl-C")
 		return true
 	case "/sessions":
+		// 子框选择(#33):选中即续聊,同 /resume 语义
+		if st.box != nil {
+			if rows := sessionPickerRows(); len(rows) > 0 {
+				st.box.OpenPicker(rows, sessionPickerIDs())
+				return true
+			}
+		}
 		if err := listSessions(st.out); err != nil {
 			fmt.Fprintf(st.out, "会话列表读取失败: %v\n", err)
 		}
@@ -457,6 +464,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		return fmt.Errorf("provider 配置: %w", err)
 	}
 	cur, themes, err := config.LoadTheme(themeFlag)
+	ttyDefaultTheme := themeFlag == "" && config.ThemeKey() == "" // 未显式选择:TTY 默认进设计世界
 	if err != nil {
 		return fmt.Errorf("主题配置: %w", err)
 	}
@@ -476,6 +484,12 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	defer src.Restore()
 	// 边框输入框(#31):真终端 + 主题带框才装配;管道/评测/测试路径
 	// box 恒为 nil,回显逐字节保持历史行为。
+	if ttyDefaultTheme && src.IsTTY() { // TTY 默认 spectrum(#33 反馈:要丰富的颜色);管道/评测仍 plain
+		if t, ok := themes["spectrum"]; ok {
+			cur = t
+			SetStatusTheme(t)
+		}
+	}
 	var bx *inputBox
 	if src.IsTTY() && (statusTheme.InputFrame == "round" || statusTheme.InputFrame == "double") {
 		bx = newInputBox(os.Stdout, src.Width)

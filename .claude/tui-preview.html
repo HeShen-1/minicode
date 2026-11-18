@@ -650,6 +650,9 @@ PHOSPHOR BUILD v0.1.0 · 60HZ · CRT-1</span>
   <ul class="notes">
     <li><b>菜单语法</b>:<code>/</code> 触发 → 输入即过滤 → ↑↓ 导航 → 选中行反色 → Enter 执行选中 → Esc 收起(留文本,再敲重新出现;关闭后 Enter 原样发送)</li>
     <li><b>权限问询三段式</b>:显示工具名+参数摘要+目标路径;选项 允许一次 / 总是允许 / 拒绝;↑↓+Enter 选择,y/a/n 直按保留;⏎=批准、Esc=拒绝是四家共性。</li>
+    <li><b>TTY 默认主题 = spectrum</b>(#33 反馈「只有白色」):显式选择(--theme/toml theme 键)之外,真终端默认进 spectrum;管道/评测仍 plain。启动字标 = 5 行 MINICODE 点阵、行级垂直渐变(取自 C 色标),版本/模型/目录信息行压轴——即对比图 2 的 ASCII 门面。</li>
+    <li><b>/sessions 子框</b>:与 /resume 同一只候选子框(时间+摘要,↑↓/⏎/Esc),选中即续聊;清单打印只留给非 TTY。</li>
+    <li><b>用量报表</b>:标题 Accent、标签 Dim、按天带 in 占比条(≤16 格)+ 千位分隔;参考 OpenCode/CC 的结构化报表。</li>
     <li><b>换档指示</b>:Shift+Tab 不打提示行——档位内联进键位行与状态行,非 default 档变色(work=Ok/plan=Warn/yolo=Err);状态行档位色仅 TTY,管道逐字节不动。</li>
     <li><b>Tab 补全</b>:补到完整命令名,不带尾随空格(空格不可见 = 像没反应)。</li>
     <li><b>/resume 子框</b>:无参 /resume 在输入框内开 8 行滚动候选(时间+摘要,选中反色),↑↓ 移动 ⏎ 取 ID,Esc 取消;/sessions 仍走清单打印。</li>

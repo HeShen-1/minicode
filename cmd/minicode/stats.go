@@ -7,7 +7,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
+	"strings"
 	"time"
+
+	"charm.land/lipgloss/v2"
 
 	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/sessions"
@@ -41,17 +45,60 @@ func statsReport(out, errOut io.Writer, root, cwd string, now time.Time, days in
 		fmt.Fprintf(out, "最近 %d 天没有会话(历史共 %d 场,可用 --days 放宽窗口)。\n", days, len(recs))
 		return nil
 	}
-	fmt.Fprintf(out, "会话 %d 场,in %d / out %d tokens\n", st.Sessions, st.Input, st.Output)
-	fmt.Fprintf(out, "时间范围:%s → %s\n",
-		st.Earliest.Format("2006-01-02 15:04:05"), st.Latest.Format("2006-01-02 15:04:05"))
-	fmt.Fprintf(out, "\n按天(最近 %d 天,新 → 旧):\n", days)
+	// 主题化重排(#33 反馈,参考 OpenCode/CC 的用量报表):标题 Accent、
+	// 标签 Dim、按天带比例条;plain 主题色为空 = 无 SGR,文本层级靠缩进。
+	base := lipgloss.NewStyle()
+	accent, dim, faint := base.Foreground(lipgloss.Color(statusTheme.Colors.Accent)),
+		base.Foreground(lipgloss.Color(statusTheme.Colors.Dim)), base.Foreground(lipgloss.Color(statusTheme.Colors.Faint))
+	fmt.Fprintln(out, accent.Render(fmt.Sprintf("用量 · 近 %d 天 · %d 场", days, st.Sessions)))
+	fmt.Fprintln(out, dim.Render(fmt.Sprintf("in %s · out %s tokens · %s → %s",
+		comma(st.Input), comma(st.Output),
+		st.Earliest.Format("01-02 15:04"), st.Latest.Format("01-02 15:04"))))
+	fmt.Fprintln(out, faint.Render("按天(新 → 旧)"))
+	maxIn := 0
 	for _, d := range st.Days {
-		fmt.Fprintf(out, "  %s  %d 场  in %d  out %d\n", d.Date.Format("2006-01-02"), d.Sessions, d.Input, d.Output)
+		if d.Input > maxIn {
+			maxIn = d.Input
+		}
 	}
-	fmt.Fprintf(out, "\nTop 5 会话(按 in+out 降序):\n")
+	for _, d := range st.Days {
+		bar := ""
+		if maxIn > 0 {
+			w := d.Input * 16 / maxIn
+			if w == 0 {
+				w = 1
+			}
+			bar = strings.Repeat("█", w) + " "
+		}
+		fmt.Fprintf(out, "  %s %s%s in · %s out · %d 场\n",
+			dim.Render(d.Date.Format("01-02")), accent.Render(bar), comma(d.Input), comma(d.Output), d.Sessions)
+	}
+	fmt.Fprintln(out, faint.Render("Top 5(按 in+out)"))
 	for _, s := range st.Top {
-		fmt.Fprintf(out, "  %s  %s  in %d  out %d\n",
-			s.StartedAt.Format("2006-01-02 15:04:05"), displaySummary(s.Summary), s.Input, s.Output)
+		fmt.Fprintf(out, "  %s  %s  %s\n",
+			dim.Render(s.StartedAt.Format("01-02 15:04")), displaySummary(s.Summary),
+			dim.Render(comma(s.Input+s.Output)),
+		)
 	}
 	return nil
+}
+
+// comma 千位分隔(报表数字可扫读,#33)。
+func comma(n int) string {
+	s := strconv.Itoa(n)
+	if len(s) <= 3 {
+		return s
+	}
+	var b strings.Builder
+	pre := len(s) % 3
+	if pre > 0 {
+		b.WriteString(s[:pre])
+	}
+	for i := pre; i < len(s); i += 3 {
+		if b.Len() > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(s[i : i+3])
+	}
+	return b.String()
 }

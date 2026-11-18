@@ -152,3 +152,12 @@ func LoadTheme(override string) (theme.Theme, map[string]theme.Theme, error) {
 	}
 	return t, themes, nil
 }
+
+// ThemeKey 返回 toml 的 theme 键(未配置为空):TTY 默认主题判定用(#33)。
+func ThemeKey() string {
+	fc, err := loadFile()
+	if err != nil {
+		return ""
+	}
+	return fc.Theme
+}

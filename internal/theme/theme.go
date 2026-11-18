@@ -517,12 +517,17 @@ func (t Theme) BannerLines(info BannerInfo) []string {
 		)
 		return lines
 	case "wordmark":
+		// 点阵大字标(#33 反馈:要图 2 那种 ASCII 门面):5 行 MINICODE,
+		// 行级垂直渐变(色标自上而下插值),信息行压轴。
 		dim := styleOf(t.Colors.Dim)
-		faint := styleOf(t.Colors.Faint)
-		return []string{
-			t.Gradient("minicode") + " " + dim.Render("v"+info.Version),
-			faint.Render(fmt.Sprintf("%s · %s · %s 档 · exit 退出", info.Model, info.Provider, info.Mode)),
+		n := len(blockBanner)
+		lines := make([]string, 0, n+2)
+		for i, row := range blockBanner {
+			lines = append(lines, t.rowGradient(row, i, n))
 		}
+		lines = append(lines, dim.Render(fmt.Sprintf(
+			"minicode v%s · %s · %s · %s 档 · exit 退出", info.Version, info.Model, info.dirShort(), info.Mode)))
+		return lines
 	default: // line:管道 = 历史一行(评测/测试口径);TTY = CC 形态吉祥物横幅
 		if !info.IsTTY {
 			return []string{fmt.Sprintf(
@@ -554,6 +559,24 @@ var blockBanner = []string{
 	"█ █ █  █  █ █ █  █  █    █   █ █  █ ███ ",
 	"█   █  █  █  ██  █  █    █   █ █  █ █   ",
 	"█   █ ███ █   █ ███  ███  ███  ███  ████",
+}
+
+// rowGradient 点阵字标的行级渐变(上→下插值);色标不可用退 Accent。
+func (t Theme) rowGradient(row string, i, n int) string {
+	if n < 2 || len(t.BannerGradient) < 2 {
+		return styleOf(t.Colors.Accent).Render(row)
+	}
+	pos := float64(i) / float64(n-1)
+	seg := pos * float64(len(t.BannerGradient)-1)
+	lo := minInt(int(seg), len(t.BannerGradient)-2)
+	frac := seg - float64(lo)
+	ar, ag, ab, aok := parseHex(t.BannerGradient[lo])
+	br, bg, bb, bok := parseHex(t.BannerGradient[lo+1])
+	if !aok || !bok {
+		return styleOf(t.Colors.Accent).Render(row)
+	}
+	mix := func(a, b int) int { return a + int(float64(b-a)*frac) }
+	return styleOf(fmt.Sprintf("#%02X%02X%02X", mix(ar, br), mix(ag, bg), mix(ab, bb))).Render(row)
 }
 
 // Gradient 渐变字(wordmark 横幅):对 text 逐 rune 在色标间线性插值,
