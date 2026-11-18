@@ -434,9 +434,14 @@ func runSlash(q string, st *slashState) bool {
 		descs := map[string]string{"off": "关 thinking(默认,#4 纪律)", "low": "budget 1024",
 			"medium": "budget 2048", "high": "budget 3072"}
 		if st.box != nil {
+			base := lipgloss.NewStyle()
 			items := make([]string, 0, len(levels))
 			for _, l := range levels {
-				items = append(items, l+"  "+descs[l])
+				name := base.Render(l) // 档位色(#33:off 灰 low 青 medium 琥珀 high 品红)
+				if c := effortColor(l); c != "" {
+					name = base.Foreground(lipgloss.Color(c)).Render(l)
+				}
+				items = append(items, name+"  "+descs[l])
 			}
 			st.box.OpenPicker(items, levels, "/effort ")
 			return true
@@ -712,6 +717,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				w = 40
 			}
 			bx.SetStatusText(renderStatusLineW(status, w))
+			bx.SetStatusSnapshot(status, w) // effort 动效 ticker 换帧复算用(#33)
 		}
 	}
 	if ui, uierr := config.LoadUI(); uierr != nil {
@@ -719,15 +725,40 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	} else if ui.ContextWindow > 0 {
 		status.CtxWindow = ui.ContextWindow
 	}
-	refreshBoxStatus() // 评审:CtxWindow 赋值后再快照,首帧就带 ▰▱ 计量
-	printStatus(status)
-
 	effortLvl, err := config.LoadEffort()
 	if err != nil {
 		return fmt.Errorf("effort 配置: %w", err)
 	}
 	status.Effort = effortLvl
 	effortPtr := &effortLvl
+	refreshBoxStatus() // 首帧快照(effort 已装载;CtxWindow 亦已定)
+	printStatus(status)
+	// effort 动效(#33):思考开启时底栏 effort 段旋转帧(400ms/帧);
+	// 框不在场 Redraw 自行 no-op;repl 退出即停。
+	stopTick := make(chan struct{})
+	if bx != nil {
+		go func() {
+			tk := time.NewTicker(400 * time.Millisecond)
+			defer tk.Stop()
+			for {
+				select {
+				case <-stopTick:
+					return
+				case <-tk.C:
+					if effortPtr == nil || *effortPtr == "" || *effortPtr == "off" {
+						continue
+					}
+					effortTick++
+					snap, w := bx.StatusSnapshot()
+					if w > 0 {
+						bx.SetStatusText(renderStatusLineW(snap, w))
+						src.ReDrawCurrent()
+					}
+				}
+			}
+		}()
+		defer close(stopTick)
+	}
 	messages := []llm.Message{} // 跨轮历史:模型唯一的记忆
 	quit := false
 	if resumeID != "" {

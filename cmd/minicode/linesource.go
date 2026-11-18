@@ -66,6 +66,16 @@ func (s *lineSource) EnableBox(b *inputBox) { s.box = b }
 // UseBox 报告是否走边框输入框形态(等待输入态画框,提交收框)。
 func (s *lineSource) UseBox() bool { return s.box != nil }
 
+// ReDrawCurrent 用当前缓冲重画框(effort 动效 ticker 用,#33);框不在场 no-op。
+func (s *lineSource) ReDrawCurrent() {
+	s.mu.Lock()
+	buf := string(s.parser.runes)
+	s.mu.Unlock()
+	if s.box != nil {
+		s.box.Redraw(buf)
+	}
+}
+
 // OverlayActive 报告查看器路由是否在场(读锁语义;dispatch 单线程调用)。
 func (s *lineSource) OverlayActive() bool {
 	s.mu.Lock()

@@ -100,7 +100,7 @@ func Plain() Theme {
 		ExitLine:         "再见!",
 		ToolLine:         "  [tool] {name}({input}) → {preview}",
 		TurnLine:         "  [turn {turn}/{max}] in={in} out={out}",
-		StatusSegments:   []string{"host", "cwd", "git", "model", "ctx", "effort", "mode", "turn"},
+		StatusSegments:   []string{"host", "cwd", "git", "model", "ctx", "effort"},
 		StatusSep:        " | ",
 		FaintAttr:        true, // SGR 2,历史行为(host/cwd/git 空字段整段隐去,旧断言只见 5 段)
 		StatusLabelColor: "",
@@ -129,7 +129,7 @@ func Phosphor() Theme {
 		ExitLine:         "─ SYSTEM HALT",
 		ToolLine:         "│ TOOL │ {name}({input}) → {preview}",
 		TurnLine:         "├─ TURN {turn}/{max} · IN {in} · OUT {out}",
-		StatusSegments:   []string{"host", "cwd", "git", "model", "ctx", "effort", "mode", "turn"},
+		StatusSegments:   []string{"host", "cwd", "git", "model", "ctx", "effort"},
 		StatusSep:        " │ ",
 		FaintAttr:        false,
 		StatusLabelColor: "#1D6B3B",
@@ -158,7 +158,7 @@ func Paperwhite() Theme {
 		ToolLine:    "  {name}({input}) → {preview}",
 		TurnLine:    "──────────────────────────\\n  ¹ in {in} · out {out} · turn {turn}/{max}",
 		// 纸白的世界是安静脚注:不抄全套 CC 底栏,只留会话本身的事
-		StatusSegments:   []string{"host", "cwd", "git", "model", "ctx", "effort", "mode", "turn"},
+		StatusSegments:   []string{"host", "cwd", "git", "model", "ctx", "effort"},
 		StatusSep:        " · ",
 		FaintAttr:        false,
 		StatusLabelColor: "#77776F",
@@ -190,7 +190,7 @@ func Spectrum() Theme {
 		TurnLine:         "  ✦ turn {turn}/{max} · in {in} out {out}",
 		ToolColors:       map[string]string{"grep": "#00E5FF", "bash": "#B8FF5C", "read_file": "#FF60FF", "edit_file": "#FF5C8A"},
 		StatusChips:      map[string]string{"mode": "#FF9CFF", "model": "#6FE3FF", "tokens": "#C9FCAA", "turn": "#FFD3A6"},
-		StatusSegments:   []string{"host", "cwd", "git", "model", "ctx", "effort", "mode", "turn"},
+		StatusSegments:   []string{"host", "cwd", "git", "model", "ctx", "effort"},
 		StatusSep:        " · ",
 		FaintAttr:        false,
 		StatusLabelColor: "#5E5580",
@@ -479,66 +479,34 @@ type BannerInfo struct {
 
 // BannerLines 渲染启动横幅(逐行;plain/line = 历史单行,无样式)。
 func (t Theme) BannerLines(info BannerInfo) []string {
-	switch t.Banner {
-	case "off":
+	if t.Banner == "off" {
 		return nil
-	case "quiet":
-		dim := styleOf(t.Colors.Dim)
-		faint := styleOf(t.Colors.Faint)
-		return []string{
-			dim.Render(fmt.Sprintf("minicode %s — %s", info.Version, info.Model)),
-			faint.Render(fmt.Sprintf("%s · %s 档 · %s · exit 退出", info.Provider, info.Mode, info.dirShort())),
-		}
-	case "boot":
-		dim := styleOf(t.Colors.Dim)
-		acc := styleOf(t.Colors.Accent)
-		bar := acc.Render("[0] minicode") + dim.Render(fmt.Sprintf(" │ %s │ %s │ %s", info.Model, info.dirShort(), info.Clock))
-		lines := []string{bar,
-			dim.Render(fmt.Sprintf("[00.02] CFG   provider=%s · tools armed", info.Provider)),
-			dim.Render(fmt.Sprintf("[00.03] LLM   %s linked", info.Model)),
-			dim.Render("[00.03] TUI   phosphor renderer ok"),
-		}
-		for _, row := range blockBanner {
-			lines = append(lines, acc.Render(row))
-		}
-		lines = append(lines,
-			dim.Render(fmt.Sprintf("PHOSPHOR BUILD v%s · CRT-1", info.Version)),
-			dim.Render(fmt.Sprintf("%s 档 · %s · exit 退出", info.Mode, info.dirShort())),
-		)
-		return lines
-	case "wordmark":
-		// 点阵大字标(#33 反馈):5 行 MINICODE 行级垂直渐变;版本号贴末行
-		// 右侧,其余信息(模型/目录/档位/退出)一概不留——状态行已有。
-		n := len(blockBanner)
-		lines := make([]string, 0, n)
-		for i, row := range blockBanner {
-			if i == n-1 {
-				lines = append(lines, t.rowGradient(row, i, n)+
-					styleOf(t.Colors.Dim).Render("  v"+info.Version))
-				continue
-			}
-			lines = append(lines, t.rowGradient(row, i, n))
-		}
-		return lines
-	default: // line:管道 = 历史一行(评测/测试口径);TTY = 点阵字标
-		// (#33 反馈:无主题的标识改成 minicode;无色,版本贴末行右侧)
-		if !info.IsTTY {
-			return []string{fmt.Sprintf(
-				"minicode 已启动 (provider=%s, model=%s, profile=%s, mode=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。",
-				info.Provider, info.Model, info.Profile, info.Mode, info.Dir)}
-		}
-		n := len(blockBanner)
-		lines := make([]string, 0, n)
-		for i, row := range blockBanner {
-			if i == n-1 {
-				lines = append(lines, row+"  v"+info.Version)
-				continue
-			}
-			lines = append(lines, row)
-		}
-		return lines
 	}
+	if !info.IsTTY { // 管道 = 历史一行(评测/测试口径,永不带 ANSI)
+		return []string{fmt.Sprintf(
+			"minicode 已启动 (provider=%s, model=%s, profile=%s, mode=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。",
+			info.Provider, info.Model, info.Profile, info.Mode, info.Dir)}
+	}
+	// TTY 字标全主题统一(#33 反馈:与霓虹同款)= 点阵 MINICODE + 末行版本;
+	// 渐变色标缺省取霓虹四色,主题自带渐变(如 spectrum)用自带的。
+	stops := t.BannerGradient
+	if len(stops) < 2 {
+		stops = neonStops
+	}
+	n := len(blockBanner)
+	lines := make([]string, 0, n)
+	for i, row := range blockBanner {
+		if i == n-1 {
+			lines = append(lines, gradientRows(stops, row, i, n)+styleOf(t.Colors.Dim).Render("  v"+info.Version))
+			continue
+		}
+		lines = append(lines, gradientRows(stops, row, i, n))
+	}
+	return lines
 }
+
+// neonStops 霓虹四色(字标统一用,#33)。
+var neonStops = []string{"#00E5FF", "#FF60FF", "#B8FF5C"}
 
 // dirShort 展示短形目录:没填 DirShort 时退回 Dir(兼容只填必填字段的调用方)。
 func (i BannerInfo) dirShort() string {
@@ -558,19 +526,19 @@ var blockBanner = []string{
 	"█   █ ███ █   █ ███  ███  ███  ███  ████",
 }
 
-// rowGradient 点阵字标的行级渐变(上→下插值);色标不可用退 Accent。
-func (t Theme) rowGradient(row string, i, n int) string {
-	if n < 2 || len(t.BannerGradient) < 2 {
-		return styleOf(t.Colors.Accent).Render(row)
+// gradientRows 点阵字标行级渐变(上→下插值;色标不可用退空样式)。
+func gradientRows(stops []string, row string, i, n int) string {
+	if n < 2 || len(stops) < 2 {
+		return row
 	}
 	pos := float64(i) / float64(n-1)
-	seg := pos * float64(len(t.BannerGradient)-1)
-	lo := minInt(int(seg), len(t.BannerGradient)-2)
+	seg := pos * float64(len(stops)-1)
+	lo := minInt(int(seg), len(stops)-2)
 	frac := seg - float64(lo)
-	ar, ag, ab, aok := parseHex(t.BannerGradient[lo])
-	br, bg, bb, bok := parseHex(t.BannerGradient[lo+1])
+	ar, ag, ab, aok := parseHex(stops[lo])
+	br, bg, bb, bok := parseHex(stops[lo+1])
 	if !aok || !bok {
-		return styleOf(t.Colors.Accent).Render(row)
+		return row
 	}
 	mix := func(a, b int) int { return a + int(float64(b-a)*frac) }
 	return styleOf(fmt.Sprintf("#%02X%02X%02X", mix(ar, br), mix(ag, bg), mix(ab, bb))).Render(row)

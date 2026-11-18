@@ -283,13 +283,14 @@ func TestInputBoxMenuSelection(t *testing.T) {
 	if !b.MenuOpen("/s") {
 		t.Fatalf("/s should open menu")
 	}
-	b.MoveSel("/s", 5) // 夹到底
+	// #33 反馈:上下回绕(首尾相接)。/s 候选 = /sessions,/status(2 条)
+	b.MoveSel("/s", 5) // 5 % 2 = 1 → /status
 	if name, ok := b.TakeSelected("/s"); !ok || name != "/status" {
-		t.Fatalf("want /stats, got %q ok=%v", name, ok)
+		t.Fatalf("wrap-down want /status, got %q ok=%v", name, ok)
 	}
-	b.MoveSel("/s", -3) // 夹到顶
-	if name, _ := b.TakeSelected("/s"); name != "/sessions" {
-		t.Fatalf("want /sessions, got %q", name)
+	b.MoveSel("/s", -3) // TakeSelected 已复位 0;0-3 → 回绕 1 → /status
+	if name, _ := b.TakeSelected("/s"); name != "/status" {
+		t.Fatalf("wrap-up want /status, got %q", name)
 	}
 	b.CloseMenu()
 	if _, ok := b.TakeSelected("/s"); ok {
@@ -333,18 +334,17 @@ func TestRedrawSeqShrinkClearsGhost(t *testing.T) {
 	}
 }
 
-
-// Tab 循环到边界即停(#33 反馈:末行不绕回首行)。
-func TestCycleSelClampsAtEnds(t *testing.T) {
+// Tab 首尾相接回绕(#33 反馈:能循环)。
+func TestCycleSelWraps(t *testing.T) {
 	b := newInputBox(&strings.Builder{}, nil)
 	b.DrawPrompt(theme.Plain(), "/")
-	for i := 0; i < 20; i++ {
-		if name, ok := b.CycleSel("/"); !ok || name == "" {
-			t.Fatalf("Tab 必须始终产出候选,第 %d 次 ok=%v", i, ok)
+	n := len(slashCommandList())
+	for i := 0; i < n-1; i++ { // n-1 次 → 停在末条
+		if _, ok := b.CycleSel("/"); !ok {
+			t.Fatalf("Tab 必须始终产出候选,第 %d 次", i)
 		}
 	}
-	// 20 次 Tab 后必停在最后一条(命令表末尾 /quit),绝不绕回 /new
-	if name, _ := b.CycleSel("/"); name != "/quit" {
-		t.Fatalf("Tab 到末行即停, got %q", name)
+	if name, _ := b.CycleSel("/"); name != slashCommandList()[0].Name {
+		t.Fatalf("末条再 Tab 绕回首条, got %q", name)
 	}
 }

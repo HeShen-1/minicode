@@ -37,6 +37,9 @@ var statusTTY bool
 // 独立 printStatus 静默(paperwhite 无框与管道路径保持打印)。
 var statusInBox bool
 
+// effortTick 当前的动效帧号(ticker 递增;渲染层只读)。
+var effortTick int
+
 // statusTheme 是 REPL 当前主题(包级单点:状态行、提示词、横幅、/theme 热切共用)。
 // 默认 plain:不设置主题时,一切输出与主题系统引入前一致。
 var statusTheme = theme.Plain()
@@ -142,12 +145,9 @@ func renderStatusLineW(s statusState, w int) string {
 				}
 				return dim("ctx ") + val(fmt.Sprintf("%d%% %s", pct, bars))
 			}
-			return dim("in ") + val(strconv.Itoa(s.TokensIn)) + dim(" out ") + val(strconv.Itoa(s.TokensOut))
+			return dim("ctx ") + val(kfmt(s.TokensIn)) + val("/") + val(kfmt(s.TokensOut))
 		case "effort":
-			if s.Effort == "" || s.Effort == "off" {
-				return ""
-			}
-			return dim("effort ") + val(s.Effort)
+			return renderEffortSeg(s.Effort, effortTick) // 彩色+旋转帧(#33)
 		case "mode":
 			m := string(s.Mode)
 			if statusTTY && m != "default" {
@@ -332,12 +332,9 @@ func rawSeg(name string, s statusState) string {
 			}
 			return fmt.Sprintf("ctx %d%% %s", pct, bars)
 		}
-		return "in " + strconv.Itoa(s.TokensIn) + " out " + strconv.Itoa(s.TokensOut)
+		return "ctx " + kfmt(s.TokensIn) + "/" + kfmt(s.TokensOut)
 	case "effort":
-		if s.Effort == "" || s.Effort == "off" {
-			return ""
-		}
-		return "effort " + s.Effort
+		return ansiStrip(renderEffortSeg(s.Effort, effortTick))
 	case "mode":
 		return string(s.Mode)
 	case "tokens":
@@ -361,4 +358,16 @@ func rawSeg(name string, s statusState) string {
 	default:
 		return "turn " + strconv.Itoa(s.Turn) + "/" + strconv.Itoa(s.MaxTurns)
 	}
+}
+
+// kfmt 紧凑计数(#33 状态行六段都要可见):1234 → 1.2k。
+func kfmt(n int) string {
+	if n < 1000 {
+		return strconv.Itoa(n)
+	}
+	f := float64(n) / 1000
+	if f < 10 {
+		return fmt.Sprintf("%.1fk", f)
+	}
+	return fmt.Sprintf("%dk", int(f))
 }

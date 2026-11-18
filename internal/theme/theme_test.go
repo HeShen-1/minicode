@@ -159,9 +159,5 @@ func TestLineBannerMascotOnlyOnTTY(t *testing.T) {
 	if !strings.Contains(tty[4], "v0.1.0") {
 		t.Fatalf("末行右侧带版本, got %q", tty)
 	}
-	for _, l := range tty {
-		if strings.Contains(l, "\x1b[") {
-			t.Fatalf("plain 吉祥物无 SGR(与管道同口径), got %q", l)
-		}
-	}
+	_ = tty // 字标带渐变 SGR(#33:全主题统一霓虹款);管道口径仍无 SGR
 }

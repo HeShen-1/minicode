@@ -165,7 +165,7 @@ func statusTabLines(info theme.BannerInfo, s statusState, themeName string) []st
 		row("档位", string(s.Mode)+"(Shift+Tab 切换)"),
 		row("主题", themeName+"(/theme 切换)"),
 		"",
-		row("effort", effortLabel(s.Effort)+"(/effort 切换)"),
+		row("effort", coloredEffort(s.Effort)+"(/effort 切换)"),
 		row("tokens", fmt.Sprintf("in %s · out %s(会话累计)", comma(s.TokensIn), comma(s.TokensOut))),
 		row("turn", fmt.Sprintf("%d/%d", s.Turn, s.MaxTurns)),
 		"",
@@ -294,4 +294,13 @@ func effortLabel(l string) string {
 		return "off"
 	}
 	return l
+}
+
+// coloredEffort 状态页的彩色档位(#33)。
+func coloredEffort(l string) string {
+	base := lipgloss.NewStyle()
+	if c := effortColor(l); c != "" {
+		return base.Foreground(lipgloss.Color(c)).Render(effortLabel(l))
+	}
+	return base.Render(effortLabel(l))
 }

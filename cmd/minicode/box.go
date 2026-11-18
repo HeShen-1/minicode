@@ -295,9 +295,11 @@ func ansiStrip(s string) string {
 type inputBox struct {
 	mu           sync.Mutex
 	out          io.Writer
-	width        func() int // 终端宽探测(测试注入假实现)
-	vis          int        // 可视行数预算(菜单/子框窗口高度,#33);0=未探测
-	statusText   string     // 状态行快照(#33):主 goroutine 算好文本存这,读 goroutine 只读(闭包直读 statusState 有数据竞争)
+	width        func() int  // 终端宽探测(测试注入假实现)
+	vis          int         // 可视行数预算(菜单/子框窗口高度,#33);0=未探测
+	statusText   string      // 状态行快照(#33):主 goroutine 算好文本存这,读 goroutine 只读(闭包直读 statusState 有数据竞争)
+	statusSnap   statusState // 渲染 statusText 时的状态快照(effort 动效 ticker 复算用,#33)
+	snapW        int
 	th           theme.Theme
 	height       int
 	active       bool
@@ -466,13 +468,7 @@ func (b *inputBox) MoveSel(buffer string, d int) {
 		b.menuSel = 0
 		return
 	}
-	b.menuSel += d
-	if b.menuSel < 0 {
-		b.menuSel = 0
-	}
-	if b.menuSel >= len(entries) {
-		b.menuSel = len(entries) - 1
-	}
+	b.menuSel = ((b.menuSel+d)%len(entries) + len(entries)) % len(entries) // 回绕(#33 反馈:首尾相接)
 }
 
 // TakeSelected 取选中命令名并复位;菜单收起或无上下文 ok=false。
@@ -525,6 +521,20 @@ func displayPrompt(th theme.Theme) string {
 	return th.Prompt
 }
 
+// SetStatusSnapshot 连快照一起存(effort ticker 换帧复算用,#33)。
+func (b *inputBox) SetStatusSnapshot(s statusState, w int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.statusSnap, b.snapW = s, w
+}
+
+// StatusSnapshot 读回快照与宽(ticker 用)。
+func (b *inputBox) StatusSnapshot() (statusState, int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.statusSnap, b.snapW
+}
+
 // SetStatusText 主 goroutine 专用:换入状态行快照(宽按当前终端)。
 func (b *inputBox) SetStatusText(text string) {
 	b.mu.Lock()
@@ -565,13 +575,7 @@ func (b *inputBox) PickerMove(d int) {
 	if n == 0 {
 		return
 	}
-	b.pickerSel += d
-	if b.pickerSel < 0 {
-		b.pickerSel = 0
-	}
-	if b.pickerSel >= n {
-		b.pickerSel = n - 1
-	}
+	b.pickerSel = ((b.pickerSel+d)%n + n) % n // 回绕(#33 反馈)
 }
 
 // PickerPick 取选中值并收框;子框没开 ok=false。
@@ -606,9 +610,6 @@ func (b *inputBox) CycleSel(buffer string) (string, bool) {
 	if len(entries) == 0 {
 		return "", false
 	}
-	b.menuSel++
-	if b.menuSel >= len(entries) {
-		b.menuSel = len(entries) - 1 // #33 反馈:Tab 到末行即停,不绕回首行
-	}
+	b.menuSel = (b.menuSel + 1) % len(entries) // 回绕(#33 反馈:Tab 首尾相接)
 	return entries[b.menuSel].Name, true
 }

@@ -25,8 +25,7 @@ func slashCommandList() []slashCmd {
 		{"/effort", "选择模型思考档位:off/low/medium/high(热切,底栏 effort 段即时显示)", "思考档位"},
 		{"/theme", "列出全部主题;/theme <名> 热切(内置四款,可在 .minicode.toml [themes.*] 自定义)", "主题热切"},
 		{"/help", "列出内置命令(本清单)", "本清单"},
-		{"/exit", "退出(同 exit / quit,或等待输入时按 Ctrl-C)", "退出"},
-		{"/quit", "退出(同 exit / quit,或等待输入时按 Ctrl-C)", "退出"},
+		{"/exit", "退出(同 exit,或等待输入时按 Ctrl-C)", "退出"},
 	}
 }
 
