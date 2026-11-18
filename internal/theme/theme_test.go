@@ -142,3 +142,27 @@ func TestBlockBannerRowsAligned(t *testing.T) {
 		}
 	}
 }
+
+// line 横幅的双形态(#31):管道 = 历史一行(评测口径逐字节);TTY = 吉祥物三行。
+func TestLineBannerMascotOnlyOnTTY(t *testing.T) {
+	p := Plain()
+	info := BannerInfo{Version: "0.1.0", Provider: "default", Model: "glm-5.3-flash",
+		Profile: "default", Mode: "default", Dir: "/tmp/p"}
+	pipe := p.BannerLines(info)
+	if len(pipe) != 1 || !strings.HasPrefix(pipe[0], "minicode 已启动 (provider=") {
+		t.Fatalf("管道必须历史一行, got %q", pipe)
+	}
+	info.IsTTY = true
+	tty := p.BannerLines(info)
+	if len(tty) != 3 {
+		t.Fatalf("TTY 吉祥物三行, got %q", tty)
+	}
+	if !strings.Contains(tty[1], "minicode v0.1.0") || !strings.Contains(tty[2], "glm-5.3-flash") {
+		t.Fatalf("吉祥物右侧带版本与模型, got %q", tty)
+	}
+	for _, l := range tty {
+		if strings.Contains(l, "\x1b[") {
+			t.Fatalf("plain 吉祥物无 SGR(与管道同口径), got %q", l)
+		}
+	}
+}

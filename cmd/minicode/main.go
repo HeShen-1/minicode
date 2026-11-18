@@ -462,8 +462,9 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		Opts:   config.GenerateOpts(), // #18:默认 nil = GLM thinking 关;MINI_AGENT_THINKING=1 显式开
 		Chrome: replChrome{},          // 进度行按主题着色(热切即时生效)
 	}
-	// 启动横幅 = 主题的第一屏(plain 的 "line" 形态与历史 printf 逐字节一致;
-	// 其余主题 quiet/boot/wordmark)。经 lipgloss.Writer:非 TTY 自动剥色。
+	// 启动横幅 = 主题的第一屏(plain 的 "line" 形态:管道与历史 printf 逐字节
+	// 一致,真终端换成吉祥物形态 #31;其余主题 quiet/boot/wordmark)。
+	// 经 lipgloss.Writer:非 TTY 自动剥色。
 	statusTheme.WriteBanner(lipgloss.Writer, theme.BannerInfo{
 		Version:  config.Version,
 		Provider: sel.Name,
@@ -471,6 +472,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		Profile:  config.Profile(),
 		Mode:     string(gate.Mode()),
 		Dir:      base,
+		IsTTY:    src.IsTTY(),
 	})
 	// 状态行(#24):启动即刷一行;此前提后刷时机不变;回合结束与 Shift+Tab
 	// 换档时各刷一次;/new 立即刷归零行(#25)。

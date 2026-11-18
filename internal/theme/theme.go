@@ -410,6 +410,7 @@ type BannerInfo struct {
 	Profile  string
 	Mode     string
 	Dir      string
+	IsTTY    bool // 真终端才有的形态(吉祥物横幅)走这里;管道恒 false
 }
 
 // BannerLines 渲染启动横幅(逐行;plain/line = 历史单行,无样式)。
@@ -447,10 +448,17 @@ func (t Theme) BannerLines(info BannerInfo) []string {
 			t.Gradient("minicode") + " " + dim.Render("v"+info.Version),
 			faint.Render(fmt.Sprintf("%s · %s · %s 档 · %s · exit 退出", info.Model, info.Provider, info.Mode, info.Dir)),
 		}
-	default: // line:历史一行,无样式(评测口径)
-		return []string{fmt.Sprintf(
-			"minicode 已启动 (provider=%s, model=%s, profile=%s, mode=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。",
-			info.Provider, info.Model, info.Profile, info.Mode, info.Dir)}
+	default: // line:管道 = 历史一行(评测/测试口径);TTY = CC 形态吉祥物横幅
+		if !info.IsTTY {
+			return []string{fmt.Sprintf(
+				"minicode 已启动 (provider=%s, model=%s, profile=%s, mode=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。",
+				info.Provider, info.Model, info.Profile, info.Mode, info.Dir)}
+		}
+		return []string{
+			"▄▀▀▀▀▄",
+			"█ ●● █  minicode v" + info.Version,
+			"▀▄▄▄▄▀  " + fmt.Sprintf("%s · %s · %s 档 · %s · exit 退出", info.Model, info.Profile, info.Mode, info.Dir),
+		}
 	}
 }
 

@@ -47,6 +47,11 @@ func newLineSource(in *os.File, out io.Writer) *lineSource {
 // Lines 提交行通道(与旧 Scanner 行通道同义)。
 func (s *lineSource) Lines() <-chan string { return s.lines }
 
+// IsTTY 报告行源是否在真终端上(cbreak 探测成功即终端):
+// TTY 专属铬件(吉祥物横幅、边框输入框)据此决定是否上场;
+// 管道/评测/测试恒 false,零 TTY 假设不变。
+func (s *lineSource) IsTTY() bool { return s.restore != nil }
+
 // ModeKeys Shift+Tab 换档信号通道。
 func (s *lineSource) ModeKeys() <-chan struct{} { return s.modeKeys }
 
