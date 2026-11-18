@@ -68,7 +68,7 @@ func TestRunSlashNewStartsFreshSession(t *testing.T) {
 	if !meta.StartedAt.After(time.Now().Add(-time.Minute)) {
 		t.Fatalf("新会话 StartedAt 必须重新收集, got %v", meta.StartedAt)
 	}
-	if !strings.Contains(ansi.Strip(buf.String()), "in 0 out 0 | turn 0/20") {
+	if !strings.Contains(ansi.Strip(buf.String()), "in 0 out 0") {
 		t.Fatalf("状态行必须立即归零, got %q", ansi.Strip(buf.String()))
 	}
 

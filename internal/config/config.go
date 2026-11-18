@@ -103,7 +103,47 @@ func Profile() string {
 // GenerateOpts 是发给 LanguageModel.Generate 的逃生舱参数(#18)。
 // 默认 nil = 全默认(anthropic 适配器里 GLM thinking 显式关);
 // MINI_AGENT_THINKING=1/on/true/yes 时显式开 thinking(吃 max_tokens 与延迟,想清楚再开)。
+// ValidEfforts effort 档位(#33):off=关 thinking;low/medium/high 映射
+// anthropic thinking_budget(1024/2048/3072,SDK 上限内)。
+var ValidEfforts = []string{"off", "low", "medium", "high"}
+
+// effortOpts effort → Generate 逃生舱参数(#33 /effort)。
+func effortOpts(level string) map[string]any {
+	switch level {
+	case "low":
+		return map[string]any{"thinking": true, "thinking_budget": 1024}
+	case "medium":
+		return map[string]any{"thinking": true, "thinking_budget": 2048}
+	case "high":
+		return map[string]any{"thinking": true, "thinking_budget": 3072}
+	}
+	return nil // off/未知:显式关(不写 = anthropic 默认关,#4 纪律)
+}
+
+// LoadEffort 读 [无段] effort 键(#33);非法值点名报错。
+func LoadEffort() (string, error) {
+	fc, err := loadFile()
+	if err != nil {
+		return "off", err
+	}
+	if fc.Effort == "" {
+		return "off", nil
+	}
+	for _, v := range ValidEfforts {
+		if strings.EqualFold(v, fc.Effort) {
+			return v, nil
+		}
+	}
+	return "", fmt.Errorf("effort %q 非法(合法: %s)", fc.Effort, strings.Join(ValidEfforts, "|"))
+}
+
+// EffortOptsFor 档位 → opts(REPL /effort 热切用,#33)。
+func EffortOptsFor(level string) map[string]any { return effortOpts(level) }
+
 func GenerateOpts() map[string]any {
+	if lvl, err := LoadEffort(); err == nil && lvl != "off" {
+		return effortOpts(lvl)
+	}
 	switch strings.ToLower(os.Getenv("MINI_AGENT_THINKING")) {
 	case "1", "true", "on", "yes":
 		return map[string]any{"thinking": true}
@@ -187,6 +227,7 @@ type fileConfig struct {
 	Providers       map[string]providerSpec `toml:"provider"`
 	Permissions     permissionsSpec         `toml:"permissions"`
 	Theme           string                  `toml:"theme"`
+	Effort          string                  `toml:"effort"`
 	Themes          map[string]themeSpec    `toml:"themes"`
 	UI              uiSpec                  `toml:"ui"`
 }

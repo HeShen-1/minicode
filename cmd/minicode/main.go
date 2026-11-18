@@ -307,22 +307,24 @@ func answerPrefix(line string) string {
 // slashState 是 /new、/theme、/resume 要摸到的 REPL 会话状态:指针直通 repl
 // 的活局部量,/new 在提问入口就地复位,不需要发明第二份状态。
 type slashState struct {
-	messages *[]llm.Message         // 跨轮对话历史(模型唯一的记忆;/resume 就地重建)
-	rec      *sessions.Recorder     // 会话事件流记录器
-	meta     *sessions.Meta         // 下一个会话文件的元信息(StartedAt 定文件名)
-	model    string                 // provider 实际模型 id(元信息必须同源)
-	status   *statusState           // 状态行数据(token/turn 计数在这里归零)
-	themes   map[string]theme.Theme // 全部可用主题(/theme 清单与热切)
-	base     string                 // 沙箱根(/resume 的路径解析)
-	reads    *tools.ReadTracker     // 已读登记簿(/resume 继承 read-before-edit 状态)
-	quit     *bool                  // /exit|/quit 置位,REPL 主循环据此退场
-	out      io.Writer              // 本地回显(消息/清单/报错;状态行走 printStatus)
-	box      *inputBox              // TTY 输入框:/resume 候选子框挂它(#33);非 TTY nil
-	refresh  func()                 // 状态行快照刷新(#33 评审:/new、/theme 后立即生效)
-	banner   func()                 // TTY 重印横幅(#33:主题切换后顶部标识跟着换)
-	src      *lineSource            // 查看器要拿它切 overlay 路由(#33 /status)
-	info     *theme.BannerInfo      // 状态页数据源(#33)
-	statusSt *statusState           // 同上(别名避撞字段名 status)
+	messages  *[]llm.Message         // 跨轮对话历史(模型唯一的记忆;/resume 就地重建)
+	rec       *sessions.Recorder     // 会话事件流记录器
+	meta      *sessions.Meta         // 下一个会话文件的元信息(StartedAt 定文件名)
+	model     string                 // provider 实际模型 id(元信息必须同源)
+	status    *statusState           // 状态行数据(token/turn 计数在这里归零)
+	themes    map[string]theme.Theme // 全部可用主题(/theme 清单与热切)
+	base      string                 // 沙箱根(/resume 的路径解析)
+	reads     *tools.ReadTracker     // 已读登记簿(/resume 继承 read-before-edit 状态)
+	quit      *bool                  // /exit|/quit 置位,REPL 主循环据此退场
+	out       io.Writer              // 本地回显(消息/清单/报错;状态行走 printStatus)
+	box       *inputBox              // TTY 输入框:/resume 候选子框挂它(#33);非 TTY nil
+	refresh   func()                 // 状态行快照刷新(#33 评审:/new、/theme 后立即生效)
+	banner    func()                 // TTY 重印横幅(#33:主题切换后顶部标识跟着换)
+	src       *lineSource            // 查看器要拿它切 overlay 路由(#33 /status)
+	info      *theme.BannerInfo      // 状态页数据源(#33)
+	statusSt  *statusState           // 同上(别名避撞字段名 status)
+	setEffort func(level string)     // /effort 热切(#33):改 agent opts + 底栏 + 快照
+	effort    *string                // 当前档位(setEffort nil 时直写)
 }
 
 // resumeInto 就地重建历史会话(--resume 与 /resume 共用一条语义):只重建
@@ -350,10 +352,17 @@ func runSlash(q string, st *slashState) bool {
 		*st.meta = sessions.CollectMeta()
 		st.meta.Model = st.model // 元信息与 provider 实际模型同源(同启动时)
 		resetSessionCounters(st.status)
-		if st.refresh != nil {
-			st.refresh() // 框下状态行立即归零(评审:否则滞后一轮)
+		if st.banner != nil {
+			st.banner() // #33 反馈:/new = 真正的新开:清屏重印横幅,旧内容进 scrollback
+			if st.refresh != nil {
+				st.refresh()
+			}
+		} else if st.refresh != nil {
+			st.refresh()
 		}
-		fmt.Fprintln(st.out, "已开启新会话:对话历史已清空,下一个问题落进全新会话文件;token/turn 已归零。")
+		if st.banner == nil {
+			fmt.Fprintln(st.out, "已开启新会话:对话历史已清空,下一个问题落进全新会话文件;token/turn 已归零。")
+		}
 		printStatus(*st.status) // 状态行立即体现归零
 		return true
 	case "/help":
@@ -418,6 +427,22 @@ func runSlash(q string, st *slashState) bool {
 	case "/exit", "/quit":
 		*st.quit = true
 		return true
+	case "/effort":
+		// 思考档位(#33):子框选 off/low/medium/high,热切即改 agent opts;
+		// 清单+说明留非 TTY。anthropic 协议映射 thinking_budget(1024/2048/3072)。
+		levels := config.ValidEfforts
+		descs := map[string]string{"off": "关 thinking(默认,#4 纪律)", "low": "budget 1024",
+			"medium": "budget 2048", "high": "budget 3072"}
+		if st.box != nil {
+			items := make([]string, 0, len(levels))
+			for _, l := range levels {
+				items = append(items, l+"  "+descs[l])
+			}
+			st.box.OpenPicker(items, levels, "/effort ")
+			return true
+		}
+		fmt.Fprintf(st.out, "当前 effort: %s。可选:off|low|medium|high(/effort <档>)。\n", *st.effort)
+		return true
 	case "/theme":
 		// 子框上下选(#33 反馈):名字+一句话,⏎ 即热切;清单打印留非 TTY
 		if st.box != nil {
@@ -445,6 +470,27 @@ func runSlash(q string, st *slashState) bool {
 		fmt.Fprintln(st.out, "切换:/theme <名>;自定义:在 .minicode.toml 写 [themes.<名>](base 派生,改哪个字段写哪个字段)。")
 		return true
 	default:
+		if lvl, ok := strings.CutPrefix(q, "/effort "); ok {
+			lvl = strings.TrimSpace(lvl)
+			valid := false
+			for _, v := range config.ValidEfforts {
+				if strings.EqualFold(v, lvl) {
+					valid, lvl = true, v
+					break
+				}
+			}
+			if !valid {
+				fmt.Fprintf(st.out, "未知 effort %q(合法: off|low|medium|high)。\n", lvl)
+				return true
+			}
+			if st.setEffort != nil {
+				st.setEffort(lvl)
+			} else {
+				*st.effort = lvl
+			}
+			fmt.Fprintf(st.out, "effort = %s。\n", lvl)
+			return true
+		}
 		if arg, ok := strings.CutPrefix(q, "/usage "); ok {
 			n, err := strconv.Atoi(strings.TrimSpace(arg))
 			if err != nil || n < 1 {
@@ -626,7 +672,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		Tools:  reg,
 		Out:    os.Stdout,
 		Events: rec,                   // agent loop 的 turn/message 事件走同一记录器
-		Opts:   config.GenerateOpts(), // #18:默认 nil = GLM thinking 关;MINI_AGENT_THINKING=1 显式开
+		Opts:   config.GenerateOpts(), // #18 + #33:[effort] 键/env 兜底;nil = thinking 关
 		Chrome: replChrome{},          // 进度行按主题着色(热切即时生效)
 	}
 	// 启动横幅 = 主题的第一屏(plain 的 "line" 形态:管道与历史 printf 逐字节
@@ -676,6 +722,12 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	refreshBoxStatus() // 评审:CtxWindow 赋值后再快照,首帧就带 ▰▱ 计量
 	printStatus(status)
 
+	effortLvl, err := config.LoadEffort()
+	if err != nil {
+		return fmt.Errorf("effort 配置: %w", err)
+	}
+	status.Effort = effortLvl
+	effortPtr := &effortLvl
 	messages := []llm.Message{} // 跨轮历史:模型唯一的记忆
 	quit := false
 	if resumeID != "" {
@@ -699,6 +751,13 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		out:      os.Stdout,
 		box:      bx,
 		refresh:  refreshBoxStatus,
+		setEffort: func(level string) { // /effort 热切(#33):agent opts 即时生效
+			*effortPtr = level
+			ag.Opts = config.EffortOptsFor(level)
+			status.Effort = level
+			refreshBoxStatus()
+		},
+		effort:   &status.Effort,
 		src:      src,
 		info:     &bannerInfo,
 		statusSt: &status,

@@ -100,7 +100,7 @@ func Plain() Theme {
 		ExitLine:         "再见!",
 		ToolLine:         "  [tool] {name}({input}) → {preview}",
 		TurnLine:         "  [turn {turn}/{max}] in={in} out={out}",
-		StatusSegments:   []string{"host", "cwd", "git", "model", "mode", "tokens", "turn"},
+		StatusSegments:   []string{"host", "cwd", "git", "model", "ctx", "effort", "mode", "turn"},
 		StatusSep:        " | ",
 		FaintAttr:        true, // SGR 2,历史行为(host/cwd/git 空字段整段隐去,旧断言只见 5 段)
 		StatusLabelColor: "",
@@ -129,7 +129,7 @@ func Phosphor() Theme {
 		ExitLine:         "─ SYSTEM HALT",
 		ToolLine:         "│ TOOL │ {name}({input}) → {preview}",
 		TurnLine:         "├─ TURN {turn}/{max} · IN {in} · OUT {out}",
-		StatusSegments:   []string{"host", "cwd", "git", "model", "mode", "tokens", "turn"},
+		StatusSegments:   []string{"host", "cwd", "git", "model", "ctx", "effort", "mode", "turn"},
 		StatusSep:        " │ ",
 		FaintAttr:        false,
 		StatusLabelColor: "#1D6B3B",
@@ -148,7 +148,7 @@ func Paperwhite() Theme {
 			Fg: "#191917", Dim: "#6E6E66", Faint: "#77776F", Accent: "#191917",
 			Ok: "#191917", Warn: "#B3423A", Err: "#B3423A",
 		},
-		Banner:      "quiet",
+		Banner:      "wordmark", // #33 反馈:纸白也要 minicode 字标(无渐变=墨色实心)
 		Prompt:      "▏ ",
 		PromptGlyph: "▏ ",
 		InputFrame:  "none", // 纸白的世界不画框:一条会呼吸的细线就是输入区
@@ -158,7 +158,7 @@ func Paperwhite() Theme {
 		ToolLine:    "  {name}({input}) → {preview}",
 		TurnLine:    "──────────────────────────\\n  ¹ in {in} · out {out} · turn {turn}/{max}",
 		// 纸白的世界是安静脚注:不抄全套 CC 底栏,只留会话本身的事
-		StatusSegments:   []string{"model", "mode", "tokens", "turn"},
+		StatusSegments:   []string{"host", "cwd", "git", "model", "ctx", "effort", "mode", "turn"},
 		StatusSep:        " · ",
 		FaintAttr:        false,
 		StatusLabelColor: "#77776F",
@@ -190,7 +190,7 @@ func Spectrum() Theme {
 		TurnLine:         "  ✦ turn {turn}/{max} · in {in} out {out}",
 		ToolColors:       map[string]string{"grep": "#00E5FF", "bash": "#B8FF5C", "read_file": "#FF60FF", "edit_file": "#FF5C8A"},
 		StatusChips:      map[string]string{"mode": "#FF9CFF", "model": "#6FE3FF", "tokens": "#C9FCAA", "turn": "#FFD3A6"},
-		StatusSegments:   []string{"host", "cwd", "git", "model", "mode", "tokens", "turn"},
+		StatusSegments:   []string{"host", "cwd", "git", "model", "ctx", "effort", "mode", "turn"},
 		StatusSep:        " · ",
 		FaintAttr:        false,
 		StatusLabelColor: "#5E5580",
@@ -348,9 +348,7 @@ func (t Theme) Validate() error {
 	default:
 		return fmt.Errorf("theme %q: 未知 banner %q(合法值: line|quiet|boot|wordmark|off)", t.Name, t.Banner)
 	}
-	if t.Banner == "wordmark" && len(t.BannerGradient) < 2 {
-		return fmt.Errorf("theme %q: wordmark 横幅需要 banner_gradient ≥2 个颜色", t.Name)
-	}
+	// wordmark 渐变可选:无渐变退 Accent 实心(纸白墨色、plain 无色,#33)
 	switch t.InputFrame {
 	case "", "none", "round", "double":
 	default:
@@ -364,9 +362,9 @@ func (t Theme) Validate() error {
 	}
 	for _, seg := range t.StatusSegments {
 		switch seg {
-		case "host", "cwd", "git", "model", "mode", "tokens", "turn":
+		case "host", "cwd", "git", "model", "ctx", "effort", "profile", "mode", "tokens", "turn":
 		default:
-			return fmt.Errorf("theme %q: 未知 status_segments 段 %q(合法段: host|cwd|git|model|profile|mode|tokens|turn)", t.Name, seg)
+			return fmt.Errorf("theme %q: 未知 status_segments 段 %q(合法段: host|cwd|git|model|ctx|effort|profile|mode|tokens|turn)", t.Name, seg)
 		}
 	}
 	return nil
@@ -522,18 +520,23 @@ func (t Theme) BannerLines(info BannerInfo) []string {
 			lines = append(lines, t.rowGradient(row, i, n))
 		}
 		return lines
-	default: // line:管道 = 历史一行(评测/测试口径);TTY = CC 形态吉祥物横幅
+	default: // line:管道 = 历史一行(评测/测试口径);TTY = 点阵字标
+		// (#33 反馈:无主题的标识改成 minicode;无色,版本贴末行右侧)
 		if !info.IsTTY {
 			return []string{fmt.Sprintf(
 				"minicode 已启动 (provider=%s, model=%s, profile=%s, mode=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。",
 				info.Provider, info.Model, info.Profile, info.Mode, info.Dir)}
 		}
-		return []string{
-			"▄▀▀▀▀▄",
-			"█ ●● █  minicode v" + info.Version,
-			// CC 同款:身份行下带模型与目录;退出提示压轴
-			"▀▄▄▄▄▀  " + fmt.Sprintf("%s · %s · exit 退出", info.Model, info.dirShort()),
+		n := len(blockBanner)
+		lines := make([]string, 0, n)
+		for i, row := range blockBanner {
+			if i == n-1 {
+				lines = append(lines, row+"  v"+info.Version)
+				continue
+			}
+			lines = append(lines, row)
 		}
+		return lines
 	}
 }
 

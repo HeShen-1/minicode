@@ -81,8 +81,7 @@ func TestValidateNamesTheBadToken(t *testing.T) {
 		{"named color ok 覆盖反例", Plain().Overlay(Theme{Colors: Colors{Fg: "chartreuse"}}), "colors.fg"},
 		{"bad banner", Plain().Overlay(Theme{Banner: "neon"}), "banner"},
 		{"missing placeholder", Plain().Overlay(Theme{ToolLine: "  {name}() → x"}), "tool_line"},
-		{"bad segment", Plain().Overlay(Theme{StatusSegments: []string{"model", "ctx"}}), "status_segments"},
-		{"wordmark 无渐变", Plain().Overlay(Theme{Banner: "wordmark"}), "banner_gradient"},
+		{"bad segment", Plain().Overlay(Theme{StatusSegments: []string{"model", "bogus"}}), "status_segments"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -122,8 +121,8 @@ func TestThemeSignatures(t *testing.T) {
 	if p := Phosphor(); p.Banner != "boot" || p.StatusSep != " │ " || !strings.Contains(p.ToolLine, "│ TOOL │") {
 		t.Fatal("phosphor: boot 横幅 / │ 分隔 / TOOL 标签是签名")
 	}
-	if pw := Paperwhite(); !pw.Light || pw.Answer != "" || pw.Banner != "quiet" {
-		t.Fatal("paperwhite: light / 空回答前缀 / quiet 横幅是签名")
+	if pw := Paperwhite(); !pw.Light || pw.Answer != "" || pw.Banner != "wordmark" {
+		t.Fatal("paperwhite: light / 空回答前缀 / wordmark 横幅是签名(#33:纸白也有字标)")
 	}
 	if s := Spectrum(); s.Banner != "wordmark" || len(s.BannerGradient) < 2 || s.Prompt != "❯ " {
 		t.Fatal("spectrum: wordmark 横幅 / 渐变色标 / ❯ 提示符是签名")
@@ -154,11 +153,11 @@ func TestLineBannerMascotOnlyOnTTY(t *testing.T) {
 	}
 	info.IsTTY = true
 	tty := p.BannerLines(info)
-	if len(tty) != 3 {
-		t.Fatalf("TTY 吉祥物三行, got %q", tty)
+	if len(tty) != 5 { // 点阵字标五行(#33 反馈:无主题标识改成 minicode)
+		t.Fatalf("TTY 点阵五行, got %q", tty)
 	}
-	if !strings.Contains(tty[1], "minicode v0.1.0") || !strings.Contains(tty[2], "glm-5.3-flash") {
-		t.Fatalf("吉祥物右侧带版本与模型, got %q", tty)
+	if !strings.Contains(tty[4], "v0.1.0") {
+		t.Fatalf("末行右侧带版本, got %q", tty)
 	}
 	for _, l := range tty {
 		if strings.Contains(l, "\x1b[") {

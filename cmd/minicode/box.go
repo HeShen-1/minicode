@@ -608,7 +608,7 @@ func (b *inputBox) CycleSel(buffer string) (string, bool) {
 	}
 	b.menuSel++
 	if b.menuSel >= len(entries) {
-		b.menuSel = 0
+		b.menuSel = len(entries) - 1 // #33 反馈:Tab 到末行即停,不绕回首行
 	}
 	return entries[b.menuSel].Name, true
 }

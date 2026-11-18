@@ -659,6 +659,10 @@ PHOSPHOR BUILD v0.1.0 · 60HZ · CRT-1</span>
     <li><b>spectrum 文本禁紫</b>(#33 反馈):正文/次级/强调走中性+青(#DDE4F2/#8A94A8/#5CE0FF),渐变去紫段(青→品红→柠);紫只留在主题历史里。</li>
     <li><b>/ 菜单全量滚动</b>:不再截断 4 条——全部命中命令进滚动窗口(选中居中,↑↓ 可达每一条),窗口高度按终端高自适应(去掉 100 列宽封顶,框随终端宽走)。</li>
     <li><b>TTY 默认主题 = spectrum</b>(#33 反馈「只有白色」):显式选择(--theme/toml theme 键)之外,真终端默认进 spectrum;管道/评测仍 plain。启动字标 = 5 行 MINICODE 点阵、行级垂直渐变(取自 C 色标),版本/模型/目录信息行压轴——即对比图 2 的 ASCII 门面。</li>
+    <li><b>字标全主题统一</b>(#33 反馈):plain 与 paperwhite 的 TTY 横幅 = 无渐变点阵 MINICODE(plain 无色、纸白墨色),版本贴末行右侧;spectrum 渐变、phosphor boot 自检不变。</li>
+    <li><b>菜单/Tab 到边界即停</b>:↑↓ 与 Tab 在命令列表两端夹取,不循环(末行不绕回首行)。</li>
+    <li><b>/new 真正新开</b>:TTY 清屏重印横幅(旧内容进 scrollback),token/turn 归零。</li>
+    <li><b>状态行统一六件套</b>:host·cwd·git·model·ctx·effort(+mode·turn),四主题同序;ctx = 窗口已知时 <code>42% ▰▰▱▱▱</code> 否则 in/out 文本;effort 由 <code>/effort</code>(子框选择 off/low/medium/high,映射 anthropic thinking_budget 1024/2048/3072,热切即改 agent opts)驱动,off 不显示。</li>
     <li><b>/sessions 子框</b>:与 /resume 同一只候选子框(时间+摘要,↑↓/⏎/Esc),选中即续聊;清单打印只留给非 TTY。</li>
     <li><b>用量报表</b>:标题 Accent、标签 Dim、按天带 in 占比条(≤16 格)+ 千位分隔;参考 OpenCode/CC 的结构化报表。</li>
     <li><b>换档指示</b>:Shift+Tab 不打提示行——档位内联进键位行与状态行,非 default 档变色(work=Ok/plan=Warn/yolo=Err);状态行档位色仅 TTY,管道逐字节不动。</li>

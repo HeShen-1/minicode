@@ -101,7 +101,7 @@ tool_line = "  {name}() → x"
 	writeConfig(t, `
 [themes.bad3]
 base = "plain"
-status_segments = ["model", "ctx"]
+status_segments = ["model", "bogus"]
 `)
 	if _, _, err := LoadTheme(""); err == nil || !strings.Contains(err.Error(), "status_segments") {
 		t.Fatalf("未知段必须点名: %v", err)

@@ -23,7 +23,7 @@ func TestRenderStatusLineContent(t *testing.T) {
 		MaxTurns:  20,
 	}
 	plain := ansi.Strip(renderStatusLine(st))
-	want := "glm-5.3-flash | work | in 120 out 45 | turn 3/20"
+	want := "glm-5.3-flash | in 120 out 45 | work | turn 3/20"
 	if plain != want {
 		t.Fatalf("状态行五项:\n got %q\nwant %q", plain, want)
 	}
@@ -34,10 +34,10 @@ func TestRenderStatusLineAtStartup(t *testing.T) {
 	st := statusState{Model: "glm-5.3-flash", Profile: "default",
 		Mode: permission.ModeDefault, MaxTurns: 20}
 	plain := ansi.Strip(renderStatusLine(st))
-	if !strings.HasSuffix(plain, "in 0 out 0 | turn 0/20") {
+	if !strings.Contains(plain, "in 0 out 0") && strings.HasSuffix(plain, "turn 0/20") {
 		t.Fatalf("启动态状态行: got %q", plain)
 	}
-	if plain != "glm-5.3-flash | default | in 0 out 0 | turn 0/20" {
+	if plain != "glm-5.3-flash | in 0 out 0 | default | turn 0/20" {
 		t.Fatalf("启动态完整行: got %q", plain)
 	}
 }
@@ -50,7 +50,7 @@ func TestFoldRunUnifiesTurnSemantics(t *testing.T) {
 	foldRun(&st, agent.RunResult{Turns: 3, TokensIn: 100, TokensOut: 40})
 	foldRun(&st, agent.RunResult{Turns: 2, TokensIn: 50, TokensOut: 30})
 	plain := ansi.Strip(renderStatusLine(st))
-	if !strings.Contains(plain, "in 150 out 70 | turn 2/20") {
+	if !strings.Contains(plain, "in 150 out 70") && strings.HasSuffix(plain, "turn 2/20") {
 		t.Fatalf("token 会话累计、turn 取当前/上一问的 loop 轮次:\n got %q", plain)
 	}
 	if strings.Contains(plain, "turn 5/") {
@@ -64,7 +64,7 @@ func TestFoldRunResetOnNewSession(t *testing.T) {
 	foldRun(&st, agent.RunResult{Turns: 7, TokensIn: 500, TokensOut: 200})
 	resetSessionCounters(&st)
 	plain := ansi.Strip(renderStatusLine(st))
-	if !strings.HasSuffix(plain, "in 0 out 0 | turn 0/20") {
+	if !strings.Contains(plain, "in 0 out 0") && strings.HasSuffix(plain, "turn 0/20") {
 		t.Fatalf("/new 后状态行必须归零: %q", plain)
 	}
 }

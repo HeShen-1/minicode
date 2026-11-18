@@ -22,6 +22,7 @@ func slashCommandList() []slashCmd {
 		{"/sessions", "列出本项目历史会话(同 minicode sessions)", "会话列表"},
 		{"/status", "全屏面板:运行状态/用量/总览/模型 四个 tab(←→ 切换,q 退出)", "运行面板"},
 		{"/usage", "全屏面板落在用量 tab:近 30 天用量、按天、按模型(同 /status)", "用量面板"},
+		{"/effort", "选择模型思考档位:off/low/medium/high(热切,底栏 effort 段即时显示)", "思考档位"},
 		{"/theme", "列出全部主题;/theme <名> 热切(内置四款,可在 .minicode.toml [themes.*] 自定义)", "主题热切"},
 		{"/help", "列出内置命令(本清单)", "本清单"},
 		{"/exit", "退出(同 exit / quit,或等待输入时按 Ctrl-C)", "退出"},

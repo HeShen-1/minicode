@@ -165,6 +165,7 @@ func statusTabLines(info theme.BannerInfo, s statusState, themeName string) []st
 		row("档位", string(s.Mode)+"(Shift+Tab 切换)"),
 		row("主题", themeName+"(/theme 切换)"),
 		"",
+		row("effort", effortLabel(s.Effort)+"(/effort 切换)"),
 		row("tokens", fmt.Sprintf("in %s · out %s(会话累计)", comma(s.TokensIn), comma(s.TokensOut))),
 		row("turn", fmt.Sprintf("%d/%d", s.Turn, s.MaxTurns)),
 		"",
@@ -285,4 +286,12 @@ func modelsTabLines(recs []sessionRec) []string {
 			m.Model, m.Sessions, comma(m.In), comma(m.Out), pct, acc.Render(strings.Repeat("█", w))))
 	}
 	return lines
+}
+
+// effortLabel 档位显示:空 = off。
+func effortLabel(l string) string {
+	if l == "" {
+		return "off"
+	}
+	return l
 }

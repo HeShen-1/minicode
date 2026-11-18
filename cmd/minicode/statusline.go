@@ -53,7 +53,8 @@ type statusState struct {
 	TokensOut int             // 会话累计输出 tokens(output 口径)
 	Turn      int             // 当前/上一问的 loop 轮次(与回合日志同口径,#25)
 	MaxTurns  int
-	CtxWindow int    // 近似 ctx 窗口 tokens;0=未知,底栏不显示计量(#33)
+	CtxWindow int    // 近似 ctx 窗口 tokens;0=未知,ctx 段退回 in/out 文本(#33)
+	Effort    string // 模型思考档位 off|low|medium|high(/effort,#33);空/off 不显示
 	User      string // 底栏 host 段的用户名(#31)
 	Host      string // 底栏 host 段的主机名(#31)
 	Cwd       string // 底栏 cwd 段(显示用短形,#31)
@@ -125,6 +126,28 @@ func renderStatusLineW(s statusState, w int) string {
 			return val(s.Model)
 		case "profile":
 			return val(s.Profile)
+		case "ctx":
+			if s.CtxWindow > 0 {
+				pct := (s.TokensIn + s.TokensOut) * 100 / s.CtxWindow
+				if pct > 100 {
+					pct = 100
+				}
+				bars := ""
+				for i := 0; i < 5; i++ {
+					if i < pct*5/100 {
+						bars += "▰"
+					} else {
+						bars += "▱"
+					}
+				}
+				return dim("ctx ") + val(fmt.Sprintf("%d%% %s", pct, bars))
+			}
+			return dim("in ") + val(strconv.Itoa(s.TokensIn)) + dim(" out ") + val(strconv.Itoa(s.TokensOut))
+		case "effort":
+			if s.Effort == "" || s.Effort == "off" {
+				return ""
+			}
+			return dim("effort ") + val(s.Effort)
 		case "mode":
 			m := string(s.Mode)
 			if statusTTY && m != "default" {
@@ -293,6 +316,28 @@ func rawSeg(name string, s statusState) string {
 		return s.Model
 	case "profile":
 		return s.Profile
+	case "ctx":
+		if s.CtxWindow > 0 {
+			pct := (s.TokensIn + s.TokensOut) * 100 / s.CtxWindow
+			if pct > 100 {
+				pct = 100
+			}
+			bars := ""
+			for i := 0; i < 5; i++ {
+				if i < pct*5/100 {
+					bars += "▰"
+				} else {
+					bars += "▱"
+				}
+			}
+			return fmt.Sprintf("ctx %d%% %s", pct, bars)
+		}
+		return "in " + strconv.Itoa(s.TokensIn) + " out " + strconv.Itoa(s.TokensOut)
+	case "effort":
+		if s.Effort == "" || s.Effort == "off" {
+			return ""
+		}
+		return "effort " + s.Effort
 	case "mode":
 		return string(s.Mode)
 	case "tokens":

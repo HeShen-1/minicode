@@ -25,7 +25,7 @@ func withTheme(t *testing.T, th theme.Theme) {
 func TestPlainChromeUnchanged(t *testing.T) {
 	withTheme(t, theme.Plain())
 	line := renderStatusLine(statusState{Model: "m", Profile: "p", Mode: permission.ModeDefault, TokensIn: 1, TokensOut: 2, Turn: 3, MaxTurns: 20})
-	if plain := ansi.Strip(line); plain != "m | default | in 1 out 2 | turn 3/20" {
+	if plain := ansi.Strip(line); plain != "m | in 1 out 2 | default | turn 3/20" {
 		t.Fatalf("剥色后文本形态, got %q", plain)
 	}
 	if !strings.Contains(line, "\x1b[2m") || !strings.Contains(line, "\x1b[38;5;243m") {
@@ -37,7 +37,7 @@ func TestPlainChromeUnchanged(t *testing.T) {
 func TestThemedChromeRendersThemeTokens(t *testing.T) {
 	withTheme(t, theme.Phosphor())
 	line := renderStatusLine(statusState{Model: "glm", Profile: "default", Mode: permission.ModeYolo, TokensIn: 7, TokensOut: 8, Turn: 1, MaxTurns: 20})
-	if plain := ansi.Strip(line); !strings.Contains(plain, "glm │ yolo │ in 7 out 8 │ turn 1/20") {
+	if plain := ansi.Strip(line); !strings.Contains(plain, "glm │ in 7 out 8 │ yolo │ turn 1/20") {
 		t.Fatalf("phosphor 状态行用 │ 分隔, got %q", plain)
 	}
 	if !strings.Contains(line, "\x1b[38;2;") {
@@ -121,16 +121,16 @@ func TestReplChromeToolAndTurnLines(t *testing.T) {
 func TestStatusLineNewSegments(t *testing.T) {
 	withTheme(t, theme.Plain())
 	s := statusState{Model: "glm", Profile: "p", Mode: permission.ModeYolo, TokensIn: 1, TokensOut: 2, Turn: 3, MaxTurns: 20}
-	if got := ansi.Strip(renderStatusLine(s)); got != "glm | yolo | in 1 out 2 | turn 3/20" {
+	if got := ansi.Strip(renderStatusLine(s)); got != "glm | in 1 out 2 | yolo | turn 3/20" {
 		t.Fatalf("空环境字段必须退回旧五段, got %q", got)
 	}
 	s.User, s.Host, s.Cwd, s.GitBranch = "river", "box", "~/w/P/minicode", "main"
-	if got := ansi.Strip(renderStatusLine(s)); got != "river@box | ~/w/P/minicode | git main | glm | yolo | in 1 out 2 | turn 3/20" {
+	if got := ansi.Strip(renderStatusLine(s)); got != "river@box | ~/w/P/minicode | git main | glm | in 1 out 2 | yolo | turn 3/20" {
 		t.Fatalf("满配底栏形态, got %q", got)
 	}
 	// 半配:只有 host 没有 git → 两个段都干干净净地消失
 	s.GitBranch = ""
-	if got := ansi.Strip(renderStatusLine(s)); got != "river@box | ~/w/P/minicode | glm | yolo | in 1 out 2 | turn 3/20" {
+	if got := ansi.Strip(renderStatusLine(s)); got != "river@box | ~/w/P/minicode | glm | in 1 out 2 | yolo | turn 3/20" {
 		t.Fatalf("空 git 段应隐去, got %q", got)
 	}
 }
@@ -223,8 +223,8 @@ func TestMascotBannerSlim(t *testing.T) {
 	if strings.Contains(joined, "default · default") || strings.Contains(joined, "minicode · default") {
 		t.Fatalf("横幅不重复档位信息, got %q", joined)
 	}
-	// CC 同款横幅:身份行下带模型与目录(#33 样式对齐)
-	if !strings.Contains(joined, "glm-5.3-flash · ~/w/P/minicode · exit 退出") {
-		t.Fatalf("模型+目录+退出提示齐备, got %q", joined)
+	// 点阵字标(#33 反馈:无主题标识=minicode);版本贴末行,信息行不再有
+	if !strings.Contains(joined, "████  v0.1.0") {
+		t.Fatalf("版本贴点阵末行右侧, got %q", joined)
 	}
 }

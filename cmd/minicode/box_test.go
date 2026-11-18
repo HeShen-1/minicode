@@ -332,3 +332,19 @@ func TestRedrawSeqShrinkClearsGhost(t *testing.T) {
 		t.Fatalf("收缩后必须清下方残留, got %q", seq)
 	}
 }
+
+
+// Tab 循环到边界即停(#33 反馈:末行不绕回首行)。
+func TestCycleSelClampsAtEnds(t *testing.T) {
+	b := newInputBox(&strings.Builder{}, nil)
+	b.DrawPrompt(theme.Plain(), "/")
+	for i := 0; i < 20; i++ {
+		if name, ok := b.CycleSel("/"); !ok || name == "" {
+			t.Fatalf("Tab 必须始终产出候选,第 %d 次 ok=%v", i, ok)
+		}
+	}
+	// 20 次 Tab 后必停在最后一条(命令表末尾 /quit),绝不绕回 /new
+	if name, _ := b.CycleSel("/"); name != "/quit" {
+		t.Fatalf("Tab 到末行即停, got %q", name)
+	}
+}

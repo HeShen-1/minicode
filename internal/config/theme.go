@@ -42,23 +42,23 @@ type themeColorsSpec struct {
 
 // themeSpec 是 [themes.<name>] 段。全部可选;零值 = 继承基座。
 type themeSpec struct {
-	Base           string          `toml:"base"`
-	Light          bool            `toml:"light"`
-	Colors         themeColorsSpec `toml:"colors"`
-	Banner         string          `toml:"banner"`
-	BannerGradient []string        `toml:"banner_gradient"`
-	Prompt         string          `toml:"prompt"`
-	Answer         string          `toml:"answer"`
-	ExitLine       string          `toml:"exit_line"`
-	InputFrame     string          `toml:"input_frame"`
-	Placeholder    string          `toml:"placeholder"`
-	InputLabel     string          `toml:"input_label"`
-	ToolLine       string          `toml:"tool_line"`
-	TurnLine       string          `toml:"turn_line"`
-	StatusSegments []string        `toml:"status_segments"`
-	StatusSep      string          `toml:"status_sep"`
-	StatusLabelColor string        `toml:"status_label_color"`
-	StatusValueColor string        `toml:"status_value_color"`
+	Base             string          `toml:"base"`
+	Light            bool            `toml:"light"`
+	Colors           themeColorsSpec `toml:"colors"`
+	Banner           string          `toml:"banner"`
+	BannerGradient   []string        `toml:"banner_gradient"`
+	Prompt           string          `toml:"prompt"`
+	Answer           string          `toml:"answer"`
+	ExitLine         string          `toml:"exit_line"`
+	InputFrame       string          `toml:"input_frame"`
+	Placeholder      string          `toml:"placeholder"`
+	InputLabel       string          `toml:"input_label"`
+	ToolLine         string          `toml:"tool_line"`
+	TurnLine         string          `toml:"turn_line"`
+	StatusSegments   []string        `toml:"status_segments"`
+	StatusSep        string          `toml:"status_sep"`
+	StatusLabelColor string          `toml:"status_label_color"`
+	StatusValueColor string          `toml:"status_value_color"`
 }
 
 // themesFromSpec 把内置主题 + 用户 [themes.*] 合成一张可用主题表。
@@ -90,20 +90,20 @@ func themesFromSpec(specs map[string]themeSpec) (map[string]theme.Theme, error) 
 				Fg: spec.Colors.Fg, Dim: spec.Colors.Dim, Faint: spec.Colors.Faint,
 				Accent: spec.Colors.Accent, Ok: spec.Colors.Ok, Warn: spec.Colors.Warn, Err: spec.Colors.Err,
 			},
-			Banner:            spec.Banner,
-			BannerGradient:    spec.BannerGradient,
-			Prompt:            spec.Prompt,
-			Answer:            spec.Answer,
-			ExitLine:          spec.ExitLine,
-			InputFrame:        spec.InputFrame,
-			Placeholder:       spec.Placeholder,
-			InputLabel:        spec.InputLabel,
-			ToolLine:          spec.ToolLine,
-			TurnLine:          spec.TurnLine,
-			StatusSegments:    spec.StatusSegments,
-			StatusSep:         spec.StatusSep,
-			StatusLabelColor:  spec.StatusLabelColor,
-			StatusValueColor:  spec.StatusValueColor,
+			Banner:           spec.Banner,
+			BannerGradient:   spec.BannerGradient,
+			Prompt:           spec.Prompt,
+			Answer:           spec.Answer,
+			ExitLine:         spec.ExitLine,
+			InputFrame:       spec.InputFrame,
+			Placeholder:      spec.Placeholder,
+			InputLabel:       spec.InputLabel,
+			ToolLine:         spec.ToolLine,
+			TurnLine:         spec.TurnLine,
+			StatusSegments:   spec.StatusSegments,
+			StatusSep:        spec.StatusSep,
+			StatusLabelColor: spec.StatusLabelColor,
+			StatusValueColor: spec.StatusValueColor,
 		})
 		if err := merged.Validate(); err != nil {
 			return nil, err
