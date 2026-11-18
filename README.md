@@ -16,10 +16,11 @@ minicode                      # 在任意项目目录启动;工具读写圈死�
 ## 能力一览
 
 - 问答 + 多轮工具循环:`read / write / edit / glob / grep / run_command`,20 轮上限;edit 强制 read-before-edit
+- 行式 TUI(#31):吉祥物启动横幅、边框输入框(逐键重绘、多行粘贴框内展开、空缓冲暗色占位)、CC 形态底栏(user@host · cwd · git 分支 · model · 档位 · tokens · turn)——全部按主题令牌渲染
 - 权限四档 `--mode default|work|plan|yolo`,REPL 内 Shift+Tab 热切;命令确认门(y 一次 / a 总是 / N 拒绝),判定落会话事件流可审计
 - 会话 JSONL 事件流(逐事件 fsync):`minicode sessions` 列表、`--resume <id>` 续聊、`minicode stats` 用量统计
 - task 子代理(隔离、报告回传、禁嵌套);单输出截断 + 对话边界摘要压缩
-- 内置斜杠命令(`/new` `/help` `/theme`),未知 `/xxx` 本地消化不发给模型
+- 内置斜杠命令全家桶(`/new` `/resume` `/sessions` `/stats` `/theme` `/help` `/exit`),未知 `/xxx` 本地消化不发给模型
 - 评测集 `minicode eval`:10 任务回归,改 prompt/代码后必跑
 
 ## 主题(配置即产品的第一块)
@@ -30,7 +31,7 @@ minicode                      # 在任意项目目录启动;工具读写圈死�
 minicode --theme spectrum     # 旗标选主题(优先级最高)
 ```
 
-REPL 内 `/theme` 看清单、`/theme <名>` 热切。自定义主题:在 `.minicode.toml` 写 `[themes.<名>]`,从内置 `base` 派生,改哪个字段写哪个字段(颜色、提示符、横幅、渐变、工具/回合行模板、状态行段序);typo 字段、非法颜色、缺占位符启动时点名报错。主题只属于 TTY:管道/评测/测试自动剥色,输出保持历史口径。完整示例见下方配置一节。
+REPL 内 `/theme` 看清单、`/theme <名>` 热切。自定义主题:在 `.minicode.toml` 写 `[themes.<名>]`,从内置 `base` 派生,改哪个字段写哪个字段(颜色、提示符、横幅、渐变、输入框形态 `input_frame` 与占位符、工具/回合行模板、状态行段序);typo 字段、非法颜色、缺占位符启动时点名报错。主题只属于 TTY:管道/评测/测试自动剥色,输出保持历史口径。完整示例见下方配置一节。
 
 ## 项目配置 `.minicode.toml`
 

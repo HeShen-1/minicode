@@ -50,6 +50,9 @@ type themeSpec struct {
 	Prompt         string          `toml:"prompt"`
 	Answer         string          `toml:"answer"`
 	ExitLine       string          `toml:"exit_line"`
+	InputFrame     string          `toml:"input_frame"`
+	Placeholder    string          `toml:"placeholder"`
+	InputLabel     string          `toml:"input_label"`
 	ToolLine       string          `toml:"tool_line"`
 	TurnLine       string          `toml:"turn_line"`
 	StatusSegments []string        `toml:"status_segments"`
@@ -92,6 +95,9 @@ func themesFromSpec(specs map[string]themeSpec) (map[string]theme.Theme, error) 
 			Prompt:            spec.Prompt,
 			Answer:            spec.Answer,
 			ExitLine:          spec.ExitLine,
+			InputFrame:        spec.InputFrame,
+			Placeholder:       spec.Placeholder,
+			InputLabel:        spec.InputLabel,
 			ToolLine:          spec.ToolLine,
 			TurnLine:          spec.TurnLine,
 			StatusSegments:    spec.StatusSegments,

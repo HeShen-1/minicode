@@ -1,0 +1,320 @@
+// 边框输入框(#31):CC 形态的行式输入区——顶边、内容行、底边,逐键原地重绘。
+// 不引 bubbletea:全部动作就是「光标上移 N 行 + 逐行清行重画 + 光标归位」,
+// REPL 的 select 循环与既有回显路径都不动。
+//
+// 分层:
+//   - renderBoxRows:纯函数(theme + 宽度 + 缓冲 → 行切片),不带光标控制,
+//     行内可带主题 SGR;测试不需要终端。
+//   - redrawSeq/collapseSeq/clearSeq:纯函数(物理行 → ANSI 序列),同样可测。
+//   - inputBox:有状态壳,唯一职责是记住屏上现有物理行数(height),
+//     让下一次重画知道从哪里开始清;读写各一 goroutine,自带锁。
+//
+// 竞态纪律:主题快照只由主 goroutine 在 DrawPrompt 时换入(锁内);读循环的
+// Redraw/Collapse/Clear 用快照渲染,绝不直接摸包级 statusTheme——/theme 热切
+// 与逐键重绘并发时,换装在下一个 DrawPrompt 生效,永远无数据竞争。
+package main
+
+import (
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+
+	"github.com/rivo/uniseg"
+	"charm.land/lipgloss/v2"
+
+	"github.com/HeShen-1/minicode/internal/theme"
+)
+
+// 框形字符集:round(CC 形态)与 double(磷光 CRT)。
+type frameCharset struct {
+	topL, topR, botL, botR, v, h string
+}
+
+var (
+	roundFrame  = frameCharset{"╭", "╮", "╰", "╯", "│", "─"}
+	doubleFrame = frameCharset{"╔", "╗", "╚", "╝", "║", "═"}
+)
+
+// renderBoxRows 画输入框的全部行:[顶边, 内容行…, 底边]。
+// width 是终端总宽;内容区 = width-4(左右边框+内边距各一)。内容超宽时
+// 尾部对齐保留(prompt 在行首,长文本掐头留尾,打字位置永远可见)。
+// 空缓冲显示 Placeholder(暗色);InputLabel 嵌在顶边(磷光的段落标签)。
+func renderBoxRows(th theme.Theme, width int, buffer string) []string {
+	cs := roundFrame
+	if th.InputFrame == "double" {
+		cs = doubleFrame
+	}
+	inner := width - 4
+	if inner < 8 {
+		inner = 8
+	}
+
+	border := lipgloss.NewStyle()
+	if th.Colors.Faint != "" {
+		border = border.Foreground(lipgloss.Color(th.Colors.Faint))
+	}
+	faint := lipgloss.NewStyle()
+	if th.Colors.Faint != "" {
+		faint = faint.Foreground(lipgloss.Color(th.Colors.Faint))
+	}
+	accent := lipgloss.NewStyle()
+	if th.Colors.Accent != "" {
+		accent = accent.Foreground(lipgloss.Color(th.Colors.Accent))
+	}
+
+	// 顶边(可嵌标签)
+	top := cs.h
+	topLen := 1
+	if th.InputLabel != "" {
+		label := " " + th.InputLabel + " "
+		top = cs.h + label + cs.h
+		topLen = 1 + len([]rune(label)) + 1
+	}
+	fill := inner + 2 - topLen
+	if fill < 0 {
+		fill = 0
+	}
+	topRow := border.Render(cs.topL + top + strings.Repeat(cs.h, fill) + cs.topR)
+
+	// 内容行:一行缓冲一行物理行(多行粘贴自然展开);prompt 令牌自带
+	// 尾随空格,不再额外补(与 replPrompt 同形)
+	var lines []string
+	if buffer == "" {
+		lines = []string{""}
+	} else {
+		lines = strings.Split(buffer, "\n")
+	}
+	rows := make([]string, 0, len(lines)+2)
+	rows = append(rows, topRow)
+	for _, ln := range lines {
+		var content string
+		if buffer == "" {
+			content = faint.Render(th.Placeholder)
+		} else {
+			content = accent.Render(th.Prompt) + ln
+		}
+		rows = append(rows, border.Render(cs.v)+" "+fitTail(content, inner)+" "+border.Render(cs.v))
+	}
+	rows = append(rows, border.Render(cs.botL+strings.Repeat(cs.h, inner+2)+cs.botR))
+	return rows
+}
+
+// fitTail 把(可能带 SGR 的)内容裁进 inner 显示宽:超宽掐头留尾加 …;
+// 不超宽右侧补空格,让右边框落在固定列。宽度按剥色后的显示宽计。
+func fitTail(s string, inner int) string {
+	plain := ansiStrip(s)
+	w := uniseg.StringWidth(plain)
+	switch {
+	case w <= inner:
+		return s + strings.Repeat(" ", inner-w)
+	case w > inner:
+		keep := inner - 1 // 给前导 … 留一格
+		// 从尾前切:找最大的尾前缀使其显示宽 ≤ keep(整 rune 推进)
+		rs := []rune(s)
+		var rev []rune
+		acc := 0
+		i := len(rs)
+		for acc < keep && i > 0 {
+			rw := uniseg.StringWidth(string(rs[i-1]))
+			if acc+rw > keep {
+				break
+			}
+			acc += rw
+			rev = append([]rune{rs[i-1]}, rev...)
+			i--
+		}
+		return "…" + string(rev) + strings.Repeat(" ", keep-acc)
+	}
+	return s
+}
+
+// cursorCol 内容行上打字点的列号(0 基,含左边框与内边距):
+// 截断时贴右(2+inner);否则 = 2 + prompt(自带尾随空格)与最后一行
+// 文本的显示宽。
+func cursorCol(th theme.Theme, buffer string, inner int) int {
+	last := ""
+	if buffer != "" {
+		ps := strings.Split(buffer, "\n")
+		last = ps[len(ps)-1]
+	}
+	w := uniseg.StringWidth(th.Prompt) + uniseg.StringWidth(last)
+	if w > inner {
+		return 2 + inner
+	}
+	return 2 + w
+}
+
+// redrawSeq 原地重画:先回到 prevH 行的顶(prevH>1 时上移),逐行清行写新行,
+// 最后把光标放回内容行打字点(底边上移一行 + 列定位)。
+func redrawSeq(rows []string, prevH int, cursorCol int) string {
+	var b strings.Builder
+	if prevH > 1 {
+		fmt.Fprintf(&b, "\x1b[%dA", prevH-1)
+	}
+	for i, r := range rows {
+		b.WriteString("\r\x1b[2K")
+		b.WriteString(r)
+		if i < len(rows)-1 {
+			b.WriteString("\r\n")
+		}
+	}
+	// 光标归位:从底边行上移一行到最后一行内容,再定位列
+	b.WriteString("\x1b[1A\r")
+	if cursorCol > 0 {
+		fmt.Fprintf(&b, "\x1b[%dC", cursorCol)
+	}
+	return b.String()
+}
+
+// collapseSeq 提交时收框:把框区域改写成回显文本(首行带 prompt,续行对齐
+// 缩进),多余物理行整段抹除(ED),光标落在最后一行文本末尾——后续
+// answerPrefix 的 "\n" 语义与旧路径完全一致。
+func collapseSeq(textRows []string, prevH int) string {
+	var b strings.Builder
+	if prevH > 1 {
+		fmt.Fprintf(&b, "\x1b[%dA", prevH-1)
+	}
+	n := prevH
+	if len(textRows) > n {
+		n = len(textRows)
+	}
+	for i := 0; i < n; i++ {
+		b.WriteString("\r\x1b[2K")
+		if i < len(textRows) {
+			b.WriteString(textRows[i])
+		}
+		if i < n-1 {
+			b.WriteString("\r\n")
+		}
+	}
+	// 光标到最后一行文本的末尾,并抹掉下方残留
+	if n > len(textRows) {
+		fmt.Fprintf(&b, "\x1b[%dA", n-len(textRows))
+	}
+	b.WriteString("\x1b[J")
+	return b.String()
+}
+
+// clearSeq 整框消失(EOF 退场):清掉全部物理行并把光标送回框顶,
+// 后续退出语落在框原来的位置,不留三行空白。
+func clearSeq(prevH int) string {
+	var b strings.Builder
+	if prevH > 1 {
+		fmt.Fprintf(&b, "\x1b[%dA", prevH-1)
+	}
+	for i := 0; i < prevH; i++ {
+		b.WriteString("\r\x1b[2K")
+		if i < prevH-1 {
+			b.WriteString("\r\n")
+		}
+	}
+	if prevH > 1 {
+		fmt.Fprintf(&b, "\x1b[%dA", prevH-1)
+	}
+	b.WriteString("\x1b[J")
+	return b.String()
+}
+
+// ansiStrip 剥掉 SGR 等 CSI 序列,取纯文本(宽度计算用)。
+func ansiStrip(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '[' {
+			j := i + 2
+			for j < len(s) && (s[j] < 0x40 || s[j] > 0x7e) {
+				j++
+			}
+			if j < len(s) {
+				i = j + 1
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
+}
+
+// inputBox 有状态壳:记住屏上物理行数,串行化读/主两个 goroutine 的画框动作。
+type inputBox struct {
+	mu     sync.Mutex
+	out    io.Writer
+	width  func() int // 终端宽探测(测试注入假实现)
+	th     theme.Theme
+	height int
+	active bool
+}
+
+func newInputBox(out io.Writer, width func() int) *inputBox {
+	return &inputBox{out: out, width: width}
+}
+
+// DrawPrompt 主 goroutine 专用:等待输入态的入场画(刷新主题快照)。
+func (b *inputBox) DrawPrompt(th theme.Theme, buffer string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.th = th
+	b.draw(buffer)
+	b.active = true
+}
+
+// Redraw 读循环专用:逐键重画(用快照主题)。
+func (b *inputBox) Redraw(buffer string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.active {
+		return
+	}
+	b.draw(buffer)
+}
+
+// Collapse 提交:框收成回显文本行,活动态复位。
+func (b *inputBox) Collapse(text string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.active {
+		return
+	}
+	indent := strings.Repeat(" ", uniseg.StringWidth(b.th.Prompt))
+	var rows []string
+	for i, ln := range strings.Split(text, "\n") {
+		if i == 0 {
+			rows = append(rows, b.th.Prompt+ln) // prompt 自带尾随空格,与 replPrompt 同形
+			continue
+		}
+		rows = append(rows, indent+ln)
+	}
+	fmt.Fprint(b.out, collapseSeq(rows, b.height))
+	b.height, b.active = 0, false
+}
+
+// Clear 整框消失(EOF)。
+func (b *inputBox) Clear() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.height > 0 {
+		fmt.Fprint(b.out, clearSeq(b.height))
+	}
+	b.height, b.active = 0, false
+}
+
+// IsActive 报告框是否在屏上(读循环据此决定 echo 走框重画还是旧行回显)。
+func (b *inputBox) IsActive() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.active
+}
+
+// draw 无锁本体:渲染 + 原地重画 + 记录新高度。
+func (b *inputBox) draw(buffer string) {
+	w := 80
+	if b.width != nil {
+		if got := b.width(); got > 0 {
+			w = got
+		}
+	}
+	rows := renderBoxRows(b.th, w, buffer)
+	fmt.Fprint(b.out, redrawSeq(rows, b.height, cursorCol(b.th, buffer, w-4)))
+	b.height = len(rows)
+}

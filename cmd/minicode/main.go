@@ -384,6 +384,11 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	// 等于把无回显的终端留给用户 shell。
 	src := newLineSource(os.Stdin, os.Stdout)
 	defer src.Restore()
+	// 边框输入框(#31):真终端 + 主题带框才装配;管道/评测/测试路径
+	// box 恒为 nil,回显逐字节保持历史行为。
+	if src.IsTTY() && (statusTheme.InputFrame == "round" || statusTheme.InputFrame == "double") {
+		src.EnableBox(newInputBox(os.Stdout, src.Width))
+	}
 	lines, modeKeys := src.Lines(), src.ModeKeys()
 	go src.run() // 独立 goroutine 读行,主循环才能同时 select 信号
 
@@ -508,9 +513,16 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		out:      os.Stdout,
 	}
 	for {
-		// 回到等输入态只从这一个出口重绘(Review #12/#13)。经 lipgloss.Writer:
-		// 主题化提示词在非 TTY 自动剥色,plain 本就无色、逐字节不变。
-		fmt.Fprint(lipgloss.Writer, replPrompt(src))
+		// 回到等输入态只从这一个出口重绘(Review #12/#13)。框形态(#31)
+		// 走 DrawPromptBox(自带主题快照与光标控制,直写终端);
+		// 行形态经 lipgloss.Writer:主题化提示词在非 TTY 自动剥色,
+		// plain 本就无色、逐字节不变。
+		if src.UseBox() {
+			fmt.Print("\n")
+			src.DrawPromptBox()
+		} else {
+			fmt.Fprint(lipgloss.Writer, replPrompt(src))
+		}
 		var line string
 		select {
 		case l, ok := <-lines:
@@ -525,6 +537,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			printStatus(status) // 状态行立刻反映新档位;提示行由循环顶统一重绘
 			continue
 		case <-sig:
+			src.ClearBox() // 等待输入时 Ctrl-C:框退场不留残影
 			fmt.Println("\n(已中断退出)")
 			return nil
 		}

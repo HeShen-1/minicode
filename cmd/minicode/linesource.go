@@ -16,6 +16,8 @@ import (
 	"io"
 	"os"
 	"sync"
+
+	"github.com/charmbracelet/x/term"
 )
 
 // lineSource 是 REPL 的行源。lines 语义同旧 Scanner 行通道(权限问询的
@@ -26,6 +28,7 @@ type lineSource struct {
 	lines    chan string
 	modeKeys chan struct{}
 	restore  func() // TTY 时还原 termios;非 TTY(或 cbreak 失败)为 nil → Scanner 路径
+	box      *inputBox // TTY 且主题带框时的输入框渲染器(#31);nil = 传统行回显
 
 	mu     sync.Mutex   // 保护 parser:读循环与 Current() 并发访问
 	parser *inputParser // TTY 路径的字节→事件状态机(含编辑缓冲)
@@ -51,6 +54,40 @@ func (s *lineSource) Lines() <-chan string { return s.lines }
 // TTY 专属铬件(吉祥物横幅、边框输入框)据此决定是否上场;
 // 管道/评测/测试恒 false,零 TTY 假设不变。
 func (s *lineSource) IsTTY() bool { return s.restore != nil }
+
+// EnableBox 装配边框输入框(#31):REPL 在 TTY 且主题 InputFrame 非 none 时调用。
+func (s *lineSource) EnableBox(b *inputBox) { s.box = b }
+
+// UseBox 报告是否走边框输入框形态(等待输入态画框,提交收框)。
+func (s *lineSource) UseBox() bool { return s.box != nil }
+
+// Width 终端宽探测:失败给 80(框宽的保守兜底)。
+func (s *lineSource) Width() int {
+	if w, _, err := term.GetSize(s.in.Fd()); err == nil && w > 0 {
+		return w
+	}
+	return 80
+}
+
+// DrawPromptBox 等待输入态的入场画:主 goroutine 在循环顶调用,
+// 把当前主题快照与编辑缓冲交给输入框(主题热切在下一个循环顶生效)。
+func (s *lineSource) DrawPromptBox() {
+	if s.box == nil {
+		return
+	}
+	s.mu.Lock()
+	buf := string(s.parser.runes)
+	s.mu.Unlock()
+	s.box.DrawPrompt(statusTheme, buf)
+}
+
+// ClearBox 把屏上的输入框整框抹掉(Ctrl-C 等信号退场路径;Ctrl-D 的清框
+// 已在 dispatch 的 evEOF 分支做过)。无框 = no-op。
+func (s *lineSource) ClearBox() {
+	if s.box != nil {
+		s.box.Clear()
+	}
+}
 
 // ModeKeys Shift+Tab 换档信号通道。
 func (s *lineSource) ModeKeys() <-chan struct{} { return s.modeKeys }
@@ -112,14 +149,25 @@ func (s *lineSource) Current() string {
 	return string(s.parser.runes)
 }
 
-// dispatch 派发解析事件:echo/erase 写回显流,line 进行通道,ShiftTab 进
-// 换档键通道(容量 1,连打合并)。返回 true = 输入流结束(evEOF)。
+// dispatch 派发解析事件:框在场时 echo/erase 走整框重画、提交先收框再进行
+// 通道;框不在场(非 TTY / 主题 none / agent 干活期间预打字)保持旧行回显,
+// 逐字节不变。返回 true = 输入流结束(evEOF,先清框再退)。
 func (s *lineSource) dispatch(evs []inputEvent) bool {
 	for _, e := range evs {
 		switch e.Kind {
 		case evEcho, evErase:
-			fmt.Fprint(s.out, e.Text)
+			if s.box != nil && s.box.IsActive() {
+				s.mu.Lock()
+				buf := string(s.parser.runes)
+				s.mu.Unlock()
+				s.box.Redraw(buf)
+			} else {
+				fmt.Fprint(s.out, e.Text)
+			}
 		case evLine:
+			if s.box != nil && s.box.IsActive() {
+				s.box.Collapse(e.Text)
+			}
 			s.lines <- e.Text
 		case evShiftTab:
 			select {
@@ -127,6 +175,9 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 			default: // 已有未消费信号:合并,解析不停摆
 			}
 		case evEOF:
+			if s.box != nil {
+				s.box.Clear()
+			}
 			return true
 		}
 	}

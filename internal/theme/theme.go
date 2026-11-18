@@ -53,6 +53,12 @@ type Theme struct {
 	Answer   string // 回答前缀("" = 正文直接开始,纸白/光谱的世界观)
 	ExitLine string // 退出语
 
+	// 边框输入框(#31):InputFrame 形态,none = 传统行回显(纸白的世界观)。
+	// Placeholder 是空缓冲时框内的暗色占位;InputLabel 嵌在顶边(磷光的段落标签)。
+	InputFrame  string // none | round | double
+	Placeholder string
+	InputLabel  string
+
 	ToolLine string // 工具行模板,占位符 {name} {input} {preview}
 	TurnLine string // 回合行模板,占位符 {turn} {max} {in} {out}
 
@@ -78,6 +84,8 @@ func Plain() Theme {
 		Banner:            "line",
 		Prompt:            "你> ",
 		Answer:            "agent> ",
+		InputFrame:        "round", // CC 形态边框输入框(#31);管道/测试永不画框
+		Placeholder:       `试试 "帮我看看这个仓库的结构"`,
 		ExitLine:          "再见!",
 		ToolLine:          "  [tool] {name}({input}) → {preview}",
 		TurnLine:          "  [turn {turn}/{max}] in={in} out={out}",
@@ -102,6 +110,9 @@ func Phosphor() Theme {
 		},
 		Banner:  "boot",
 		Prompt:  "▸ ",
+		InputFrame:  "double",
+		Placeholder: "AWAITING INPUT ─ 试试问点什么",
+		InputLabel:  "INPUT",
 		Answer:  "├─ ",
 		ExitLine: "─ SYSTEM HALT",
 		ToolLine: "│ TOOL │ {name}({input}) → {preview}",
@@ -127,6 +138,8 @@ func Paperwhite() Theme {
 		},
 		Banner:  "quiet",
 		Prompt:  "▏ ",
+		InputFrame:  "none", // 纸白的世界不画框:一条会呼吸的细线就是输入区
+		Placeholder: "写点什么,或输入 / 命令",
 		Answer:  "", // 正文直接开始:纸白的世界观没有 "agent>" 这个声音
 		ExitLine: "— 再见 —",
 		ToolLine: "  {name}({input}) → {preview}",
@@ -155,6 +168,8 @@ func Spectrum() Theme {
 		BannerGradient: []string{"#6B50FF", "#FF60FF", "#00E5FF", "#B8FF5C"},
 		Prompt:         "❯ ",
 		Answer:         "",
+		InputFrame:     "round",
+		Placeholder:    "想做什么?",
 		ExitLine:       "✦ bye",
 		ToolLine:       "  ⌁ {name}({input}) → {preview}",
 		TurnLine:       "  ✦ turn {turn}/{max} · in {in} out {out}",
@@ -231,6 +246,15 @@ func (t Theme) Overlay(src Theme) Theme {
 	if src.ExitLine != "" {
 		out.ExitLine = src.ExitLine
 	}
+	if src.InputFrame != "" {
+		out.InputFrame = src.InputFrame
+	}
+	if src.Placeholder != "" {
+		out.Placeholder = src.Placeholder
+	}
+	if src.InputLabel != "" {
+		out.InputLabel = src.InputLabel
+	}
 	if src.ToolLine != "" {
 		out.ToolLine = src.ToolLine
 	}
@@ -291,6 +315,11 @@ func (t Theme) Validate() error {
 	}
 	if t.Banner == "wordmark" && len(t.BannerGradient) < 2 {
 		return fmt.Errorf("theme %q: wordmark 横幅需要 banner_gradient ≥2 个颜色", t.Name)
+	}
+	switch t.InputFrame {
+	case "", "none", "round", "double":
+	default:
+		return fmt.Errorf("theme %q: 未知 input_frame %q(合法值: none|round|double)", t.Name, t.InputFrame)
 	}
 	if err := hasPlaceholders(t.ToolLine, "{name}", "{input}", "{preview}"); err != nil {
 		return fmt.Errorf("theme %q tool_line: %w", t.Name, err)
