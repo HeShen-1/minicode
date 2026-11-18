@@ -188,6 +188,7 @@ type fileConfig struct {
 	Permissions     permissionsSpec         `toml:"permissions"`
 	Theme           string                  `toml:"theme"`
 	Themes          map[string]themeSpec    `toml:"themes"`
+	UI              uiSpec                  `toml:"ui"`
 }
 
 // permissionsSpec 是 [permissions] 段:命令前缀规则与禁写 glob(#17)。
@@ -616,3 +617,24 @@ func resolveNamedChecks(name string, spec providerSpec) (Selection, error) {
 	}
 	return sel, nil
 }
+
+// uiSpec 是 [ui] 段(#33):终端外观杂项的配置口(配置即产品)。
+type uiSpec struct {
+	ContextWindow int `toml:"context_window"` // 近似 ctx 窗口 tokens;0=未知,底栏不显示计量
+}
+
+// LoadUI 解析 [ui] 段(#33):无 toml/无段 → 零值(context_window=0 → 不显示);
+// 负数显式报错,绝不静默吞。
+func LoadUI() (UISpec, error) {
+	fc, err := loadFile()
+	if err != nil {
+		return UISpec{}, err
+	}
+	if fc.UI.ContextWindow < 0 {
+		return UISpec{}, fmt.Errorf("ui.context_window 不能为负( got %d)", fc.UI.ContextWindow)
+	}
+	return UISpec{ContextWindow: fc.UI.ContextWindow}, nil
+}
+
+// UISpec 是 LoadUI 的导出形态。
+type UISpec = uiSpec

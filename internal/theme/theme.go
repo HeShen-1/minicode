@@ -61,7 +61,11 @@ type Theme struct {
 	InputLabel  string
 
 	ToolLine string // 工具行模板,占位符 {name} {input} {preview}
-	TurnLine string // 回合行模板,占位符 {turn} {max} {in} {out}
+
+	// 逐工具着色与底栏徽章(#33 光谱专属):nil = 不启用(单色世界)。
+	ToolColors  map[string]string
+	StatusChips map[string]string
+	TurnLine    string // 回合行模板,占位符 {turn} {max} {in} {out}
 
 	// 状态行:段序 + 分隔符 + 两级颜色。FaintAttr 是 plain 的兼容位:
 	// 历史输出里"暗级"(状态行标签、思考占位)是 SGR 2 faint 属性而非颜色,
@@ -178,6 +182,8 @@ func Spectrum() Theme {
 		ExitLine:         "✦ bye",
 		ToolLine:         "  ⌁ {name}({input}) → {preview}",
 		TurnLine:         "  ✦ turn {turn}/{max} · in {in} out {out}",
+		ToolColors:       map[string]string{"grep": "#00E5FF", "bash": "#B8FF5C", "read_file": "#FF60FF", "edit_file": "#FF5C8A"},
+		StatusChips:      map[string]string{"mode": "#FF9CFF", "model": "#6FE3FF", "tokens": "#C9FCAA", "turn": "#FFD3A6"},
 		StatusSegments:   []string{"host", "cwd", "git", "model", "profile", "mode", "tokens", "turn"},
 		StatusSep:        " · ",
 		FaintAttr:        false,
@@ -267,6 +273,12 @@ func (t Theme) Overlay(src Theme) Theme {
 		out.ToolLine = src.ToolLine
 	}
 	if src.TurnLine != "" {
+		if len(src.ToolColors) > 0 {
+			out.ToolColors = src.ToolColors
+		}
+		if len(src.StatusChips) > 0 {
+			out.StatusChips = src.StatusChips
+		}
 		out.TurnLine = src.TurnLine
 	}
 	if len(src.StatusSegments) > 0 {
@@ -308,6 +320,12 @@ func (t Theme) Validate() error {
 	}
 	for _, c := range t.BannerGradient {
 		colors["banner_gradient"] = c
+	}
+	for _, c := range t.ToolColors {
+		colors["tool_colors"] = c
+	}
+	for _, c := range t.StatusChips {
+		colors["status_chips"] = c
 	}
 	for name, v := range colors {
 		if err := validColor(v); err != nil {
@@ -422,7 +440,7 @@ func (t Theme) faintStyle() lipgloss.Style {
 // %v/%q 的值格式与主题系统之前完全一致(评测可比)。
 func (t Theme) RenderToolLine(name string, input map[string]any, preview string) string {
 	return strings.NewReplacer(
-		"{name}", styleOf(t.Colors.Accent).Render(name),
+		"{name}", styleOf(t.ToolColor(name)).Render(name),
 		"{input}", styleOf(t.Colors.Dim).Render(fmt.Sprintf("%v", input)),
 		"{preview}", styleOf(t.Colors.Dim).Render(strconv.Quote(preview)),
 	).Replace(t.ToolLine)
@@ -599,4 +617,26 @@ func (t Theme) WriteBanner(w io.Writer, info BannerInfo) {
 // RenderWhisper 耳语行(#33):状态变化时的一行暗级提示,不淡出(line-mode 纪律)。
 func (t Theme) RenderWhisper(s string) string {
 	return t.faintStyle().Render(s)
+}
+
+// ToolColors 逐工具着色(#33 光谱):工具名 → 前景色;未列出的工具退回
+// Accent。单色世界(磷光/纸白)不设此表,天然退化为单色。
+func (t Theme) ToolColor(name string) string {
+	if c, ok := t.ToolColors[name]; ok {
+		return c
+	}
+	return t.Colors.Accent
+}
+
+// ChipStyle 光谱底栏徽章(#33):前景=段色,背景=段色 15% 混入深紫底
+// (#0B0714 的近似,装饰性,不追求逐终端一致)。
+func ChipStyle(fg string) lipgloss.Style {
+	st := lipgloss.NewStyle().Foreground(lipgloss.Color(fg))
+	r, g, b, ok := parseHex(fg)
+	if !ok {
+		return st
+	}
+	const br, bg, bb = 0x0B, 0x07, 0x14
+	mix := func(f, base int) int { return f*15/100 + base*85/100 }
+	return st.Background(lipgloss.Color(fmt.Sprintf("#%02X%02X%02X", mix(r, br), mix(g, bg), mix(b, bb))))
 }

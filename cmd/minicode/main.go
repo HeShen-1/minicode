@@ -550,6 +550,11 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		MaxTurns: config.MaxTurns,
 	}
 	fillHostCwdGit(&status, base) // 底栏环境段(#31):user@host / cwd / git 分支
+	if ui, uierr := config.LoadUI(); uierr != nil {
+		return fmt.Errorf("ui 配置: %w", uierr)
+	} else if ui.ContextWindow > 0 {
+		status.CtxWindow = ui.ContextWindow
+	}
 	printStatus(status)
 
 	messages := []llm.Message{} // 跨轮历史:模型唯一的记忆

@@ -22,8 +22,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/rivo/uniseg"
 	"charm.land/lipgloss/v2"
+	"github.com/rivo/uniseg"
 
 	"github.com/HeShen-1/minicode/internal/agent"
 	"github.com/HeShen-1/minicode/internal/permission"
@@ -39,17 +39,18 @@ func SetStatusTheme(t theme.Theme) { statusTheme = t }
 
 // statusState 是状态行的全部输入(纯数据)。
 type statusState struct {
-	Model      string          // provider 选出的模型 id
-	Profile    string          // 当前 prompt profile(config)
-	Mode       permission.Mode // 当前权限档位(Shift+Tab 热切)
-	TokensIn   int             // 会话累计输入 tokens(input 口径,#4)
-	TokensOut  int             // 会话累计输出 tokens(output 口径)
-	Turn       int             // 当前/上一问的 loop 轮次(与回合日志同口径,#25)
-	MaxTurns   int             // 单轮循环上限
-	User       string          // 底栏 host 段的用户名(#31)
-	Host       string          // 底栏 host 段的主机名(#31)
-	Cwd        string          // 底栏 cwd 段(显示用短形,#31)
-	GitBranch  string          // 底栏 git 段;空(非 git 项目)整段隐去(#31)
+	Model     string          // provider 选出的模型 id
+	Profile   string          // 当前 prompt profile(config)
+	Mode      permission.Mode // 当前权限档位(Shift+Tab 热切)
+	TokensIn  int             // 会话累计输入 tokens(input 口径,#4)
+	TokensOut int             // 会话累计输出 tokens(output 口径)
+	Turn      int             // 当前/上一问的 loop 轮次(与回合日志同口径,#25)
+	MaxTurns  int
+	CtxWindow int    // 近似 ctx 窗口 tokens;0=未知,底栏不显示计量(#33)
+	User      string // 底栏 host 段的用户名(#31)
+	Host      string // 底栏 host 段的主机名(#31)
+	Cwd       string // 底栏 cwd 段(显示用短形,#31)
+	GitBranch string // 底栏 git 段;空(非 git 项目)整段隐去(#31)
 }
 
 // foldRun 把一轮结果折进状态行(#25):token 是会话累计(input+output 口径,#4),
@@ -127,7 +128,7 @@ func renderStatusLineW(s statusState, w int) string {
 	}
 	segs := make([]string, 0, len(t.StatusSegments))
 	for _, name := range t.StatusSegments {
-		if r := seg(name); r != "" {
+		if r := chipSeg(name, s, seg); r != "" {
 			segs = append(segs, r)
 		}
 	}
@@ -241,4 +242,62 @@ func readGitHead(base string) (string, error) {
 	}
 	h, err := os.ReadFile(filepath.Join(strings.TrimSpace(dir), "HEAD"))
 	return string(h), err
+}
+
+// chipSeg 光谱徽章(#33):StatusChips 命中的段整段重排为无色文本再上徽章
+// 样式;未命中的段走原 seg(plain 契约逐字节不动)。
+func chipSeg(name string, s statusState, fallback func(string) string) string {
+	fg, ok := statusTheme.StatusChips[name]
+	if !ok {
+		return fallback(name)
+	}
+	raw := rawSeg(name, s)
+	if raw == "" {
+		return ""
+	}
+	return theme.ChipStyle(fg).Render(raw)
+}
+
+// rawSeg 徽章段的纯文本(无 SGR;tokens 段在窗口已知时带 ▰▱ 近似计量)。
+func rawSeg(name string, s statusState) string {
+	switch name {
+	case "host":
+		if s.User == "" || s.Host == "" {
+			return ""
+		}
+		return s.User + "@" + s.Host
+	case "cwd":
+		return s.Cwd
+	case "git":
+		if s.GitBranch == "" {
+			return ""
+		}
+		return "git " + s.GitBranch
+	case "model":
+		return s.Model
+	case "profile":
+		return s.Profile
+	case "mode":
+		return string(s.Mode)
+	case "tokens":
+		base := "in " + strconv.Itoa(s.TokensIn) + " out " + strconv.Itoa(s.TokensOut)
+		if s.CtxWindow > 0 {
+			pct := (s.TokensIn + s.TokensOut) * 100 / s.CtxWindow
+			if pct > 100 {
+				pct = 100
+			}
+			bars := ""
+			for i := 0; i < 5; i++ {
+				if i < pct*5/100 {
+					bars += "▰"
+				} else {
+					bars += "▱"
+				}
+			}
+			base += " " + bars + " " + strconv.Itoa(pct) + "%"
+		}
+		return base
+	default:
+		return "turn " + strconv.Itoa(s.Turn) + "/" + strconv.Itoa(s.MaxTurns)
+	}
 }
