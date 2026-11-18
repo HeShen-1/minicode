@@ -90,7 +90,11 @@ func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState, pic
 	for _, ln := range lines {
 		var content string
 		if buffer == "" {
-			content = faint.Render(th.Placeholder)
+			ph := faint
+			if th.FaintAttr && th.StatusValueColor != "" { // plain: faint attr reads as bright text on some terminals, use solid gray instead
+				ph = lipgloss.NewStyle().Foreground(lipgloss.Color(th.StatusValueColor))
+			}
+			content = ph.Render(th.Placeholder)
 		} else {
 			content = accent.Render(displayPrompt(th)) + ln
 		}
@@ -336,6 +340,9 @@ func (b *inputBox) DrawPrompt(th theme.Theme, buffer string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.th = th
+	if !b.active {
+		fmt.Fprint(b.out, "\n") // Fresh placement after output finishes; pure redraw when box already on screen (shift+tab loop-back), no newline
+	}
 	b.draw(buffer)
 	b.active = true
 }
@@ -570,4 +577,20 @@ func (b *inputBox) pickerStateOf() pickerState {
 		b.pickerSel = len(b.pickerItems) - 1
 	}
 	return pickerState{open: true, sel: b.pickerSel, items: b.pickerItems}
+}
+
+// CycleSel Tab cycles through candidates(#33): selection wraps and returns the selected full name.
+// When the common prefix already equals the buffer, continuing to Tab no longer "looks unresponsive".
+func (b *inputBox) CycleSel(buffer string) (string, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	entries := slashMenuEntries(buffer, 4)
+	if len(entries) == 0 {
+		return "", false
+	}
+	b.menuSel++
+	if b.menuSel >= len(entries) {
+		b.menuSel = 0
+	}
+	return entries[b.menuSel].Name, true
 }

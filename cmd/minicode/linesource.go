@@ -236,12 +236,19 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 			}
 		case evTab: // 斜杠补全(#31 实机反馈):就地改缓冲并整框重画;
 			// 不在命令上下文时是 no-op——制表符永远不进缓冲。
+			// 公共前缀=已敲内容时,继续 Tab 在候选间循环到全名(#33 实机反馈)。
 			if s.box != nil && s.box.IsActive() {
 				s.mu.Lock()
-				if comp, ok := completeSlash(string(s.parser.runes)); ok {
-					s.parser.runes = []rune(comp)
-				}
 				buf := string(s.parser.runes)
+				if comp, ok := completeSlash(buf); ok {
+					s.parser.runes = []rune(comp)
+					buf = comp
+				} else if s.box.MenuOpen(buf) {
+					if name, ok := s.box.CycleSel(buf); ok {
+						s.parser.runes = []rune(name)
+						buf = name
+					}
+				}
 				s.mu.Unlock()
 				s.box.Redraw(buf)
 			}

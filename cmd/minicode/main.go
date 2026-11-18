@@ -624,7 +624,9 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		// 行形态经 lipgloss.Writer:主题化提示词在非 TTY 自动剥色,
 		// plain 本就无色、逐字节不变。
 		if src.UseBox() {
-			fmt.Print("\n")
+			// Fresh placement \n handled inside DrawPrompt (only when box not on screen):
+			// 新落位的换行收进 DrawPrompt(仅框不在屏时);shift+tab 回环是纯重画,
+			// 在这里补换行会每按一次把整框下推一行、顶边框叠一层(实机截图 9)
 			src.DrawPromptBox()
 		} else {
 			fmt.Fprint(lipgloss.Writer, replPrompt(src))
