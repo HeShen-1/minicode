@@ -178,12 +178,13 @@ func Spectrum() Theme {
 		Name:  "spectrum",
 		Desc:  "光谱霓虹 · 深紫夜 · 渐变字标(方向 C)",
 		Light: false,
+		// 文本禁紫(#33 反馈):正文/强调/次级走中性或青系,渐变去紫段
 		Colors: Colors{
-			Fg: "#EAE6FF", Dim: "#8F87B8", Faint: "#5E5580", Accent: "#9F8AFF",
+			Fg: "#DDE4F2", Dim: "#8A94A8", Faint: "#5A6578", Accent: "#5CE0FF",
 			Ok: "#BDFC77", Warn: "#FFC888", Err: "#FF8CAC",
 		},
 		Banner:           "wordmark",
-		BannerGradient:   []string{"#6B50FF", "#FF60FF", "#00E5FF", "#B8FF5C"},
+		BannerGradient:   []string{"#00E5FF", "#FF60FF", "#B8FF5C"},
 		Prompt:           "❯ ",
 		PromptGlyph:      "❯ ",
 		Answer:           "",
@@ -525,8 +526,9 @@ func (t Theme) BannerLines(info BannerInfo) []string {
 		for i, row := range blockBanner {
 			lines = append(lines, t.rowGradient(row, i, n))
 		}
+		// 不带 minicode 前缀(点阵大字就是名字),防窄终端折行(#33 截图 13)
 		lines = append(lines, dim.Render(fmt.Sprintf(
-			"minicode v%s · %s · %s · %s 档 · exit 退出", info.Version, info.Model, info.dirShort(), info.Mode)))
+			"v%s · %s · %s · %s 档 · exit 退出", info.Version, info.Model, info.dirShort(), info.Mode)))
 		return lines
 	default: // line:管道 = 历史一行(评测/测试口径);TTY = CC 形态吉祥物横幅
 		if !info.IsTTY {

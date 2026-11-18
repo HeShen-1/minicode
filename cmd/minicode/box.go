@@ -40,7 +40,7 @@ var (
 // width 是终端总宽;内容区 = width-4(左右边框+内边距各一)。内容超宽时
 // 尾部对齐保留(prompt 在行首,长文本掐头留尾,打字位置永远可见)。
 // 空缓冲显示 Placeholder(暗色);InputLabel 嵌在顶边(磷光的段落标签)。
-func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState, picker pickerState) []string {
+func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState, menuVis int, picker pickerState) []string {
 	cs := roundFrame
 	if th.InputFrame == "double" {
 		cs = doubleFrame
@@ -100,13 +100,15 @@ func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState, pic
 		}
 		rows = append(rows, border.Render(cs.v)+" "+fitTail(content, inner)+" "+border.Render(cs.v))
 	}
-	// 命令菜单(#31 实机反馈:敲 / 看不到有什么命令):"/" 开头且未带
-	// 参数时,内容与底边之间垫最多 4 行短说明,随前缀过滤逐键收窄。
-	entries := slashMenuEntries(buffer, 4)
+	// 命令菜单(#33 反馈:命令必须全部可达):"/" 开头且未带参数时渲染
+	// 滚动窗口(选中行尽量居中,↑↓ 可达每一条),随前缀过滤逐键收窄。
+	entries := slashMenuEntries(buffer)
 	if menu.closed || picker.open {
 		entries = nil // 子框开着时不叠 slash 菜单
 	}
-	for i, c := range entries {
+	ms, me := menuWindow(menu.sel, len(entries), menuVis)
+	for i := ms; i < me; i++ {
+		c := entries[i]
 		text := c.Name + " " + c.Short
 		var row string
 		if i == menu.sel {
@@ -116,23 +118,9 @@ func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState, pic
 		}
 		rows = append(rows, border.Render(cs.v)+" "+fitTail(row, inner)+" "+border.Render(cs.v))
 	}
-	// 候选子框(#33 /resume):滚动窗口,选中行反色
+	// 候选子框(#33 /resume):滚动窗口,选中行反色;行数自适应屏高
 	if picker.open && len(picker.items) > 0 {
-		const vis = 8
-		start := picker.sel - vis/2
-		if start < 0 {
-			start = 0
-		}
-		if maxStart := len(picker.items) - vis; start > maxStart {
-			start = maxStart
-		}
-		if start < 0 {
-			start = 0
-		}
-		end := start + vis
-		if end > len(picker.items) {
-			end = len(picker.items)
-		}
+		start, end := menuWindow(picker.sel, len(picker.items), menuVis)
 		for i := start; i < end; i++ {
 			row := dim(th).Render(picker.items[i])
 			if i == picker.sel {
@@ -319,6 +307,7 @@ type inputBox struct {
 	mu          sync.Mutex
 	out         io.Writer
 	width       func() int // 终端宽探测(测试注入假实现)
+	vis         int        // 可视行数预算(菜单/子框窗口高度,#33);0=未探测
 	th          theme.Theme
 	height      int
 	active      bool
@@ -411,14 +400,17 @@ func (b *inputBox) draw(buffer string) {
 			w = got
 		}
 	}
+	// 全宽自适应(#33 反馈:全屏没变化)——去掉 100 列封顶,框随终端宽走;
+	// 仍留 1 列余量防 pending-wrap 漂移(实机教训)。
 	usable := w - 1
-	if usable > 100 {
-		usable = 100
-	}
 	if usable < 40 {
 		usable = 40
 	}
-	rows := renderBoxRows(b.th, usable, buffer, b.menuStateOf(buffer), b.pickerStateOf())
+	menuVis := b.vis - 6 // 顶底边+键位行+内容行的固定预算,余量给菜单/子框
+	if menuVis < 3 {
+		menuVis = 3
+	}
+	rows := renderBoxRows(b.th, usable, buffer, b.menuStateOf(buffer), menuVis, b.pickerStateOf())
 	contentRows := 1
 	if buffer != "" {
 		contentRows = len(strings.Split(buffer, "\n"))
@@ -436,6 +428,25 @@ type pickerState struct {
 	items []string
 }
 
+// menuWindow 滚动窗口(菜单与子框共用,#33):选中行尽量居中,按总数与
+// 可视行数夹取,返回 [start, end)。
+func menuWindow(sel, total, vis int) (int, int) {
+	if vis <= 0 {
+		vis = 3
+	}
+	if total <= vis {
+		return 0, total
+	}
+	start := sel - vis/2
+	if start < 0 {
+		start = 0
+	}
+	if maxStart := total - vis; start > maxStart {
+		start = maxStart
+	}
+	return start, start + vis
+}
+
 // menuState 菜单状态:传给 renderBoxRows。
 type menuState struct {
 	sel    int
@@ -444,14 +455,14 @@ type menuState struct {
 
 // MenuOpen 报告缓冲处于斜杠菜单上下文(纯函数,不加锁)。
 func (b *inputBox) MenuOpen(buffer string) bool {
-	return len(slashMenuEntries(buffer, 4)) > 0
+	return len(slashMenuEntries(buffer)) > 0
 }
 
 // MoveSel 移动菜单选中(↑↓),按过滤结果夹取。
 func (b *inputBox) MoveSel(buffer string, d int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	entries := slashMenuEntries(buffer, 4)
+	entries := slashMenuEntries(buffer)
 	if len(entries) == 0 {
 		b.menuSel = 0
 		return
@@ -469,7 +480,7 @@ func (b *inputBox) MoveSel(buffer string, d int) {
 func (b *inputBox) TakeSelected(buffer string) (string, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	entries := slashMenuEntries(buffer, 4)
+	entries := slashMenuEntries(buffer)
 	if b.menuClosed || len(entries) == 0 || b.menuSel >= len(entries) {
 		b.menuSel = 0
 		return "", false
@@ -496,7 +507,7 @@ func (b *inputBox) ReopenMenu() {
 
 // menuStateOf 汇总菜单状态(draw 锁内专用,不再加锁)。
 func (b *inputBox) menuStateOf(buffer string) menuState {
-	entries := slashMenuEntries(buffer, 4)
+	entries := slashMenuEntries(buffer)
 	if len(entries) == 0 {
 		b.menuSel = 0
 		return menuState{}
@@ -584,7 +595,7 @@ func (b *inputBox) pickerStateOf() pickerState {
 func (b *inputBox) CycleSel(buffer string) (string, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	entries := slashMenuEntries(buffer, 4)
+	entries := slashMenuEntries(buffer)
 	if len(entries) == 0 {
 		return "", false
 	}

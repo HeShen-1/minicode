@@ -20,7 +20,7 @@ import (
 // 空缓冲显示占位符,每行等宽(边框列不歪)。
 func TestRenderBoxRowsSkeleton(t *testing.T) {
 	th := theme.Plain() // round
-	rows := renderBoxRows(th, 40, "", menuState{}, pickerState{})
+	rows := renderBoxRows(th, 40, "", menuState{}, 4, pickerState{})
 	if len(rows) != 4 { // top+content+bottom+hints(#33)
 		t.Fatalf("空缓冲四行(含键位行), got %d", len(rows))
 	}
@@ -35,7 +35,7 @@ func TestRenderBoxRowsSkeleton(t *testing.T) {
 	}
 
 	ph := theme.Phosphor() // double + INPUT 标签(带 SGR,断言前剥色)
-	rows = renderBoxRows(ph, 40, "你好", menuState{}, pickerState{})
+	rows = renderBoxRows(ph, 40, "你好", menuState{}, 4, pickerState{})
 	if top := ansi.Strip(rows[0]); !strings.HasPrefix(top, "╔") || !strings.Contains(top, "INPUT") || !strings.HasSuffix(top, "╗") {
 		t.Fatalf("double 顶边嵌标签, got %q", top)
 	}
@@ -56,7 +56,7 @@ func TestRenderBoxRowsSkeleton(t *testing.T) {
 
 // 多行粘贴:缓冲里每个 \n 一行内容行,框自然长高。
 func TestRenderBoxRowsMultiLine(t *testing.T) {
-	rows := renderBoxRows(theme.Plain(), 40, "a\nb\nc", menuState{}, pickerState{})
+	rows := renderBoxRows(theme.Plain(), 40, "a\nb\nc", menuState{}, 4, pickerState{})
 	if len(rows) != 6 { // 顶 + 3 内容 + 底 + 键位行(#33)
 		t.Fatalf("三行内容+键位行, got %d 行: %q", len(rows), rows)
 	}
@@ -68,7 +68,7 @@ func TestRenderBoxRowsMultiLine(t *testing.T) {
 // 超长内容:掐头留尾 + 前导 …,截断行仍与边框同宽。
 func TestRenderBoxRowsTruncatesTail(t *testing.T) {
 	long := strings.Repeat("字", 40) // 80 显示宽 > inner
-	rows := renderBoxRows(theme.Plain(), 30, long, menuState{}, pickerState{})
+	rows := renderBoxRows(theme.Plain(), 30, long, menuState{}, 4, pickerState{})
 	content := ansi.Strip(rows[1])
 	if !strings.HasPrefix(content, "│ …") {
 		t.Fatalf("掐头留尾带 …, got %q", content)
@@ -200,17 +200,17 @@ func TestCompleteSlash(t *testing.T) {
 
 // 菜单条目:/ 开头且未带参数才弹;前缀过滤;上限截断。
 func TestSlashMenuEntries(t *testing.T) {
-	if got := slashMenuEntries("你好", 4); got != nil {
+	if got := slashMenuEntries("你好"); got != nil {
 		t.Fatalf("非命令不弹菜单, got %v", got)
 	}
-	if got := slashMenuEntries("/theme arg", 4); got != nil {
+	if got := slashMenuEntries("/theme arg"); got != nil {
 		t.Fatalf("带参数不弹菜单, got %v", got)
 	}
-	all := slashMenuEntries("/", 4)
-	if len(all) != 4 { // 裸 / 列满上限(命令多于 4 条)
-		t.Fatalf("上限截断, got %d", len(all))
+	all := slashMenuEntries("/")
+	if len(all) < 5 { // 裸 / 全量列出(#33:滚动窗口可达每一条,不再截断)
+		t.Fatalf("全量列出, got %d", len(all))
 	}
-	one := slashMenuEntries("/stats", 4)
+	one := slashMenuEntries("/stats")
 	if len(one) != 1 || one[0].Name != "/stats" {
 		t.Fatalf("前缀过滤, got %v", one)
 	}
@@ -303,12 +303,12 @@ func TestInputBoxMenuSelection(t *testing.T) {
 
 // 收起态不渲染菜单行;选中行走反色。
 func TestRenderBoxRowsMenuStates(t *testing.T) {
-	open := renderBoxRows(theme.Plain(), 60, "/s", menuState{}, pickerState{})
-	shut := renderBoxRows(theme.Plain(), 60, "/s", menuState{closed: true}, pickerState{})
+	open := renderBoxRows(theme.Plain(), 60, "/s", menuState{}, 4, pickerState{})
+	shut := renderBoxRows(theme.Plain(), 60, "/s", menuState{closed: true}, 4, pickerState{})
 	if len(shut) >= len(open) {
 		t.Fatalf("closed menu should render fewer rows: %d vs %d", len(shut), len(open))
 	}
-	sel := renderBoxRows(theme.Plain(), 60, "/s", menuState{sel: 1}, pickerState{})
+	sel := renderBoxRows(theme.Plain(), 60, "/s", menuState{sel: 1}, 4, pickerState{})
 	found := false
 	for _, r := range sel {
 		if strings.Contains(r, "\x1b[7m") {

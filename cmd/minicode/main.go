@@ -493,6 +493,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	var bx *inputBox
 	if src.IsTTY() && (statusTheme.InputFrame == "round" || statusTheme.InputFrame == "double") {
 		bx = newInputBox(os.Stdout, src.Width)
+		bx.vis = src.Height() // 菜单/子框窗口行数预算(#33):全屏给全高
 		src.EnableBox(bx)
 	}
 	statusTTY = src.IsTTY()

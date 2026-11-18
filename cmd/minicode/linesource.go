@@ -65,6 +65,14 @@ func (s *lineSource) EnableBox(b *inputBox) { s.box = b }
 // UseBox 报告是否走边框输入框形态(等待输入态画框,提交收框)。
 func (s *lineSource) UseBox() bool { return s.box != nil }
 
+// Height 终端高探测(#33 菜单/子框窗口预算):失败给 24。
+func (s *lineSource) Height() int {
+	if _, h, err := term.GetSize(s.in.Fd()); err == nil && h > 0 {
+		return h
+	}
+	return 24
+}
+
 // Width 终端宽探测:失败给 80(框宽的保守兜底)。
 func (s *lineSource) Width() int {
 	if w, _, err := term.GetSize(s.in.Fd()); err == nil && w > 0 {

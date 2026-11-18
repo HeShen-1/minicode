@@ -62,8 +62,8 @@ func completeSlash(buffer string) (string, bool) {
 }
 
 // slashMenuEntries 输入框菜单条目:"/" 开头且未带参数时按前缀过滤,
-// 上限 max 条(多于一屏就 …)。
-func slashMenuEntries(buffer string, max int) []slashCmd {
+// 返回全部命中(菜单渲染走滚动窗口,↑↓ 可达每一条,#33 反馈)。
+func slashMenuEntries(buffer string) []slashCmd {
 	if !strings.HasPrefix(buffer, "/") || strings.Contains(buffer, " ") {
 		return nil
 	}
@@ -71,9 +71,6 @@ func slashMenuEntries(buffer string, max int) []slashCmd {
 	for _, c := range slashCommandList() {
 		if strings.HasPrefix(c.Name, buffer) {
 			out = append(out, c)
-			if len(out) >= max {
-				break
-			}
 		}
 	}
 	return out
