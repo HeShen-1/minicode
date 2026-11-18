@@ -631,7 +631,11 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		ag.System = config.SystemPromptFor(config.Profile(), gate.Mode())
 		// 回答另起一行(#25);提示词先落,正文/进度随后流入(打字机)。
 		// 同样经 lipgloss.Writer:非 TTY 剥色。
-		fmt.Fprint(lipgloss.Writer, answerPrefix(line))
+		if src.IsTTY() {
+			fmt.Fprint(lipgloss.Writer, "\n") // TTY: no answer prefix (#33)
+		} else {
+			fmt.Fprint(lipgloss.Writer, answerPrefix(line))
+		}
 		runCtx, cancel := context.WithCancel(context.Background())
 		printer := &streamPrinter{w: os.Stdout, tty: src.IsTTY(), th: statusTheme}
 		done := make(chan agent.RunResult, 1)

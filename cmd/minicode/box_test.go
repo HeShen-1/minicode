@@ -100,11 +100,11 @@ func TestRedrawSeq(t *testing.T) {
 
 // 收框序列:框区域改写为回显文本,多余物理行抹除(ED),光标回到文本末行。
 func TestCollapseSeq(t *testing.T) {
-	seq := collapseSeq([]string{"你> hi"}, 3)
+	seq := collapseSeq([]string{"> hi"}, 3)
 	if !strings.HasPrefix(seq, "\x1b[2A") {
 		t.Fatalf("先回到框顶, got %q", seq)
 	}
-	if !strings.Contains(seq, "你> hi") || !strings.Contains(seq, "\x1b[J") {
+	if !strings.Contains(seq, "> hi") || !strings.Contains(seq, "\x1b[J") {
 		t.Fatalf("写回显文本并抹残留, got %q", seq)
 	}
 	if !strings.HasSuffix(seq, "\x1b[2A\x1b[J") {
@@ -156,7 +156,7 @@ func TestInputBoxDispatchFlow(t *testing.T) {
 		t.Fatal("line 不结束")
 	}
 	all := out.String()
-	if !strings.Contains(all, "你> hi") || !strings.Contains(all, "\x1b[J") {
+	if !strings.Contains(all, "> hi") || !strings.Contains(all, "\x1b[J") {
 		t.Fatalf("提交收框为回显文本, got %q", all)
 	}
 	if l := <-lineCh; l != "hi" {
@@ -240,7 +240,7 @@ func TestDispatchTabCompletesInBox(t *testing.T) {
 	src.mu.Unlock()
 	src.dispatch(tabEvs)
 	all := out.String()
-	if !strings.Contains(all, "你> /theme ") {
+	if !strings.Contains(all, "> /theme ") {
 		t.Fatalf("Tab 后缓冲补全为 /theme+空格, got %q", ansi.Strip(all))
 	}
 	// 收框提交:行内容是补全后的

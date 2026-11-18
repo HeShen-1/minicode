@@ -92,7 +92,7 @@ func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState) []s
 		if buffer == "" {
 			content = faint.Render(th.Placeholder)
 		} else {
-			content = accent.Render(th.Prompt) + ln
+			content = accent.Render(displayPrompt(th)) + ln
 		}
 		rows = append(rows, border.Render(cs.v)+" "+fitTail(content, inner)+" "+border.Render(cs.v))
 	}
@@ -163,7 +163,7 @@ func cursorCol(th theme.Theme, buffer string, inner int) int {
 	}
 	ps := strings.Split(buffer, "\n")
 	last := ps[len(ps)-1]
-	w := uniseg.StringWidth(th.Prompt) + uniseg.StringWidth(last)
+	w := uniseg.StringWidth(displayPrompt(th)) + uniseg.StringWidth(last)
 	if w > inner {
 		return 2 + inner
 	}
@@ -307,11 +307,11 @@ func (b *inputBox) Collapse(text string) {
 	if !b.active {
 		return
 	}
-	indent := strings.Repeat(" ", uniseg.StringWidth(b.th.Prompt))
+	indent := strings.Repeat(" ", uniseg.StringWidth(displayPrompt(b.th)))
 	var rows []string
 	for i, ln := range strings.Split(text, "\n") {
 		if i == 0 {
-			rows = append(rows, b.th.Prompt+ln) // prompt 自带尾随空格,与 replPrompt 同形
+			rows = append(rows, displayPrompt(b.th)+ln)
 			continue
 		}
 		rows = append(rows, indent+ln)
@@ -434,4 +434,12 @@ func (b *inputBox) menuStateOf(buffer string) menuState {
 		b.menuSel = len(entries) - 1
 	}
 	return menuState{sel: b.menuSel, closed: b.menuClosed}
+}
+
+// displayPrompt TTY 显示字形:PromptGlyph 空则退回 Prompt(管道口径不变)。
+func displayPrompt(th theme.Theme) string {
+	if th.PromptGlyph != "" {
+		return th.PromptGlyph
+	}
+	return th.Prompt
 }

@@ -49,9 +49,10 @@ type Theme struct {
 	// BannerGradient 是 wordmark 的渐变色标(≥2 个颜色,从左到右插值)。
 	BannerGradient []string
 
-	Prompt   string // REPL 提示词(不含前导换行;调用方补 "\n")
-	Answer   string // 回答前缀("" = 正文直接开始,纸白/光谱的世界观)
-	ExitLine string // 退出语
+	Prompt      string // REPL 提示词(不含前导换行;调用方补 "\n")
+	PromptGlyph string // TTY display glyph (#33); empty falls back to Prompt
+	Answer      string // 回答前缀("" = 正文直接开始,纸白/光谱的世界观)
+	ExitLine    string // 退出语
 
 	// 边框输入框(#31):InputFrame 形态,none = 传统行回显(纸白的世界观)。
 	// Placeholder 是空缓冲时框内的暗色占位;InputLabel 嵌在顶边(磷光的段落标签)。
@@ -65,11 +66,11 @@ type Theme struct {
 	// 状态行:段序 + 分隔符 + 两级颜色。FaintAttr 是 plain 的兼容位:
 	// 历史输出里"暗级"(状态行标签、思考占位)是 SGR 2 faint 属性而非颜色,
 	// plain 必须逐字节复刻;其余主题置 FaintAttr=false,暗级一律走颜色。
-	StatusSegments    []string // 词表: host | cwd | git | model | profile | mode | tokens | turn
-	StatusSep         string
-	FaintAttr         bool
-	StatusLabelColor  string
-	StatusValueColor  string
+	StatusSegments   []string // 词表: host | cwd | git | model | profile | mode | tokens | turn
+	StatusSep        string
+	FaintAttr        bool
+	StatusLabelColor string
+	StatusValueColor string
 }
 
 // ===== 内置主题 =====
@@ -77,23 +78,24 @@ type Theme struct {
 // Plain 是默认主题:颜色全空、模板 = 历史格式,渲染输出与主题系统引入前逐字节一致。
 func Plain() Theme {
 	return Theme{
-		Name:  "plain",
-		Desc:  "无主题(历史输出,评测/管道口径)",
-		Light: false,
-		Colors: Colors{Fg: "", Dim: "", Faint: "", Accent: "", Ok: "", Warn: "", Err: ""},
-		Banner:            "line",
-		Prompt:            "你> ",
-		Answer:            "agent> ",
-		InputFrame:        "round", // CC 形态边框输入框(#31);管道/测试永不画框
-		Placeholder:       "试试:帮我看看这个仓库的结构",
-		ExitLine:          "再见!",
-		ToolLine:          "  [tool] {name}({input}) → {preview}",
-		TurnLine:          "  [turn {turn}/{max}] in={in} out={out}",
-		StatusSegments:    []string{"host", "cwd", "git", "model", "profile", "mode", "tokens", "turn"},
-		StatusSep:         " | ",
-		FaintAttr:  true, // SGR 2,历史行为(host/cwd/git 空字段整段隐去,旧断言只见 5 段)
-		StatusLabelColor:  "",
-		StatusValueColor:  "243", // 256 色深灰,历史行为
+		Name:             "plain",
+		Desc:             "无主题(历史输出,评测/管道口径)",
+		Light:            false,
+		Colors:           Colors{Fg: "", Dim: "", Faint: "", Accent: "", Ok: "", Warn: "", Err: ""},
+		Banner:           "line",
+		Prompt:           "你> ",
+		PromptGlyph:      "> ",
+		Answer:           "agent> ",
+		InputFrame:       "round", // CC 形态边框输入框(#31);管道/测试永不画框
+		Placeholder:      "试试:帮我看看这个仓库的结构",
+		ExitLine:         "再见!",
+		ToolLine:         "  [tool] {name}({input}) → {preview}",
+		TurnLine:         "  [turn {turn}/{max}] in={in} out={out}",
+		StatusSegments:   []string{"host", "cwd", "git", "model", "profile", "mode", "tokens", "turn"},
+		StatusSep:        " | ",
+		FaintAttr:        true, // SGR 2,历史行为(host/cwd/git 空字段整段隐去,旧断言只见 5 段)
+		StatusLabelColor: "",
+		StatusValueColor: "243", // 256 色深灰,历史行为
 	}
 }
 
@@ -108,20 +110,21 @@ func Phosphor() Theme {
 			Fg: "#43E87B", Dim: "#2E9E57", Faint: "#1D6B3B", Accent: "#33FF66",
 			Ok: "#B6FFC9", Warn: "#FFB000", Err: "#FF5555",
 		},
-		Banner:  "boot",
-		Prompt:  "▸ ",
-		InputFrame:  "double",
-		Placeholder: "AWAITING INPUT ─ 试试问点什么",
-		InputLabel:  "INPUT",
-		Answer:  "├─ ",
-		ExitLine: "─ SYSTEM HALT",
-		ToolLine: "│ TOOL │ {name}({input}) → {preview}",
-		TurnLine: "├─ TURN {turn}/{max} · IN {in} · OUT {out}",
-		StatusSegments:    []string{"host", "cwd", "git", "model", "profile", "mode", "tokens", "turn"},
-		StatusSep:         " │ ",
-		FaintAttr:  false,
-		StatusLabelColor:  "#1D6B3B",
-		StatusValueColor:  "#2E9E57",
+		Banner:           "boot",
+		Prompt:           "▸ ",
+		PromptGlyph:      "▸ ",
+		InputFrame:       "double",
+		Placeholder:      "AWAITING INPUT ─ 试试问点什么",
+		InputLabel:       "INPUT",
+		Answer:           "├─ ",
+		ExitLine:         "─ SYSTEM HALT",
+		ToolLine:         "│ TOOL │ {name}({input}) → {preview}",
+		TurnLine:         "├─ TURN {turn}/{max} · IN {in} · OUT {out}",
+		StatusSegments:   []string{"host", "cwd", "git", "model", "profile", "mode", "tokens", "turn"},
+		StatusSep:        " │ ",
+		FaintAttr:        false,
+		StatusLabelColor: "#1D6B3B",
+		StatusValueColor: "#2E9E57",
 	}
 }
 
@@ -136,20 +139,21 @@ func Paperwhite() Theme {
 			Fg: "#191917", Dim: "#6E6E66", Faint: "#77776F", Accent: "#191917",
 			Ok: "#191917", Warn: "#B3423A", Err: "#B3423A",
 		},
-		Banner:  "quiet",
-		Prompt:  "▏ ",
+		Banner:      "quiet",
+		Prompt:      "▏ ",
+		PromptGlyph: "▏ ",
 		InputFrame:  "none", // 纸白的世界不画框:一条会呼吸的细线就是输入区
 		Placeholder: "写点什么,或输入 / 命令",
-		Answer:  "", // 正文直接开始:纸白的世界观没有 "agent>" 这个声音
-		ExitLine: "— 再见 —",
-		ToolLine: "  {name}({input}) → {preview}",
-		TurnLine: "  · turn {turn}/{max} · in {in} out {out}",
+		Answer:      "", // 正文直接开始:纸白的世界观没有 "agent>" 这个声音
+		ExitLine:    "— 再见 —",
+		ToolLine:    "  {name}({input}) → {preview}",
+		TurnLine:    "  · turn {turn}/{max} · in {in} out {out}",
 		// 纸白的世界是安静脚注:不抄全套 CC 底栏,只留会话本身的事
-		StatusSegments:    []string{"model", "mode", "tokens", "turn"},
-		StatusSep:         " · ",
-		FaintAttr:  false,
-		StatusLabelColor:  "#77776F",
-		StatusValueColor:  "#6E6E66",
+		StatusSegments:   []string{"model", "mode", "tokens", "turn"},
+		StatusSep:        " · ",
+		FaintAttr:        false,
+		StatusLabelColor: "#77776F",
+		StatusValueColor: "#6E6E66",
 	}
 }
 
@@ -164,20 +168,21 @@ func Spectrum() Theme {
 			Fg: "#EAE6FF", Dim: "#8F87B8", Faint: "#5E5580", Accent: "#9F8AFF",
 			Ok: "#BDFC77", Warn: "#FFC888", Err: "#FF8CAC",
 		},
-		Banner:         "wordmark",
-		BannerGradient: []string{"#6B50FF", "#FF60FF", "#00E5FF", "#B8FF5C"},
-		Prompt:         "❯ ",
-		Answer:         "",
-		InputFrame:     "round",
-		Placeholder:    "想做什么?",
-		ExitLine:       "✦ bye",
-		ToolLine:       "  ⌁ {name}({input}) → {preview}",
-		TurnLine:       "  ✦ turn {turn}/{max} · in {in} out {out}",
-		StatusSegments:    []string{"host", "cwd", "git", "model", "profile", "mode", "tokens", "turn"},
-		StatusSep:         " · ",
-		FaintAttr:  false,
-		StatusLabelColor:  "#5E5580",
-		StatusValueColor:  "#8F87B8",
+		Banner:           "wordmark",
+		BannerGradient:   []string{"#6B50FF", "#FF60FF", "#00E5FF", "#B8FF5C"},
+		Prompt:           "❯ ",
+		PromptGlyph:      "❯ ",
+		Answer:           "",
+		InputFrame:       "round",
+		Placeholder:      "想做什么?",
+		ExitLine:         "✦ bye",
+		ToolLine:         "  ⌁ {name}({input}) → {preview}",
+		TurnLine:         "  ✦ turn {turn}/{max} · in {in} out {out}",
+		StatusSegments:   []string{"host", "cwd", "git", "model", "profile", "mode", "tokens", "turn"},
+		StatusSep:        " · ",
+		FaintAttr:        false,
+		StatusLabelColor: "#5E5580",
+		StatusValueColor: "#8F87B8",
 	}
 }
 
@@ -237,6 +242,9 @@ func (t Theme) Overlay(src Theme) Theme {
 	if len(src.BannerGradient) > 0 {
 		out.BannerGradient = src.BannerGradient
 	}
+	if src.PromptGlyph != "" {
+		out.PromptGlyph = src.PromptGlyph
+	}
 	if src.Prompt != "" {
 		out.Prompt = src.Prompt
 	}
@@ -288,15 +296,15 @@ func nonEmpty(base, src string) string {
 // 内置主题构造即正确,此函数主要面向用户配置装载后的成品。
 func (t Theme) Validate() error {
 	colors := map[string]string{
-		"colors.fg":     t.Colors.Fg,
-		"colors.dim":    t.Colors.Dim,
-		"colors.faint":  t.Colors.Faint,
-		"colors.accent": t.Colors.Accent,
-		"colors.ok":     t.Colors.Ok,
-		"colors.warn":   t.Colors.Warn,
-		"colors.err":    t.Colors.Err,
-		"status_label_color":  t.StatusLabelColor,
-		"status_value_color":  t.StatusValueColor,
+		"colors.fg":          t.Colors.Fg,
+		"colors.dim":         t.Colors.Dim,
+		"colors.faint":       t.Colors.Faint,
+		"colors.accent":      t.Colors.Accent,
+		"colors.ok":          t.Colors.Ok,
+		"colors.warn":        t.Colors.Warn,
+		"colors.err":         t.Colors.Err,
+		"status_label_color": t.StatusLabelColor,
+		"status_value_color": t.StatusValueColor,
 	}
 	for _, c := range t.BannerGradient {
 		colors["banner_gradient"] = c

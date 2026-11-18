@@ -208,7 +208,7 @@ func TestCursorColEmptyBufferAtLineStart(t *testing.T) {
 	if got := cursorCol(theme.Plain(), "", 60); got != 2 {
 		t.Fatalf("空缓冲光标 = 行首 2, got %d", got)
 	}
-	if got := cursorCol(theme.Plain(), "hi", 60); got != 2+uniseg.StringWidth("你> ")+2 {
+	if got := cursorCol(theme.Plain(), "hi", 60); got != 2+uniseg.StringWidth("> ")+2 {
 		t.Fatalf("非空 = 2 + prompt + 文本宽, got %d", got)
 	}
 }
