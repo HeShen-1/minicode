@@ -79,6 +79,9 @@ type Request struct {
 	AbsPath string
 	RelPath string
 	Command string
+	// Diff 是展示用的变更预览(v3 权限模态):write/edit 在问询前算好,
+	// 上层只负责渲染,不再自己读文件。空 = 没有 diff 可展示。
+	Diff string
 }
 
 // Rules 是 .minicode.toml [permissions] 解析出的规则集。

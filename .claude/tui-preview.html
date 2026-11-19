@@ -703,7 +703,51 @@ PHOSPHOR BUILD v0.1.0 · 60HZ · CRT-1</span>
   </div>
 </section>
 
-<footer class="colophon">规格均为设计推演值,选定方向后按本页色板/字符/动效表出实现票;终端字形以等宽字体渲染为准。v2 增量结构见「v2 精致行式规范」一节。</footer>
+<!-- ============================================================ V3 -->
+<section class="vs" id="v3">
+  <h2 class="vs-h">v3 输入编辑器 · 工具实时行 · 权限模态(2026-11-19 决策)</h2>
+  <p class="tagline">三件补齐「agent harness 手感」的交互:<b>输入框变成真行编辑器</b>、<b>工具行执行前就出现并在原地收口</b>、<b>权限确认进 alt-screen 模态</b>。视觉仍归四主题;plain / 非 TTY 只走安全降级,逐字节契约不动。</p>
+  <div class="chips">
+    <span class="chip">输入 <b>光标 + 软换行 + 历史 + Ctrl-R</b></span>
+    <span class="chip">工具 <b>运行行 → 原地完成 → Ctrl-O 展开</b></span>
+    <span class="chip">权限 <b>模态 + diff + Esc 打断</b></span>
+  </div>
+  <div class="matrix" style="margin-top:14px">
+    <table>
+      <tr><th>区</th><th>交互</th><th>视觉</th><th>降级</th></tr>
+      <tr>
+        <td><b>输入编辑器</b></td>
+        <td>←→ / Home / End / Delete / Ctrl-A·E·W·U·K 移动与编辑;<b>↑↓ 无菜单时翻提示历史</b>,多行时在行间移动;Shift/Alt+Enter 插入换行;Ctrl-R 反向搜索历史;<b>软换行</b>:长行按显示宽折进框内,光标跟随所在物理行。</td>
+        <td>首行提示词字形,续行同宽空格缩进;框内一行缓冲 → 多物理行,框随内容向上长,输入框底部仍贴底;极窄终端退化为续行不缩进。</td>
+        <td>非 TTY / 无框主题(paperwhite)保持逐行回显;方向键不改变字节,多行仍可粘贴。</td>
+      </tr>
+      <tr>
+        <td><b>工具实时行</b></td>
+        <td>工具开始执行即落一行(状态字形 = 运行),完成时<b>原地改写同一行</b>(成败字形 + 耗时 + 首行结果);<b>Ctrl-O</b> 展开/收起最近一次工具输出;write/edit 展开显示统一 diff。</td>
+        <td>运行行:暗色「运行中…」;完成行沿用 v2 工具行模板,行尾暗色 <code>▸</code> 表示可展开。展开明细用 <code>└─</code> 树轨 + 缩进,<code>+</code>/<code>-</code> 语义色。</td>
+        <td>plain / line-mode 不出现运行行,仍只在完成后打印历史格式;Ctrl-O 在无 alt-screen 时 no-op。</td>
+      </tr>
+      <tr>
+        <td><b>权限模态</b></td>
+        <td>alt-screen 底部保留区弹出确认框:↑↓ 选择、⏎ 确认、<code>y/a/N</code> 直按、<b>Esc = 拒绝</b>;默认选中「允许一次」。agent 干活时 <b>Esc = 打断本回合</b>(Ctrl-C 语义不变)。</td>
+        <td>顶边嵌标题 <code>⚠ 需要确认 · 工具名</code>;命令/路径一行、原因一行、diff 最多三行(<code>+</code> ok / <code>-</code> err / 上下文 dim);选项三枚,选中反色 + 语义色;底行键位提示。</td>
+        <td>line-mode 退回文本三段式(<code>[确认] … 原因 … [y/a/N]</code>),提示仍打印(diff 只在 alt-screen 模态展示);非 TTY 仍从 stdin 读 <code>y/a/N</code>,EOF = 拒绝(fail-safe)。</td>
+      </tr>
+    </table>
+  </div>
+  <ul class="notes">
+    <li><b>历史持久化</b>:提交的非空提示写入 <code>~/.minicode/history.jsonl</code>(一条 JSON 字符串一行,上限 200 条);多行提示原样保存。↑ 进入历史时保留当前草稿,↓ 越过最新一条恢复草稿。</li>
+    <li><b>Ctrl-R 反向搜索</b>:框内出现 <code>⌕ query</code> 状态行 + 匹配文本;再按 Ctrl-R 向更旧一条跳,⏎ 采用(不直接提交),Esc 还原原草稿。大小写不敏感,子串匹配。</li>
+    <li><b>软换行与光标</b>:折行按 grapheme 显示宽计算,宽字符不劈开;光标列 = 左边框 1 + 内边距 1 + 行内显示列,与框内边框对齐。框内容超过底部保留区时围绕光标开窗,顶/底边用 <code>…</code> 提示还有内容。</li>
+    <li><b>Shift/Alt+Enter</b>:识别 <code>ESC CR</code>、xterm modifyOtherKeys <code>CSI 27;2;13~</code> / <code>CSI 27;3;13~</code>、kitty <code>CSI 13;2u</code> / <code>CSI 13;3u</code>;不支持的终端退回粘贴多行。</li>
+    <li><b>Ctrl-O 展开范围</b>:只展开「最近一次工具」一块;再按收起。展开的明细写入 transcript 行列表,PageUp 回看可见;新工具开始前自动收起上一块,避免索引漂移。</li>
+    <li><b>diff 来源</b>:write_file 读旧内容对比新内容;edit_file 在 old_string 命中后对比替换结果;大文件退化为「N 行 → M 行」摘要,不在 9 行模态里倾倒全文。</li>
+    <li><b>Esc 两义</b>:有模态/菜单/子框/数轴 → 关闭或拒绝;输入框有草稿 → 清空草稿;agent 干活中 → 打断本回合。两段式 Ctrl-C 语义保持不变。</li>
+    <li><b>字节契约</b>:plain 主题的非 TTY 路径、评测路径、非 alt-screen 路径均不出现运行行/模态/光标控制;新增视觉只在 TTY + alt-screen + 非 plain 工具行上生效(权限模态为 TTY 交互,plain 也使用,但不带颜色)。</li>
+  </ul>
+</section>
+
+<footer class="colophon">规格均为设计推演值,选定方向后按本页色板/字符/动效表出实现票;终端字形以等宽字体渲染为准。v2 增量结构见「v2 精致行式规范」一节,v3 交互增量见「输入编辑器 · 工具实时行 · 权限模态」一节。</footer>
 
 </body>
 </html>

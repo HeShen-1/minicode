@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/HeShen-1/minicode/internal/diff"
 	"github.com/HeShen-1/minicode/internal/permission"
 )
 
@@ -72,19 +73,8 @@ func NewEditFile(base string, gate *permission.Gate, reads *ReadTracker) Tool {
 			if err != nil {
 				rel = path
 			}
-			req := permission.Request{
-				Tool: "edit_file", Action: permission.ActionWrite,
-				AbsPath: target, RelPath: rel,
-			}
-			d, reason := gate.Check(req)
-			switch d {
-			case permission.Deny:
-				return fmt.Sprintf("错误: 权限拒绝: %s(如需写入,请让用户调整权限档位或 .minicode.toml [permissions] 规则)", reason), true
-			case permission.Ask:
-				if !gate.Prompt(req, reason) {
-					return "用户拒绝编辑该文件。", false
-				}
-			}
+			// 先读、先校验、再问人(v3):模态里的 diff 必须来自真实命中结果;
+			// 未命中/多命中在问询前就作为可执行错误回给模型,不浪费用户决策。
 			data, err := os.ReadFile(target)
 			if err != nil {
 				return fmt.Sprintf("错误: 文件不存在或不可读: %s(新建文件用 write_file)", path), true
@@ -102,6 +92,20 @@ func NewEditFile(base string, gate *permission.Gate, reads *ReadTracker) Tool {
 				count = -1
 			}
 			updated := strings.Replace(content, old, new, count)
+			req := permission.Request{
+				Tool: "edit_file", Action: permission.ActionWrite,
+				AbsPath: target, RelPath: rel,
+				Diff: diff.Text(content, updated),
+			}
+			d, reason := gate.Check(req)
+			switch d {
+			case permission.Deny:
+				return fmt.Sprintf("错误: 权限拒绝: %s(如需写入,请让用户调整权限档位或 .minicode.toml [permissions] 规则)", reason), true
+			case permission.Ask:
+				if !gate.Prompt(req, reason) {
+					return "用户拒绝编辑该文件。", false
+				}
+			}
 			// 写回前 stat 保住原文件权限(Review #9):0755 脚本不掉执行位,
 			// 0600 密钥不放大;读写间隙文件被删的极端情况下按收紧口径重建。
 			perm := os.FileMode(0o600)

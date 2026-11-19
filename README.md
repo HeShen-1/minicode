@@ -37,6 +37,8 @@ TTY 默认进入固定布局 alt-screen:顶部 header 常驻身份,中间输出�
 
 v2 精致行式(v0.1.0):工具行支持状态灯与耗时(可选占位符 `{status}` `{duration}` + `tool_glyph_ok/err/run`、`tool_duration_color`),状态行支持 `status_git_glyph` / `status_mode_pill`,输入框菜单支持 `menu_keycap_color`。这些令牌只对非 plain 主题生效——**plain 与历史输出逐字节一致**,`make eval` 10/10 不变。外观真值见 [.claude/tui-preview.html](.claude/tui-preview.html) 的「v2 精致行式规范」一节;before/after 对照可用 `MINICODE_CAPTURE=before|after go test -run TestCaptureSnapshots ./cmd/minicode` 抓取(产物在 `test/results/`,经 `.claude/capture/ansi2html.py` 转 HTML)。
 
+v3 编辑器与实时行(2026-11-19):输入框升级为真行编辑器(光标移动、`Home`/`End`/`Delete`、`Ctrl-A/E/W/U/K`、软换行、`↑↓` 提示历史、`Ctrl-R` 反向搜索,历史落在 `~/.minicode/history.jsonl`);`Shift/Alt+Enter` 插入换行,不支持的终端退回多行粘贴。工具开始执行即落运行行,完成时原地收口,`Ctrl-O` 展开/收起最近一次输出(write/edit 显示统一 diff)。权限确认进入 alt-screen 底部模态(`↑↓` + `⏎`,也认 `y/a/N`,`Esc` = 拒绝);`Esc` 在 agent 干活时打断本回合。line-mode、plain 与非 TTY 全部走旧路径,逐字节契约与 `make eval` 10/10 不变。
+
 ## 项目配置 `.minicode.toml`
 
 provider 路由 + 权限规则 + 主题,一处收口(旧名 `.mini-agent.toml` 沿用兼容);未知字段显式报错,绝不静默吞:

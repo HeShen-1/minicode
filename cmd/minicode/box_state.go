@@ -15,6 +15,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/rivo/uniseg"
 
+	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/theme"
 )
 
@@ -47,6 +48,23 @@ type inputBox struct {
 	alt    *altLayout
 	topRow int         // alt 模式下框顶的绝对行号(1 基)
 	trans  *transcript // 下一段输出该落的行(alt 模式)
+
+	// v3 输入编辑器:最近一次渲染的缓冲/光标(权限模态关闭后恢复输入框)。
+	lastBuffer string
+	lastCursor int
+
+	// v3 Ctrl-R 搜索展示态。
+	searchOpen  bool
+	searchQuery string
+	searchFound bool
+
+	// v3 权限模态:打开时不改 active(agent 干活时框本来就不在),关闭后
+	// 按 permWasActive 决定是否恢复输入框。
+	permOpen      bool
+	permSel       int
+	permReq       permission.Request
+	permReason    string
+	permWasActive bool
 }
 
 func newInputBox(out io.Writer, width func() int) *inputBox {
@@ -54,22 +72,31 @@ func newInputBox(out io.Writer, width func() int) *inputBox {
 }
 
 // DrawPrompt 主 goroutine 专用:等待输入态的入场画(刷新主题快照)。
-func (b *inputBox) DrawPrompt(th theme.Theme, buffer string) {
+// cursor 缺省 = 缓冲末尾(旧测试/旧调用零改动)。
+func (b *inputBox) DrawPrompt(th theme.Theme, buffer string, cursor ...int) {
+	cur := len([]rune(buffer))
+	if len(cursor) > 0 {
+		cur = cursor[0]
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.th = th
-	b.draw(buffer) // 首落位的贴底/换行由 draw 内处理(shift+tab 回环是纯重画)
+	b.draw(buffer, cur) // 首落位的贴底/换行由 draw 内处理(shift+tab 回环是纯重画)
 	b.active = true
 }
 
 // Redraw 读循环专用:逐键重画(用快照主题)。
-func (b *inputBox) Redraw(buffer string) {
+func (b *inputBox) Redraw(buffer string, cursor ...int) {
+	cur := len([]rune(buffer))
+	if len(cursor) > 0 {
+		cur = cursor[0]
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.active {
+	if !b.active || b.permOpen {
 		return
 	}
-	b.draw(buffer)
+	b.draw(buffer, cur)
 }
 
 // Collapse 提交:框收成回显文本行,活动态复位。
@@ -79,6 +106,7 @@ func (b *inputBox) Collapse(text string) {
 	if !b.active {
 		return
 	}
+	b.searchOpen = false
 	indent := strings.Repeat(" ", uniseg.StringWidth(displayPrompt(b.th)))
 	var rows []string
 	for i, ln := range strings.Split(text, "\n") {
@@ -161,7 +189,7 @@ func (b *inputBox) termWidth() int {
 	return w
 }
 
-func (b *inputBox) draw(buffer string) {
+func (b *inputBox) draw(buffer string, cursor int) {
 	w := b.termWidth()
 	// 全宽自适应(#33 反馈:全屏没变化)——去掉 100 列封顶,框随终端宽走;
 	// 仍留 1 列余量防 pending-wrap 漂移(实机教训)。
@@ -173,12 +201,40 @@ func (b *inputBox) draw(buffer string) {
 	if menuVis < 5 {
 		menuVis = 5 // 菜单/子框至少 5 行(用户 2026-11-19 要求)
 	}
-	rows := renderBoxRows(b.th, usable, buffer, b.menuStateOf(buffer), menuVis, b.pickerStateOf(), b.gaugeStateOf())
+	in := boxInput{
+		buffer:  buffer,
+		cursor:  cursor,
+		menu:    b.menuStateOf(buffer),
+		menuVis: menuVis,
+		picker:  b.pickerStateOf(),
+		gauge:   b.gaugeStateOf(),
+		search:  searchState{open: b.searchOpen, query: b.searchQuery, found: b.searchFound},
+	}
+	view := renderBox(b.th, usable, in)
+	// alt-screen:底部保留区只有 9 行。内容(软换行/多行)超预算时围绕
+	// 光标开窗,先把框压进保留区;线模式不限高(终端自然滚)。
+	if b.alt != nil {
+		budget := b.alt.height - b.alt.regionBottom()
+		overhead := len(view.rows) - view.contentRows
+		max := budget - overhead
+		if b.statusText != "" {
+			max--
+		}
+		if max < 1 {
+			max = 1
+		}
+		if view.totalContent > max {
+			in.maxContent = max
+			view = renderBox(b.th, usable, in)
+		}
+	}
+	rows := view.rows
 	if b.statusText != "" { // 状态行钉在框底边之下(随框起落,#33 反馈)
 		rows = append(rows, b.statusText)
 	}
+	b.lastBuffer, b.lastCursor = buffer, cursor
 	if b.alt != nil {
-		b.drawAlt(rows, buffer, usable-4)
+		b.drawAlt(rows, view.curRow, view.curCol)
 		return
 	}
 	if !b.active && b.vis > len(rows)+1 {
@@ -189,41 +245,42 @@ func (b *inputBox) draw(buffer string) {
 	} else if !b.active {
 		fmt.Fprint(b.out, "\n") // 屏太矮贴不了底:退回换行分隔
 	}
-	contentRows := 1
-	if buffer != "" {
-		contentRows = len(strings.Split(buffer, "\n"))
+	// 从最后一行(底边/状态行)上移到光标所在内容行;菜单/子框/状态行
+	// 都在内容行下方,统一由 curRow 折算。
+	up := len(rows) - 2 - view.curRow
+	if up < 1 {
+		up = 1
 	}
-	up := len(rows) - 1 - contentRows // 底边 + 菜单行都在内容行下方
-	fmt.Fprint(b.out, redrawSeq(rows, b.height, b.prevUp, cursorCol(b.th, buffer, usable-4), up))
+	fmt.Fprint(b.out, redrawSeq(rows, b.height, b.prevUp, 2+view.curCol, up))
 	b.height = len(rows)
 	b.prevUp = up
 }
 
 // Scroll 在固定布局里回看 transcript(delta<0 上翻 / >0 下翻),随后重绘
 // 滚动区与输入框。任何打字都会调 Live() 回到底部。
-func (b *inputBox) Scroll(delta int, buffer string) {
+func (b *inputBox) Scroll(delta int, buffer string, cursor int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.alt == nil || b.trans == nil || !b.active {
 		return
 	}
 	b.trans.scrollBy(delta)
-	b.paintScrollLocked(buffer)
+	b.paintScrollLocked(buffer, cursor)
 }
 
 // Live 回到实时位置(有新输出/用户打字时),重绘回最新。
-func (b *inputBox) Live(buffer string) {
+func (b *inputBox) Live(buffer string, cursor int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.alt == nil || b.trans == nil || !b.active || b.trans.offset == 0 {
 		return
 	}
 	b.trans.live()
-	b.paintScrollLocked(buffer)
+	b.paintScrollLocked(buffer, cursor)
 }
 
 // paintScrollLocked 重绘滚动区(transcript 视图)+ 底部输入框。调用方持锁。
-func (b *inputBox) paintScrollLocked(buffer string) {
+func (b *inputBox) paintScrollLocked(buffer string, cursor int) {
 	usable := b.termWidth() - 1
 	if usable < 40 {
 		usable = 40
@@ -239,11 +296,37 @@ func (b *inputBox) paintScrollLocked(buffer string) {
 	if menuVis < 5 {
 		menuVis = 5
 	}
-	rows := renderBoxRows(b.th, usable, buffer, b.menuStateOf(buffer), menuVis, b.pickerStateOf(), b.gaugeStateOf())
+	in := boxInput{
+		buffer:  buffer,
+		cursor:  cursor,
+		menu:    b.menuStateOf(buffer),
+		menuVis: menuVis,
+		picker:  b.pickerStateOf(),
+		gauge:   b.gaugeStateOf(),
+		search:  searchState{open: b.searchOpen, query: b.searchQuery, found: b.searchFound},
+	}
+	view := renderBox(b.th, usable, in)
+	if b.alt != nil {
+		budget := b.alt.height - b.alt.regionBottom()
+		overhead := len(view.rows) - view.contentRows
+		max := budget - overhead
+		if b.statusText != "" {
+			max--
+		}
+		if max < 1 {
+			max = 1
+		}
+		if view.totalContent > max {
+			in.maxContent = max
+			view = renderBox(b.th, usable, in)
+		}
+	}
+	rows := view.rows
 	if b.statusText != "" {
 		rows = append(rows, b.statusText)
 	}
-	b.drawAlt(rows, buffer, usable-4)
+	b.lastBuffer, b.lastCursor = buffer, cursor
+	b.drawAlt(rows, view.curRow, view.curCol)
 }
 
 // clearFooter 清空整个底部保留区(框 + 状态行):重绘、收框、退出都用它,
@@ -257,8 +340,9 @@ func (b *inputBox) clearFooter() string {
 }
 
 // drawAlt 固定布局的画框:逐行绝对定位到底部保留区,不依赖 prevH 相对位移。
-// 每次都重画全部行,光标最后落在内容行打字点;滚动区里的 transcript 不受影响。
-func (b *inputBox) drawAlt(rows []string, buffer string, inner int) {
+// 每次都重画全部行,光标最后落在布局给出的内容行打字点;滚动区里的
+// transcript 不受影响。
+func (b *inputBox) drawAlt(rows []string, curRow, curCol int) {
 	top := b.alt.height - len(rows) + 1 // 底对齐:框底贴终端最后一行
 	if top <= b.alt.regionBottom() {
 		top = b.alt.regionBottom() + 1 // 框太高时不许压进滚动区
@@ -273,12 +357,8 @@ func (b *inputBox) drawAlt(rows []string, buffer string, inner int) {
 		sb.WriteString(at(top+i, 1))
 		sb.WriteString(r)
 	}
-	contentRows := 1
-	if buffer != "" {
-		contentRows = len(strings.Split(buffer, "\n"))
-	}
-	// rows[0] 是顶边;内容从 top+1 起,最后一行内容在 top+contentRows。
-	sb.WriteString(at(top+contentRows, cursorCol(b.th, buffer, inner)+1))
+	// rows[0] 是顶边;内容从 top+1 起,光标列 = 左边框 1 + 内边距 1 + 行内列。
+	sb.WriteString(at(top+1+curRow, 3+curCol))
 	fmt.Fprint(b.out, sb.String())
 	b.height, b.topRow = len(rows), top
 }
@@ -325,6 +405,14 @@ type menuState struct {
 // MenuOpen 报告缓冲处于斜杠菜单上下文(纯函数,不加锁)。
 func (b *inputBox) MenuOpen(buffer string) bool {
 	return len(slashMenuEntries(buffer)) > 0
+}
+
+// MenuClosed 报告菜单是否被 Esc 收起:收起后 ↑↓/Esc 不应再操作隐藏菜单,
+// 要让位给历史导航与「Esc 清草稿」。
+func (b *inputBox) MenuClosed() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.menuClosed
 }
 
 // MoveSel 移动菜单选中(↑↓),按过滤结果夹取。
@@ -542,4 +630,122 @@ func (b *inputBox) gaugeStateOf() gaugeState {
 		return gaugeState{}
 	}
 	return gaugeState{open: true, sel: b.gaugeSel, items: b.gaugeItems}
+}
+
+// SetSearch 更新 Ctrl-R 搜索展示态(v3);Redraw 紧随其后。
+func (b *inputBox) SetSearch(open bool, query string, found bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.searchOpen, b.searchQuery, b.searchFound = open, query, found
+}
+
+// OpenPermission 在底部保留区弹出权限模态(v3)。agent 干活时框本来
+// 不在场;子代理在主输入态问询时先记下 active,关闭后恢复。
+// 返回是否真的画成了模态(false = 无 alt-screen,调用方退回文本提示)。
+func (b *inputBox) OpenPermission(req permission.Request, reason string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.alt == nil {
+		return false // line-mode 走文本三段式,不弹模态
+	}
+	b.permOpen = true
+	b.permSel = 0
+	b.permReq = req
+	b.permReason = reason
+	b.permWasActive = b.active
+	b.drawPermissionLocked()
+	return true
+}
+
+// PermissionMove 模态选中移动(两端夹取,不回转)。
+func (b *inputBox) PermissionMove(d int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.permOpen {
+		return
+	}
+	b.permSel += d
+	if b.permSel < 0 {
+		b.permSel = 0
+	}
+	if b.permSel > 2 {
+		b.permSel = 2
+	}
+	b.drawPermissionLocked()
+}
+
+// PermissionActive 报告模态是否真的画在屏上(无 alt-screen 时 OpenPermission
+// 直接 no-op,按键走文本模式)。
+func (b *inputBox) PermissionActive() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.permOpen
+}
+
+// PermissionPick 取当前选中项:0 允许一次 / 1 总是允许 / 2 拒绝。
+func (b *inputBox) PermissionPick() (allow, always, ok bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.permOpen {
+		return false, false, false
+	}
+	switch b.permSel {
+	case 0:
+		return true, false, true
+	case 1:
+		return true, true, true
+	default:
+		return false, false, true
+	}
+}
+
+// ClosePermission 收模态:原来输入框在场就重画输入框,否则清掉保留区。
+func (b *inputBox) ClosePermission() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.permOpen {
+		return
+	}
+	b.permOpen = false
+	if b.alt == nil {
+		return
+	}
+	fmt.Fprint(b.out, "\x1b[?25h") // 模态结束恢复光标
+	if b.permWasActive && b.active {
+		b.draw(b.lastBuffer, b.lastCursor)
+		b.permWasActive = false
+		return
+	}
+	b.permWasActive = false
+	fmt.Fprint(b.out, b.clearFooter())
+	b.height, b.active = 0, false
+}
+
+// drawPermissionLocked 渲染并画模态(调用方持锁)。
+func (b *inputBox) drawPermissionLocked() {
+	if !b.permOpen || b.alt == nil {
+		return
+	}
+	rows := renderPermission(b.th, b.termWidth()-1, b.permReq, b.permReason, b.permSel)
+	b.drawFooterRows(rows)
+}
+
+// drawFooterRows 清空底部保留区并把 rows 底对齐画进去(模态用;光标隐藏)。
+func (b *inputBox) drawFooterRows(rows []string) {
+	footer := b.alt.height - b.alt.regionBottom()
+	if len(rows) > footer {
+		rows = rows[len(rows)-footer:]
+	}
+	top := b.alt.height - len(rows) + 1
+	var sb strings.Builder
+	sb.WriteString("\x1b[?25l") // 模态期间隐藏光标,避免停在选项行尾
+	for r := b.alt.regionBottom() + 1; r <= b.alt.height; r++ {
+		sb.WriteString(clearRow(r))
+	}
+	for i, r := range rows {
+		sb.WriteString(at(top+i, 1))
+		sb.WriteString(r)
+	}
+	fmt.Fprint(b.out, sb.String())
+	b.height, b.topRow = len(rows), top
 }

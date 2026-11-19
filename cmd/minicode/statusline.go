@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
 	"github.com/rivo/uniseg"
@@ -212,6 +213,48 @@ func fitHead(s string, w int) string {
 		acc += rw
 	}
 	return s
+}
+
+// fitHeadANSI 按可见宽度截断带 SGR 的行:转义序列原样保留、不占宽度,
+// 截断处补 … 并复位样式(否则残色会泄到下一行/滚动区)。
+// transcript 的实时更新与回看重画都走这里——旧 fitHead 会把转义字节
+// 当可见字符,既提前截断又可能劈开序列。
+func fitHeadANSI(s string, w int) string {
+	if w < 1 {
+		return ""
+	}
+	if uniseg.StringWidth(ansiStrip(s)) <= w {
+		return s
+	}
+	var b strings.Builder
+	acc := 0
+	cut := false
+	for i := 0; i < len(s); {
+		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '[' {
+			j := i + 2
+			for j < len(s) && (s[j] < 0x40 || s[j] > 0x7e) {
+				j++
+			}
+			if j < len(s) {
+				b.WriteString(s[i : j+1])
+				i = j + 1
+				continue
+			}
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		rw := uniseg.StringWidth(string(r))
+		if acc+rw > w-1 {
+			cut = true
+			break
+		}
+		b.WriteString(s[i : i+size])
+		acc += rw
+		i += size
+	}
+	if cut {
+		b.WriteString("…\x1b[0m")
+	}
+	return b.String()
 }
 
 // statusOut 是状态行的唯一写出口:默认接 lipgloss.Writer(经 colorprofile

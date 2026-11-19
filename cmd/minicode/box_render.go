@@ -1,5 +1,9 @@
-// box_render.go — 输入框的纯渲染层(theme + 宽度 + 缓冲 → 行切片),无光标控制、无状态。
-// 从 box.go 拆出,输出零变化(#v2 C 阶段前置重构)。
+// box_render.go — 输入框的纯渲染层(theme + 宽度 + 缓冲 + 光标 → 行切片),
+// 无光标控制、无状态。
+//
+// v3 输入编辑器:内容先经 layoutEdit 软换行,渲染层按物理行画框;光标
+// (curRow, curCol) 跟着布局走,不再假设「永远在最后一行末尾」。框内容
+// 超过底部保留区时围绕光标开窗,顶/底边用 … 提示还有内容。
 package main
 
 import (
@@ -21,11 +25,37 @@ var (
 	doubleFrame = frameCharset{"╔", "╗", "╚", "╝", "║", "═"}
 )
 
-// renderBoxRows 画输入框的全部行:[顶边, 内容行…, 底边]。
-// width 是终端总宽;内容区 = width-4(左右边框+内边距各一)。内容超宽时
-// 尾部对齐保留(prompt 在行首,长文本掐头留尾,打字位置永远可见)。
-// 空缓冲显示 Placeholder(暗色);InputLabel 嵌在顶边(磷光的段落标签)。
-func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState, menuVis int, picker pickerState, gauge gaugeState) []string {
+// searchState Ctrl-R 反向搜索的展示态。
+type searchState struct {
+	open  bool
+	query string
+	found bool
+}
+
+// boxInput 是一次输入框渲染的全部输入。
+type boxInput struct {
+	buffer     string
+	cursor     int // rune 下标
+	menu       menuState
+	menuVis    int
+	picker     pickerState
+	gauge      gaugeState
+	search     searchState
+	maxContent int // >0:内容行上限(围绕光标开窗);0 = 不限制
+}
+
+// boxView 是渲染结果 + 光标在内容区里的位置。
+type boxView struct {
+	rows         []string
+	curRow       int // 内容行下标(0 基,已扣窗口起点)
+	curCol       int // 行内显示列(含提示词/缩进),0 基
+	contentRows  int // 实际画出的内容行数
+	totalContent int // 布局后的内容行总数
+}
+
+// renderBox 画输入框的全部行:[顶边, 内容行…, 菜单/搜索/子框/数轴…, 底边]。
+// width 是终端总宽;内容区 = width-4(左右边框+内边距各一)。
+func renderBox(th theme.Theme, width int, in boxInput) boxView {
 	cs := roundFrame
 	if th.InputFrame == "double" {
 		cs = doubleFrame
@@ -48,55 +78,71 @@ func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState, men
 		accent = accent.Foreground(lipgloss.Color(th.Colors.Accent))
 	}
 
-	// 顶边(可嵌标签)
+	lay := layoutEdit(th, inner, in.buffer, in.cursor)
+	start, end := 0, len(lay.rows)
+	if in.maxContent > 0 && len(lay.rows) > in.maxContent {
+		start = lay.curRow - in.maxContent/2
+		if start < 0 {
+			start = 0
+		}
+		if start+in.maxContent > len(lay.rows) {
+			start = len(lay.rows) - in.maxContent
+		}
+		end = start + in.maxContent
+	}
+
+	// 顶边(可嵌标签 + 上滚提示)
 	top := cs.h
 	topLen := 1
 	if th.InputLabel != "" {
 		label := " " + th.InputLabel + " "
 		top = cs.h + label + cs.h
-		topLen = 1 + len([]rune(label)) + 1
+		topLen = 1 + uniseg.StringWidth(label) + 1
 	}
-	fill := inner + 2 - topLen
+	topExtra := ""
+	if start > 0 {
+		topExtra = "…"
+	}
+	fill := inner + 2 - topLen - len([]rune(topExtra))
 	if fill < 0 {
 		fill = 0
 	}
-	topRow := border.Render(cs.topL + top + strings.Repeat(cs.h, fill) + cs.topR)
+	topRow := border.Render(cs.topL + top + strings.Repeat(cs.h, fill) + topExtra + cs.topR)
 
-	// 内容行:一行缓冲一行物理行(多行粘贴自然展开);prompt 令牌自带
-	// 尾随空格,不再额外补(与 replPrompt 同形)
-	var lines []string
-	if buffer == "" {
-		lines = []string{""}
-	} else {
-		lines = strings.Split(buffer, "\n")
-	}
-	rows := make([]string, 0, len(lines)+6)
+	rows := make([]string, 0, len(lay.rows)+8)
 	rows = append(rows, topRow)
-	for _, ln := range lines {
+	contentRows := 0
+	prompt := displayPrompt(th)
+	for i := start; i < end; i++ {
+		row := lay.rows[i]
 		var content string
-		if buffer == "" {
+		if in.buffer == "" {
 			ph := faint
-			if th.FaintAttr && th.StatusValueColor != "" { // plain: faint attr reads as bright text on some terminals, use solid gray instead
+			if th.FaintAttr && th.StatusValueColor != "" { // plain: faint attr 在部分终端读成亮色,用实心灰
 				ph = lipgloss.NewStyle().Foreground(lipgloss.Color(th.StatusValueColor))
 			}
 			content = ph.Render(th.Placeholder)
+		} else if row.prompt {
+			content = accent.Render(prompt) + strings.TrimPrefix(row.text, prompt)
 		} else {
-			content = accent.Render(displayPrompt(th)) + ln
+			content = row.text
 		}
 		rows = append(rows, border.Render(cs.v)+" "+fitTail(content, inner)+" "+border.Render(cs.v))
+		contentRows++
 	}
+
 	// 命令菜单(#33 反馈:命令必须全部可达):"/" 开头且未带参数时渲染
 	// 滚动窗口(选中行尽量居中,↑↓ 可达每一条),随前缀过滤逐键收窄。
-	entries := slashMenuEntries(buffer)
-	if menu.closed || picker.open || gauge.open {
-		entries = nil // 子框/数轴开着时不叠 slash 菜单
+	entries := slashMenuEntries(in.buffer)
+	if in.menu.closed || in.picker.open || in.gauge.open || in.search.open {
+		entries = nil // 子框/数轴/搜索开着时不叠 slash 菜单
 	}
-	ms, me := menuWindow(menu.sel, len(entries), menuVis)
+	ms, me := menuWindow(in.menu.sel, len(entries), in.menuVis)
 	for i := ms; i < me; i++ {
 		c := entries[i]
 		text := c.Name + " " + c.Short
 		var row string
-		if i == menu.sel {
+		if i == in.menu.sel {
 			row = reverseStyle(th).Render(text)
 			// v2:主题给了键位色就在选中行右侧补一枚 ⏎;plain 不设,字节不变。
 			if th.MenuKeycapColor != "" {
@@ -112,14 +158,29 @@ func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState, men
 		}
 		rows = append(rows, border.Render(cs.v)+" "+fitTail(row, inner)+" "+border.Render(cs.v))
 	}
+
+	// Ctrl-R 搜索行(v3):查询词 Accent,提示 Dim。
+	if in.search.open {
+		var row string
+		switch {
+		case in.search.query == "":
+			row = accent.Render("⌕ ") + dim(th).Render("输入搜索词  ·  Ctrl-R 上一个 · ⏎ 采用 · Esc 取消")
+		case in.search.found:
+			row = accent.Render("⌕ "+in.search.query) + dim(th).Render("  ·  Ctrl-R 上一个 · ⏎ 采用 · Esc 取消")
+		default:
+			row = accent.Render("⌕ "+in.search.query) + dim(th).Render("  (无匹配)  ·  Esc 取消")
+		}
+		rows = append(rows, border.Render(cs.v)+" "+fitTail(row, inner)+" "+border.Render(cs.v))
+	}
+
 	// effort 横版数轴(#33 反馈:居中+视觉增强,键位提示行删掉):
 	// 档位一字排开、整行在框内水平居中;当前档反色+语义色+旋转帧,
 	// 其余档暗色;两端夹取(数轴不回绕)。帧号读全局 effortTick(ticker 驱动重画)。
-	if gauge.open && len(gauge.items) > 0 {
+	if in.gauge.open && len(in.gauge.items) > 0 {
 		var segs []string
 		w := 0
-		for i, it := range gauge.items {
-			if i == gauge.sel {
+		for i, it := range in.gauge.items {
+			if i == in.gauge.sel {
 				st := lipgloss.NewStyle().Reverse(true)
 				if c := effortColor(it); c != "" {
 					st = st.Foreground(lipgloss.Color(c))
@@ -132,8 +193,6 @@ func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState, men
 		for _, seg := range segs {
 			w += uniseg.StringWidth(ansiStrip(seg))
 		}
-		// 自适应(#33 反馈:数轴贴界面宽):宽裕用 " ─── ",收窄逐级缩到 "─",
-		// 还放不下交给 fitTail 截断(末位保真)。
 		sep := " ─── "
 		if w+(len(segs)-1)*5 > inner {
 			sep = " ─ "
@@ -143,25 +202,51 @@ func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState, men
 		}
 		row := centeredJoin(segs, sep, inner)
 		rows = append(rows, border.Render(cs.v)+" "+fitTail(row, inner)+" "+border.Render(cs.v))
-		// 选中档预算说明行:居中暗色(off 说明关闭,未知档不渲染)。
-		if label := effortDepthLabel(gauge.items[gauge.sel]); label != "" {
+		if label := effortDepthLabel(in.gauge.items[in.gauge.sel]); label != "" {
 			rows = append(rows, border.Render(cs.v)+" "+fitTail(centerRow(dim(th).Render(label), inner), inner)+" "+border.Render(cs.v))
 		}
 	}
 
 	// 候选子框(#33 /resume):滚动窗口,选中行反色;行数自适应屏高
-	if picker.open && len(picker.items) > 0 {
-		start, end := menuWindow(picker.sel, len(picker.items), menuVis)
-		for i := start; i < end; i++ {
-			row := dim(th).Render(picker.items[i])
-			if i == picker.sel {
-				row = reverseStyle(th).Render(picker.items[i])
+	if in.picker.open && len(in.picker.items) > 0 {
+		pStart, pEnd := menuWindow(in.picker.sel, len(in.picker.items), in.menuVis)
+		for i := pStart; i < pEnd; i++ {
+			row := dim(th).Render(in.picker.items[i])
+			if i == in.picker.sel {
+				row = reverseStyle(th).Render(in.picker.items[i])
 			}
 			rows = append(rows, border.Render(cs.v)+" "+fitTail(row, inner)+" "+border.Render(cs.v))
 		}
 	}
-	rows = append(rows, border.Render(cs.botL+strings.Repeat(cs.h, inner+2)+cs.botR))
-	return rows
+
+	botExtra := ""
+	if end < len(lay.rows) {
+		botExtra = "…"
+	}
+	botFill := inner + 2 - len([]rune(botExtra))
+	if botFill < 0 {
+		botFill = 0
+	}
+	rows = append(rows, border.Render(cs.botL+strings.Repeat(cs.h, botFill)+botExtra+cs.botR))
+
+	curRow := lay.curRow - start
+	if curRow < 0 {
+		curRow = 0
+	}
+	if curRow >= contentRows && contentRows > 0 {
+		curRow = contentRows - 1
+	}
+	curCol := lay.curCol
+	if curCol > inner {
+		curCol = inner
+	}
+	return boxView{
+		rows:         rows,
+		curRow:       curRow,
+		curCol:       curCol,
+		contentRows:  contentRows,
+		totalContent: len(lay.rows),
+	}
 }
 
 // centeredJoin 拼接数轴段并整行居中:按显示宽算左缩进,放不下(pad≤0)
@@ -203,6 +288,7 @@ func dim(th theme.Theme) lipgloss.Style {
 
 // fitTail 把(可能带 SGR 的)内容裁进 inner 显示宽:超宽掐头留尾加 …;
 // 不超宽右侧补空格,让右边框落在固定列。宽度按剥色后的显示宽计。
+// 软换行后内容行通常已 ≤ inner,这里只兜底单字符超宽/极端窄屏。
 func fitTail(s string, inner int) string {
 	plain := ansiStrip(s)
 	w := uniseg.StringWidth(plain)
@@ -211,7 +297,6 @@ func fitTail(s string, inner int) string {
 		return s + strings.Repeat(" ", inner-w)
 	case w > inner:
 		keep := inner - 1 // 给前导 … 留一格
-		// 从尾前切:找最大的尾前缀使其显示宽 ≤ keep(整 rune 推进)
 		rs := []rune(s)
 		var rev []rune
 		acc := 0
@@ -230,19 +315,21 @@ func fitTail(s string, inner int) string {
 	return s
 }
 
-// cursorCol 内容行上打字点的列号(0 基,含左边框与内边距):
-// 空缓冲落在行首(col 2,压在占位符首字上——CC/fzf 同款语义,
-// 不再落进占位符中间);非空 = 2 + prompt 与最后一行文本的显示宽;
-// 截断时贴右(2+inner)。
+// renderBoxRows 兼容包装(旧测试/旧调用):光标在缓冲末尾,不限制内容行数。
+func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState, menuVis int, picker pickerState, gauge gaugeState) []string {
+	return renderBox(th, width, boxInput{
+		buffer:  buffer,
+		cursor:  len([]rune(buffer)),
+		menu:    menu,
+		menuVis: menuVis,
+		picker:  picker,
+		gauge:   gauge,
+	}).rows
+}
+
+// cursorCol 内容行上打字点的列号(0 基,含左边框与内边距),兼容旧测试:
+// 等价于「光标在缓冲末尾」时的布局列。空缓冲落在行首(col 2)。
 func cursorCol(th theme.Theme, buffer string, inner int) int {
-	if buffer == "" {
-		return 2
-	}
-	ps := strings.Split(buffer, "\n")
-	last := ps[len(ps)-1]
-	w := uniseg.StringWidth(displayPrompt(th)) + uniseg.StringWidth(last)
-	if w > inner {
-		return 2 + inner
-	}
-	return 2 + w
+	lay := layoutEdit(th, inner, buffer, len([]rune(buffer)))
+	return 2 + lay.curCol
 }

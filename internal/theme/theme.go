@@ -533,6 +533,39 @@ func (t Theme) RenderToolLine(name string, input map[string]any, preview string,
 	).Replace(t.ToolLine)
 }
 
+// RenderToolRunning 运行中的工具行(v3):同一模板,{status}=运行字形,
+// {duration} 空,preview 用「运行中…」。只给 alt-screen 非 plain 主题用,
+// 行模式不会调用它。
+func (t Theme) RenderToolRunning(name string, input map[string]any) string {
+	shownName, shownInput, _ := prettyTool(name, input, "")
+	status := t.ToolGlyphRun
+	if status == "" {
+		status = "…"
+	}
+	line := strings.NewReplacer(
+		"{name}", styleOf(t.ToolColor(name)).Render(shownName),
+		"{input}", styleOf(t.Colors.Dim).Render(shownInput),
+		"{preview}", styleOf(t.Colors.Dim).Render("运行中…"),
+		"{status}", styleOf(t.Colors.Warn).Render(status),
+		"{duration}", "",
+	).Replace(t.ToolLine)
+	// 运行行没有耗时:模板尾部的 "· {duration}" 会留下悬空分隔符,收掉。
+	return strings.TrimRight(line, " ·")
+}
+
+// DecorateToolRow 完成行尾加展开提示(v3):▸ 可展开 / ▾ 已展开。
+// plain 返回原行(字节契约不动)。
+func (t Theme) DecorateToolRow(line string, open bool) string {
+	if t.Name == "plain" {
+		return line
+	}
+	arrow := " ▸"
+	if open {
+		arrow = " ▾"
+	}
+	return line + styleOf(t.Colors.Dim).Render(arrow)
+}
+
 // prettyTool 把 "run_command(map[command:git log …]) → \"[exit 0]\\n…\"" 压成
 // "bash git log … → exit 0" 这种能扫读的形状;只服务 TTY 个性主题。
 func prettyTool(name string, input map[string]any, preview string) (string, string, string) {

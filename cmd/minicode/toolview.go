@@ -1,0 +1,316 @@
+// toolview.go — alt-screen 工具实时行(v3)。
+//
+// 工具开始执行就先落一行(状态字形 = 运行),完成时原地改写同一行;
+// Ctrl-O 展开/收起最近一次工具的输出,write/edit 显示统一 diff。
+// 只在 alt-screen + 非 plain 主题启用;line-mode / plain / 非 TTY 继续走
+// replChrome.ToolCalled 的历史「完成后打印一行」路径,字节不变。
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"charm.land/lipgloss/v2"
+
+	"github.com/HeShen-1/minicode/internal/diff"
+)
+
+const (
+	toolDetailMaxLines = 30 // 展开明细上限:再长就截断,不让一次工具刷满屏
+	toolSnapshotMax    = 2 << 20
+)
+
+// toolView 持有最近一次工具行;读循环的 Ctrl-O 与 agent goroutine 的
+// 开始/完成回调都经同一把锁改 transcript。
+type toolView struct {
+	trans *transcript
+	width func() int
+	base  string
+
+	mu  sync.Mutex
+	cur *liveTool
+}
+
+// liveTool 是一次工具执行的展示态:index 指向 transcript 里的可寻址行。
+type liveTool struct {
+	idx      int
+	name     string
+	input    map[string]any
+	preview  string
+	output   string
+	isErr    bool
+	duration time.Duration // 0 = 运行中
+	expanded bool
+	detailN  int
+	oldText  string // write/edit:执行前快照,diff 的左侧
+	curText  string // write/edit:执行后内容,diff 的右侧
+}
+
+func newToolView(trans *transcript, width func() int, base string) *toolView {
+	return &toolView{trans: trans, width: width, base: base}
+}
+
+// enabled 报告是否该走实时行(alt-screen + 非 plain)。
+func (tv *toolView) enabled() bool {
+	return tv != nil && tv.trans != nil && statusTheme.Name != "plain"
+}
+
+// Start 工具开始:收起上一块展开、落一条运行行,缓存 write/edit 旧内容。
+// 返回是否真的落了行(false = 调用方走历史路径)。
+func (tv *toolView) Start(name string, input map[string]any) bool {
+	if !tv.enabled() {
+		return false
+	}
+	tv.mu.Lock()
+	defer tv.mu.Unlock()
+	tv.collapseLocked()
+	line := statusTheme.RenderToolRunning(name, input)
+	idx := tv.trans.addLine(line, tv.termWidth())
+	old := ""
+	if name == "write_file" || name == "edit_file" {
+		old = tv.snapshot(input)
+	}
+	tv.cur = &liveTool{idx: idx, name: name, input: input, oldText: old}
+	return true
+}
+
+// Output 完整工具输出(agent 在 ToolCalled 前喂进来):展开时用全文,
+// 不用 60 字预览。
+func (tv *toolView) Output(name string, output string) {
+	if !tv.enabled() {
+		return
+	}
+	tv.mu.Lock()
+	defer tv.mu.Unlock()
+	if tv.cur != nil && tv.cur.name == name {
+		tv.cur.output = output
+	}
+}
+
+// Finish 工具完成:原地改写运行行(成败字形 + 耗时 + 首行预览),并缓存
+// write/edit 的 diff。返回 false = 没有对应运行行,调用方补打历史行。
+func (tv *toolView) Finish(name string, input map[string]any, preview string, isErr bool, duration time.Duration) bool {
+	if !tv.enabled() {
+		return false
+	}
+	tv.mu.Lock()
+	defer tv.mu.Unlock()
+	if tv.cur == nil || tv.cur.name != name || tv.cur.duration != 0 {
+		return false
+	}
+	tv.cur.preview, tv.cur.isErr, tv.cur.duration = preview, isErr, duration
+	if !isErr && strings.HasPrefix(preview, "用户拒绝") {
+		isErr = true // 拒绝不是硬错误,但工具行必须显示失败态,不能伪装成功
+		tv.cur.isErr = true
+	}
+	if isErr {
+		tv.cur.curText = tv.cur.oldText // 失败/拒绝:文件没变,别给出会误导的 diff
+		if strings.HasPrefix(preview, "用户拒绝") {
+			tv.cur.output = "" // 拒绝说明已在行内,展开没有更多信息
+		}
+	} else {
+		tv.captureNewLocked(tv.cur)
+	}
+	line := tv.renderLocked(tv.cur)
+	tv.trans.setLine(tv.cur.idx, line, tv.termWidth())
+	return true
+}
+
+// Toggle 展开/收起最近一次工具的输出(Ctrl-O)。
+func (tv *toolView) Toggle() {
+	if !tv.enabled() {
+		return
+	}
+	tv.mu.Lock()
+	defer tv.mu.Unlock()
+	cur := tv.cur
+	if cur == nil || cur.duration == 0 { // 运行中/不存在:没东西可展开
+		return
+	}
+	width := tv.termWidth()
+	if cur.expanded {
+		tv.trans.removeLines(cur.idx+1, cur.detailN)
+		cur.expanded, cur.detailN = false, 0
+	} else {
+		lines := tv.detailsLocked(cur)
+		if len(lines) == 0 {
+			return
+		}
+		tv.trans.insertLines(cur.idx+1, lines)
+		cur.expanded, cur.detailN = true, len(lines)
+	}
+	line := tv.renderLocked(cur)
+	tv.trans.setLine(cur.idx, line, width)
+	tv.trans.repaint(width)
+}
+
+// collapseLocked 新工具开始前收起上一块,避免 transcript 下标漂移。
+func (tv *toolView) collapseLocked() {
+	cur := tv.cur
+	if cur == nil || !cur.expanded {
+		return
+	}
+	tv.trans.removeLines(cur.idx+1, cur.detailN)
+	cur.expanded, cur.detailN = false, 0
+	tv.trans.setLine(cur.idx, tv.renderLocked(cur), tv.termWidth())
+	tv.trans.repaint(tv.termWidth())
+}
+
+// renderLocked 工具行 = 主题完成行 + 可展开箭头。行太长时为箭头预留
+// 两列,否则 fitHeadANSI 会把 ▸ 一起截掉,用户就看不到「可展开」了。
+func (tv *toolView) renderLocked(cur *liveTool) string {
+	line := statusTheme.RenderToolLine(cur.name, cur.input, cur.preview, cur.isErr, cur.duration)
+	if tv.hasDetailsLocked(cur) {
+		line = fitHeadANSI(line, tv.termWidth()-2)
+		line = statusTheme.DecorateToolRow(line, cur.expanded)
+	}
+	return line
+}
+
+func (tv *toolView) hasDetailsLocked(cur *liveTool) bool {
+	if cur.name == "write_file" || cur.name == "edit_file" {
+		return cur.oldText != cur.curText
+	}
+	return strings.TrimSpace(cur.output) != ""
+}
+
+// detailsLocked 展开明细:write/edit 走统一 diff,其余显示完整输出。
+func (tv *toolView) detailsLocked(cur *liveTool) []string {
+	if cur.name == "write_file" || cur.name == "edit_file" {
+		return tv.diffDetails(diff.Text(cur.oldText, cur.curText))
+	}
+	if strings.TrimSpace(cur.output) == "" {
+		return nil
+	}
+	return tv.outputDetails(cur.output)
+}
+
+func (tv *toolView) diffDetails(text string) []string {
+	if text == "" {
+		return nil
+	}
+	lines := strings.Split(text, "\n")
+	var out []string
+	for i, ln := range lines {
+		if len(out) >= toolDetailMaxLines {
+			out = append(out, dimStyle().Render("  …"))
+			break
+		}
+		rail := "  └─ "
+		if i > 0 {
+			rail = "     "
+		}
+		var styled string
+		switch {
+		case strings.HasPrefix(ln, "+"):
+			styled = fgStyle(statusTheme.Colors.Ok).Render(ln)
+		case strings.HasPrefix(ln, "-"):
+			styled = fgStyle(statusTheme.Colors.Err).Render(ln)
+		default:
+			styled = dimStyle().Render(ln)
+		}
+		out = append(out, dimStyle().Render(rail)+styled)
+	}
+	return out
+}
+
+func (tv *toolView) outputDetails(output string) []string {
+	raw := ansiStrip(output)
+	raw = strings.TrimRight(raw, "\n")
+	if raw == "" {
+		return nil
+	}
+	lines := strings.Split(raw, "\n")
+	var out []string
+	for i, ln := range lines {
+		if len(out) >= toolDetailMaxLines {
+			out = append(out, dimStyle().Render("  …"))
+			break
+		}
+		rail := "  └─ "
+		if i > 0 {
+			rail = "     "
+		}
+		// 单行超宽交给 repaint 的 fitHead,这里只保留原始文本。
+		out = append(out, dimStyle().Render(rail)+ln)
+	}
+	return out
+}
+
+// snapshot 执行前读旧文件(write/edit),超过上限就放弃 diff 预览。
+func (tv *toolView) snapshot(input map[string]any) string {
+	path := inputPath(input)
+	if path == "" {
+		return ""
+	}
+	abs := path
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(tv.base, path)
+	}
+	info, err := os.Stat(abs)
+	if err != nil || info.Size() > toolSnapshotMax {
+		return ""
+	}
+	data, err := os.ReadFile(abs)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+// captureNewLocked 取执行后的内容:write 用入参,edit 读回文件(读不到
+// 就在旧内容上按 old/new 推演,保证模态/展开仍有预览)。
+func (tv *toolView) captureNewLocked(cur *liveTool) {
+	switch cur.name {
+	case "write_file":
+		cur.curText, _ = cur.input["content"].(string)
+	case "edit_file":
+		path := inputPath(cur.input)
+		if path != "" {
+			abs := path
+			if !filepath.IsAbs(abs) {
+				abs = filepath.Join(tv.base, path)
+			}
+			if data, err := os.ReadFile(abs); err == nil {
+				cur.curText = string(data)
+				return
+			}
+		}
+		old, _ := cur.input["old_string"].(string)
+		newText, _ := cur.input["new_string"].(string)
+		replaceAll, _ := cur.input["replace_all"].(bool)
+		count := 1
+		if replaceAll {
+			count = -1
+		}
+		if old != "" {
+			cur.curText = strings.Replace(cur.oldText, old, newText, count)
+		}
+	}
+}
+
+func (tv *toolView) termWidth() int {
+	w := 80
+	if tv.width != nil {
+		if n := tv.width(); n > 0 {
+			w = n
+		}
+	}
+	return w - 1 // 与输入框同口径:留一列防 pending-wrap
+}
+
+func inputPath(input map[string]any) string {
+	p, _ := input["path"].(string)
+	return p
+}
+
+// dimStyle 与主题的暗级色同源;空色 = 无样式。
+func dimStyle() lipgloss.Style {
+	if statusTheme.Colors.Dim != "" {
+		return fgStyle(statusTheme.Colors.Dim)
+	}
+	return lipgloss.NewStyle()
+}

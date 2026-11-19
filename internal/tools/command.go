@@ -42,7 +42,8 @@ func NewRunCommand(base string, gate *permission.Gate) Tool {
 			case permission.Deny:
 				return fmt.Sprintf("错误: 权限拒绝: %s(如需执行,请让用户调整 --mode 档位或 .minicode.toml [permissions] 规则)", reason), true
 			case permission.Ask:
-				fmt.Printf("  [确认] 要执行: %s\n         原因: %s\n         允许吗? [y=一次/a=总是允许/N=拒绝] ", command, reason)
+				// 问询端负责展示与决策(v3):模态在 alt-screen,行模式退回
+				// 文本三段式;工具层不再直接 Printf,免得与模态抢屏。
 				if !gate.Prompt(req, reason) {
 					return "用户拒绝执行该命令。", false
 				}

@@ -174,6 +174,7 @@ func (p *streamPrinter) ThinkingDelta(string) {
 type replChrome struct {
 	w    io.Writer
 	busy *busySpinner // 工具行落到前收掉转轮(可 nil)
+	tool *toolView    // alt-screen 实时工具行(v3);nil = 历史路径
 }
 
 func (c replChrome) out() io.Writer {
@@ -183,9 +184,29 @@ func (c replChrome) out() io.Writer {
 	return lipgloss.Writer
 }
 
+// ToolStarted 工具开始执行(v3):alt-screen 非 plain 主题先落运行行。
+// 只有运行行真的落屏才提前收转轮;line-mode/plain 保持「完成时才收」的历史节奏。
+func (c replChrome) ToolStarted(name string, input map[string]any) {
+	if c.tool != nil && c.tool.Start(name, input) {
+		if c.busy != nil {
+			c.busy.Stop()
+		}
+	}
+}
+
+// ToolOutput 完整输出给展开明细用(v3);历史路径 no-op。
+func (c replChrome) ToolOutput(name, output string) {
+	if c.tool != nil {
+		c.tool.Output(name, output)
+	}
+}
+
 func (c replChrome) ToolCalled(name string, input map[string]any, preview string, isErr bool, duration time.Duration) {
 	if c.busy != nil {
 		c.busy.Stop()
+	}
+	if c.tool != nil && c.tool.Finish(name, input, preview, isErr, duration) {
+		return // 实时行已原地收口,不再补打一行
 	}
 	fmt.Fprintln(c.out(), statusTheme.RenderToolLine(name, input, preview, isErr, duration))
 }
@@ -754,7 +775,12 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	if err != nil {
 		return fmt.Errorf("permissions 配置: %w", err)
 	}
-	ask := func(_ permission.Request, _ string) (bool, bool) {
+	ask := func(req permission.Request, reason string) (bool, bool) {
+		// TTY:模态/文本三段式由行源接管,按键不进编辑缓冲;非 TTY
+		// (管道/评测)仍从行通道读,EOF = 拒绝,fail-safe。
+		if src.IsTTY() {
+			return src.AskPermission(req, reason)
+		}
 		l, ok := <-lines
 		if !ok {
 			return false, false
@@ -823,6 +849,11 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		chromeOut = trans.writer()
 	}
 	chrome := &replChrome{w: chromeOut} // 指针:每轮注入当前 busySpinner,读循环共享
+	// v3 实时工具行:只有 alt-screen 且非 plain 主题才落运行行;其余路径
+	// 仍由 ToolCalled 在完成后打印历史行。
+	toolView := newToolView(trans, src.Width, base)
+	chrome.tool = toolView
+	src.SetToolToggle(toolView.Toggle)
 	ag := &agent.Agent{
 		Model:  model,
 		System: config.SystemPromptFor(config.Profile(), mode),
@@ -1097,7 +1128,9 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		busy := newBusySpinner(os.Stdout, src.IsTTY())
 		chrome.busy = busy
 		printer := &streamPrinter{w: ttyOut, tty: src.IsTTY(), th: statusTheme, busy: busy}
-		busy.Start() // 提交即给反馈,别让 GLM 的首次沉默像卡死
+		busy.Start()               // 提交即给反馈,别让 GLM 的首次沉默像卡死
+		src.ResetPermissionAbort() // 新一轮解封权限问询(上轮 Esc 取消过也恢复)
+		src.SetRunning(true)       // 此刻起 Esc = 打断本回合
 		done := make(chan agent.RunResult, 1)
 		go func() { done <- ag.RunStream(runCtx, &messages, printer) }()
 		var res agent.RunResult
@@ -1107,7 +1140,16 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			case res = <-done:
 				cancel()
 				finished = true
+			case <-src.Interrupts(): // Esc:打断本回合(v3),与 Ctrl-C 同语义
+				src.CancelPermission() // 挂起的权限问询按拒绝落地,别让 <-done 永等
+				cancel()
+				res = <-done
+				interrupted = true
+				busy.Stop()
+				fmt.Fprintln(ttyOut, "\n(本轮已中断,可继续提问)")
+				finished = true
 			case <-sig: // 干活时按 Ctrl-C:取消本轮,等收尾,对话继续
+				src.CancelPermission()
 				cancel()
 				res = <-done
 				interrupted = true
@@ -1121,9 +1163,10 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				printStatus(status)
 			}
 		}
-		cancel()        // 本轮显式收口,幂等(Review #14:defer 在 for 里一轮堆一个,直到 repl 退出才释放)
-		busy.Stop()     // 一轮没出任何内容也别留转轮
-		printer.Flush() // 冲出最后一段(中断/失败也冲,已渲染的部分不留半截)
+		src.SetRunning(false) // 本轮收口:Esc 回到普通编辑语义
+		cancel()              // 本轮显式收口,幂等(Review #14:defer 在 for 里一轮堆一个,直到 repl 退出才释放)
+		busy.Stop()           // 一轮没出任何内容也别留转轮
+		printer.Flush()       // 冲出最后一段(中断/失败也冲,已渲染的部分不留半截)
 		if !interrupted {
 			if res.Streamed && !strings.HasSuffix(res.Answer, "\n") {
 				fmt.Fprintln(ttyOut) // 正文已流完,收尾换行

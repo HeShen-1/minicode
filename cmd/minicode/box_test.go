@@ -98,16 +98,25 @@ func TestRenderBoxRowsMultiLine(t *testing.T) {
 	}
 }
 
-// 超长内容:掐头留尾 + 前导 …,截断行仍与边框同宽。
-func TestRenderBoxRowsTruncatesTail(t *testing.T) {
+// 超长内容:按显示宽软换行(不再掐头),每行仍与边框同宽;
+// 续行用与提示词同宽的缩进。
+func TestRenderBoxRowsSoftWrapsLongInput(t *testing.T) {
 	long := strings.Repeat("字", 40) // 80 显示宽 > inner
 	rows := renderBoxRows(theme.Plain(), 30, long, menuState{}, 4, pickerState{}, gaugeState{})
-	content := ansi.Strip(rows[1])
-	if !strings.HasPrefix(content, "│ …") {
-		t.Fatalf("掐头留尾带 …, got %q", content)
+	if len(rows) < 5 { // 顶 + ≥3 内容 + 底
+		t.Fatalf("长输入应软换行成多行, got %d 行: %q", len(rows), rows)
 	}
-	if got := uniseg.StringWidth(content); got != uniseg.StringWidth(ansi.Strip(rows[0])) {
-		t.Fatalf("截断行仍与边框同宽, got %d", got)
+	if first := ansi.Strip(rows[1]); !strings.HasPrefix(first, "│ > 字") {
+		t.Fatalf("首行带提示词, got %q", first)
+	}
+	if cont := ansi.Strip(rows[2]); !strings.HasPrefix(cont, "│   字") {
+		t.Fatalf("续行缩进对齐提示词, got %q", cont)
+	}
+	w := uniseg.StringWidth(ansi.Strip(rows[0]))
+	for i, r := range rows {
+		if got := uniseg.StringWidth(ansi.Strip(r)); got != w {
+			t.Fatalf("第 %d 行宽 %d ≠ %d, got %q", i, got, w, ansi.Strip(r))
+		}
 	}
 }
 

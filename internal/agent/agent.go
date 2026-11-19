@@ -59,6 +59,18 @@ type Chrome interface {
 	TurnStats(turn, max, in, out int)
 }
 
+// ToolStarter 可选扩展(v3):工具开始执行前落一条运行行。只实现 Chrome
+// 的旧渲染器不受影响;agent 用类型断言探测。
+type ToolStarter interface {
+	ToolStarted(name string, input map[string]any)
+}
+
+// ToolOutputSink 可选扩展(v3):把完整工具输出交给渲染层(展开明细用),
+// ToolCalled 仍只拿 60 字预览——旧接口与旧字节契约不动。
+type ToolOutputSink interface {
+	ToolOutput(name, output string)
+}
+
 type Agent struct {
 	Model    llm.LanguageModel
 	System   string
@@ -165,6 +177,9 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 		for _, tc := range gen.ToolCalls {
 			// 计时只服务进度行展示(v2):nil Chrome 路径照样测,但渲染层不用,
 			// 历史纯文本格式逐字节不变(评测口径)。
+			if starter, ok := a.Chrome.(ToolStarter); ok {
+				starter.ToolStarted(tc.Name, tc.Input)
+			}
 			start := time.Now()
 			output, isErr := a.Tools.Run(ctx, tc.Name, tc.Input)
 			duration := time.Since(start)
@@ -173,6 +188,9 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 				preview = textcut.Cut(preview, 60)
 			}
 			if a.Chrome != nil {
+				if sink, ok := a.Chrome.(ToolOutputSink); ok {
+					sink.ToolOutput(tc.Name, output)
+				}
 				a.Chrome.ToolCalled(tc.Name, tc.Input, preview, isErr, duration)
 			} else {
 				fmt.Fprintf(a.Out, "  [tool] %s(%v) → %q\n", tc.Name, tc.Input, preview)

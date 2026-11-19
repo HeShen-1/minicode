@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/HeShen-1/minicode/internal/diff"
 	"github.com/HeShen-1/minicode/internal/permission"
 )
 
@@ -44,9 +45,13 @@ func NewWriteFile(base string, gate *permission.Gate) Tool {
 			if err != nil {
 				rel = path
 			}
+			// 权限模态要展示变更预览(v3):旧内容读不到按空文件算(新建),
+			// diff 只服务展示,绝不让读取失败影响写入本身。
+			oldData, _ := os.ReadFile(target)
 			req := permission.Request{
 				Tool: "write_file", Action: permission.ActionWrite,
 				AbsPath: target, RelPath: rel,
+				Diff: diff.Text(string(oldData), content),
 			}
 			d, reason := gate.Check(req)
 			switch d {

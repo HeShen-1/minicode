@@ -38,16 +38,16 @@ func stylesOf(th theme.Theme) styles {
 	}
 	inl := func(s lipgloss.Style) lipgloss.Style { return s.Inline(true) } // 行内样式:跳过 Render 的按词折行(CJK 会被拆成逐字运行)
 	return styles{
-		body:  inl(st(th.Colors.Fg)),
-		bold:  inl(st(th.Colors.Fg, func(s lipgloss.Style) lipgloss.Style { return s.Bold(true) })),
-		italic: inl(st(th.Colors.Fg, func(s lipgloss.Style) lipgloss.Style { return s.Italic(true) })),
-		code:  inl(st(th.Colors.Accent)),
-		quote: st(th.Colors.Dim),
+		body:      inl(st(th.Colors.Fg)),
+		bold:      inl(st(th.Colors.Fg, func(s lipgloss.Style) lipgloss.Style { return s.Bold(true) })),
+		italic:    inl(st(th.Colors.Fg, func(s lipgloss.Style) lipgloss.Style { return s.Italic(true) })),
+		code:      inl(st(th.Colors.Accent)),
+		quote:     st(th.Colors.Dim),
 		codeBlock: st(th.Colors.Dim),
-		link:  inl(st(th.Colors.Dim)),
-		hr:    st(th.Colors.Faint),
-		bullet: st(th.Colors.Accent),
-		heading1: inl(st(th.Colors.Accent, func(s lipgloss.Style) lipgloss.Style { return s.Bold(true) })),
+		link:      inl(st(th.Colors.Dim)),
+		hr:        st(th.Colors.Faint),
+		bullet:    st(th.Colors.Accent),
+		heading1:  inl(st(th.Colors.Accent, func(s lipgloss.Style) lipgloss.Style { return s.Bold(true) })),
 	}
 }
 
