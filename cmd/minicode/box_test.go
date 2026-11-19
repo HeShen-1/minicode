@@ -370,14 +370,27 @@ func TestEffortGauge(t *testing.T) {
 	if _, ok := b.GaugePick(); ok {
 		t.Fatal("closed gauge must not pick")
 	}
-	// 渲染:一行内 4 档 + 连接线 + 提示
+	// 渲染:一行内 4 档 + 连接线,整行居中;键位提示已删(#33 反馈轮 11),
+	// 选中档下带预算说明行。
 	rows := renderBoxRows(theme.Plain(), 88, "", menuState{}, 4, pickerState{},
 		gaugeState{open: true, sel: 2, items: []string{"off", "low", "medium", "high"}})
 	joined := ansi.Strip(strings.Join(rows, "\n"))
-	if !strings.Contains(joined, "off ── low") || !strings.Contains(joined, "medium ── high") {
-		t.Fatalf("LR 数轴一行, got %q", joined)
+	if !strings.Contains(joined, "off ─── low") || !strings.Contains(joined, "◐medium") || !strings.Contains(joined, "high") {
+		t.Fatalf("LR 数轴一行(选中档反色带帧), got %q", joined)
 	}
-	if !strings.Contains(joined, "Esc 取消") {
-		t.Fatalf("数轴带键位提示, got %q", joined)
+	if strings.Contains(joined, "Esc 取消") || strings.Contains(joined, "⏎") {
+		t.Fatalf("键位提示应删掉, got %q", joined)
+	}
+	if !strings.Contains(joined, "预算 2048 tokens") {
+		t.Fatalf("选中档带预算说明行, got %q", joined)
+	}
+	// 居中:数轴行前有缩进空格(88 宽的内容区里数轴远窄于全宽)。
+	for _, row := range rows {
+		plain := ansi.Strip(row)
+		if strings.Contains(plain, "off ─── low") {
+			if content := strings.TrimPrefix(plain, "│ "); !strings.HasPrefix(content, "  ") {
+				t.Fatalf("数轴行应居中缩进, got %q", plain)
+			}
+		}
 	}
 }

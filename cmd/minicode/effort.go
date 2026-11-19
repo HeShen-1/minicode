@@ -4,7 +4,11 @@
 package main
 
 import (
+	"fmt"
+
 	"charm.land/lipgloss/v2"
+
+	"github.com/HeShen-1/minicode/internal/config"
 )
 
 // effortColor 档位语义色(跨主题统一:思考程度是语义,不是主题装饰)。
@@ -33,6 +37,22 @@ func effortFrame(i int) string {
 		return ""
 	}
 	return effortFrames[((i%len(effortFrames))+len(effortFrames))%len(effortFrames)]
+}
+
+// effortBudgetLabel 数轴选中档的预算说明行(#33 反馈:数轴增强):
+// off = 关闭思考;已知档 = 预算 tokens;未知档(自定义)返回空。
+func effortBudgetLabel(level string) string {
+	if level == "off" {
+		return "思考已关闭(/effort low…max 开启)"
+	}
+	opts := config.EffortOptsFor(level)
+	if len(opts) == 0 {
+		return ""
+	}
+	if b, ok := opts["thinking_budget"].(int); ok {
+		return fmt.Sprintf("预算 %d tokens", b)
+	}
+	return ""
 }
 
 // renderEffortSeg 渲染 effort 段(带帧):off 返回空串。

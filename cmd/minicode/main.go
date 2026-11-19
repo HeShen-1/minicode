@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"io"
 	"os"
@@ -206,19 +205,6 @@ func sessionPickerIDs() []string {
 	return ids
 }
 
-// flowFlagWriter 斜杠命令输出写出口(#33):写过字节就置位 boxFlowNext,
-// 下一次 DrawPrompt 走随文流落位,防贴底重画盖掉输出。
-type flowFlagWriter struct {
-	w io.Writer
-}
-
-func (f *flowFlagWriter) Write(p []byte) (int, error) {
-	if len(p) > 0 {
-		boxFlowNext = true
-	}
-	return f.w.Write(p)
-}
-
 // exportMarkdown 会话导出为 markdown 文件(/export,#33):角色分节,
 // 工具调用渲染成代码块;落在沙箱根下,文件名带时间戳。
 func exportMarkdown(base string, messages []llm.Message) (string, error) {
@@ -245,21 +231,6 @@ func exportMarkdown(base string, messages []llm.Message) (string, error) {
 		return "", err
 	}
 	return path, nil
-}
-
-// lastAssistantText 最近一条助手回答的文本(/copy,#33)。
-func lastAssistantText(messages []llm.Message) string {
-	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Role != "assistant" {
-			continue
-		}
-		for _, b := range messages[i].Blocks {
-			if b.Type == llm.BlockText && strings.TrimSpace(b.Text) != "" {
-				return b.Text
-			}
-		}
-	}
-	return ""
 }
 
 func listSessions(out io.Writer) error {
@@ -365,27 +336,28 @@ func answerPrefix(line string) string {
 // slashState 是 /new、/theme、/resume 要摸到的 REPL 会话状态:指针直通 repl
 // 的活局部量,/new 在提问入口就地复位,不需要发明第二份状态。
 type slashState struct {
-	messages  *[]llm.Message         // 跨轮对话历史(模型唯一的记忆;/resume 就地重建)
-	rec       *sessions.Recorder     // 会话事件流记录器
-	meta      *sessions.Meta         // 下一个会话文件的元信息(StartedAt 定文件名)
-	model     string                 // provider 实际模型 id(元信息必须同源)
-	modelMeta *string                // 同上,指针:/model 热切后 /new 取新值(#33)
-	status    *statusState           // 状态行数据(token/turn 计数在这里归零)
-	themes    map[string]theme.Theme // 全部可用主题(/theme 清单与热切)
-	base      string                 // 沙箱根(/resume 的路径解析)
-	reads     *tools.ReadTracker     // 已读登记簿(/resume 继承 read-before-edit 状态)
-	quit      *bool                  // /exit|/quit 置位,REPL 主循环据此退场
-	out       io.Writer              // 本地回显(消息/清单/报错;状态行走 printStatus)
-	box       *inputBox              // TTY 输入框:/resume 候选子框挂它(#33);非 TTY nil
-	refresh   func()                 // 状态行快照刷新(#33 评审:/new、/theme 后立即生效)
-	banner    func()                 // TTY 重印横幅(#33:主题切换后顶部标识跟着换)
-	src       *lineSource            // 查看器要拿它切 overlay 路由(#33 /status)
-	info      *theme.BannerInfo      // 状态页数据源(#33)
-	statusSt  *statusState           // 同上(别名避撞字段名 status)
-	setEffort func(level string)     // /effort 热切(#33):改 agent opts + 底栏 + 快照
-	effort    *string                // 当前档位(setEffort nil 时直写)
-	setModel  func(target string)    // /model 热切(#33):provider 名或裸模型 id
-	doCompact func()                 // /compact 手动压缩(#33)
+	messages   *[]llm.Message           // 跨轮对话历史(模型唯一的记忆;/resume 就地重建)
+	rec        *sessions.Recorder       // 会话事件流记录器
+	meta       *sessions.Meta           // 下一个会话文件的元信息(StartedAt 定文件名)
+	model      string                   // provider 实际模型 id(元信息必须同源)
+	modelMeta  *string                  // 同上,指针:/model 热切后 /new 取新值(#33)
+	status     *statusState             // 状态行数据(token/turn 计数在这里归零)
+	themes     map[string]theme.Theme   // 全部可用主题(/theme 清单与热切)
+	base       string                   // 沙箱根(/resume 的路径解析)
+	reads      *tools.ReadTracker       // 已读登记簿(/resume 继承 read-before-edit 状态)
+	quit       *bool                    // /exit|/quit 置位,REPL 主循环据此退场
+	out        io.Writer                // 本地回显(消息/清单/报错;状态行走 printStatus)
+	box        *inputBox                // TTY 输入框:/resume 候选子框挂它(#33);非 TTY nil
+	refresh    func()                   // 状态行快照刷新(#33 评审:/new、/theme 后立即生效)
+	banner     func()                   // TTY 重印横幅(#33:主题切换后顶部标识跟着换)
+	src        *lineSource              // 查看器要拿它切 overlay 路由(#33 /status)
+	info       *theme.BannerInfo        // 状态页数据源(#33)
+	statusSt   *statusState             // 同上(别名避撞字段名 status)
+	setEffort  func(level string)       // /effort 热切(#33):改 agent opts + 底栏 + 快照
+	effort     *string                  // 当前档位(setEffort nil 时直写)
+	setModel   func(target string)      // /model 热切(#33):provider 名或裸模型 id
+	listModels func() ([]string, error) // /model 无参候选:当前后端的模型清单(#33)
+	doCompact  func()                   // /compact 手动压缩(#33)
 }
 
 // resumeInto 就地重建历史会话(--resume 与 /resume 共用一条语义):只重建
@@ -433,8 +405,27 @@ func runSlash(q string, st *slashState) bool {
 	case "/clear": // CC 同名命令 = /new(#33 常见命令补齐)
 		return runSlash("/new", st)
 	case "/model":
-		// 模型选择(#33):provider 候选子框;裸模型 id 走 /model <id>。
+		// 模型选择(#33 反馈轮 11:直选模型,不再只列 provider):先问当前
+		// 后端要模型清单(/v1/models),拿到就列模型;失败回落 provider 候选。
 		if st.box != nil {
+			if st.listModels != nil {
+				if ids, err := st.listModels(); err == nil && len(ids) > 0 {
+					cur := ""
+					if st.modelMeta != nil {
+						cur = *st.modelMeta
+					}
+					items := make([]string, 0, len(ids))
+					for _, id := range ids {
+						if id == cur {
+							items = append(items, "● "+id)
+							continue
+						}
+						items = append(items, "  "+id)
+					}
+					st.box.OpenPicker(items, ids, "/model ")
+					return true
+				}
+			}
 			ents := config.ListProviders()
 			items := make([]string, 0, len(ents))
 			vals := make([]string, 0, len(ents))
@@ -449,7 +440,7 @@ func runSlash(q string, st *slashState) bool {
 			st.box.OpenPicker(items, vals, "/model ")
 			return true
 		}
-		fmt.Fprintf(st.out, "用法:/model <provider 名或模型 id>;无参形式需要 TTY。\n")
+		fmt.Fprintf(st.out, "用法:/model <模型 id 或 provider 名>;无参形式需要 TTY。\n")
 		return true
 	case "/export":
 		// 会话导出 markdown(#33 常见命令:CC/Codex/OpenCode 都有)
@@ -459,15 +450,6 @@ func runSlash(q string, st *slashState) bool {
 			return true
 		}
 		fmt.Fprintf(st.out, "已导出 %d 条消息 → %s\n", len(*st.messages), path)
-		return true
-	case "/copy":
-		// 复制最近一条回答(#33):OSC52,ssh/tmux 透传,零依赖
-		if last := lastAssistantText(*st.messages); last != "" {
-			fmt.Fprintf(os.Stdout, "\x1b]52;c;%s\x07", base64.StdEncoding.EncodeToString([]byte(last)))
-			fmt.Fprintln(st.out, "最近回答已发往终端剪贴板(OSC52)。")
-			return true
-		}
-		fmt.Fprintln(st.out, "还没有可复制的回答。")
 		return true
 	case "/compact":
 		// 手动压缩历史(#33 常见命令):跳过阈值,立刻摘要
@@ -890,7 +872,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 
 	curSel := sel // 当前 selection:裸 id 回退落这里,不落启动值(评审 #1)
 	// 内置斜杠命令(#25):指针直通 repl 的活局部量,/new 在提问入口就地复位。
-	cmdOut := &flowFlagWriter{w: os.Stdout} // 斜杠输出统一出口(置随文流位,#33)
+	cmdOut := io.Writer(os.Stdout) // 斜杠命令输出统一出口(#33)
 	slash := &slashState{
 		messages:  &messages,
 		rec:       rec,
@@ -947,6 +929,9 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			bannerInfo.Provider = curSel.Name
 			fmt.Fprintf(cmdOut, "模型已切换: %s(provider=%s)。/new 之后的新会话文件记新模型;当前已开文件不变。\n", curSel.Model, curSel.Name)
 			refreshBoxStatus()
+		},
+		listModels: func() ([]string, error) { // /model 无参候选(#33 反馈轮 11)
+			return llm.FetchModelIDs(curSel.Protocol, curSel.BaseURL, curSel.APIKeyEnv)
 		},
 		doCompact: func() { // /compact(#33):模型摘要替换旧历史
 			history.CompactNow(context.Background(), ag.Model, &messages, cmdOut, rec)
