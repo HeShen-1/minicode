@@ -45,7 +45,8 @@ type inputBox struct {
 	// alt-screen 固定布局(用户 2026-11-19 选 C):非 nil 时输入框绝对定位在
 	// 底部保留区,输出走滚动区;nil = 老 line-mode 相对光标序列。
 	alt    *altLayout
-	topRow int // alt 模式下框顶的绝对行号(1 基)
+	topRow int         // alt 模式下框顶的绝对行号(1 基)
+	trans  *transcript // 下一段输出该落的行(alt 模式)
 }
 
 func newInputBox(out io.Writer, width func() int) *inputBox {
@@ -98,9 +99,10 @@ func (b *inputBox) Collapse(text string) {
 		for i := 0; i < b.height; i++ {
 			sb.WriteString(clearRow(b.topRow + i))
 		}
-		// 回显打到滚动区末行:每行都以 \n 收尾,滚动区自然上移,
-		// 光标留在末行——后续输出紧接回显,顶部 header 不动。
-		sb.WriteString(at(b.alt.regionBottom(), 1))
+		// 回显打在 transcript 当前行(从 header 下方起),不是区底——
+		// 否则历史不满屏时输出被推到屏幕中段,留出一大片空白。
+		sb.WriteString(b.trans.seek())
+		b.trans.advance(len(rows))
 		for _, r := range rows {
 			sb.WriteString("\r\x1b[2K" + r + "\n")
 		}
@@ -109,6 +111,27 @@ func (b *inputBox) Collapse(text string) {
 		return
 	}
 	fmt.Fprint(b.out, collapseSeq(rows, b.height, b.prevUp))
+	b.height, b.active = 0, false
+}
+
+// CollapseQuiet 收框但不回显命令文本:给 picker / gauge 的二次确认用——
+// 用户已经回显过 "/model" 了,选完模型不该再打一行 "/model glm-5.3"。
+func (b *inputBox) CollapseQuiet() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.active {
+		return
+	}
+	if b.alt != nil {
+		var sb strings.Builder
+		for i := 0; i < b.height; i++ {
+			sb.WriteString(clearRow(b.topRow + i))
+		}
+		sb.WriteString(b.trans.seek()) // 光标回到 transcript 当前行,不推进
+		fmt.Fprint(b.out, sb.String())
+	} else {
+		fmt.Fprint(b.out, clearSeq(b.height, b.prevUp)+"\r\n")
+	}
 	b.height, b.active = 0, false
 }
 

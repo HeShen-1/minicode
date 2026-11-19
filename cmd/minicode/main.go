@@ -725,14 +725,22 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	// 固定布局(用户选 C):够高就切 alt-screen,header 钉顶、输出滚中间、
 	// 输入框钉底。矮屏/非 TTY 保留上面的 line-mode 路径。
 	var alt *altLayout
+	var trans *transcript
 	if bx != nil && usableAlt(src.Height()) {
 		alt = &altLayout{height: src.Height(), width: src.Width()}
-		bx.alt = alt
+		trans = newTranscript(os.Stdout, alt.regionTop(), alt.regionBottom())
+		bx.alt, bx.trans = alt, trans
 		bx.vis = altFooterRows - 2 // 菜单/子框预算压到底部保留区内
 		altMode = true
 		fmt.Fprint(bx.out, alt.enter()+alt.setup()+at(alt.regionTop(), 1))
 		fmt.Fprint(lipgloss.Writer, at(1, 1)+"\x1b[2K"+alt.headerText(sel.Model, displayCwd(base))+"\n")
 		defer fmt.Fprint(bx.out, alt.exit())
+	}
+	// 固定布局下所有 transcript 输出走 counting writer,保证下一段落在 header
+	// 下方而不是滚动区底;line-mode 仍直接写 os.Stdout,字节不变。
+	ttyOut := io.Writer(os.Stdout)
+	if trans != nil {
+		ttyOut = trans.writer()
 	}
 	statusTTY = src.IsTTY()
 	lines, modeKeys := src.Lines(), src.ModeKeys()
@@ -806,9 +814,15 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	}))
 	reg := tools.NewRegistry(parentTools...)
 	meta := sessions.CollectMeta()
-	metaPtr := &meta        // /model 热切同步已开会话元信息(#33 评审 #3)
-	meta.Model = sel.Model  // #15 之后实际用的模型来自 provider 配置,元信息必须同源
-	chrome := &replChrome{} // 指针:每轮注入当前 busySpinner(提交后即时反馈),读循环共享
+	metaPtr := &meta       // /model 热切同步已开会话元信息(#33 评审 #3)
+	meta.Model = sel.Model // #15 之后实际用的模型来自 provider 配置,元信息必须同源
+	// 固定布局的进度行走 counting writer;line-mode 保持 w=nil → 原 lipgloss.Writer
+	// 剥色路径,管道/评测逐字节不变。
+	var chromeOut io.Writer
+	if trans != nil {
+		chromeOut = trans.writer()
+	}
+	chrome := &replChrome{w: chromeOut} // 指针:每轮注入当前 busySpinner,读循环共享
 	ag := &agent.Agent{
 		Model:  model,
 		System: config.SystemPromptFor(config.Profile(), mode),
@@ -835,6 +849,9 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		Clock:    time.Now().Format("15:04:05"),
 	}
 	statusTheme.WriteBanner(lipgloss.Writer, bannerInfo)
+	if trans != nil {
+		trans.advance(len(statusTheme.BannerLines(bannerInfo)))
+	}
 	// 状态行(#24):启动即刷一行;此前提后刷时机不变;回合结束与 Shift+Tab
 	// 换档时各刷一次;/new 立即刷归零行(#25)。宽度探测接终端:底栏超宽
 	// 从右整段丢弃,绝不折行(折行会撕碎单行底栏的形态)。
@@ -986,10 +1003,14 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				if alt != nil { // 固定布局:只清滚动区,header 与滚动区设置重建
 					fmt.Fprint(bx.out, alt.setup()+at(alt.regionTop(), 1))
 					fmt.Fprint(lipgloss.Writer, at(1, 1)+"\x1b[2K"+alt.headerText(bannerInfo.Model, bannerInfo.DirShort)+"\n")
+					trans.reset()
 				} else {
 					fmt.Print("\x1b[2J\x1b[H")
 				}
 				statusTheme.WriteBanner(lipgloss.Writer, bannerInfo)
+				if trans != nil {
+					trans.advance(len(statusTheme.BannerLines(bannerInfo)))
+				}
 			}
 		},
 	}
@@ -1073,7 +1094,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		runCtx, cancel := context.WithCancel(context.Background())
 		busy := newBusySpinner(os.Stdout, src.IsTTY())
 		chrome.busy = busy
-		printer := &streamPrinter{w: os.Stdout, tty: src.IsTTY(), th: statusTheme, busy: busy}
+		printer := &streamPrinter{w: ttyOut, tty: src.IsTTY(), th: statusTheme, busy: busy}
 		busy.Start() // 提交即给反馈,别让 GLM 的首次沉默像卡死
 		done := make(chan agent.RunResult, 1)
 		go func() { done <- ag.RunStream(runCtx, &messages, printer) }()
@@ -1089,7 +1110,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				res = <-done
 				interrupted = true
 				busy.Stop()
-				fmt.Println("\n(本轮已中断,可继续提问)")
+				fmt.Fprintln(ttyOut, "\n(本轮已中断,可继续提问)")
 				finished = true
 			case <-modeKeys: // 干活中换档照样即时生效(#24):门已切,刷状态行
 				status.Mode = permission.NextMode(gate.Mode())
@@ -1103,16 +1124,16 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		printer.Flush() // 冲出最后一段(中断/失败也冲,已渲染的部分不留半截)
 		if !interrupted {
 			if res.Streamed && !strings.HasSuffix(res.Answer, "\n") {
-				fmt.Println() // 正文已流完,收尾换行
+				fmt.Fprintln(ttyOut) // 正文已流完,收尾换行
 			}
 			if !res.Streamed {
 				if printer.wroteText {
-					fmt.Println() // 流了一半被打断/失败,状态文案另起一行
+					fmt.Fprintln(ttyOut) // 流了一半被打断/失败,状态文案另起一行
 				}
 				if src.IsTTY() {
-					fmt.Println(mdrender.Render(res.Answer, statusTheme)) // 非流式整答同走渲染
+					fmt.Fprintln(ttyOut, mdrender.Render(res.Answer, statusTheme)) // 非流式整答同走渲染
 				} else {
-					fmt.Println(res.Answer)
+					fmt.Fprintln(ttyOut, res.Answer)
 				}
 			}
 		}

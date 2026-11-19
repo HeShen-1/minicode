@@ -231,7 +231,7 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 					s.mu.Lock()
 					s.parser.runes = nil
 					s.mu.Unlock()
-					s.box.Collapse(v)
+					s.box.CollapseQuiet() // 已回显过命令名,选档不再打第二行
 					select {
 					case s.picks <- v:
 					default:
@@ -244,7 +244,7 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 					s.mu.Lock()
 					s.parser.runes = nil // 缓冲里的 "/resume" 一并清掉
 					s.mu.Unlock()
-					s.box.Collapse(v)
+					s.box.CollapseQuiet() // 已回显过命令名,选候选不再打第二行
 					select {
 					case s.picks <- v:
 					default: // 已有未取值:丢弃,主循环稍后自会消费

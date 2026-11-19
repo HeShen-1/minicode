@@ -31,6 +31,7 @@ func TestAltComposerDrawAndCollapse(t *testing.T) {
 	var buf bytes.Buffer
 	b := newInputBox(&buf, func() int { return 80 })
 	b.alt = &altLayout{height: 30, width: 80}
+	b.trans = newTranscript(&buf, b.alt.regionTop(), b.alt.regionBottom())
 	b.DrawPrompt(theme.Plain(), "hi")
 	got := buf.String()
 	// 空/单行缓冲 = 顶边+内容+底边 3 行 → 底对齐在 28..30 行。
@@ -44,13 +45,26 @@ func TestAltComposerDrawAndCollapse(t *testing.T) {
 	buf.Reset()
 	b.Collapse("hi")
 	collapsed := buf.String()
-	if !strings.Contains(collapsed, at(21, 1)) { // 滚动区末行
-		t.Fatalf("回显应打到滚动区末行: %q", collapsed)
+	if !strings.Contains(collapsed, at(2, 1)) { // transcript 当前行 = header 下方
+		t.Fatalf("回显应从 header 下方起: %q", collapsed)
 	}
 	if !strings.Contains(ansi.Strip(collapsed), "> hi\n") {
 		t.Fatalf("回显应有 prompt 且以换行收尾(触发滚动): %q", collapsed)
 	}
 	if b.active || b.height != 0 {
 		t.Fatal("Collapse 后框应复位")
+	}
+
+	// 选择器二次确认:收框但不回显,光标回 transcript 当前行。
+	buf.Reset()
+	b.DrawPrompt(theme.Plain(), "/model")
+	buf.Reset()
+	b.CollapseQuiet()
+	q := ansi.Strip(buf.String())
+	if strings.Contains(q, "> ") {
+		t.Fatalf("CollapseQuiet 不该回显命令: %q", q)
+	}
+	if !strings.Contains(buf.String(), b.trans.seek()) {
+		t.Fatalf("CollapseQuiet 应回 transcript 当前行: %q", buf.String())
 	}
 }
