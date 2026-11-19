@@ -391,6 +391,42 @@ func TestGenerateOptsThinkingSwitch(t *testing.T) {
 	}
 }
 
+// effort 只表达思考程度:各档都写 thinking_budget,但绝不写 max_tokens,
+// 也绝不携带上下文窗口——后者只由模型决定。
+func TestEffortOptsDoNotTouchBudgetOrContext(t *testing.T) {
+	for _, lvl := range ValidEfforts {
+		opts := EffortOptsFor(lvl)
+		if lvl == "off" {
+			if opts != nil {
+				t.Fatalf("off 必须 nil, got %v", opts)
+			}
+			continue
+		}
+		if opts == nil || opts["thinking"] != true {
+			t.Fatalf("%s 应开 thinking, got %v", lvl, opts)
+		}
+		if _, ok := opts["thinking_budget"].(int); !ok {
+			t.Fatalf("%s 缺思考程度值, got %v", lvl, opts)
+		}
+		if _, ok := opts["max_tokens"]; ok {
+			t.Fatalf("%s 不得写 max_tokens(与预算无关), got %v", lvl, opts)
+		}
+	}
+}
+
+// 上下文默认取模型最大值:GLM 1M;未知模型留 0(底栏退回 in/out 文本)。
+func TestContextWindowForModel(t *testing.T) {
+	if got := ContextWindowFor("glm-5.3-flash"); got != 1_000_000 {
+		t.Fatalf("GLM 应为 1M, got %d", got)
+	}
+	if got := ContextWindowFor("GLM-4.6"); got != 1_000_000 {
+		t.Fatalf("大小写不敏感, got %d", got)
+	}
+	if got := ContextWindowFor("some-unknown-model"); got != 0 {
+		t.Fatalf("未知模型不猜, got %d", got)
+	}
+}
+
 // 项目状态认知(#25):system prompt 必须带一条指引——回答项目进度类问题前,
 // 先读 AGENTS.md 与相关 issue 的评论(gh issue view <n> --comments)再下结论,
 // issue 显示 OPEN 不等于未实施(首晚试用:OPEN 的 #14 被误读为"待实施")。

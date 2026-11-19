@@ -12,6 +12,26 @@ import (
 	"github.com/HeShen-1/minicode/internal/theme"
 )
 
+// 首落位默认贴底:vis 够高时先 CSI B 沉到屏幕底行,再 CSI A 回框顶。
+func TestInputBoxFirstDrawPinsToBottom(t *testing.T) {
+	var out bytes.Buffer
+	b := newInputBox(&out, func() int { return 80 })
+	b.vis = 24
+	b.DrawPrompt(theme.Plain(), "")
+	// 空缓冲普通框 = 顶边+内容+底边 3 行 → 下移 vis-1=23,上移 2。
+	if got := out.String(); !strings.HasPrefix(got, "\x1b[23B\x1b[2A") {
+		t.Fatalf("首落位应贴底, got %q", got)
+	}
+
+	var short bytes.Buffer
+	b2 := newInputBox(&short, func() int { return 80 })
+	b2.vis = 3
+	b2.DrawPrompt(theme.Plain(), "")
+	if got := short.String(); !strings.HasPrefix(got, "\n") {
+		t.Fatalf("屏太矮应退回换行分隔, got %q", got)
+	}
+}
+
 // v2 菜单键位提示:只有设了 menu_keycap_color 的主题在选中行右侧画 ⏎,plain 不画。
 func TestMenuKeycapColorOnlyWhenSet(t *testing.T) {
 	join := func(rows []string) string { return strings.Join(rows, "\n") }
@@ -384,7 +404,7 @@ func TestEffortGauge(t *testing.T) {
 		t.Fatal("closed gauge must not pick")
 	}
 	// 渲染:一行内 4 档 + 连接线,整行居中;键位提示已删(#33 反馈轮 11),
-	// 选中档下带预算说明行。
+	// 选中档下带思考程度说明行(不是 token 预算)。
 	rows := renderBoxRows(theme.Plain(), 88, "", menuState{}, 4, pickerState{},
 		gaugeState{open: true, sel: 2, items: []string{"off", "low", "medium", "high"}})
 	joined := ansi.Strip(strings.Join(rows, "\n"))
@@ -394,8 +414,8 @@ func TestEffortGauge(t *testing.T) {
 	if strings.Contains(joined, "Esc 取消") || strings.Contains(joined, "⏎") {
 		t.Fatalf("键位提示应删掉, got %q", joined)
 	}
-	if !strings.Contains(joined, "预算 2048 tokens") {
-		t.Fatalf("选中档带预算说明行, got %q", joined)
+	if !strings.Contains(joined, "思考程度 · 中") {
+		t.Fatalf("选中档带思考程度说明行, got %q", joined)
 	}
 	// 居中:数轴行前有缩进空格(88 宽的内容区里数轴远窄于全宽)。
 	for _, row := range rows {

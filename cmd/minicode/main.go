@@ -179,6 +179,15 @@ func (c replChrome) TurnStats(turn, max, in, out int) {
 	fmt.Fprintln(c.out(), statusTheme.RenderTurnLine(turn, max, in, out))
 }
 
+// contextWindowFor 解析状态行的 ctx 窗口:显式配置优先,否则按当前模型取
+// 支持的最大值(GLM = 1M)。与 effort 完全无关——选思考程度不改上下文窗口。
+func contextWindowFor(model string, configured int) int {
+	if configured > 0 {
+		return configured
+	}
+	return config.ContextWindowFor(model)
+}
+
 // listSessions 会话列表:sessions 子命令的输出。一行 = 时间 + id + 首问摘要,
 // 时间与摘要取自文件内 session_meta / 首条 user 消息(真值),不信任文件名。
 // sessionPickerRows /resume 子框候选行(#33):时间 + 摘要一行。
@@ -822,11 +831,14 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			bx.SetStatusSnapshot(status, w) // effort 动效 ticker 换帧复算用(#33)
 		}
 	}
-	if ui, uierr := config.LoadUI(); uierr != nil {
+	// 上下文窗口 = 显式配置优先,否则取模型支持的最大值(GLM = 1M)。
+	// 与 effort 无关:选思考程度既不改生成上限也不改上下文窗口。
+	uiCfg, uierr := config.LoadUI()
+	if uierr != nil {
 		return fmt.Errorf("ui 配置: %w", uierr)
-	} else if ui.ContextWindow > 0 {
-		status.CtxWindow = ui.ContextWindow
 	}
+	ctxConfigured := uiCfg.ContextWindow
+	status.CtxWindow = contextWindowFor(status.Model, ctxConfigured)
 	effortLvl, err := config.LoadEffort()
 	if err != nil {
 		return fmt.Errorf("effort 配置: %w", err)
@@ -923,6 +935,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			}
 			ag.Model = nm
 			status.Model = curSel.Model
+			status.CtxWindow = contextWindowFor(status.Model, ctxConfigured) // 上下文随模型走,与 effort 无关
 			*modelPtrMeta = curSel.Model
 			metaPtr.Model = curSel.Model    // 已开/将开会话的 meta 同步(评审 #3)
 			bannerInfo.Model = curSel.Model // 横幅/状态页同源(评审 minor)

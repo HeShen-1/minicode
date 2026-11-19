@@ -370,7 +370,7 @@
     <div class="crt-frame">
       <div class="term crt"><div class="flick">
 <span class="a-topbar"><b>[0] minicode*</b><span>1:agent</span><span>2:tools</span><span class="a-tb-dim">│</span><span>glm-5.3-flash</span><span class="a-tb-dim">│</span><span>MEM 42%</span><span class="a-tb-dim">│</span><span>14:32:05</span></span><span class="a-dim">[00.02] CFG   config.toml · 3 tools armed</span>
-<span class="a-dim">[00.03] LLM   glm-5.3-flash linked · 128k ctx</span>
+<span class="a-dim">[00.03] LLM   glm-5.3-flash linked · 1M ctx</span>
 <span class="a-dim">[00.03] TUI   phosphor renderer ok · 60fps</span>
 <span class="a-glow">█   █ ███ █   █ ███  ███  ███  ███  ████ </span><span class="a-mid">
 ██ ██  █  ██  █  █  █    █   █ █  █ █
@@ -545,7 +545,7 @@ PHOSPHOR BUILD v0.1.0 · 60HZ · CRT-1</span>
   <div class="neonwrap">
     <div class="neon">
 <span class="gradwm">minicode</span>  <span class="n-dim">v0.1.0</span>
-<span class="n-dim">glm-5.3-flash · 128k · ~/w/P/minicode · </span><span class="meter"><i></i></span> <span class="n-lime">42%</span>
+<span class="n-dim">glm-5.3-flash · 1M · ~/w/P/minicode · </span><span class="meter"><i></i></span> <span class="n-lime">42%</span>
 
 <span class="chip2 n-sec">you ▸</span> 这个仓库的结构是怎样的?
 <span class="chip2 n-cy">⌁ grep</span> <span class="n-dim">"func " · </span><span class="n-cy">▁▃▅▇▅▃</span><span class="n-dim"> 12 files · 0.2s</span>
@@ -661,12 +661,12 @@ PHOSPHOR BUILD v0.1.0 · 60HZ · CRT-1</span>
     <li><b>/ 菜单全量滚动</b>:不再截断 4 条——全部命中命令进滚动窗口(选中居中,↑↓ 可达每一条),窗口高度按终端高自适应(去掉 100 列宽封顶,框随终端宽走)。</li>
     <li><b>TTY 默认主题 = spectrum</b>(#33 反馈「只有白色」):显式选择(--theme/toml theme 键)之外,真终端默认进 spectrum;管道/评测仍 plain。启动字标 = 5 行 MINICODE 点阵、行级垂直渐变(取自 C 色标),版本/模型/目录信息行压轴——即对比图 2 的 ASCII 门面。</li>
     <li><b>字标统一「形态」而非配色</b>(#33 反馈修订):所有主题 TTY 横幅 = 点阵 MINICODE + 末行版本,仅此两样;颜色归各主题——spectrum 自带渐变、phosphor 绿实心、paperwhite 墨实心、plain 无色;管道仍历史一行。</li>
-    <li><b>effort 横版数轴</b>(#33 反馈:LR 滑动):/effort 渲染强度五档数轴 <code>◐low ── medium ── high ── xhigh ── max</code>(off 不上轴,/effort off 关闭),←→/↑↓ 滑动(两端夹取),当前档着色+旋转帧;数轴自适应界面宽(分隔逐级压缩 " ── "→" ─ "→"─");预算五档 1024/2048/3072/6144/12288,高档同步抬高 max_tokens。</li>
+    <li><b>effort 横版数轴</b>(#33 反馈:LR 滑动):/effort 渲染强度五档数轴 <code>◐low ── medium ── high ── xhigh ── max</code>(off 不上轴,/effort off 关闭),←→/↑↓ 滑动(两端夹取),当前档着色+旋转帧;数轴自适应界面宽(分隔逐级压缩 " ── "→" ─ "→"─");五档只是思考程度(内部形状 1024/2048/3072/6144/12288),<b>不是 token 预算</b>——不改 max_tokens、不改上下文窗口;说明行显示「思考程度 · 浅/中/深/更深/最深」。</li>
     <li><b>常见命令补齐</b>(#33):/model(provider 子框上下选或 /model &lt;名|裸id&gt; 热切,元信息同源)、/clear(= /new,CC 同名)、/export(会话导出 markdown 落沙箱根)、/copy(最近回答 → OSC52 终端剪贴板,ssh/tmux 透传)、/compact(手动压缩历史为摘要)。</li>
     <li><b>菜单首尾相接回绕</b>:↑↓ 与 Tab 在命令列表两端循环(首行↑到末行、末行↓到首行);退出命令只留 /exit。</li>
     <li><b>effort 视觉语言</b>(#33,参考 OpenCode/CC):off 灰(隐藏)、low 青 #5CE0FF、medium 琥珀 #FFC888、high 品红 #FF60FF;选择器行按档位着色;开启思考时底栏 effort 段带旋转帧(◐◓◑◒,400ms/帧 ticker 驱动框重画);ctx 段紧凑 k 记法(ctx 12.3k/1.7k,窗口已知时 42% ▰▰▱▱▱)保证六段在 100 列内全部可见。</li>
     <li><b>/new 真正新开</b>:TTY 清屏重印横幅(旧内容进 scrollback),token/turn 归零。</li>
-    <li><b>状态行统一六件套</b>:host·cwd·git·model·ctx·effort(+mode·turn),四主题同序;ctx = 窗口已知时 <code>42% ▰▰▱▱▱</code> 否则 in/out 文本;effort 由 <code>/effort</code>(子框选择 off/low/medium/high,映射 anthropic thinking_budget 1024/2048/3072,热切即改 agent opts)驱动,off 不显示。</li>
+    <li><b>状态行统一六件套</b>:host·cwd·git·model·ctx·effort(+mode·turn),四主题同序;ctx = 窗口已知时 <code>42% ▰▰▱▱▱</code> 否则 in/out 文本;effort 由 <code>/effort</code>(子框选择 off/low/medium/high/xhigh/max,只表达思考程度,热切即改 agent opts)驱动,off 不显示;上下文窗口与 effort 无关,默认取模型最大值(GLM = 1M),<code>[ui].context_window</code> 显式配置优先。</li>
     <li><b>/sessions 子框</b>:与 /resume 同一只候选子框(时间+摘要,↑↓/⏎/Esc),选中即续聊;清单打印只留给非 TTY。</li>
     <li><b>用量报表</b>:标题 Accent、标签 Dim、按天带 in 占比条(≤16 格)+ 千位分隔;参考 OpenCode/CC 的结构化报表。</li>
     <li><b>换档指示</b>:Shift+Tab 不打提示行——档位内联进键位行与状态行,非 default 档变色(work=Ok/plan=Warn/yolo=Err);状态行档位色仅 TTY,管道逐字节不动。</li>
@@ -698,6 +698,7 @@ PHOSPHOR BUILD v0.1.0 · 60HZ · CRT-1</span>
   <div class="verdict">
     <p><b>数据来源(动心脏):</b><code>Chrome.ToolCalled</code> 扩展传入 <code>isErr</code> 与 <code>duration</code>(<code>a.Tools.Run</code> 外包 <code>time.Now()/Since</code>);新占位符只对非 plain 主题渲染。plain 字节不变 + <code>make eval</code> 10/10 是硬闸——遇红就地修到绿,不砍功能。</p>
     <p><b>验收:</b>规格先行 → 真 TTY 字节 before/after 对照(gated harness <code>MINICODE_CAPTURE=before|after</code> + <code>.claude/capture/ansi2html.py</code>)→ 每阶段 <code>go build/vet/test</code> + <code>make eval</code>。三世界章节继续作为色板与字形真值,本节只规范 v2 的增量结构。</p>
+    <p><b>交互补正(2026-11-19):</b>输入框首落位<b>默认贴底</b>(恢复 CSI B 沉底 + CSI A 回框顶;矮屏退回换行);effort 只选思考程度,不再改 max_tokens、不谈 token 预算;上下文窗口恒为模型最大值(GLM = 1M),显式 <code>[ui].context_window</code> 优先。</p>
     <p><b>plain 基线的一次有意变更(2026-11-19):</b>提示词 <code>"你> "</code> → <code>"> "</code>(两条路径统一,TTY 字形本就是 <code>"> "</code>)。除这一处外 plain 的所有字节保持不变;变更之后 plain 仍与自身历史口径逐字节一致,确定性契约继续成立。BEFORE 快照保留的是变更前基线,AFTER 中 plain 的唯一差异即此提示词。</p>
   </div>
 </section>

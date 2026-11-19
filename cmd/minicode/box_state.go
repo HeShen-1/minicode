@@ -135,11 +135,13 @@ func (b *inputBox) draw(buffer string) {
 	if b.statusText != "" { // 状态行钉在框底边之下(随框起落,#33 反馈)
 		rows = append(rows, b.statusText)
 	}
-	if !b.active {
-		// 随文流落位(#33 反馈轮 11:贴底绝对定位在历史不满屏时留下大段
-		// 空隙,回显被钉在屏底、内容零散)。框永远落在最新一行正下方——
-		// 历史写满一屏后自然贴底随滚,所有内容从上到下连续无洞。
-		fmt.Fprint(b.out, "\n")
+	if !b.active && b.vis > len(rows)+1 {
+		// 首落位默认贴底(用户 2026-11-19 要求):光标下沉到屏幕底行
+		// (CSI B 触底自停、不进 scrollback),再上移框高回到框顶行。
+		// 不滚屏、不覆盖历史,历史不满屏时下方留空由终端自然处理。
+		fmt.Fprintf(b.out, "\x1b[%dB\x1b[%dA", b.vis-1, len(rows)-1)
+	} else if !b.active {
+		fmt.Fprint(b.out, "\n") // 屏太矮贴不了底:退回换行分隔
 	}
 	contentRows := 1
 	if buffer != "" {

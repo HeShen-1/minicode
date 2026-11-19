@@ -77,7 +77,7 @@ func captureOne(w *os.File, th theme.Theme) {
 	line(renderStatusLineW(statusState{
 		Model: "glm-5.3-flash", Profile: "default", Mode: "work",
 		TokensIn: 1244, TokensOut: 356, Turn: 1, MaxTurns: 20,
-		CtxWindow: 128000, Effort: "medium",
+		CtxWindow: 1_000_000, Effort: "medium",
 		User: "river", Host: "host", Cwd: "~/w/P/minicode", GitBranch: "main",
 	}, 96))
 	line("")

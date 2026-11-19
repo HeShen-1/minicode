@@ -105,23 +105,26 @@ func Profile() string {
 // 默认 nil = 全默认(anthropic 适配器里 GLM thinking 显式关);
 // MINI_AGENT_THINKING=1/on/true/yes 时显式开 thinking(吃 max_tokens 与延迟,想清楚再开)。
 // ValidEfforts effort 档位(#33):off=关 thinking;强度五档
-// low/medium/high/xhigh/max = thinking_budget 1024/2048/3072/6144/12288,
-// 高档同步抬高 max_tokens(预算+生成余量)。
+// low/medium/high/xhigh/max = 思考程度 1024/2048/3072/6144/12288(内部映射到
+// 协议层的 thinking_budget——那只是表达"想多久"的形状,不是用户预算)。
+// effort 不改 max_tokens、不改上下文窗口:上下文永远是模型支持的最大值。
 var ValidEfforts = []string{"off", "low", "medium", "high", "xhigh", "max"}
 
 // effortOpts effort → Generate 逃生舱参数(#33 /effort)。
 func effortOpts(level string) map[string]any {
+	// 只表达思考程度:不再写 max_tokens。生成上限与上下文窗口由模型/配置决定,
+	// 与 effort 无关。thinking_budget 是协议用来表达程度的内部形状,不是预算口径。
 	switch level {
 	case "low":
-		return map[string]any{"thinking": true, "thinking_budget": 1024, "max_tokens": 5120}
+		return map[string]any{"thinking": true, "thinking_budget": 1024}
 	case "medium":
-		return map[string]any{"thinking": true, "thinking_budget": 2048, "max_tokens": 6144}
+		return map[string]any{"thinking": true, "thinking_budget": 2048}
 	case "high":
-		return map[string]any{"thinking": true, "thinking_budget": 3072, "max_tokens": 7168}
+		return map[string]any{"thinking": true, "thinking_budget": 3072}
 	case "xhigh":
-		return map[string]any{"thinking": true, "thinking_budget": 6144, "max_tokens": 12288}
+		return map[string]any{"thinking": true, "thinking_budget": 6144}
 	case "max":
-		return map[string]any{"thinking": true, "thinking_budget": 12288, "max_tokens": 20480}
+		return map[string]any{"thinking": true, "thinking_budget": 12288}
 	}
 	return nil // off/未知:显式关(不写 = anthropic 默认关,#4 纪律)
 }
@@ -685,6 +688,16 @@ func LoadUI() (UISpec, error) {
 
 // UISpec 是 LoadUI 的导出形态。
 type UISpec = uiSpec
+
+// ContextWindowFor 按模型 id 返回已知的最大上下文 tokens;0 = 未知(底栏 ctx 段
+// 退回 in/out 文本)。只登记实机口径清楚的 GLM 中转:1M;不猜别的模型。
+// [ui].context_window 显式配置优先,本函数只在没配时兜底。
+func ContextWindowFor(model string) int {
+	if strings.Contains(strings.ToLower(model), "glm") {
+		return 1_000_000
+	}
+	return 0
+}
 
 // ProviderEntry /model 选择器的候选(#33):name 是 [provider.<名>] 段名。
 type ProviderEntry struct {

@@ -144,7 +144,7 @@ func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState, men
 		row := centeredJoin(segs, sep, inner)
 		rows = append(rows, border.Render(cs.v)+" "+fitTail(row, inner)+" "+border.Render(cs.v))
 		// 选中档预算说明行:居中暗色(off 说明关闭,未知档不渲染)。
-		if label := effortBudgetLabel(gauge.items[gauge.sel]); label != "" {
+		if label := effortDepthLabel(gauge.items[gauge.sel]); label != "" {
 			rows = append(rows, border.Render(cs.v)+" "+fitTail(centerRow(dim(th).Render(label), inner), inner)+" "+border.Render(cs.v))
 		}
 	}
