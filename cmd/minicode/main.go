@@ -90,9 +90,17 @@ type streamPrinter struct {
 	pend      []string        // 已完整的段落行
 	cur       strings.Builder // 当前未完行
 	inFence   bool            // 围栏码块内:空行是内容不是段落边界
+	busy      *busySpinner    // 首段内容到来时收掉"思考中"转轮(可 nil:管道/测试)
+}
+
+func (p *streamPrinter) stopBusy() {
+	if p.busy != nil {
+		p.busy.Stop()
+	}
 }
 
 func (p *streamPrinter) TextDelta(s string) {
+	p.stopBusy()
 	p.wroteText = true
 	p.inThink = false
 	if !p.tty {
@@ -151,6 +159,7 @@ func (p *streamPrinter) Flush() {
 }
 
 func (p *streamPrinter) ThinkingDelta(string) {
+	p.stopBusy()
 	if p.inThink {
 		return
 	}
@@ -162,7 +171,10 @@ func (p *streamPrinter) ThinkingDelta(string) {
 // 主题着色,写经 lipgloss.Writer——非 TTY 自动剥色,与状态行同一条降级路。
 // 热切主题(/theme)后无需通知:每次渲染都读 statusTheme 当下值。
 // w 是测试缝:生产零值走 lipgloss.Writer,测试换成可观察 buffer。
-type replChrome struct{ w io.Writer }
+type replChrome struct {
+	w    io.Writer
+	busy *busySpinner // 工具行落到前收掉转轮(可 nil)
+}
 
 func (c replChrome) out() io.Writer {
 	if c.w != nil {
@@ -172,6 +184,9 @@ func (c replChrome) out() io.Writer {
 }
 
 func (c replChrome) ToolCalled(name string, input map[string]any, preview string, isErr bool, duration time.Duration) {
+	if c.busy != nil {
+		c.busy.Stop()
+	}
 	fmt.Fprintln(c.out(), statusTheme.RenderToolLine(name, input, preview, isErr, duration))
 }
 
@@ -707,6 +722,18 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		bx.vis = src.Height() // 菜单/子框窗口行数预算(#33):全屏给全高
 		src.EnableBox(bx)
 	}
+	// 固定布局(用户选 C):够高就切 alt-screen,header 钉顶、输出滚中间、
+	// 输入框钉底。矮屏/非 TTY 保留上面的 line-mode 路径。
+	var alt *altLayout
+	if bx != nil && usableAlt(src.Height()) {
+		alt = &altLayout{height: src.Height(), width: src.Width()}
+		bx.alt = alt
+		bx.vis = altFooterRows - 2 // 菜单/子框预算压到底部保留区内
+		altMode = true
+		fmt.Fprint(bx.out, alt.enter()+alt.setup()+at(alt.regionTop(), 1))
+		fmt.Fprint(lipgloss.Writer, at(1, 1)+"\x1b[2K"+alt.headerText(sel.Model, displayCwd(base))+"\n")
+		defer fmt.Fprint(bx.out, alt.exit())
+	}
 	statusTTY = src.IsTTY()
 	lines, modeKeys := src.Lines(), src.ModeKeys()
 	picks := src.Picks()
@@ -779,8 +806,9 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	}))
 	reg := tools.NewRegistry(parentTools...)
 	meta := sessions.CollectMeta()
-	metaPtr := &meta       // /model 热切同步已开会话元信息(#33 评审 #3)
-	meta.Model = sel.Model // #15 之后实际用的模型来自 provider 配置,元信息必须同源
+	metaPtr := &meta        // /model 热切同步已开会话元信息(#33 评审 #3)
+	meta.Model = sel.Model  // #15 之后实际用的模型来自 provider 配置,元信息必须同源
+	chrome := &replChrome{} // 指针:每轮注入当前 busySpinner(提交后即时反馈),读循环共享
 	ag := &agent.Agent{
 		Model:  model,
 		System: config.SystemPromptFor(config.Profile(), mode),
@@ -788,7 +816,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		Out:    os.Stdout,
 		Events: rec,                   // agent loop 的 turn/message 事件走同一记录器
 		Opts:   config.GenerateOpts(), // #18 + #33:[effort] 键/env 兜底;nil = thinking 关
-		Chrome: replChrome{},          // 进度行按主题着色(热切即时生效)
+		Chrome: chrome,                // 进度行按主题着色(热切即时生效)
 	}
 	agRef = ag // task 子代理懒取当前主模型(#33 评审 #2)
 	// 启动横幅 = 主题的第一屏(plain 的 "line" 形态:管道与历史 printf 逐字节
@@ -940,7 +968,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			metaPtr.Model = curSel.Model    // 已开/将开会话的 meta 同步(评审 #3)
 			bannerInfo.Model = curSel.Model // 横幅/状态页同源(评审 minor)
 			bannerInfo.Provider = curSel.Name
-			fmt.Fprintf(cmdOut, "模型已切换: %s(provider=%s)。/new 之后的新会话文件记新模型;当前已开文件不变。\n", curSel.Model, curSel.Name)
+			fmt.Fprintf(cmdOut, "模型已切换: %s(provider=%s)\n", curSel.Model, curSel.Name)
 			refreshBoxStatus()
 		},
 		listModels: func() ([]string, error) { // /model 无参候选(#33 反馈轮 11)
@@ -955,7 +983,12 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		statusSt: &status,
 		banner: func() { // TTY 清屏重印新主题横幅(#33 反馈:顶部标识跟着换)
 			if src.IsTTY() {
-				fmt.Print("\x1b[2J\x1b[H")
+				if alt != nil { // 固定布局:只清滚动区,header 与滚动区设置重建
+					fmt.Fprint(bx.out, alt.setup()+at(alt.regionTop(), 1))
+					fmt.Fprint(lipgloss.Writer, at(1, 1)+"\x1b[2K"+alt.headerText(bannerInfo.Model, bannerInfo.DirShort)+"\n")
+				} else {
+					fmt.Print("\x1b[2J\x1b[H")
+				}
 				statusTheme.WriteBanner(lipgloss.Writer, bannerInfo)
 			}
 		},
@@ -1038,7 +1071,10 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			fmt.Fprint(lipgloss.Writer, answerPrefix(line)) // 管道:历史口径
 		}
 		runCtx, cancel := context.WithCancel(context.Background())
-		printer := &streamPrinter{w: os.Stdout, tty: src.IsTTY(), th: statusTheme}
+		busy := newBusySpinner(os.Stdout, src.IsTTY())
+		chrome.busy = busy
+		printer := &streamPrinter{w: os.Stdout, tty: src.IsTTY(), th: statusTheme, busy: busy}
+		busy.Start() // 提交即给反馈,别让 GLM 的首次沉默像卡死
 		done := make(chan agent.RunResult, 1)
 		go func() { done <- ag.RunStream(runCtx, &messages, printer) }()
 		var res agent.RunResult
@@ -1052,6 +1088,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				cancel()
 				res = <-done
 				interrupted = true
+				busy.Stop()
 				fmt.Println("\n(本轮已中断,可继续提问)")
 				finished = true
 			case <-modeKeys: // 干活中换档照样即时生效(#24):门已切,刷状态行
@@ -1062,6 +1099,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			}
 		}
 		cancel()        // 本轮显式收口,幂等(Review #14:defer 在 for 里一轮堆一个,直到 repl 退出才释放)
+		busy.Stop()     // 一轮没出任何内容也别留转轮
 		printer.Flush() // 冲出最后一段(中断/失败也冲,已渲染的部分不留半截)
 		if !interrupted {
 			if res.Streamed && !strings.HasSuffix(res.Answer, "\n") {

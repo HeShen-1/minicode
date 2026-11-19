@@ -164,6 +164,24 @@ func TestLineBannerMascotOnlyOnTTY(t *testing.T) {
 	_ = tty // 字标带渐变 SGR(#33:全主题统一霓虹款);管道口径仍无 SGR
 }
 
+// 非 plain 主题把 "map[command:…] → \"[exit 0]\\n…\"" 压成可读的 bash/命令/exit 0。
+func TestPrettyToolLine(t *testing.T) {
+	sp := Spectrum()
+	line := ansi.Strip(sp.RenderToolLine("run_command",
+		map[string]any{"command": "git log --oneline"}, "[exit 0]\ncommit abc", false, 14*time.Millisecond))
+	if !strings.Contains(line, "bash") || !strings.Contains(line, "git log --oneline") ||
+		!strings.Contains(line, "exit 0") {
+		t.Fatalf("命令行应可读: %q", line)
+	}
+	if strings.Contains(line, "map[") || strings.Contains(line, "[exit 0]") || strings.Contains(line, "\\n") {
+		t.Fatalf("命令行不该残留 map 与转义: %q", line)
+	}
+	// plain 仍走历史 map 格式(字节契约见 TestPlainRendersHistoricalOutputByteForByte)。
+	if got := ansi.Strip(Plain().RenderToolLine("run_command", map[string]any{"command": "ls"}, "[exit 0]", false, time.Millisecond)); !strings.Contains(got, "map[command:ls]") {
+		t.Fatalf("plain 工具行格式被改: %q", got)
+	}
+}
+
 // v2 工具行:状态字形与耗时只对含占位符的主题生效(plain 契约见上)。
 func TestToolLineStatusAndDuration(t *testing.T) {
 	sp := Spectrum()

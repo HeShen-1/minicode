@@ -42,6 +42,10 @@ type inputBox struct {
 	gaugeSel     int
 	gaugeItems   []string
 	gaugePrefix  string
+	// alt-screen 固定布局(用户 2026-11-19 选 C):非 nil 时输入框绝对定位在
+	// 底部保留区,输出走滚动区;nil = 老 line-mode 相对光标序列。
+	alt    *altLayout
+	topRow int // alt 模式下框顶的绝对行号(1 基)
 }
 
 func newInputBox(out io.Writer, width func() int) *inputBox {
@@ -89,6 +93,21 @@ func (b *inputBox) Collapse(text string) {
 			rows[i] = bar.Render(rows[i])
 		}
 	}
+	if b.alt != nil {
+		var sb strings.Builder
+		for i := 0; i < b.height; i++ {
+			sb.WriteString(clearRow(b.topRow + i))
+		}
+		// 回显打到滚动区末行:每行都以 \n 收尾,滚动区自然上移,
+		// 光标留在末行——后续输出紧接回显,顶部 header 不动。
+		sb.WriteString(at(b.alt.regionBottom(), 1))
+		for _, r := range rows {
+			sb.WriteString("\r\x1b[2K" + r + "\n")
+		}
+		fmt.Fprint(b.out, sb.String())
+		b.height, b.active = 0, false
+		return
+	}
 	fmt.Fprint(b.out, collapseSeq(rows, b.height, b.prevUp))
 	b.height, b.active = 0, false
 }
@@ -97,7 +116,11 @@ func (b *inputBox) Collapse(text string) {
 func (b *inputBox) Clear() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.height > 0 {
+	if b.alt != nil {
+		for i := 0; i < b.height; i++ {
+			fmt.Fprint(b.out, clearRow(b.topRow+i))
+		}
+	} else if b.height > 0 {
 		fmt.Fprint(b.out, clearSeq(b.height, b.prevUp))
 	}
 	b.height, b.active = 0, false
@@ -135,6 +158,10 @@ func (b *inputBox) draw(buffer string) {
 	if b.statusText != "" { // 状态行钉在框底边之下(随框起落,#33 反馈)
 		rows = append(rows, b.statusText)
 	}
+	if b.alt != nil {
+		b.drawAlt(rows, buffer, usable-4)
+		return
+	}
 	if !b.active && b.vis > len(rows)+1 {
 		// 首落位默认贴底(用户 2026-11-19 要求):光标下沉到屏幕底行
 		// (CSI B 触底自停、不进 scrollback),再上移框高回到框顶行。
@@ -151,6 +178,28 @@ func (b *inputBox) draw(buffer string) {
 	fmt.Fprint(b.out, redrawSeq(rows, b.height, b.prevUp, cursorCol(b.th, buffer, usable-4), up))
 	b.height = len(rows)
 	b.prevUp = up
+}
+
+// drawAlt 固定布局的画框:逐行绝对定位到底部保留区,不依赖 prevH 相对位移。
+// 每次都重画全部行,光标最后落在内容行打字点;滚动区里的 transcript 不受影响。
+func (b *inputBox) drawAlt(rows []string, buffer string, inner int) {
+	top := b.alt.height - len(rows) + 1 // 底对齐:框底贴终端最后一行
+	if top <= b.alt.regionBottom() {
+		top = b.alt.regionBottom() + 1 // 框太高时不许压进滚动区
+	}
+	var sb strings.Builder
+	for i, r := range rows {
+		sb.WriteString(clearRow(top + i))
+		sb.WriteString(r)
+	}
+	contentRows := 1
+	if buffer != "" {
+		contentRows = len(strings.Split(buffer, "\n"))
+	}
+	// rows[0] 是顶边;内容从 top+1 起,最后一行内容在 top+contentRows。
+	sb.WriteString(at(top+contentRows, cursorCol(b.th, buffer, inner)+1))
+	fmt.Fprint(b.out, sb.String())
+	b.height, b.topRow = len(rows), top
 }
 
 // pickerState 候选子框状态:传给 renderBoxRows(纯渲染)。

@@ -520,13 +520,56 @@ func (t Theme) RenderToolLine(name string, input map[string]any, preview string,
 	} else if duration > 0 {
 		status, statusColor = t.ToolGlyphOk, t.Colors.Ok
 	}
+	shownName, shownInput, shownPreview := name, fmt.Sprintf("%v", input), strconv.Quote(preview)
+	if t.Name != "plain" { // plain 是兼容主题:可读化只给个性主题,字节契约不动
+		shownName, shownInput, shownPreview = prettyTool(name, input, preview)
+	}
 	return strings.NewReplacer(
-		"{name}", styleOf(t.ToolColor(name)).Render(name),
-		"{input}", styleOf(t.Colors.Dim).Render(fmt.Sprintf("%v", input)),
-		"{preview}", styleOf(t.Colors.Dim).Render(strconv.Quote(preview)),
+		"{name}", styleOf(t.ToolColor(name)).Render(shownName),
+		"{input}", styleOf(t.Colors.Dim).Render(shownInput),
+		"{preview}", styleOf(t.Colors.Dim).Render(shownPreview),
 		"{status}", styleOf(statusColor).Render(status),
 		"{duration}", styleOf(t.ToolDurationColor).Render(formatDuration(duration)),
 	).Replace(t.ToolLine)
+}
+
+// prettyTool 把 "run_command(map[command:git log …]) → \"[exit 0]\\n…\"" 压成
+// "bash git log … → exit 0" 这种能扫读的形状;只服务 TTY 个性主题。
+func prettyTool(name string, input map[string]any, preview string) (string, string, string) {
+	shown := name
+	switch name {
+	case "run_command":
+		shown = "bash"
+		if c, ok := input["command"].(string); ok && c != "" {
+			return shown, c, firstLine(preview)
+		}
+	case "read_file", "write_file", "edit_file":
+		if p, ok := input["path"].(string); ok && p != "" {
+			return shown, p, firstLine(preview)
+		}
+	case "grep", "glob":
+		if p, ok := input["pattern"].(string); ok && p != "" {
+			return shown, p, firstLine(preview)
+		}
+	}
+	if len(input) == 1 {
+		for _, v := range input {
+			return shown, fmt.Sprintf("%v", v), firstLine(preview)
+		}
+	}
+	return shown, fmt.Sprintf("%v", input), firstLine(preview)
+}
+
+// firstLine 结果预览只取首行:命令结果的首行是 "[exit N]",读文件首行是内容开头。
+// 去掉方括号让 "exit 0" 更像状态而非数据。
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i > 0 {
+		s = s[:i]
+	}
+	if strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]") {
+		return strings.Trim(s, "[]")
+	}
+	return s
 }
 
 // formatDuration 进度行耗时文案:<1ms 对瞬时工具,毫秒/秒两级足够扫读。
