@@ -10,6 +10,31 @@ import (
 	"github.com/HeShen-1/minicode/internal/theme"
 )
 
+// 菜单从 5 行收起后,旧行必须被整段清掉,不能留下 /compact 之类的残影。
+func TestAltMenuShrinkLeavesNoStaleRows(t *testing.T) {
+	var buf bytes.Buffer
+	b := newInputBox(&buf, func() int { return 80 })
+	b.alt = &altLayout{height: 30, width: 80}
+	b.trans = newTranscript(&buf, b.alt.regionTop(), b.alt.regionBottom())
+	b.vis = 7 // alt 模式:菜单预算 5 行
+	b.DrawPrompt(theme.Spectrum(), "/")
+	if !strings.Contains(ansi.Strip(buf.String()), "/new 开新会话") {
+		t.Fatalf("斜杠菜单应出现: %q", ansi.Strip(buf.String()))
+	}
+
+	buf.Reset()
+	b.Redraw("") // 删掉 "/",菜单收起
+	got := buf.String()
+	if strings.Contains(ansi.Strip(got), "/new 开新会话") {
+		t.Fatalf("菜单收起后不该有残影: %q", ansi.Strip(got))
+	}
+	for r := b.alt.regionBottom() + 1; r <= b.alt.height; r++ {
+		if !strings.Contains(got, clearRow(r)) {
+			t.Fatalf("底部第 %d 行未被清掉: %q", r, got)
+		}
+	}
+}
+
 func TestAltGeometry(t *testing.T) {
 	if usableAlt(10) {
 		t.Fatal("10 行太矮,不该切固定布局")

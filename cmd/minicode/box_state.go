@@ -96,9 +96,7 @@ func (b *inputBox) Collapse(text string) {
 	}
 	if b.alt != nil {
 		var sb strings.Builder
-		for i := 0; i < b.height; i++ {
-			sb.WriteString(clearRow(b.topRow + i))
-		}
+		sb.WriteString(b.clearFooter())
 		// 回显打在 transcript 当前行(从 header 下方起),不是区底——
 		// 否则历史不满屏时输出被推到屏幕中段,留出一大片空白。
 		sb.WriteString(b.trans.seek())
@@ -124,9 +122,7 @@ func (b *inputBox) CollapseQuiet() {
 	}
 	if b.alt != nil {
 		var sb strings.Builder
-		for i := 0; i < b.height; i++ {
-			sb.WriteString(clearRow(b.topRow + i))
-		}
+		sb.WriteString(b.clearFooter())
 		sb.WriteString(b.trans.seek()) // 光标回到 transcript 当前行,不推进
 		fmt.Fprint(b.out, sb.String())
 	} else {
@@ -140,9 +136,7 @@ func (b *inputBox) Clear() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.alt != nil {
-		for i := 0; i < b.height; i++ {
-			fmt.Fprint(b.out, clearRow(b.topRow+i))
-		}
+		fmt.Fprint(b.out, b.clearFooter())
 	} else if b.height > 0 {
 		fmt.Fprint(b.out, clearSeq(b.height, b.prevUp))
 	}
@@ -174,8 +168,8 @@ func (b *inputBox) draw(buffer string) {
 		usable = 40
 	}
 	menuVis := b.vis - 6 // 顶底边+键位行+内容行的固定预算,余量给菜单/子框
-	if menuVis < 3 {
-		menuVis = 3
+	if menuVis < 5 {
+		menuVis = 5 // 菜单/子框至少 5 行(用户 2026-11-19 要求)
 	}
 	rows := renderBoxRows(b.th, usable, buffer, b.menuStateOf(buffer), menuVis, b.pickerStateOf(), b.gaugeStateOf())
 	if b.statusText != "" { // 状态行钉在框底边之下(随框起落,#33 反馈)
@@ -203,6 +197,16 @@ func (b *inputBox) draw(buffer string) {
 	b.prevUp = up
 }
 
+// clearFooter 清空整个底部保留区(框 + 状态行):重绘、收框、退出都用它,
+// 防止菜单从 5 行缩到 1 行时残留旧行。
+func (b *inputBox) clearFooter() string {
+	var sb strings.Builder
+	for r := b.alt.regionBottom() + 1; r <= b.alt.height; r++ {
+		sb.WriteString(clearRow(r))
+	}
+	return sb.String()
+}
+
 // drawAlt 固定布局的画框:逐行绝对定位到底部保留区,不依赖 prevH 相对位移。
 // 每次都重画全部行,光标最后落在内容行打字点;滚动区里的 transcript 不受影响。
 func (b *inputBox) drawAlt(rows []string, buffer string, inner int) {
@@ -211,8 +215,13 @@ func (b *inputBox) drawAlt(rows []string, buffer string, inner int) {
 		top = b.alt.regionBottom() + 1 // 框太高时不许压进滚动区
 	}
 	var sb strings.Builder
+	// 先清整个底部保留区:上一次菜单/子框更高时,多出的行必须抹掉,
+	// 否则删掉 "/" 收起菜单后会留下 /compact 之类的残影。
+	for r := b.alt.regionBottom() + 1; r <= b.alt.height; r++ {
+		sb.WriteString(clearRow(r))
+	}
 	for i, r := range rows {
-		sb.WriteString(clearRow(top + i))
+		sb.WriteString(at(top+i, 1))
 		sb.WriteString(r)
 	}
 	contentRows := 1
