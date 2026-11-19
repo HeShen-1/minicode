@@ -117,6 +117,19 @@ func TestReplChromeToolAndTurnLines(t *testing.T) {
 	}
 }
 
+// 富主题的逐模型轮次统计必须静默:本问结束由 repl 统一落收据,
+// 滚动区里不再每几行插一条 token 账。
+func TestReplChromeTurnStatsQuietInRich(t *testing.T) {
+	withTheme(t, theme.Spectrum())
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 21)
+	c := replChrome{w: &buf, tool: newToolView(tr, func() int { return 80 }, t.TempDir())}
+	c.TurnStats(2, 20, 100, 5)
+	if buf.Len() != 0 {
+		t.Fatalf("富主题逐轮统计应静默, got %q", buf.String())
+	}
+}
+
 // 底栏新段(#31):host/cwd/git 进词表;空字段整段隐去(旧状态、旧断言零变化);
 // 非空时按段序渲染,分隔符不悬挂。
 func TestStatusLineNewSegments(t *testing.T) {

@@ -186,7 +186,7 @@ func Paperwhite() Theme {
 		ToolGlyphErr:      "×",
 		ToolGlyphRun:      "…",
 		ToolDurationColor: "#6E6E66",
-		TurnLine:          "──────────────────────────\\n  ¹ in {in} · out {out} · turn {turn}/{max}",
+		TurnLine:          "──────────────────────────\n  ¹ in {in} · out {out} · turn {turn}/{max}",
 		// 纸白的世界是安静脚注:不抄全套 CC 底栏,只留会话本身的事
 		StatusSegments:   []string{"host", "cwd", "git", "model", "ctx", "effort"},
 		StatusSep:        " · ",
@@ -222,7 +222,7 @@ func Spectrum() Theme {
 		ToolGlyphOk:       "✔",
 		ToolGlyphErr:      "✖",
 		ToolGlyphRun:      "◐",
-		ToolDurationColor: "#5CE0FF",
+		ToolDurationColor: "#5A6578", // 耗时只是注脚:与 Faint 同色,不跟工具名抢焦点
 		TurnLine:          "  ✦ turn {turn}/{max} · in {in} out {out}",
 		ToolColors:        map[string]string{"grep": "#00E5FF", "bash": "#B8FF5C", "read_file": "#FF60FF", "edit_file": "#FF5C8A"},
 		StatusChips:       map[string]string{"mode": "#FF9CFF", "model": "#6FE3FF", "tokens": "#C9FCAA", "turn": "#FFD3A6"},
@@ -496,9 +496,13 @@ func (t Theme) RenderAnswer() string {
 // RenderExit 退出语(Accent)。
 func (t Theme) RenderExit() string { return styleOf(t.Colors.Accent).Render(t.ExitLine) }
 
-// RenderThinking 思考占位行(暗级:plain = SGR 2 faint 属性,其余 = Faint 色)。
+// RenderThinking 思考占位行。plain 保持历史 faint 文本(字节契约);个性主题
+// 改成品牌字形 + 暗色「思考中…」,让滚动区里的等待行有归属感而不是裸括号。
 func (t Theme) RenderThinking() string {
-	return t.faintStyle().Render("  (thinking…)")
+	if t.Name == "" || t.Name == "plain" {
+		return t.faintStyle().Render("  (thinking…)")
+	}
+	return "  " + styleOf(t.Colors.Accent).Render("✦") + " " + t.faintStyle().Render("思考中…")
 }
 
 // faintStyle 是"暗级"样式的单一出口:plain 兼容位优先(SGR 2),

@@ -9,12 +9,13 @@ import (
 	"testing"
 
 	"github.com/HeShen-1/minicode/internal/sessions"
+	"github.com/HeShen-1/minicode/internal/theme"
 )
 
 // 打字机:TextDelta 原文直通(边到边出,不做缓冲/合并)。
 func TestStreamPrinterTextDelta(t *testing.T) {
 	var buf bytes.Buffer
-	p := &streamPrinter{w: &buf}
+	p := &streamPrinter{w: &buf, th: theme.Plain()}
 	p.TextDelta("你好")
 	p.TextDelta("世界")
 	if buf.String() != "你好世界" {
@@ -29,7 +30,7 @@ func TestStreamPrinterTextDelta(t *testing.T) {
 // 再来一段思考再渲染一次(每段各占一行,留位不展开,#11)。
 func TestStreamPrinterThinkingPlaceholder(t *testing.T) {
 	var buf bytes.Buffer
-	p := &streamPrinter{w: &buf}
+	p := &streamPrinter{w: &buf, th: theme.Plain()}
 	p.ThinkingDelta("内心活动内容一")
 	p.ThinkingDelta("内心活动内容二")
 	out := buf.String()
@@ -48,6 +49,40 @@ func TestStreamPrinterThinkingPlaceholder(t *testing.T) {
 	p.ThinkingDelta("又想")
 	if strings.Count(buf.String(), "(thinking…)") != 2 {
 		t.Fatalf("每段思考各占一行, got %q", buf.String())
+	}
+}
+
+// 富主题:思考行换成品牌字形 + 中文占位;plain 不在富路径。
+func TestStreamPrinterThinkingRich(t *testing.T) {
+	var buf bytes.Buffer
+	p := &streamPrinter{w: &buf, tty: true, th: theme.Spectrum(), rich: true, flow: &turnFlow{}}
+	p.ThinkingDelta("内心活动")
+	out := ansiStrip(buf.String())
+	if !strings.Contains(out, "思考中…") || strings.Contains(out, "(thinking…)") {
+		t.Fatalf("富主题思考行应可读, got %q", out)
+	}
+	if strings.Contains(out, "内心活动") {
+		t.Fatal("thinking 内容不得展开")
+	}
+}
+
+// 工具批次与后续正文之间补一个空行:同一批次多次 ToolCalled 只补一次,
+// 正文到来后标志复位;无工具时不多出空行。
+func TestStreamPrinterGapAfterTools(t *testing.T) {
+	var buf bytes.Buffer
+	flow := &turnFlow{}
+	p := &streamPrinter{w: &buf, tty: true, th: theme.Spectrum(), rich: true, flow: flow}
+	p.TextDelta("开头")
+	if strings.HasPrefix(buf.String(), "\n") {
+		t.Fatal("没有工具行时不得补空行")
+	}
+	flow.toolSinceText = true
+	p.TextDelta("工具后")
+	if !strings.HasPrefix(buf.String(), "\n") {
+		t.Fatalf("工具批次后第一段正文应另起一块, got %q", buf.String())
+	}
+	if flow.toolSinceText {
+		t.Fatal("补过空行后标志应复位")
 	}
 }
 

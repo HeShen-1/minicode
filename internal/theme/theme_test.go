@@ -38,6 +38,26 @@ func TestPlainRendersHistoricalOutputByteForByte(t *testing.T) {
 	}
 }
 
+// 非 plain 的思考行要有品牌字形与可读文案;plain 的 SGR2 历史形态由上一个
+// 测试锁死,这里只校验富主题分叉。
+func TestRenderThinkingBrandedForRichThemes(t *testing.T) {
+	for _, name := range []string{"spectrum", "phosphor", "paperwhite"} {
+		th, _ := Builtin(name)
+		got := ansi.Strip(th.RenderThinking())
+		if !strings.Contains(got, "思考中…") || strings.Contains(got, "(thinking…)") {
+			t.Fatalf("%s 思考行应品牌化, got %q", name, got)
+		}
+	}
+}
+
+// 纸白回合脚注是「细线 + 次行」,不是字面量 \n;模板里的转义必须是真换行。
+func TestPaperwhiteTurnLineIsTwoRows(t *testing.T) {
+	got := ansi.Strip(Paperwhite().RenderTurnLine(1, 20, 1244, 356))
+	if strings.Contains(got, `\n`) || !strings.Contains(got, "\n  ¹ in 1244 · out 356") {
+		t.Fatalf("纸白回合行应为两行脚注, got %q", got)
+	}
+}
+
 // 内置主题必须全部通过校验(构造即正确)。
 func TestBuiltinsValidate(t *testing.T) {
 	for _, n := range BuiltinNames() {

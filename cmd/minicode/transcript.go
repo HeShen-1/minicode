@@ -70,6 +70,18 @@ func (t *transcript) writeLines(lines []string) {
 	}
 }
 
+// gap 在 transcript 末尾补一个空行(回合分块间距);末行已经空了就不重复补。
+// 只给富主题的回合排版用,plain/line-mode 不调用,历史字节不变。
+func (t *transcript) gap() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(t.lines) == 0 || strings.TrimSpace(ansiStrip(t.lines[len(t.lines)-1])) == "" {
+		return
+	}
+	fmt.Fprint(t.out, "\n")
+	t.recordLocked("\n")
+}
+
 // addLine 追加一整行并返回它在 lines 里的下标(v3 工具实时行:先落后改)。
 // width > 0 时按可见宽度截断,保证「一行 = 一物理行」——否则运行行折行
 // 后,完成时的原地改写只清得掉第一行。

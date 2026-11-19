@@ -154,6 +154,34 @@ func TestCollapseSeq(t *testing.T) {
 	}
 }
 
+// 富主题的提交回显:行首字形用 Accent 着色,下一次提问前补一个分块空行;
+// plain 两者都不做(字节契约)。
+func TestCollapseRichPromptAccentAndGap(t *testing.T) {
+	var buf bytes.Buffer
+	b := newInputBox(&buf, func() int { return 80 })
+	b.alt = &altLayout{height: 30, width: 80}
+	b.trans = newTranscript(&buf, b.alt.regionTop(), b.alt.regionBottom())
+
+	b.DrawPrompt(theme.Spectrum(), "")
+	b.Collapse("first")
+	if got := ansi.Strip(b.trans.lines[0]); got != "❯ first" {
+		t.Fatalf("回显应带提示词字形, got %q", got)
+	}
+	accent := fgStyle(theme.Spectrum().Colors.Accent).Render("❯ ")
+	if !strings.Contains(buf.String(), accent) {
+		t.Fatalf("富主题回显字形应着 Accent, got %q", buf.String())
+	}
+
+	b.DrawPrompt(theme.Spectrum(), "")
+	b.Collapse("second")
+	if len(b.trans.lines) != 3 || b.trans.lines[1] != "" {
+		t.Fatalf("新提问前应恰好补一个空行, got %q", b.trans.lines)
+	}
+	if got := ansiStrip(b.trans.lines[2]); got != "❯ second" {
+		t.Fatalf("第二次回显, got %q", got)
+	}
+}
+
 // 清框序列(EOF):全部行清空,光标回框顶,ED 抹尾。
 func TestClearSeq(t *testing.T) {
 	seq := clearSeq(3, 1)

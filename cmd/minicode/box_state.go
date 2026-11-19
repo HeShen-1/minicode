@@ -107,11 +107,16 @@ func (b *inputBox) Collapse(text string) {
 		return
 	}
 	b.searchOpen = false
-	indent := strings.Repeat(" ", uniseg.StringWidth(displayPrompt(b.th)))
+	prompt := displayPrompt(b.th)
+	indent := strings.Repeat(" ", uniseg.StringWidth(prompt))
+	glyph := prompt
+	if b.th.Name != "plain" { // 提交回显的行首字形跟框内同色;plain 保持无 SGR
+		glyph = fgStyle(b.th.Colors.Accent).Render(prompt)
+	}
 	var rows []string
 	for i, ln := range strings.Split(text, "\n") {
 		if i == 0 {
-			rows = append(rows, displayPrompt(b.th)+ln)
+			rows = append(rows, glyph+ln)
 			continue
 		}
 		rows = append(rows, indent+ln)
@@ -129,6 +134,9 @@ func (b *inputBox) Collapse(text string) {
 		// 否则历史不满屏时输出被推到屏幕中段,留出一大片空白。
 		sb.WriteString(b.trans.seek())
 		fmt.Fprint(b.out, sb.String())
+		if b.th.Name != "plain" { // 回合分块:新提问前留一个空行(plain 字节不变)
+			b.trans.gap()
+		}
 		b.trans.writeLines(rows) // 经 writer 写出并记录,回看能看到自己发的问题
 		b.height, b.active = 0, false
 		return

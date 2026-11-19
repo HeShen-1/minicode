@@ -113,3 +113,22 @@ func TestTranscriptReset(t *testing.T) {
 		t.Fatalf("reset 应回区顶, got %d", tr.row)
 	}
 }
+
+// 回合分块空行:空 transcript 不补;末行已空不重复补;只补一个。
+func TestTranscriptGap(t *testing.T) {
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 10)
+	tr.gap()
+	if len(tr.lines) != 0 {
+		t.Fatalf("空 transcript 不得补空行, got %q", tr.lines)
+	}
+	fmt.Fprintln(tr.writer(), "answer")
+	tr.gap()
+	tr.gap()
+	if len(tr.lines) != 2 || tr.lines[1] != "" {
+		t.Fatalf("应恰好补一个空行, got %q", tr.lines)
+	}
+	if buf.String() != "answer\n\n" {
+		t.Fatalf("空行必须真的写到下游, got %q", buf.String())
+	}
+}

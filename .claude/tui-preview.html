@@ -747,7 +747,71 @@ PHOSPHOR BUILD v0.1.0 · 60HZ · CRT-1</span>
   </ul>
 </section>
 
-<footer class="colophon">规格均为设计推演值,选定方向后按本页色板/字符/动效表出实现票;终端字形以等宽字体渲染为准。v2 增量结构见「v2 精致行式规范」一节,v3 交互增量见「输入编辑器 · 工具实时行 · 权限模态」一节。</footer>
+<!-- ============================================================ V3.1 -->
+<section class="vs" id="v31">
+  <h2 class="vs-h">v3.1 滚动区排版:回合块(2026-11-19 二次决策)</h2>
+  <p class="tagline">参考 Claude Code / Codex / OpenCode 的共同点:<b>一个提问是一个视觉块,不是一串日志行</b>。用户发言是块首锚点,工具与思考在中间,正文可扫读,元数据只在块尾收据里出现一次。只改富主题(alt-screen + 非 plain);plain / line-mode 字节不变。</p>
+  <div class="chips">
+    <span class="chip">回合 <b>空行分块 + Accent 字形</b></span>
+    <span class="chip">过程 <b>工具批次后留白</b></span>
+    <span class="chip">收据 <b>每问只留一条统计</b></span>
+  </div>
+  <div class="matrix" style="margin-top:14px">
+    <table>
+      <tr><th>区</th><th>改造</th><th>视觉</th><th>降级</th></tr>
+      <tr>
+        <td><b>回合边界</b></td>
+        <td>提交回显前补一个空行(空 transcript / 末行已空不重复补);提示词字形与输入框同色。<b>下一问的统计收据与上一问正文之间也保留一个空行</b>,两问不粘在一起。</td>
+        <td>用户发言 = 块首;Accent 的 <code>❯</code> / <code>▸</code> / <code>▏</code> 是滚动区里唯一的强锚点。</td>
+        <td>plain 不加空行、不着色(逐字节历史)。paperwhite 无框路径不受影响。</td>
+      </tr>
+      <tr>
+        <td><b>思考行</b></td>
+        <td>替换裸 <code>(thinking…)</code>;一段思考仍只渲染一次,不展开内容。</td>
+        <td><code>  ✦ 思考中…</code>:Accent 字形 + Faint 文案;与正文/工具行拉开层级。</td>
+        <td>plain 保留 <code>SGR2 "  (thinking…)"</code> 历史字节。</td>
+      </tr>
+      <tr>
+        <td><b>工具 → 正文</b></td>
+        <td>工具批次结束后的第一段正文或下一段思考前补一个空行;同一批次多次工具调用只补一次。正文开始后标志复位,不会每段都空。</td>
+        <td>工具行是「过程」,正文是「结论」:中间一条空行完成分区,不再出现 <code>✔ read_file…</code> 下一行直接接答案。</td>
+        <td>plain / line-mode 不加(历史输出没有这条空行)。</td>
+      </tr>
+      <tr>
+        <td><b>回合统计</b></td>
+        <td>富主题不再在每个模型轮次后插 <code>turn n/20</code>;整问结束(非中断)由 REPL 统一落一条,<code>{turn}</code> = 本问用掉的 loop 轮次,<code>{in}/{out}</code> = 本问累计。中断不落收据。</td>
+        <td>收据前留一个空行,整行 Dim,复用 <code>turn_line</code> 模板;从「每隔几行一条账」变成「块尾一次结账」。</td>
+        <td>plain / paperwhite 仍按模型轮次输出历史 <code>turn_line</code>,字节与语义不变。</td>
+      </tr>
+      <tr>
+        <td><b>耗时</b></td>
+        <td>光谱主题的 <code>tool_duration_color</code> 从 Accent 青降到 Faint 灰。</td>
+        <td>工具行的焦点回到名字/结果;毫秒级耗时只做注脚,不抢眼。</td>
+        <td>其他主题各自令牌不动;plain 无耗时占位符。</td>
+      </tr>
+    </table>
+  </div>
+  <ul class="notes">
+    <li><b>目标形态</b>(光谱):</li>
+  </ul>
+  <pre class="term" style="margin:0 0 18px">❯ 告诉我当前项目最近改动了什么
+
+  ✦ 思考中…
+  ⌁ ✔ bash(git log --oneline -10) → exit 0 · 6.9s ▸
+  ⌁ ✔ glob(AGENTS.md) → AGENTS.md · 35ms ▸
+  ⌁ ✔ read_file(AGENTS.md) → # AGENTS.md · 1ms ▸
+
+最近改动集中在 REPL/TUI 界面……
+（正文段落之间保留 markdown 的空行）
+
+  ✦ turn 3/20 · in 4122 out 761</pre>
+  <ul class="notes">
+    <li><b>不做</b>:不给正文加左侧竖轨(等宽终端里会与 markdown 引用/代码块打架);不把工具输出默认展开(逐行展开会淹没结论);不在正文中插分隔线(空行 + 块首字形已经足够)。</li>
+    <li><b>字节契约</b>:分块空行、回显着色、收据合并都以「富主题 + alt-screen」为门槛;plain、非 TTY、评测路径没有新增/删减任何字节。纸白不是 alt-screen,参与不了分块/回显着色,但思考行文案同步,回合脚注的 <code>\n</code> 字面量缺陷(应换行却打出反斜杠 n)一并修复。</li>
+  </ul>
+</section>
+
+<footer class="colophon">规格均为设计推演值,选定方向后按本页色板/字符/动效表出实现票;终端字形以等宽字体渲染为准。v2 增量结构见「v2 精致行式规范」一节,v3 交互增量见「输入编辑器 · 工具实时行 · 权限模态」一节,v3.1 排版见「滚动区排版:回合块」一节。</footer>
 
 </body>
 </html>

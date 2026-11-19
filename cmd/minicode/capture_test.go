@@ -59,14 +59,15 @@ func captureOne(w *os.File, th theme.Theme) {
 	// 用户提问(提交反色条在真实 REPL 由 Collapse 处理,这里取提示词形态)
 	write(th.RenderPrompt())
 	line("这个仓库的结构是怎样的?")
-	line("")
+	line(th.RenderThinking())
 	// 工具行:一成一败
 	line(th.RenderToolLine("grep", map[string]any{"pattern": "func "}, `12 files · 0.2s`, false, 200*time.Millisecond))
 	line(th.RenderToolLine("read_file", map[string]any{"path": "no-such.txt"}, `错误: 文件不存在`, true, 12*time.Millisecond))
 	line("")
 	// 流式回答(段落经 mdrender)
 	line(mdrender.Render("单模块 Go 项目。入口在 `cmd/minicode`,`internal/` 下 10 个包。\n\n核心链路 config → agent → tools → llm,评测 10/10 通过。", th))
-	// 回合行
+	line("")
+	// 回合收据(v3.1:整问结束一条)
 	line(th.RenderTurnLine(1, 20, 1244, 356))
 	line("")
 	// 输入框(边框 + 一行缓冲 + 菜单)

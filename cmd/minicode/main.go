@@ -91,6 +91,23 @@ type streamPrinter struct {
 	cur       strings.Builder // 当前未完行
 	inFence   bool            // 围栏码块内:空行是内容不是段落边界
 	busy      *busySpinner    // 首段内容到来时收掉"思考中"转轮(可 nil:管道/测试)
+	rich      bool            // alt-screen + 非 plain:工具批次后与正文之间留空行
+	flow      *turnFlow       // 与工具行共享的回合流状态(可 nil)
+}
+
+// turnFlow 记录同一回合里「工具行之后还没出现过正文」,供 streamPrinter
+// 在正文/思考行前补分块空行。ToolStarted/ToolCalled 与流式打印都在 agent
+// 同一条流式 goroutine 里串行调用,标志只做一次性分块判断。
+type turnFlow struct {
+	toolSinceText bool
+}
+
+func (p *streamPrinter) gapAfterTools() {
+	if !p.rich || p.flow == nil || !p.flow.toolSinceText {
+		return
+	}
+	p.flow.toolSinceText = false
+	fmt.Fprintln(p.w)
 }
 
 func (p *streamPrinter) stopBusy() {
@@ -107,6 +124,7 @@ func (p *streamPrinter) TextDelta(s string) {
 		fmt.Fprint(p.w, s)
 		return
 	}
+	p.gapAfterTools() // 工具批次结束后的第一段正文另起一块(富主题)
 	p.cur.WriteString(s)
 	for {
 		str := p.cur.String()
@@ -164,7 +182,8 @@ func (p *streamPrinter) ThinkingDelta(string) {
 		return
 	}
 	p.inThink = true
-	fmt.Fprint(p.w, statusTheme.RenderThinking()+"\n")
+	p.gapAfterTools() // 工具结果后的思考行也另起一块
+	fmt.Fprint(p.w, p.th.RenderThinking()+"\n")
 }
 
 // replChrome 是 agent 进度行的主题渲染器(主题系统):工具/回合行按当前
@@ -175,6 +194,7 @@ type replChrome struct {
 	w    io.Writer
 	busy *busySpinner // 工具行落到前收掉转轮(可 nil)
 	tool *toolView    // alt-screen 实时工具行(v3);nil = 历史路径
+	flow *turnFlow    // 工具行 → 正文的分块状态(可 nil)
 }
 
 func (c replChrome) out() io.Writer {
@@ -188,6 +208,9 @@ func (c replChrome) out() io.Writer {
 // 只有运行行真的落屏才提前收转轮;line-mode/plain 保持「完成时才收」的历史节奏。
 func (c replChrome) ToolStarted(name string, input map[string]any) {
 	if c.tool != nil && c.tool.Start(name, input) {
+		if c.flow != nil {
+			c.flow.toolSinceText = true
+		}
 		if c.busy != nil {
 			c.busy.Stop()
 		}
@@ -206,12 +229,20 @@ func (c replChrome) ToolCalled(name string, input map[string]any, preview string
 		c.busy.Stop()
 	}
 	if c.tool != nil && c.tool.Finish(name, input, preview, isErr, duration) {
+		if c.flow != nil {
+			c.flow.toolSinceText = true
+		}
 		return // 实时行已原地收口,不再补打一行
 	}
 	fmt.Fprintln(c.out(), statusTheme.RenderToolLine(name, input, preview, isErr, duration))
 }
 
+// TurnStats 回合统计。富主题(alt-screen + 非 plain)不在每个模型轮次里插一行,
+// 由 repl 在本问结束时统一落一条;plain/line-mode 保持历史逐轮输出。
 func (c replChrome) TurnStats(turn, max, in, out int) {
+	if c.tool != nil && c.tool.enabled() {
+		return
+	}
 	fmt.Fprintln(c.out(), statusTheme.RenderTurnLine(turn, max, in, out))
 }
 
@@ -853,6 +884,8 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	// 仍由 ToolCalled 在完成后打印历史行。
 	toolView := newToolView(trans, src.Width, base)
 	chrome.tool = toolView
+	flow := &turnFlow{}
+	chrome.flow = flow
 	src.SetToolToggle(toolView.Toggle)
 	ag := &agent.Agent{
 		Model:  model,
@@ -1127,7 +1160,11 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		runCtx, cancel := context.WithCancel(context.Background())
 		busy := newBusySpinner(os.Stdout, src.IsTTY())
 		chrome.busy = busy
-		printer := &streamPrinter{w: ttyOut, tty: src.IsTTY(), th: statusTheme, busy: busy}
+		flow.toolSinceText = false // 新一问:上一问的工具批次已经结束
+		printer := &streamPrinter{
+			w: ttyOut, tty: src.IsTTY(), th: statusTheme, busy: busy,
+			rich: toolView.enabled(), flow: flow,
+		}
 		busy.Start()               // 提交即给反馈,别让 GLM 的首次沉默像卡死
 		src.ResetPermissionAbort() // 新一轮解封权限问询(上轮 Esc 取消过也恢复)
 		src.SetRunning(true)       // 此刻起 Esc = 打断本回合
@@ -1181,6 +1218,12 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 					fmt.Fprintln(ttyOut, res.Answer)
 				}
 			}
+		}
+		// 富主题的回合收据(v3.1):逐模型轮次的 TurnStats 已静默,这里在
+		// 本问结束后只落一条——滚动区里不再每隔几行插一条 token 账。
+		if toolView.enabled() && !interrupted && res.Turns > 0 {
+			trans.gap()
+			fmt.Fprintln(ttyOut, statusTheme.RenderTurnLine(res.Turns, config.MaxTurns, res.TokensIn, res.TokensOut))
 		}
 		// 状态行折账(#25):token 会话累计;turn 取当前/上一问的 loop 轮次,
 		// 与回合日志 [turn n/20] 同一个数字、同一语义(口径唯一,不再是两套数字)。
