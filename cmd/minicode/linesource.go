@@ -221,6 +221,7 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 				s.box.CloseGauge()  // 开始打字即收数轴(#33)
 				s.box.ClosePicker() // 开始打字即收子框(#33)
 				s.box.ReopenMenu()  // 输入变化重开菜单(Esc 收起后,再敲键重现)
+				s.box.Live(buf)     // 回看中一打字就回到实时
 				s.box.Redraw(buf)
 			} else {
 				fmt.Fprint(s.out, e.Text)
@@ -260,6 +261,18 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 				s.box.Collapse(text)
 			}
 			s.lines <- text
+		case evPageUp, evPageDown:
+			// 对话回看:PageUp 上翻 / PageDown 下翻;无框(非 TTY/矮屏)忽略。
+			if s.box != nil && s.box.IsActive() {
+				s.mu.Lock()
+				buf := string(s.parser.runes)
+				s.mu.Unlock()
+				delta := 1
+				if e.Kind == evPageUp {
+					delta = -1
+				}
+				s.box.Scroll(delta, buf)
+			}
 		case evShiftTab:
 			select {
 			case s.modeKeys <- struct{}{}:

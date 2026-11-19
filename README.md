@@ -33,7 +33,7 @@ minicode --theme spectrum     # 旗标选主题(优先级最高)
 
 REPL 内 `/theme` 看清单、`/theme <名>` 热切。自定义主题:在 `.minicode.toml` 写 `[themes.<名>]`,从内置 `base` 派生,改哪个字段写哪个字段(颜色、提示符、横幅、渐变、输入框形态 `input_frame` 与占位符、工具/回合行模板、状态行段序);typo 字段、非法颜色、缺占位符启动时点名报错。主题只属于 TTY:管道/评测/测试自动剥色,输出保持历史口径。完整示例见下方配置一节。
 
-TTY 默认进入固定布局 alt-screen:顶部 header 常驻身份,中间输出区滚动,底部输入框钉底(矮屏 / 非 TTY 退回行式)。提交后先显示「思考中」转轮,工具行可读化为 `✔ bash git log … → exit 0`。`effort` 只选择思考程度(浅/中/深/更深/最深),不是 token 预算——不改 `max_tokens`;上下文窗口恒为模型支持的最大值(GLM = 1M),需覆盖时在 `.minicode.toml` 写 `[ui] context_window = <n>`。
+TTY 默认进入固定布局 alt-screen:顶部 header 常驻身份,中间输出区滚动,底部输入框钉底(矮屏 / 非 TTY 退回行式)。`PageUp` / `PageDown` 在对话区回看历史(alt-screen 下终端原生 scrollback 不可用);一打字或按 `PageDown` 回到底部。提交后先显示「思考中」转轮,工具行可读化为 `✔ bash git log … → exit 0`。`effort` 只选择思考程度(浅/中/深/更深/最深),不是 token 预算——不改 `max_tokens`;上下文窗口恒为模型支持的最大值(GLM = 1M),需覆盖时在 `.minicode.toml` 写 `[ui] context_window = <n>`。
 
 v2 精致行式(v0.1.0):工具行支持状态灯与耗时(可选占位符 `{status}` `{duration}` + `tool_glyph_ok/err/run`、`tool_duration_color`),状态行支持 `status_git_glyph` / `status_mode_pill`,输入框菜单支持 `menu_keycap_color`。这些令牌只对非 plain 主题生效——**plain 与历史输出逐字节一致**,`make eval` 10/10 不变。外观真值见 [.claude/tui-preview.html](.claude/tui-preview.html) 的「v2 精致行式规范」一节;before/after 对照可用 `MINICODE_CAPTURE=before|after go test -run TestCaptureSnapshots ./cmd/minicode` 抓取(产物在 `test/results/`,经 `.claude/capture/ansi2html.py` 转 HTML)。
 

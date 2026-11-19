@@ -848,9 +848,10 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		IsTTY:    src.IsTTY(),
 		Clock:    time.Now().Format("15:04:05"),
 	}
-	statusTheme.WriteBanner(lipgloss.Writer, bannerInfo)
 	if trans != nil {
-		trans.advance(len(statusTheme.BannerLines(bannerInfo)))
+		trans.writeLines(statusTheme.BannerLines(bannerInfo))
+	} else {
+		statusTheme.WriteBanner(lipgloss.Writer, bannerInfo)
 	}
 	// 状态行(#24):启动即刷一行;此前提后刷时机不变;回合结束与 Shift+Tab
 	// 换档时各刷一次;/new 立即刷归零行(#25)。宽度探测接终端:底栏超宽
@@ -1007,9 +1008,10 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				} else {
 					fmt.Print("\x1b[2J\x1b[H")
 				}
-				statusTheme.WriteBanner(lipgloss.Writer, bannerInfo)
 				if trans != nil {
-					trans.advance(len(statusTheme.BannerLines(bannerInfo)))
+					trans.writeLines(statusTheme.BannerLines(bannerInfo))
+				} else {
+					statusTheme.WriteBanner(lipgloss.Writer, bannerInfo)
 				}
 			}
 		},

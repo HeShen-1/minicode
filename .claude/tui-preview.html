@@ -698,7 +698,7 @@ PHOSPHOR BUILD v0.1.0 · 60HZ · CRT-1</span>
   <div class="verdict">
     <p><b>数据来源(动心脏):</b><code>Chrome.ToolCalled</code> 扩展传入 <code>isErr</code> 与 <code>duration</code>(<code>a.Tools.Run</code> 外包 <code>time.Now()/Since</code>);新占位符只对非 plain 主题渲染。plain 字节不变 + <code>make eval</code> 10/10 是硬闸——遇红就地修到绿,不砍功能。</p>
     <p><b>验收:</b>规格先行 → 真 TTY 字节 before/after 对照(gated harness <code>MINICODE_CAPTURE=before|after</code> + <code>.claude/capture/ansi2html.py</code>)→ 每阶段 <code>go build/vet/test</code> + <code>make eval</code>。三世界章节继续作为色板与字形真值,本节只规范 v2 的增量结构。</p>
-    <p><b>交互补正(2026-11-19):</b>最终选定<b>固定布局 alt-screen</b>(见「交互语法」节):header 钉顶、输出滚中间、输入框钉底,横幅与输出不再被贴底留白切开;老 line-mode 仅在非 TTY / 矮屏保留。effort 只选思考程度,不改 max_tokens、不谈 token 预算;上下文窗口恒为模型最大值(GLM = 1M),显式 <code>[ui].context_window</code> 优先。提交后到首段内容前显示「◐ 思考中…」转轮;工具行可读化为 <code>✔ bash git log … → exit 0</code>(非 plain 主题)。</p>
+    <p><b>交互补正(2026-11-19):</b>最终选定<b>固定布局 alt-screen</b>(见「交互语法」节):header 钉顶、输出滚中间、输入框钉底,横幅与输出不再被贴底留白切开;alt-screen 下终端原生 scrollback 不可用,故 <code>PageUp/PageDown</code> 在 transcript 里翻页回看(transcript 保留全部行),一打字即回实时;老 line-mode 仅在非 TTY / 矮屏保留。effort 只选思考程度,不改 max_tokens、不谈 token 预算;上下文窗口恒为模型最大值(GLM = 1M),显式 <code>[ui].context_window</code> 优先。提交后到首段内容前显示「◐ 思考中…」转轮;工具行可读化为 <code>✔ bash git log … → exit 0</code>(非 plain 主题)。</p>
     <p><b>plain 基线的一次有意变更(2026-11-19):</b>提示词 <code>"你> "</code> → <code>"> "</code>(两条路径统一,TTY 字形本就是 <code>"> "</code>)。除这一处外 plain 的所有字节保持不变;变更之后 plain 仍与自身历史口径逐字节一致,确定性契约继续成立。BEFORE 快照保留的是变更前基线,AFTER 中 plain 的唯一差异即此提示词。</p>
   </div>
 </section>

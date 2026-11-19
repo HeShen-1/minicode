@@ -8,3 +8,5 @@ test/
 cmd/minicode/minicode
 /minicode
 bin/
+
+.minicode.toml

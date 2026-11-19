@@ -100,11 +100,8 @@ func (b *inputBox) Collapse(text string) {
 		// 回显打在 transcript 当前行(从 header 下方起),不是区底——
 		// 否则历史不满屏时输出被推到屏幕中段,留出一大片空白。
 		sb.WriteString(b.trans.seek())
-		b.trans.advance(len(rows))
-		for _, r := range rows {
-			sb.WriteString("\r\x1b[2K" + r + "\n")
-		}
 		fmt.Fprint(b.out, sb.String())
+		b.trans.writeLines(rows) // 经 writer 写出并记录,回看能看到自己发的问题
 		b.height, b.active = 0, false
 		return
 	}
@@ -154,13 +151,18 @@ func (b *inputBox) IsActive() bool {
 // 宽度留一格余量(usable = 探测宽 - 1,封顶 100):行宽恰好贴满终端时,
 // 最后一列的 pending-wrap 状态会让逐行重画每次漂移一行,屏上叠出一列
 // 幽灵边框(2026-11-18 实机截图实锤);留白一格彻底避开,封顶守住阅读宽度。
-func (b *inputBox) draw(buffer string) {
+func (b *inputBox) termWidth() int {
 	w := 80
 	if b.width != nil {
 		if got := b.width(); got > 0 {
 			w = got
 		}
 	}
+	return w
+}
+
+func (b *inputBox) draw(buffer string) {
+	w := b.termWidth()
 	// 全宽自适应(#33 反馈:全屏没变化)——去掉 100 列封顶,框随终端宽走;
 	// 仍留 1 列余量防 pending-wrap 漂移(实机教训)。
 	usable := w - 1
@@ -195,6 +197,53 @@ func (b *inputBox) draw(buffer string) {
 	fmt.Fprint(b.out, redrawSeq(rows, b.height, b.prevUp, cursorCol(b.th, buffer, usable-4), up))
 	b.height = len(rows)
 	b.prevUp = up
+}
+
+// Scroll 在固定布局里回看 transcript(delta<0 上翻 / >0 下翻),随后重绘
+// 滚动区与输入框。任何打字都会调 Live() 回到底部。
+func (b *inputBox) Scroll(delta int, buffer string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.alt == nil || b.trans == nil || !b.active {
+		return
+	}
+	b.trans.scrollBy(delta)
+	b.paintScrollLocked(buffer)
+}
+
+// Live 回到实时位置(有新输出/用户打字时),重绘回最新。
+func (b *inputBox) Live(buffer string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.alt == nil || b.trans == nil || !b.active || b.trans.offset == 0 {
+		return
+	}
+	b.trans.live()
+	b.paintScrollLocked(buffer)
+}
+
+// paintScrollLocked 重绘滚动区(transcript 视图)+ 底部输入框。调用方持锁。
+func (b *inputBox) paintScrollLocked(buffer string) {
+	usable := b.termWidth() - 1
+	if usable < 40 {
+		usable = 40
+	}
+	var sb strings.Builder
+	for i, r := range b.trans.view(usable) {
+		sb.WriteString(clearRow(b.alt.regionTop() + i))
+		sb.WriteString(r)
+	}
+	fmt.Fprint(b.out, sb.String())
+
+	menuVis := b.vis - 6
+	if menuVis < 5 {
+		menuVis = 5
+	}
+	rows := renderBoxRows(b.th, usable, buffer, b.menuStateOf(buffer), menuVis, b.pickerStateOf(), b.gaugeStateOf())
+	if b.statusText != "" {
+		rows = append(rows, b.statusText)
+	}
+	b.drawAlt(rows, buffer, usable-4)
 }
 
 // clearFooter 清空整个底部保留区(框 + 状态行):重绘、收框、退出都用它,

@@ -240,6 +240,24 @@ func TestParserArrowKeys(t *testing.T) {
 	}
 }
 
+// PageUp/PageDown(对话回看):出 evPageUp/evPageDown,不进缓冲。
+func TestParserPageKeys(t *testing.T) {
+	p := newInputParser()
+	evs := feedAll(t, p, "\x1b[5~\x1b[6~", "x\r")
+	var kinds []evKind
+	for _, e := range evs {
+		if e.Kind == evPageUp || e.Kind == evPageDown {
+			kinds = append(kinds, e.Kind)
+		}
+	}
+	if len(kinds) != 2 || kinds[0] != evPageUp || kinds[1] != evPageDown {
+		t.Fatalf("want pageup,pagedown, got %v", kinds)
+	}
+	if got := lines(evs); len(got) != 1 || got[0] != "x" {
+		t.Fatalf("Page 键不得进缓冲, got %v", got)
+	}
+}
+
 // 孤立 Esc(#33):EscArmed 判定 + TakeEsc 出事件;带后续字节则不是孤立。
 func TestParserLoneEsc(t *testing.T) {
 	p := newInputParser()

@@ -34,6 +34,8 @@ const (
 	evDown                   // ↓:同上
 	evLeft                   // ←:查看器切页(#33)
 	evRight                  // →:同上
+	evPageUp                 // PageUp:对话回看(alt-screen 固定布局)
+	evPageDown               // PageDown:回到实时
 	evEsc                    // 孤立 Esc(30ms 判定):收起菜单;波2兼打断
 )
 
@@ -232,6 +234,10 @@ func (p *inputParser) stepEscape() (int, *inputEvent) {
 				return i + 1, &inputEvent{Kind: evRight}
 			case final == 'D' && params == "": // ESC [ D = ←
 				return i + 1, &inputEvent{Kind: evLeft}
+			case final == '~' && params == "5": // ESC [ 5 ~ = PageUp(对话回看)
+				return i + 1, &inputEvent{Kind: evPageUp}
+			case final == '~' && params == "6": // ESC [ 6 ~ = PageDown(回到实时)
+				return i + 1, &inputEvent{Kind: evPageDown}
 			case final == '~' && params == "200": // ESC [ 200 ~ = 粘贴开始
 				return i + 1, p.startPaste()
 			default: // 方向键、stray "201~" 等:吞掉

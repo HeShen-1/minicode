@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -29,6 +30,78 @@ func TestTranscriptAdvanceAndClamp(t *testing.T) {
 	if buf.Len() == 0 {
 		t.Fatal("写入应透传到下游")
 	}
+}
+
+// 回看:输出行全保留,PageUp 翻历史、PageDown 回到底部;打字 Live 归位。
+func TestTranscriptScrollback(t *testing.T) {
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 6) // 可见 5 行
+	for i := 1; i <= 12; i++ {
+		fmt.Fprintln(tr.writer(), fmt.Sprintf("line-%02d", i))
+	}
+	if len(tr.lines) != 12 || tr.offset != 0 {
+		t.Fatalf("应保留 12 行且在底部, got %d lines offset=%d", len(tr.lines), tr.offset)
+	}
+	// 实时视图 = 最后 5 行
+	view := ansiStripAll(strings.Join(tr.view(80), "\n"))
+	if !strings.Contains(view, "line-12") || strings.Contains(view, "line-07") {
+		t.Fatalf("实时视图应是末尾 5 行: %q", view)
+	}
+	// 上翻一屏:offset = visible-1 = 4
+	tr.scrollBy(-1)
+	if tr.offset != 4 {
+		t.Fatalf("PageUp 应翻 4 行, got %d", tr.offset)
+	}
+	view = ansiStripAll(strings.Join(tr.view(80), "\n"))
+	if !strings.Contains(view, "line-08") || strings.Contains(view, "line-12") {
+		t.Fatalf("回看视图不应含最新行: %q", view)
+	}
+	// 再上翻夹在上限
+	tr.scrollBy(-1)
+	if tr.offset != 7 { // 12-5
+		t.Fatalf("应夹在可回看上限 7, got %d", tr.offset)
+	}
+	// PageDown 回到实时
+	tr.scrollBy(1)
+	tr.scrollBy(1)
+	if tr.offset != 0 {
+		t.Fatalf("PageDown 应回到底部, got %d", tr.offset)
+	}
+}
+
+func TestTranscriptLiveOnTyping(t *testing.T) {
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 6)
+	for i := 0; i < 12; i++ {
+		fmt.Fprintln(tr.writer(), "x")
+	}
+	tr.scrollBy(-1)
+	if tr.offset == 0 {
+		t.Fatal("应处于回看态")
+	}
+	tr.live()
+	if tr.offset != 0 {
+		t.Fatal("打字后 Live 应归位")
+	}
+}
+
+func ansiStripAll(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '[' {
+			j := i + 2
+			for j < len(s) && (s[j] < 0x40 || s[j] > 0x7e) {
+				j++
+			}
+			if j < len(s) {
+				i = j + 1
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
 }
 
 func TestTranscriptReset(t *testing.T) {
