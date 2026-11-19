@@ -66,6 +66,22 @@ func TestStatusTabLines(t *testing.T) {
 	}
 }
 
+// v2 全屏 viewer:键位图例与激活 tab 接主题色,plain 仍纯文本。
+func TestViewerV2ThemedChrome(t *testing.T) {
+	tabs := []viewTab{{Name: "status", Lines: []string{"x"}}}
+	withTheme(t, theme.Plain())
+	p := renderViewer(tabs, 0, 0, 60, 8)
+	if !strings.Contains(ansi.Strip(p), "←→ 切换 · ↑↓ 滚动 · q/Esc/⏎ 退出") {
+		t.Fatalf("plain 图例文本应保持原样: %q", ansi.Strip(p))
+	}
+	withTheme(t, theme.Spectrum())
+	s := renderViewer(tabs, 0, 0, 60, 8)
+	// 键位色 #5CE0FF = 92;224;255,激活 tab 前景 #5CE0FF 同理。
+	if !strings.Contains(s, "92;224;255") {
+		t.Fatalf("spectrum 图例/激活 tab 应着主题色, got %q", s)
+	}
+}
+
 func anyContains(lines []string, sub string) bool {
 	for _, l := range lines {
 		if strings.Contains(l, sub) {

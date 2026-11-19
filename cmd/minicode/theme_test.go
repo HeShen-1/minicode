@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/rivo/uniseg"
@@ -105,7 +106,7 @@ func TestReplChromeToolAndTurnLines(t *testing.T) {
 	withTheme(t, theme.Plain())
 	var buf bytes.Buffer
 	c := replChrome{w: &buf}
-	c.ToolCalled("grep", map[string]any{"pattern": "func "}, "hit")
+	c.ToolCalled("grep", map[string]any{"pattern": "func "}, "hit", false, 200*time.Millisecond)
 	c.TurnStats(2, 20, 100, 5)
 	out := buf.String()
 	if !strings.Contains(out, `  [tool] grep(map[pattern:func ]) → "hit"`) {

@@ -12,6 +12,19 @@ import (
 	"github.com/HeShen-1/minicode/internal/theme"
 )
 
+// v2 菜单键位提示:只有设了 menu_keycap_color 的主题在选中行右侧画 ⏎,plain 不画。
+func TestMenuKeycapColorOnlyWhenSet(t *testing.T) {
+	join := func(rows []string) string { return strings.Join(rows, "\n") }
+	plain := join(renderBoxRows(theme.Plain(), 60, "/s", menuState{}, 4, pickerState{}, gaugeState{}))
+	if strings.Contains(ansi.Strip(plain), "⏎") {
+		t.Fatalf("plain 不应画键位提示: %q", plain)
+	}
+	sp := join(renderBoxRows(theme.Spectrum(), 60, "/s", menuState{}, 4, pickerState{}, gaugeState{}))
+	if !strings.Contains(ansi.Strip(sp), "⏎") {
+		t.Fatalf("spectrum 选中行应有 ⏎ 提示: %q", ansi.Strip(sp))
+	}
+}
+
 // 边框输入框(#31):纯函数层(行渲染 + ANSI 序列)+ 有状态壳的收发。
 // 测试全部用 bytes.Buffer 当终端:dispatch/DrawPromptBox 是同步调用,
 // 无需真终端即可断言字节序列。

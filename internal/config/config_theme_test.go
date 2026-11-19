@@ -68,6 +68,47 @@ accent = "#FF0000"
 	}
 }
 
+// v2 令牌全部可从 .minicode.toml 装载(配置即产品:能进配置的不硬编码)。
+func TestLoadThemeV2Tokens(t *testing.T) {
+	writeConfig(t, `
+theme = "mine"
+
+[themes.mine]
+base = "spectrum"
+tool_glyph_ok = "✓"
+tool_glyph_err = "✗"
+tool_glyph_run = "~"
+tool_duration_color = "#00FF00"
+status_git_glyph = "⎇"
+status_mode_pill = true
+menu_keycap_color = "#FFFF00"
+`)
+	th, _, err := LoadTheme("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if th.ToolGlyphOk != "✓" || th.ToolGlyphErr != "✗" || th.ToolGlyphRun != "~" ||
+		th.ToolDurationColor != "#00FF00" || th.StatusGitGlyph != "⎇" ||
+		!th.StatusModePill || th.MenuKeycapColor != "#FFFF00" {
+		t.Fatalf("v2 令牌装载失败: %+v", th)
+	}
+	// 未写的字段仍继承 spectrum 基座。
+	if th.Prompt != "❯ " || th.Banner != "wordmark" {
+		t.Fatal("v2 令牌不得破坏基座继承")
+	}
+}
+
+// 非法 v2 颜色点名报错,绝不静默吞。
+func TestLoadThemeRejectsBadV2Color(t *testing.T) {
+	writeConfig(t, `
+[themes.bad]
+tool_duration_color = "#zzz"
+`)
+	if _, _, err := LoadTheme(""); err == nil || !strings.Contains(err.Error(), "tool_duration_color") {
+		t.Fatalf("非法耗时色必须点名, got %v", err)
+	}
+}
+
 // 未知主题名:报错并列出全部可用名(错误即下一步指引)。
 func TestLoadThemeUnknownNameListsAvailable(t *testing.T) {
 	writeConfig(t, "theme = \"neon\"\n")

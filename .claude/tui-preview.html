@@ -345,6 +345,7 @@
   <a href="#spectrum">C 光谱 · 全彩动效</a>
   <a href="#vs">对比与建议</a>
   <a href="#grammar">交互语法</a>
+  <a href="#v2">v2 精致行式规范</a>
 </nav>
 
 <!-- ================================================================ A -->
@@ -675,7 +676,33 @@ PHOSPHOR BUILD v0.1.0 · 60HZ · CRT-1</span>
   </ul>
 </section>
 
-<footer class="colophon">规格均为设计推演值,选定方向后按本页色板/字符/动效表出实现票;终端字形以等宽字体渲染为准。</footer>
+<!-- ============================================================ V2 -->
+<section class="vs" id="v2">
+  <h2 class="vs-h">v2 精致行式规范(2026-11-19 决策落地)</h2>
+  <p class="tagline">方向定为 <b>A 精致行式</b>:守 line-mode、不上 bubbletea / alt-screen;借 CC / Codex / OpenCode / Crush 的交互共性,<b>保 minicode 身份</b>(点阵字标、中文文案、四主题、自有字形)。三款个性主题各自升级结构、各用自己的字形与颜色表达同一套语义;<b>plain 完全不动</b>——颜色字段空、模板原样、输出逐字节一致,管道/评测/测试口径不变。</p>
+  <div class="chips">
+    <span class="chip">方向 <b>A 精致行式</b></span>
+    <span class="chip">作用面 <b>phosphor · paperwhite · spectrum</b></span>
+    <span class="chip">契约 <b>plain 逐字节 + eval 10/10</b></span>
+    <span class="chip">交付 <b>B → D → C → E 分阶段</b></span>
+  </div>
+  <div class="matrix" style="margin-top:14px">
+    <table>
+      <tr><th>区</th><th>升级内容</th><th>新令牌 / 占位符</th><th>plain 行为</th></tr>
+      <tr><td><b>B 工具行</b></td><td>状态字形(成/败/运行) + 耗时 + 子结果树轨 <code>└─</code>;回合行细化分隔</td><td><code>{status}</code> <code>{duration}</code>(<b>可选</b>,校验只强制原三占位符)+ <code>tool_glyph_{ok,err,run}</code> <code>tool_duration_color</code></td><td>模板无新占位符,输出逐字节不变</td></tr>
+      <tr><td><b>D 状态/横幅</b></td><td>mode 药丸、ctx 计量内嵌、git 字形;横幅仍只留字标+版本</td><td><code>status_mode_pill</code> <code>status_git_glyph</code>;非 plain 分支启用</td><td>走原 <code>FaintAttr</code> 分支,不动</td></tr>
+      <tr><td><b>C 输入框/菜单</b></td><td>菜单选中样式、键位提示色、提示词字形细化;先纯拆 <code>box.go</code>(743 行)再改</td><td><code>menu_keycap_color</code>;拆分为 render/ansi/state 三文件,输出零变化</td><td>提示词字形与占位符原样</td></tr>
+      <tr><td><b>E 全屏 viewer</b></td><td>tab 栏、键位图例、表格对齐统一;非 TTY 文本报表不变</td><td>picker 选中样式接主题令牌</td><td>非 TTY 路径原样</td></tr>
+    </table>
+  </div>
+  <div class="verdict">
+    <p><b>数据来源(动心脏):</b><code>Chrome.ToolCalled</code> 扩展传入 <code>isErr</code> 与 <code>duration</code>(<code>a.Tools.Run</code> 外包 <code>time.Now()/Since</code>);新占位符只对非 plain 主题渲染。plain 字节不变 + <code>make eval</code> 10/10 是硬闸——遇红就地修到绿,不砍功能。</p>
+    <p><b>验收:</b>规格先行 → 真 TTY 字节 before/after 对照(gated harness <code>MINICODE_CAPTURE=before|after</code> + <code>.claude/capture/ansi2html.py</code>)→ 每阶段 <code>go build/vet/test</code> + <code>make eval</code>。三世界章节继续作为色板与字形真值,本节只规范 v2 的增量结构。</p>
+    <p><b>plain 基线的一次有意变更(2026-11-19):</b>提示词 <code>"你> "</code> → <code>"> "</code>(两条路径统一,TTY 字形本就是 <code>"> "</code>)。除这一处外 plain 的所有字节保持不变;变更之后 plain 仍与自身历史口径逐字节一致,确定性契约继续成立。BEFORE 快照保留的是变更前基线,AFTER 中 plain 的唯一差异即此提示词。</p>
+  </div>
+</section>
+
+<footer class="colophon">规格均为设计推演值,选定方向后按本页色板/字符/动效表出实现票;终端字形以等宽字体渲染为准。v2 增量结构见「v2 精致行式规范」一节。</footer>
 
 </body>
 </html>

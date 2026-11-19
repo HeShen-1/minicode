@@ -124,7 +124,12 @@ func renderStatusLineW(s statusState, w int) string {
 			if s.GitBranch == "" {
 				return ""
 			}
-			return dim("git ") + val(s.GitBranch)
+			// v2:有字形就用字形替掉 "git " 标签;plain 没字形,原样。
+			label := "git "
+			if t.StatusGitGlyph != "" {
+				label = t.StatusGitGlyph + " "
+			}
+			return dim(label) + val(s.GitBranch)
 		case "model":
 			return val(s.Model)
 		case "profile":
@@ -150,6 +155,14 @@ func renderStatusLineW(s statusState, w int) string {
 			return renderEffortSeg(s.Effort, effortTick) // 彩色+旋转帧(#33)
 		case "mode":
 			m := string(s.Mode)
+			// v2 药丸:非 plain 主题且显式开启时,档位套底色的 chip(与 spectrum
+			// 的 StatusChips 同款样式;chipSeg 优先,不会叠两层)。plain 不开,
+			// 走原彩色/无色分支,字节不变。
+			if statusTTY && t.StatusModePill && m != "default" {
+				if c := t.ModeColor(m); c != "" {
+					return theme.ChipStyle(c).Render(m)
+				}
+			}
 			if statusTTY && m != "default" {
 				if c := statusTheme.ModeColor(m); c != "" {
 					return lipgloss.NewStyle().Foreground(lipgloss.Color(c)).Render(m)

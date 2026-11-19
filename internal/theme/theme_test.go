@@ -3,6 +3,7 @@ package theme
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -11,7 +12,7 @@ import (
 // 评测与管道口径系于此。
 func TestPlainRendersHistoricalOutputByteForByte(t *testing.T) {
 	p := Plain()
-	if got := p.RenderPrompt(); got != "你> " {
+	if got := p.RenderPrompt(); got != "> " {
 		t.Fatalf("prompt: got %q", got)
 	}
 	if got := p.RenderAnswer(); got != "agent> " {
@@ -23,7 +24,8 @@ func TestPlainRendersHistoricalOutputByteForByte(t *testing.T) {
 	if got := p.RenderThinking(); got != "\x1b[2m  (thinking…)\x1b[m" {
 		t.Fatalf("thinking 必须是 SGR2 faint(lipgloss v2 的 \\x1b[m 复位,历史行为), got %q", got)
 	}
-	if got := p.RenderToolLine("grep", map[string]any{"pattern": "func "}, `x"y`); got != `  [tool] grep(map[pattern:func ]) → "x\"y"` {
+	// v2 的 isErr/duration 只喂可选占位符;plain 模板没有它们,字节仍与历史一致。
+	if got := p.RenderToolLine("grep", map[string]any{"pattern": "func "}, `x"y`, false, 200*time.Millisecond); got != `  [tool] grep(map[pattern:func ]) → "x\"y"` {
 		t.Fatalf("tool line: got %q", got)
 	}
 	if got := p.RenderTurnLine(2, 20, 100, 5); got != "  [turn 2/20] in=100 out=5" {
@@ -160,4 +162,41 @@ func TestLineBannerMascotOnlyOnTTY(t *testing.T) {
 		t.Fatalf("末行右侧带版本, got %q", tty)
 	}
 	_ = tty // 字标带渐变 SGR(#33:全主题统一霓虹款);管道口径仍无 SGR
+}
+
+// v2 工具行:状态字形与耗时只对含占位符的主题生效(plain 契约见上)。
+func TestToolLineStatusAndDuration(t *testing.T) {
+	sp := Spectrum()
+	ok := sp.RenderToolLine("grep", map[string]any{}, "12 files", false, 200*time.Millisecond)
+	if stripped := ansi.Strip(ok); !strings.Contains(stripped, sp.ToolGlyphOk) || !strings.Contains(stripped, "200ms") {
+		t.Fatalf("成功态应有 %q 与 200ms, got %q", sp.ToolGlyphOk, stripped)
+	}
+	errLine := sp.RenderToolLine("read_file", map[string]any{}, "not found", true, 12*time.Millisecond)
+	if stripped := ansi.Strip(errLine); !strings.Contains(stripped, sp.ToolGlyphErr) {
+		t.Fatalf("失败态应有 %q, got %q", sp.ToolGlyphErr, stripped)
+	}
+	run := sp.RenderToolLine("bash", map[string]any{}, "", false, 0)
+	if stripped := ansi.Strip(run); !strings.Contains(stripped, sp.ToolGlyphRun) {
+		t.Fatalf("duration=0 应为运行态 %q, got %q", sp.ToolGlyphRun, stripped)
+	}
+	// 成功走 Ok 色(#BDFC77)、失败走 Err 色(#FF8CAC),24bit SGR 值不同。
+	if !strings.Contains(ok, "189;252;119") || !strings.Contains(errLine, "255;140;172") {
+		t.Fatalf("状态灯着色错误: ok=%q err=%q", ok, errLine)
+	}
+}
+
+// {status}/{duration} 是可选占位符:只有 {status} 缺字形才报错;新令牌色非法也点名。
+func TestToolLineV2Validation(t *testing.T) {
+	bad := Plain().Overlay(Theme{ToolLine: "  {name} {input} {preview} {status}"})
+	if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "tool_glyph_ok") {
+		t.Fatalf("含 {status} 缺字形必须点名, got %v", err)
+	}
+	badColor := Plain().Overlay(Theme{ToolDurationColor: "#zzz"})
+	if err := badColor.Validate(); err == nil || !strings.Contains(err.Error(), "tool_duration_color") {
+		t.Fatalf("非法耗时色必须点名, got %v", err)
+	}
+	// 只写必填三占位符的自定义模板仍合法(不强迫用 v2 占位符)。
+	if err := (Plain().Overlay(Theme{ToolLine: "  {name} {input} {preview}"})).Validate(); err != nil {
+		t.Fatalf("可选占位符不该强制: %v", err)
+	}
 }

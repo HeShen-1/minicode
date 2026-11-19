@@ -52,7 +52,7 @@ func TestStreamPrinterThinkingPlaceholder(t *testing.T) {
 }
 
 // 回答前另起一行(#25):TTY 的 Enter 不回显换行,流式回答的 "agent> " 会直接
-// 粘在已键入文字后("你> helloagent>")。提交行不带换行尾时补一个;多行粘贴
+// 粘在已键入文字后("> helloagent>")。提交行不带换行尾时补一个;多行粘贴
 // 自带换行尾时不再补,避免回答前多出空行。
 func TestAnswerPrefixStartsAnswerOnItsOwnLine(t *testing.T) {
 	if got, want := answerPrefix("hello"), "\nagent> "; got != want {
@@ -151,12 +151,12 @@ func TestListSessionsEmptyProject(t *testing.T) {
 // (非交互/评测路径零变化);有预打内容时重绘必须带出缓冲,不再"看不见
 // 但还在缓冲里"。
 func TestReplPromptRedrawsBuffer(t *testing.T) {
-	if got := replPrompt(&lineSource{parser: newInputParser()}); got != "\n你> " {
-		t.Fatalf("空缓冲提示行必须逐字节等于历史形态, got %q", got)
+	if got := replPrompt(&lineSource{parser: newInputParser()}); got != "\n> " {
+		t.Fatalf("空缓冲提示行必须等于 plain 的新基线 \"> \", got %q", got)
 	}
 	ls := &lineSource{parser: newInputParser()}
 	ls.parser.feed([]byte("预打的字"))
-	if got := replPrompt(ls); got != "\n你> 预打的字" {
+	if got := replPrompt(ls); got != "\n> 预打的字" {
 		t.Fatalf("重绘应带出编辑缓冲, got %q", got)
 	}
 }

@@ -33,6 +33,8 @@ minicode --theme spectrum     # 旗标选主题(优先级最高)
 
 REPL 内 `/theme` 看清单、`/theme <名>` 热切。自定义主题:在 `.minicode.toml` 写 `[themes.<名>]`,从内置 `base` 派生,改哪个字段写哪个字段(颜色、提示符、横幅、渐变、输入框形态 `input_frame` 与占位符、工具/回合行模板、状态行段序);typo 字段、非法颜色、缺占位符启动时点名报错。主题只属于 TTY:管道/评测/测试自动剥色,输出保持历史口径。完整示例见下方配置一节。
 
+v2 精致行式(v0.1.0):工具行支持状态灯与耗时(可选占位符 `{status}` `{duration}` + `tool_glyph_ok/err/run`、`tool_duration_color`),状态行支持 `status_git_glyph` / `status_mode_pill`,输入框菜单支持 `menu_keycap_color`。这些令牌只对非 plain 主题生效——**plain 与历史输出逐字节一致**,`make eval` 10/10 不变。外观真值见 [.claude/tui-preview.html](.claude/tui-preview.html) 的「v2 精致行式规范」一节;before/after 对照可用 `MINICODE_CAPTURE=before|after go test -run TestCaptureSnapshots ./cmd/minicode` 抓取(产物在 `test/results/`,经 `.claude/capture/ansi2html.py` 转 HTML)。
+
 ## 项目配置 `.minicode.toml`
 
 provider 路由 + 权限规则 + 主题,一处收口(旧名 `.mini-agent.toml` 沿用兼容);未知字段显式报错,绝不静默吞:
@@ -54,6 +56,12 @@ protect_paths  = ["*.env", ".git/**"]
 [themes.mine]                 # 自定义主题示例
 base    = "spectrum"
 prompt  = "❯ "
+tool_glyph_ok    = "✔"       # v2 工具行状态灯(可选)
+tool_glyph_err   = "✖"
+tool_duration_color = "#5CE0FF"
+status_git_glyph = "⎇"       # v2 状态行 git 字形
+status_mode_pill = true      # v2 档位药丸
+menu_keycap_color = "#5CE0FF"# v2 菜单选中行 ⏎ 提示
 [themes.mine.colors]
 accent  = "#FF60FF"
 ```

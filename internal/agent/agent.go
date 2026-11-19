@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/llm"
@@ -51,7 +52,10 @@ type StreamSink interface {
 // REPL 注入主题渲染器,工具/回合行按主题着色。接口长在消费方(agent),
 // 与 EventSink/StreamSink 同款约定:agent 不感知主题,只感知"谁替我画进度行"。
 type Chrome interface {
-	ToolCalled(name string, input map[string]any, preview string)
+	// ToolCalled 收到工具名、入参、结果预览,以及执行结果成败与耗时(v2 工具行)。
+	// isErr/duration 由 agent 测量后透传,渲染层决定是否展示;nil Chrome 的旧纯文本
+	// 路径完全不碰这两个值,历史输出逐字节不变。
+	ToolCalled(name string, input map[string]any, preview string, isErr bool, duration time.Duration)
 	TurnStats(turn, max, in, out int)
 }
 
@@ -159,13 +163,17 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 
 		um := llm.Message{Role: "user"}
 		for _, tc := range gen.ToolCalls {
+			// 计时只服务进度行展示(v2):nil Chrome 路径照样测,但渲染层不用,
+			// 历史纯文本格式逐字节不变(评测口径)。
+			start := time.Now()
 			output, isErr := a.Tools.Run(ctx, tc.Name, tc.Input)
+			duration := time.Since(start)
 			preview := output
 			if len(preview) > 60 {
 				preview = textcut.Cut(preview, 60)
 			}
 			if a.Chrome != nil {
-				a.Chrome.ToolCalled(tc.Name, tc.Input, preview)
+				a.Chrome.ToolCalled(tc.Name, tc.Input, preview, isErr, duration)
 			} else {
 				fmt.Fprintf(a.Out, "  [tool] %s(%v) → %q\n", tc.Name, tc.Input, preview)
 			}

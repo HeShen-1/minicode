@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"charm.land/lipgloss/v2"
 )
@@ -63,7 +64,21 @@ type Theme struct {
 	Placeholder string
 	InputLabel  string
 
-	ToolLine string // 工具行模板,占位符 {name} {input} {preview}
+	// v2 输入框:菜单选中行右侧的 ⏎ 提示色。空 = 不画提示(plain 原样)。
+	MenuKeycapColor string
+
+	// ToolLine 工具行模板。必填占位符 {name} {input} {preview};
+	// v2 新增可选占位符 {status}(成败字形)与 {duration}(耗时)。plain 模板不含
+	// 新占位符,故输出逐字节不变;校验只对必填三项强制,新增项缺席不报错。
+	ToolLine string
+
+	// v2 工具行字形与耗时色(仅非 plain 主题设值):
+	// 成功/失败/运行三态字形,以及耗时文本的前景。空字形 + 模板含 {status}
+	// 会被 Validate 点名(占位符有值却静默空白 = 丢信息)。
+	ToolGlyphOk       string
+	ToolGlyphErr      string
+	ToolGlyphRun      string
+	ToolDurationColor string
 
 	// 逐工具着色与底栏徽章(#33 光谱专属):nil = 不启用(单色世界)。
 	ToolColors  map[string]string
@@ -73,8 +88,11 @@ type Theme struct {
 	// 状态行:段序 + 分隔符 + 两级颜色。FaintAttr 是 plain 的兼容位:
 	// 历史输出里"暗级"(状态行标签、思考占位)是 SGR 2 faint 属性而非颜色,
 	// plain 必须逐字节复刻;其余主题置 FaintAttr=false,暗级一律走颜色。
-	StatusSegments   []string // 词表: host | cwd | git | model | profile | mode | tokens | turn
-	StatusSep        string
+	StatusSegments []string // 词表: host | cwd | git | model | profile | mode | tokens | turn
+	StatusSep      string
+	// v2 状态行:git 段字形(空 = 用 "git " 标签)与 mode 药丸开关(非 plain 专用)。
+	StatusGitGlyph   string
+	StatusModePill   bool
 	FaintAttr        bool
 	StatusLabelColor string
 	StatusValueColor string
@@ -91,7 +109,7 @@ func Plain() Theme {
 		// Ok/Warn/Err 仅 TTY 档位指示用(渲染路径不碰,管道逐字节不受影响)
 		Colors:           Colors{Fg: "", Dim: "", Faint: "", Accent: "", Ok: "green", Warn: "yellow", Err: "red"},
 		Banner:           "line",
-		Prompt:           "你> ",
+		Prompt:           "> ",
 		PromptGlyph:      "> ",
 		Answer:           "agent> ",
 		InputFrame:       "round", // CC 形态边框输入框(#31);管道/测试永不画框
@@ -119,21 +137,28 @@ func Phosphor() Theme {
 			Fg: "#43E87B", Dim: "#2E9E57", Faint: "#1D6B3B", Accent: "#33FF66",
 			Ok: "#B6FFC9", Warn: "#FFB000", Err: "#FF5555",
 		},
-		Banner:           "boot",
-		Prompt:           "▸ ",
-		PromptGlyph:      "▸ ",
-		InputFrame:       "double",
-		Placeholder:      "AWAITING INPUT ─ 试试问点什么",
-		InputLabel:       "INPUT",
-		Answer:           "├─ ",
-		ExitLine:         "─ SYSTEM HALT",
-		ToolLine:         "│ TOOL │ {name}({input}) → {preview}",
-		TurnLine:         "├─ TURN {turn}/{max} · IN {in} · OUT {out}",
-		StatusSegments:   []string{"host", "cwd", "git", "model", "ctx", "effort"},
-		StatusSep:        " │ ",
-		FaintAttr:        false,
-		StatusLabelColor: "#1D6B3B",
-		StatusValueColor: "#2E9E57",
+		Banner:            "boot",
+		Prompt:            "▸ ",
+		PromptGlyph:       "▸ ",
+		InputFrame:        "double",
+		Placeholder:       "AWAITING INPUT ─ 试试问点什么",
+		InputLabel:        "INPUT",
+		MenuKeycapColor:   "#B6FFC9",
+		Answer:            "├─ ",
+		ExitLine:          "─ SYSTEM HALT",
+		ToolLine:          "│ TOOL │ {status} {name}({input}) → {preview} {duration}",
+		ToolGlyphOk:       "OK",
+		ToolGlyphErr:      "!!",
+		ToolGlyphRun:      "··",
+		ToolDurationColor: "#2E9E57",
+		TurnLine:          "├─ TURN {turn}/{max} · IN {in} · OUT {out}",
+		StatusSegments:    []string{"host", "cwd", "git", "model", "ctx", "effort", "mode"},
+		StatusSep:         " │ ",
+		StatusGitGlyph:    "⌁",
+		StatusModePill:    true,
+		FaintAttr:         false,
+		StatusLabelColor:  "#1D6B3B",
+		StatusValueColor:  "#2E9E57",
 	}
 }
 
@@ -148,18 +173,24 @@ func Paperwhite() Theme {
 			Fg: "#191917", Dim: "#6E6E66", Faint: "#77776F", Accent: "#191917",
 			Ok: "#191917", Warn: "#B3423A", Err: "#B3423A",
 		},
-		Banner:      "wordmark", // #33 反馈:纸白也要 minicode 字标(无渐变=墨色实心)
-		Prompt:      "▏ ",
-		PromptGlyph: "▏ ",
-		InputFrame:  "none", // 纸白的世界不画框:一条会呼吸的细线就是输入区
-		Placeholder: "写点什么,或输入 / 命令",
-		Answer:      "", // 正文直接开始:纸白的世界观没有 "agent>" 这个声音
-		ExitLine:    "— 再见 —",
-		ToolLine:    "  {name}({input}) → {preview}",
-		TurnLine:    "──────────────────────────\\n  ¹ in {in} · out {out} · turn {turn}/{max}",
+		Banner:            "wordmark", // #33 反馈:纸白也要 minicode 字标(无渐变=墨色实心)
+		Prompt:            "▏ ",
+		PromptGlyph:       "▏ ",
+		InputFrame:        "none", // 纸白的世界不画框:一条会呼吸的细线就是输入区
+		Placeholder:       "写点什么,或输入 / 命令",
+		MenuKeycapColor:   "#6E6E66",
+		Answer:            "", // 正文直接开始:纸白的世界观没有 "agent>" 这个声音
+		ExitLine:          "— 再见 —",
+		ToolLine:          "  {status} {name}({input}) → {preview} · {duration}",
+		ToolGlyphOk:       "·",
+		ToolGlyphErr:      "×",
+		ToolGlyphRun:      "…",
+		ToolDurationColor: "#6E6E66",
+		TurnLine:          "──────────────────────────\\n  ¹ in {in} · out {out} · turn {turn}/{max}",
 		// 纸白的世界是安静脚注:不抄全套 CC 底栏,只留会话本身的事
 		StatusSegments:   []string{"host", "cwd", "git", "model", "ctx", "effort"},
 		StatusSep:        " · ",
+		StatusGitGlyph:   "⌁",
 		FaintAttr:        false,
 		StatusLabelColor: "#77776F",
 		StatusValueColor: "#6E6E66",
@@ -178,23 +209,30 @@ func Spectrum() Theme {
 			Fg: "#DDE4F2", Dim: "#8A94A8", Faint: "#5A6578", Accent: "#5CE0FF",
 			Ok: "#BDFC77", Warn: "#FFC888", Err: "#FF8CAC",
 		},
-		Banner:           "wordmark",
-		BannerGradient:   []string{"#00E5FF", "#FF60FF", "#B8FF5C"},
-		Prompt:           "❯ ",
-		PromptGlyph:      "❯ ",
-		Answer:           "",
-		InputFrame:       "round",
-		Placeholder:      "想做什么?",
-		ExitLine:         "✦ bye",
-		ToolLine:         "  ⌁ {name}({input}) → {preview}",
-		TurnLine:         "  ✦ turn {turn}/{max} · in {in} out {out}",
-		ToolColors:       map[string]string{"grep": "#00E5FF", "bash": "#B8FF5C", "read_file": "#FF60FF", "edit_file": "#FF5C8A"},
-		StatusChips:      map[string]string{"mode": "#FF9CFF", "model": "#6FE3FF", "tokens": "#C9FCAA", "turn": "#FFD3A6"},
-		StatusSegments:   []string{"host", "cwd", "git", "model", "ctx", "effort"},
-		StatusSep:        " · ",
-		FaintAttr:        false,
-		StatusLabelColor: "#5E5580",
-		StatusValueColor: "#8F87B8",
+		Banner:            "wordmark",
+		BannerGradient:    []string{"#00E5FF", "#FF60FF", "#B8FF5C"},
+		Prompt:            "❯ ",
+		PromptGlyph:       "❯ ",
+		Answer:            "",
+		InputFrame:        "round",
+		Placeholder:       "想做什么?",
+		MenuKeycapColor:   "#5CE0FF",
+		ExitLine:          "✦ bye",
+		ToolLine:          "  ⌁ {status} {name}({input}) → {preview} · {duration}",
+		ToolGlyphOk:       "✔",
+		ToolGlyphErr:      "✖",
+		ToolGlyphRun:      "◐",
+		ToolDurationColor: "#5CE0FF",
+		TurnLine:          "  ✦ turn {turn}/{max} · in {in} out {out}",
+		ToolColors:        map[string]string{"grep": "#00E5FF", "bash": "#B8FF5C", "read_file": "#FF60FF", "edit_file": "#FF5C8A"},
+		StatusChips:       map[string]string{"mode": "#FF9CFF", "model": "#6FE3FF", "tokens": "#C9FCAA", "turn": "#FFD3A6"},
+		StatusSegments:    []string{"host", "cwd", "git", "model", "ctx", "effort", "mode"},
+		StatusSep:         " · ",
+		StatusGitGlyph:    "⎇",
+		StatusModePill:    true,
+		FaintAttr:         false,
+		StatusLabelColor:  "#5E5580",
+		StatusValueColor:  "#8F87B8",
 	}
 }
 
@@ -278,8 +316,23 @@ func (t Theme) Overlay(src Theme) Theme {
 	if src.InputLabel != "" {
 		out.InputLabel = src.InputLabel
 	}
+	if src.MenuKeycapColor != "" {
+		out.MenuKeycapColor = src.MenuKeycapColor
+	}
 	if src.ToolLine != "" {
 		out.ToolLine = src.ToolLine
+	}
+	if src.ToolGlyphOk != "" {
+		out.ToolGlyphOk = src.ToolGlyphOk
+	}
+	if src.ToolGlyphErr != "" {
+		out.ToolGlyphErr = src.ToolGlyphErr
+	}
+	if src.ToolGlyphRun != "" {
+		out.ToolGlyphRun = src.ToolGlyphRun
+	}
+	if src.ToolDurationColor != "" {
+		out.ToolDurationColor = src.ToolDurationColor
 	}
 	if src.TurnLine != "" {
 		if len(src.ToolColors) > 0 {
@@ -295,6 +348,12 @@ func (t Theme) Overlay(src Theme) Theme {
 	}
 	if src.StatusSep != "" {
 		out.StatusSep = src.StatusSep
+	}
+	if src.StatusGitGlyph != "" {
+		out.StatusGitGlyph = src.StatusGitGlyph
+	}
+	if src.StatusModePill {
+		out.StatusModePill = true
 	}
 	if src.StatusLabelColor != "" {
 		out.FaintAttr = false // 显式给了标签色就不再走 faint 兼容位
@@ -317,15 +376,17 @@ func nonEmpty(base, src string) string {
 // 内置主题构造即正确,此函数主要面向用户配置装载后的成品。
 func (t Theme) Validate() error {
 	colors := map[string]string{
-		"colors.fg":          t.Colors.Fg,
-		"colors.dim":         t.Colors.Dim,
-		"colors.faint":       t.Colors.Faint,
-		"colors.accent":      t.Colors.Accent,
-		"colors.ok":          t.Colors.Ok,
-		"colors.warn":        t.Colors.Warn,
-		"colors.err":         t.Colors.Err,
-		"status_label_color": t.StatusLabelColor,
-		"status_value_color": t.StatusValueColor,
+		"colors.fg":           t.Colors.Fg,
+		"colors.dim":          t.Colors.Dim,
+		"colors.faint":        t.Colors.Faint,
+		"colors.accent":       t.Colors.Accent,
+		"colors.ok":           t.Colors.Ok,
+		"colors.warn":         t.Colors.Warn,
+		"colors.err":          t.Colors.Err,
+		"status_label_color":  t.StatusLabelColor,
+		"status_value_color":  t.StatusValueColor,
+		"tool_duration_color": t.ToolDurationColor,
+		"menu_keycap_color":   t.MenuKeycapColor,
 	}
 	for _, c := range t.BannerGradient {
 		colors["banner_gradient"] = c
@@ -356,6 +417,12 @@ func (t Theme) Validate() error {
 	}
 	if err := hasPlaceholders(t.ToolLine, "{name}", "{input}", "{preview}"); err != nil {
 		return fmt.Errorf("theme %q tool_line: %w", t.Name, err)
+	}
+	// 模板用了 {status} 却没给字形 → 状态灯静默空白(丢信息),点名报错。
+	if strings.Contains(t.ToolLine, "{status}") &&
+		(t.ToolGlyphOk == "" || t.ToolGlyphErr == "" || t.ToolGlyphRun == "") {
+		return fmt.Errorf("theme %q: tool_line 含 {status} 时必须给全 tool_glyph_ok/err/run",
+			t.Name)
 	}
 	if err := hasPlaceholders(t.TurnLine, "{turn}", "{max}", "{in}", "{out}"); err != nil {
 		return fmt.Errorf("theme %q turn_line: %w", t.Name, err)
@@ -445,12 +512,35 @@ func (t Theme) faintStyle() lipgloss.Style {
 
 // RenderToolLine 工具行:name 用 Accent,input/preview 用 Dim;
 // %v/%q 的值格式与主题系统之前完全一致(评测可比)。
-func (t Theme) RenderToolLine(name string, input map[string]any, preview string) string {
+// isErr/duration(v2)只喂可选占位符:plain 模板没有它们,字节不变。
+func (t Theme) RenderToolLine(name string, input map[string]any, preview string, isErr bool, duration time.Duration) string {
+	status, statusColor := t.ToolGlyphRun, t.Colors.Warn
+	if isErr {
+		status, statusColor = t.ToolGlyphErr, t.Colors.Err
+	} else if duration > 0 {
+		status, statusColor = t.ToolGlyphOk, t.Colors.Ok
+	}
 	return strings.NewReplacer(
 		"{name}", styleOf(t.ToolColor(name)).Render(name),
 		"{input}", styleOf(t.Colors.Dim).Render(fmt.Sprintf("%v", input)),
 		"{preview}", styleOf(t.Colors.Dim).Render(strconv.Quote(preview)),
+		"{status}", styleOf(statusColor).Render(status),
+		"{duration}", styleOf(t.ToolDurationColor).Render(formatDuration(duration)),
 	).Replace(t.ToolLine)
+}
+
+// formatDuration 进度行耗时文案:<1ms 对瞬时工具,毫秒/秒两级足够扫读。
+func formatDuration(d time.Duration) string {
+	if d <= 0 {
+		return ""
+	}
+	if d < time.Millisecond {
+		return "<1ms"
+	}
+	if d < time.Second {
+		return fmt.Sprintf("%dms", d.Milliseconds())
+	}
+	return fmt.Sprintf("%.1fs", d.Seconds())
 }
 
 // RenderTurnLine 回合行(整行 Dim)。

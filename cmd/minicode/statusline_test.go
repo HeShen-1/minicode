@@ -8,6 +8,7 @@ import (
 
 	"github.com/HeShen-1/minicode/internal/agent"
 	"github.com/HeShen-1/minicode/internal/permission"
+	"github.com/HeShen-1/minicode/internal/theme"
 )
 
 // 状态行五项(#24):model | profile | 权限档位 | 会话累计 in/out tokens | turn n/N。
@@ -75,5 +76,30 @@ func TestRenderStatusLineStyledDim(t *testing.T) {
 	st := statusState{Model: "m", Profile: "p", Mode: permission.ModeYolo, MaxTurns: 20}
 	if !strings.Contains(renderStatusLine(st), "\x1b[2m") {
 		t.Fatal("状态行必须带暗淡样式(ANSI faint)")
+	}
+}
+
+// v2 状态行:git 字形与 mode 药丸只对非 plain 主题生效,plain 原样。
+func TestStatusLineV2Tokens(t *testing.T) {
+	st := statusState{
+		Model: "glm", Profile: "default", Mode: permission.ModeWork, MaxTurns: 20,
+		GitBranch: "main", User: "river", Host: "host", Cwd: "~/p",
+	}
+	withTheme(t, theme.Plain())
+	if got := ansi.Strip(renderStatusLine(st)); !strings.Contains(got, "git main") {
+		t.Fatalf("plain 的 git 段必须保留文字标签: %q", got)
+	}
+
+	withTheme(t, theme.Phosphor())
+	oldTTY := statusTTY
+	statusTTY = true
+	defer func() { statusTTY = oldTTY }()
+	got := renderStatusLine(st)
+	stripped := ansi.Strip(got)
+	if !strings.Contains(stripped, "⌁ main") || strings.Contains(stripped, "git main") {
+		t.Fatalf("phosphor 的 git 字形应替掉文字标签: %q", stripped)
+	}
+	if !strings.Contains(got, "48;2;") { // 前景+底色合并在同一条 SGR
+		t.Fatalf("mode 药丸应有底色 SGR: %q", got)
 	}
 }

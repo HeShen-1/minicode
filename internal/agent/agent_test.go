@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/tools"
@@ -71,6 +72,55 @@ func (s *fakeSink) TurnStart(turn int) {
 func (s *fakeSink) Message(m llm.Message) { s.events = append(s.events, "message:"+m.Role) }
 func (s *fakeSink) TurnEnd(turn int, u llm.Usage) {
 	s.events = append(s.events, fmt.Sprintf("turn_end:%d:%d+%d", turn, u.Input, u.Output))
+}
+
+// recordChrome 记录 ToolCalled 收到的成败与耗时(v2):证明数据真从 Tools.Run 流出来。
+type chromeCall struct {
+	name     string
+	isErr    bool
+	duration time.Duration
+}
+
+type recordChrome struct{ calls []chromeCall }
+
+func (c *recordChrome) ToolCalled(name string, _ map[string]any, _ string, isErr bool, d time.Duration) {
+	c.calls = append(c.calls, chromeCall{name, isErr, d})
+}
+func (c *recordChrome) TurnStats(int, int, int, int) {}
+
+// Chrome 收到工具成败与正耗时:agent 在调用前后实测,渲染层不必猜测。
+func TestChromeReceivesToolStatusAndDuration(t *testing.T) {
+	reg := tools.NewRegistry(
+		tools.Tool{Name: "ok", Description: "成功", Run: func(context.Context, map[string]any) (string, bool) {
+			time.Sleep(time.Millisecond)
+			return "done", false
+		}},
+		tools.Tool{Name: "bad", Description: "失败", Run: func(context.Context, map[string]any) (string, bool) {
+			return "boom", true
+		}},
+	)
+	chrome := &recordChrome{}
+	ag := &Agent{
+		Model: &scriptModel{results: []llm.Result{
+			{ToolCalls: []llm.ToolCall{
+				{ID: "c1", Name: "ok", Input: map[string]any{}},
+				{ID: "c2", Name: "bad", Input: map[string]any{}},
+			}, Usage: llm.Usage{Input: 10, Output: 5}},
+			{Text: "done", Usage: llm.Usage{Input: 20, Output: 7}},
+		}},
+		Tools: reg, Out: io.Discard, Chrome: chrome,
+	}
+	ag.Run(context.Background(), &[]llm.Message{})
+
+	if len(chrome.calls) != 2 {
+		t.Fatalf("want 2 chrome calls, got %d", len(chrome.calls))
+	}
+	if chrome.calls[0].name != "ok" || chrome.calls[0].isErr || chrome.calls[0].duration <= 0 {
+		t.Fatalf("成功工具: name/isErr/duration = %+v", chrome.calls[0])
+	}
+	if chrome.calls[1].name != "bad" || !chrome.calls[1].isErr || chrome.calls[1].duration <= 0 {
+		t.Fatalf("失败工具: name/isErr/duration = %+v", chrome.calls[1])
+	}
 }
 
 // 一个带工具调用的完整 turn:turn_start → assistant(tool_call) → user(tool_result) → turn_end(usage)。

@@ -171,8 +171,8 @@ func (c replChrome) out() io.Writer {
 	return lipgloss.Writer
 }
 
-func (c replChrome) ToolCalled(name string, input map[string]any, preview string) {
-	fmt.Fprintln(c.out(), statusTheme.RenderToolLine(name, input, preview))
+func (c replChrome) ToolCalled(name string, input map[string]any, preview string, isErr bool, duration time.Duration) {
+	fmt.Fprintln(c.out(), statusTheme.RenderToolLine(name, input, preview, isErr, duration))
 }
 
 func (c replChrome) TurnStats(turn, max, in, out int) {
@@ -321,7 +321,7 @@ func replPrompt(src *lineSource) string {
 }
 
 // answerPrefix 回答开始前的 "agent> " 前缀(#25):TTY 的 Enter 不回显换行,
-// 直接落 "agent> " 会粘在已键入文字后("你> helloagent>")。提交行不带换行尾
+// 直接落 "agent> " 会粘在已键入文字后("> helloagent>")。提交行不带换行尾
 // 时补一个行分隔;多行粘贴自带换行尾时不再补,避免回答前多出空行。
 // 前缀取自当前主题(plain = "agent> ";纸白/光谱 = 空,正文直接开始)。
 func answerPrefix(line string) string {

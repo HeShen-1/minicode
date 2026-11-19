@@ -49,11 +49,16 @@ func renderViewer(tabs []viewTab, active, offset, width, height int) string {
 	dim := base.Foreground(lipgloss.Color(statusTheme.Colors.Dim))
 	faint := base.Foreground(lipgloss.Color(statusTheme.Colors.Faint))
 
+	// v2:激活 tab 在反色之上叠 Accent 前景(plain 空色,字节不变)。
+	activeTab := lipgloss.NewStyle().Reverse(true)
+	if statusTheme.Colors.Accent != "" {
+		activeTab = activeTab.Foreground(lipgloss.Color(statusTheme.Colors.Accent))
+	}
 	var bar []string
 	for i, t := range tabs {
 		label := " " + t.Name + " "
 		if i == active {
-			bar = append(bar, lipgloss.NewStyle().Reverse(true).Render(label))
+			bar = append(bar, activeTab.Render(label))
 			continue
 		}
 		bar = append(bar, dim.Render(label))
@@ -82,7 +87,15 @@ func renderViewer(tabs []viewTab, active, offset, width, height int) string {
 	for len(rows) < vis+2 {
 		rows = append(rows, "")
 	}
-	rows = append(rows, faint.Render("←→ 切换 · ↑↓ 滚动 · q/Esc/⏎ 退出"))
+	// v2 键位图例:按键用主题键位色,说明文字仍是暗级;plain 空色 → 原文本。
+	keycap := lipgloss.NewStyle()
+	if statusTheme.MenuKeycapColor != "" {
+		keycap = keycap.Foreground(lipgloss.Color(statusTheme.MenuKeycapColor))
+	}
+	legend := keycap.Render("←→") + faint.Render(" 切换 · ") +
+		keycap.Render("↑↓") + faint.Render(" 滚动 · ") +
+		keycap.Render("q/Esc/⏎") + faint.Render(" 退出")
+	rows = append(rows, legend)
 	return strings.Join(rows, "\n")
 }
 
