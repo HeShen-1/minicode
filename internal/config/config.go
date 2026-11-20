@@ -670,7 +670,8 @@ func resolveNamedChecks(name string, spec providerSpec) (Selection, error) {
 
 // uiSpec 是 [ui] 段(#33):终端外观杂项的配置口(配置即产品)。
 type uiSpec struct {
-	ContextWindow int `toml:"context_window"` // 近似 ctx 窗口 tokens;0=未知,底栏不显示计量
+	ContextWindow  int `toml:"context_window"`     // 近似 ctx 窗口 tokens;0=未知,底栏不显示计量
+	ResizeDebounce int `toml:"resize_debounce_ms"` // 改窗重排的静默期毫秒;0=默认 50
 }
 
 // LoadUI 解析 [ui] 段(#33):无 toml/无段 → 零值(context_window=0 → 不显示);
@@ -683,7 +684,10 @@ func LoadUI() (UISpec, error) {
 	if fc.UI.ContextWindow < 0 {
 		return UISpec{}, fmt.Errorf("ui.context_window 不能为负( got %d)", fc.UI.ContextWindow)
 	}
-	return UISpec{ContextWindow: fc.UI.ContextWindow}, nil
+	if fc.UI.ResizeDebounce < 0 {
+		return UISpec{}, fmt.Errorf("ui.resize_debounce_ms 不能为负( got %d)", fc.UI.ResizeDebounce)
+	}
+	return UISpec{ContextWindow: fc.UI.ContextWindow, ResizeDebounce: fc.UI.ResizeDebounce}, nil
 }
 
 // UISpec 是 LoadUI 的导出形态。

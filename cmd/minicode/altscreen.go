@@ -8,9 +8,6 @@ package main
 
 import "fmt"
 
-// altMode 报告当前是否在固定布局(主循环据此决定 header 刷新与回显口径)。
-var altMode bool
-
 const (
 	altHeaderRows = 1 // 第 1 行:固定身份栏
 	altFooterRows = 9 // 底部预留:输入框(含菜单/子框最多数行)+ 状态行
@@ -22,14 +19,15 @@ type altLayout struct {
 	width  int
 }
 
-// usable 判断是否值得切固定布局:太矮就退回 line-mode。
+// layoutFor 由终端尺寸算固定布局(纯函数,#35):改动窗口后只需重算这一份,
+// header/滚动区/输入框/状态行全部从它派生,测试可直接断言几何。
+func layoutFor(width, height int) altLayout { return altLayout{height: height, width: width} }
+
+// usableAlt 判断是否值得切固定布局:太矮就退回 line-mode。
 func usableAlt(height int) bool { return height >= altHeaderRows+altFooterRows+6 }
 
 func (l altLayout) regionTop() int    { return altHeaderRows + 1 }
 func (l altLayout) regionBottom() int { return l.height - altFooterRows }
-
-func (l altLayout) enter() string { return "\x1b[?1049h\x1b[?25l" }
-func (l altLayout) exit() string  { return "\x1b[?25h\x1b[?1049l" }
 
 // setup 清屏、归位、设滚动区(header 与 footer 不随输出滚动)。
 func (l altLayout) setup() string {

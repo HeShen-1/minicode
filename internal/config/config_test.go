@@ -556,3 +556,21 @@ model = "glm-old"
 		t.Fatalf("新名优先, got %+v err=%v", sel, err)
 	}
 }
+
+// [ui] 段解析(#35):resize_debounce_ms 显式配置生效,非法负值点名报错,
+// 不静默吞(配置即产品)。
+func TestLoadUIResizeDebounce(t *testing.T) {
+	writeToml(t, "[ui]\nresize_debounce_ms = 120\n")
+	spec, err := LoadUI()
+	if err != nil {
+		t.Fatalf("合法配置不该报错: %v", err)
+	}
+	if spec.ResizeDebounce != 120 {
+		t.Fatalf("want 120, got %d", spec.ResizeDebounce)
+	}
+
+	writeToml(t, "[ui]\nresize_debounce_ms = -1\n")
+	if _, err := LoadUI(); err == nil || !strings.Contains(err.Error(), "resize_debounce_ms") {
+		t.Fatalf("负值应点名报错, got %v", err)
+	}
+}
