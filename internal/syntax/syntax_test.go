@@ -40,3 +40,31 @@ func TestTokens(t *testing.T) {
 		t.Fatalf("白名单外应纯文本: %+v", got)
 	}
 }
+
+// 评审 #56 修复回归:注释标记只认字符串之外的——URL 里的 "//" 不是注释,
+// py 的 "//" 是整除不是注释(行注释只有 #),字符串里的 "#" 也不是注释。
+func TestCommentMarkerOutsideStringOnly(t *testing.T) {
+	hasComment := func(line, lang string) bool {
+		for _, tok := range Tokens(line, lang) {
+			if tok.Kind == "comment" {
+				return true
+			}
+		}
+		return false
+	}
+	if hasComment(`u := "https://example.com/a"`, "go") {
+		t.Fatal("URL 字符串里的 // 不该按注释着色")
+	}
+	if !hasComment(`x := 1 // 尾注`, "go") {
+		t.Fatal("字符串之外的 // 应是注释")
+	}
+	if hasComment(`avg = total // 2`, "py") {
+		t.Fatal("py 的 // 是整除运算符,不是注释")
+	}
+	if !hasComment(`avg = total # 均值`, "py") {
+		t.Fatal("py 的 # 应是注释")
+	}
+	if hasComment(`s = "a # b"`, "py") {
+		t.Fatal("py 字符串里的 # 不该按注释着色")
+	}
+}

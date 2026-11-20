@@ -48,6 +48,8 @@ func TestLoadMCPZeroAndErrors(t *testing.T) {
 		{"unknown-field", "[mcp.x]\ncommand = \"c\"\nbogus = 1\n", "未知字段"},
 		{"bad-timeout", "[mcp.x]\ncommand = \"c\"\ntimeout_ms = 5\n", "timeout_ms"},
 		{"bad-allow", "[mcp]\nallow = \"fs\"\n", "allow"},
+		// 评审 nit:非整浮点不静默截断成整数,点名报错。
+		{"fractional-timeout", "[mcp.x]\ncommand = \"c\"\ntimeout_ms = 1500.9\n", "timeout_ms"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writeToml(t, tc.toml)

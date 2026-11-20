@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -25,5 +27,23 @@ func TestDisplayKeyLabelUsesConfig(t *testing.T) {
 	t.Setenv("MINI_AGENT_DIR", t.TempDir())
 	if got := displayKeyLabel("Ctrl-J / Shift+Enter"); got != "Ctrl-J / Shift+Enter" {
 		t.Fatalf("无配置应原样: %q", got)
+	}
+}
+
+// 评审修复回归:面板/键位行消费启动期缓存,不再每帧读盘解析 toml。
+func TestDisplayKeyLabelUsesCachedSwaps(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MINI_AGENT_DIR", dir)
+	if err := os.WriteFile(filepath.Join(dir, ".minicode.toml"), []byte("[keys]\nundo = \"ctrl+y\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadKeyActions(); err != nil {
+		t.Fatal(err)
+	}
+	if got := displayKeyLabel("Ctrl-/ 撤销"); got != "Ctrl-Y 撤销" {
+		t.Fatalf("改动的键位应显示新键: %q", got)
+	}
+	if got := displayKeyLabel("Ctrl-J"); got != "Ctrl-J" {
+		t.Fatalf("未改动的键位应原样: %q", got)
 	}
 }

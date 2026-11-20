@@ -36,6 +36,16 @@ var actionBehaviors = map[string]keyBehavior{
 	"page_down":       func(p *inputParser) *inputEvent { return &inputEvent{Kind: evPageDown} },
 }
 
+// keyLabelSwap 一条 [keys] 改动的显示替换(默认标签 → 配置后标签)。
+type keyLabelSwap struct{ from, to string }
+
+// keyLabelSwaps 启动期(loadKeyActions)构建一次,渲染层此后只读——
+// 面板/键位行每帧消费,不再每行读盘解析 toml(评审 #56 修复:原先
+// displayKeyLabel 每次调用 LoadKeys→loadFile,contextKeyHint 每按键 × 每键
+// 一次磁盘 IO)。loadKeyActions 在 src.run() 起 goroutine 之前调用,写入
+// 先于一切并发读者(goroutine 创建即 happens-before)。
+var keyLabelSwaps []keyLabelSwap
+
 // loadKeyActions 从配置构造「规范键序列 → 行为」。启动期调用,非法配置已由
 // config.LoadKeys 点名报错;这里只做 action → 行为 的查表。
 func loadKeyActions() (map[string]keyBehavior, error) {
@@ -47,6 +57,12 @@ func loadKeyActions() (map[string]keyBehavior, error) {
 	for action, spec := range keys {
 		if fn, ok := actionBehaviors[action]; ok {
 			out[spec] = fn
+		}
+	}
+	keyLabelSwaps = keyLabelSwaps[:0]
+	for _, a := range keybind.Actions {
+		if keys[a.Name] != a.Spec { // 改动过的键位:面板/键位行显示新键
+			keyLabelSwaps = append(keyLabelSwaps, keyLabelSwap{a.Label, keybind.Display(keys[a.Name])})
 		}
 	}
 	return out, nil
@@ -132,17 +148,12 @@ func runeSpec(r rune) string {
 	return strings.ToLower(string(r))
 }
 
-// displayKeyLabel 把键位表里的默认标签替换成用户配置的键(#56:面板/键位行同源)。
+// displayKeyLabel 把键位表里的默认标签替换成用户配置的键(#56:面板/键位行
+// 同源)。消费 keyLabelSwaps 快照——启动期已校验并构建,这里零 IO(评审修复:
+// 原先每次渲染读盘解析 toml,contextKeyHint 每帧 × 每键触发)。
 func displayKeyLabel(s string) string {
-	keys, err := config.LoadKeys()
-	if err != nil {
-		return s // 启动期已校验;运行期配置坏了就保留默认显示,不刷屏
-	}
-	for _, a := range keybind.Actions {
-		if keys[a.Name] == a.Spec {
-			continue // 未改动
-		}
-		s = strings.ReplaceAll(s, a.Label, keybind.Display(keys[a.Name]))
+	for _, sw := range keyLabelSwaps {
+		s = strings.ReplaceAll(s, sw.from, sw.to)
 	}
 	return s
 }

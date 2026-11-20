@@ -2,6 +2,7 @@ package sessions
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -70,8 +71,18 @@ func readHead(path string) SessionInfo {
 	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
 	gotSummary := false
 	for sc.Scan() {
+		raw := sc.Bytes()
+		// 快路径(评审修复):事件行首个字段是 type——recorder 按结构体字段序
+		// 序列化,Type 恒在首位。本函数只关心 session_meta / rename / message
+		// 三类,其余行(turn_end/audit/…)按字节前缀跳过,不做 JSON 反序列化:
+		// #58 起 rename 在文件尾、列表必须读全文件,逐行 unmarshal 是性能大头。
+		// 副作用:不匹配三类前缀的损坏行被跳过而非中断扫描(残余风险不变——
+		// 恰好以前缀开头的坏行仍按原语义 break)。
+		if !eventPrefix(raw, "session_meta", "rename", "message") {
+			continue
+		}
 		var ev event
-		err = json.Unmarshal(sc.Bytes(), &ev)
+		err = json.Unmarshal(raw, &ev)
 		if err != nil {
 			break // 损坏行:回落已知真值,列表永不因一个坏文件而失败
 		}
@@ -93,6 +104,17 @@ func readHead(path string) SessionInfo {
 		}
 	}
 	return info
+}
+
+// eventPrefix 事件行是否以 {"type":"<name>"} 之一开头(readHead 的零反序列化
+// 快路径;以 recorder 的字段序为准,手写的乱序 JSON 行会被当无关行跳过)。
+func eventPrefix(line []byte, types ...string) bool {
+	for _, t := range types {
+		if bytes.HasPrefix(line, []byte(`{"type":"`+t+`"`)) {
+			return true
+		}
+	}
+	return false
 }
 
 // timestampFromStem 解析文件名前缀 "20060102-150405"(写入时按本地时区格式化)。

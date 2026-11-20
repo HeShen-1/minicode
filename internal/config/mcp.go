@@ -119,6 +119,9 @@ func toInt(v any) (int, bool) {
 	case int:
 		return n, true
 	case float64:
+		if n != float64(int64(n)) {
+			return 0, false // 非整浮点:走失败路径点名报错,不静默截断(评审 nit)
+		}
 		return int(n), true
 	default:
 		return 0, false

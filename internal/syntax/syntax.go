@@ -52,15 +52,52 @@ func mdTokens(line string) []Token {
 }
 
 // codeTokens 通用代码词法:行注释优先,其次字符串,最后关键字。
+// 注释标记必须落在字符串之外(评审 #56 修复):URL 字面量 "https://…"
+// 里的 "//" 与 py 的整除 "a // b" 都不该把后半行染成注释——py 的行注释
+// 只有 "#"。
 func codeTokens(line, lang string) []Token {
-	commentMarkers := []string{"//"}
+	markers := []string{"//"}
 	if lang == "py" {
-		commentMarkers = append(commentMarkers, "#")
+		markers = []string{"#"}
 	}
-	if i := firstMarker(line, commentMarkers); i >= 0 {
+	if i := commentCut(line, markers); i >= 0 {
 		return append(codeNoComment(line[:i], lang), Token{Text: line[i:], Kind: "comment"})
 	}
 	return codeNoComment(line, lang)
+}
+
+// commentCut 找字符串定界之外第一个行注释标记在原行中的下标;没有返回 -1。
+// 定界内的标记不算——先越过 '"'/'\'' 再比对。标记与定界都是 ASCII,逐字节
+// 扫描不会劈开多字节 UTF-8(续字节的最高位恒为 1,不与 ASCII 撞)。
+func commentCut(line string, markers []string) int {
+	best := -1
+	inStr := false
+	var q byte
+	for i := 0; i < len(line); {
+		c := line[i]
+		switch {
+		case inStr:
+			if c == '\\' && i+1 < len(line) {
+				i += 2 // 转义对:跳过被转义的字符
+				continue
+			}
+			if c == q {
+				inStr = false
+			}
+			i++
+		case c == '"' || c == '\'':
+			inStr, q = true, c
+			i++
+		default:
+			for _, m := range markers {
+				if strings.HasPrefix(line[i:], m) && (best < 0 || i < best) {
+					best = i
+				}
+			}
+			i++
+		}
+	}
+	return best
 }
 
 func codeNoComment(s, lang string) []Token {
@@ -122,16 +159,6 @@ func keywords(lang string) []string {
 	default:
 		return base
 	}
-}
-
-func firstMarker(s string, markers []string) int {
-	best := -1
-	for _, m := range markers {
-		if i := strings.Index(s, m); i >= 0 && (best < 0 || i < best) {
-			best = i
-		}
-	}
-	return best
 }
 
 // splitStrings 按引号切字符串;支持同一个主引号与可选次引号,保留定界符。
