@@ -51,7 +51,9 @@ func NewWriteFile(base string, gate *permission.Gate) Tool {
 			req := permission.Request{
 				Tool: "write_file", Action: permission.ActionWrite,
 				AbsPath: target, RelPath: rel,
-				Diff: diff.Text(string(oldData), content),
+				Diff:     diff.Text(string(oldData), content),
+				OldText:  string(oldData), // 原文交给全屏查看器重渲染(#50,评审修复)
+				NewText:  content,
 			}
 			d, reason := gate.Check(req)
 			switch d {

@@ -158,7 +158,16 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	chrome.flow = flow
 	rs.tool = toolView
 	src.SetToolToggle(toolView.Toggle)
-	src.diffViewer = func(text string) { runDiffViewerText(scr, src, text) } // #50:权限模态看全文
+	// #50:权限模态看全文。write/edit 现在把变更前后原文放进 Request,
+	// 这里开真正的全屏查看器(行号可靠、z 展开可用);拿不到原文的
+	// 生产方(只有折叠文本)退回文本模式。
+	src.diffViewer = func(req permission.Request) {
+		if req.OldText != "" || req.NewText != "" {
+			runDiffViewer(scr, src, req.OldText, req.NewText)
+			return
+		}
+		runDiffViewerText(scr, src, req.Diff)
+	}
 	if bx != nil {
 		bx.SetPickerPreview(sessionPickerPreview) // #52:/resume 选中项 3 行预览
 	}

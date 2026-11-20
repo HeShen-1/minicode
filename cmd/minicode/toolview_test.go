@@ -129,3 +129,45 @@ func TestRenderToolRunningNoDanglingDuration(t *testing.T) {
 		t.Fatalf("运行行尾部不该留悬空 ·, got %q", line)
 	}
 }
+
+// OSC 8 开启时数据链保持原始(评审修复):链接化只在渲染边界做——
+// snapshot 的 os.Stat / captureNew 的读回 / diff 复读都拿原始 path,
+// 入参 map 被转义序列污染会让 write/edit 的 diff 全显示为「整文件新增」。
+func TestToolViewHyperlinksKeepRawInput(t *testing.T) {
+	setLinkContext(t.TempDir(), true) // 链接化开:污染才会显形
+	defer setLinkContext("", false)
+	withTheme(t, theme.Spectrum())
+	base := t.TempDir()
+	if err := os.WriteFile(filepath.Join(base, "a.go"), []byte("old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 21)
+	tv := newToolView(tr, func() int { return 80 }, base)
+
+	input := map[string]any{"path": "a.go", "content": "new\n"}
+	if !tv.Start("write_file", input) {
+		t.Fatal("write_file 应启用实时行")
+	}
+	if got := tv.cur.input["path"]; got != "a.go" {
+		t.Fatalf("存档的入参必须是原始 path, got %v", got)
+	}
+	if !tv.Finish("write_file", input, "已写入", false, time.Millisecond) {
+		t.Fatal("应命中原行")
+	}
+	tv.Toggle()
+	detail := ansiStrip(strings.Join(tr.lines[1:], "\n"))
+	if !strings.Contains(detail, "-old") || !strings.Contains(detail, "+new") {
+		t.Fatalf("diff 应含旧/新两側, got %q", detail)
+	}
+	// 展开明细来自原文 diff,不应混入任何转义序列。
+	for _, l := range tr.lines[1:] {
+		if strings.Contains(l, "\x1b]8;;") {
+			t.Fatalf("diff 明细被 OSC 8 污染: %q", l)
+		}
+	}
+	// 渲染边界照常链接:完成行的 path 是可点链接。
+	if !strings.Contains(tr.lines[0], "\x1b]8;;") {
+		t.Fatalf("完成行 path 应包 OSC 8, got %q", tr.lines[0])
+	}
+}

@@ -282,10 +282,13 @@ func fuzzyScore(path, q string) (int, bool) {
 	if q == "" {
 		return 0, true
 	}
+	q = strings.ToLower(q) // 调用方已小写 path,查询侧对齐(大小写不敏感)
+	// 查询串按 rune 取(评审修复:此前 rune(q[qi]) 按字节取,中文查询永不命中)。
+	qr := []rune(q)
 	score, qi := 0, 0
 	last := -2
 	for i, c := range path {
-		if qi < len(q) && c == rune(q[qi]) {
+		if qi < len(qr) && c == qr[qi] {
 			score++
 			if i == last+1 {
 				score += 2 // 连续
@@ -297,7 +300,7 @@ func fuzzyScore(path, q string) (int, bool) {
 			qi++
 		}
 	}
-	if qi < len(q) {
+	if qi < len(qr) {
 		return 0, false
 	}
 	if idx := strings.LastIndex(path, "/"); idx >= 0 && strings.HasPrefix(path[idx+1:], q) {

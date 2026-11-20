@@ -209,8 +209,9 @@ func (c replChrome) out() io.Writer {
 
 // ToolStarted 工具开始执行(v3):alt-screen 非 plain 主题先落运行行。
 // 只有运行行真的落屏才提前收转轮;line-mode/plain 保持「完成时才收」的历史节奏。
+// OSC 8 链接化只在渲染边界做(toolview 内部),入参 map 保持原样——
+// snapshot 要拿原始 path 做 os.Stat,diff 数据链不能被转义序列污染(评审修复)。
 func (c replChrome) ToolStarted(name string, input map[string]any) {
-	input = linkToolInput(input) // #46:工具行路径包 OSC 8
 	if c.tool != nil && c.tool.Start(name, input) {
 		if c.flow != nil {
 			c.flow.toolSinceText = true

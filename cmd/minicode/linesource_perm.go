@@ -77,9 +77,9 @@ func (s *lineSource) AskPermission(req permission.Request, reason string) (bool,
 		select {
 		case d := <-ch:
 			return d.allow, d.always
-		case text := <-s.diffViewReq:
+		case r := <-s.diffViewReq:
 			if s.diffViewer != nil {
-				s.diffViewer(text)
+				s.diffViewer(r)
 			}
 			if s.box != nil {
 				s.box.RedrawPermission()
@@ -88,14 +88,15 @@ func (s *lineSource) AskPermission(req permission.Request, reason string) (bool,
 	}
 }
 
-// permDiff 安全读取挂起问询的 diff 载荷(#50):perm 字段受 s.mu 保护。
-func (s *lineSource) permDiff() string {
+// permViewReq 安全读取挂起问询的完整请求(#50):perm 字段受 s.mu 保护。
+// 全量回传(含 Old/New 原文)——查看器要从原文重渲染,折叠 Diff 恢复不出行号。
+func (s *lineSource) permViewReq() permission.Request {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.perm == nil {
-		return ""
+		return permission.Request{}
 	}
-	return s.perm.req.Diff
+	return s.perm.req
 }
 
 // stopPermBell #46:落槌/打断即取消挂起的权限等待铃,允许下次再响。
@@ -170,7 +171,7 @@ func (s *lineSource) dispatchPermission(e inputEvent) {
 			// 模态不落槌、permSel 不变(Esc 返回后选中态保留)。
 			if _, _, view := s.box.PermissionPickEx(); view {
 				select {
-				case s.diffViewReq <- s.permDiff():
+				case s.diffViewReq <- s.permViewReq():
 				default:
 				}
 				return

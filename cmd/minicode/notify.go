@@ -91,7 +91,10 @@ func setLinkContext(base string, on bool) {
 }
 
 // pathPattern 匹配常见源码/文本文件路径(含中文),用于工具行/错误行链接化。
-var pathPattern = regexp.MustCompile(`(?:[A-Za-z0-9_./\\-\x{4e00}-\x{9fff}]+)\.(?:go|md|txt|js|ts|jsx|tsx|py|rb|rs|c|h|cc|java|json|ya?ml|toml|sh|html|css|sql)\b`)
+// \p{Han} 覆盖全部 CJK 区段(评审修复:此前的字符类把 \\-\x{4e00} 解析成
+// 0x5C–U+4E00 区间,只有「一」恰好命中,「演」「文」等全部漏网);
+// 显式转义的 \- 是分隔符,不再与邻位组成区间。假名/谚文一并放行。
+var pathPattern = regexp.MustCompile(`(?:[A-Za-z0-9_./\\\-\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]+)\.(?:go|md|txt|js|ts|jsx|tsx|py|rb|rs|c|h|cc|java|json|ya?ml|toml|sh|html|css|sql)\b`)
 
 // linkifyPaths 把纯文本里的文件路径包成 OSC 8 超链接;关闭时原样返回。
 func linkifyPaths(s string) string {

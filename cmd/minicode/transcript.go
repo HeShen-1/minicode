@@ -200,9 +200,18 @@ func (t *transcript) updateBlock(id blockID, s string, width int) {
 		t.repaintLocked(t.width)
 		return
 	}
-	start := t.blockStartRow(id)
-	if start < 0 || start >= t.visible() {
+	// 坐标换算:blockStartRow 是「全部视觉行」中的内容下标,贴底实时视图只显示
+	// 末尾 visible 行——先减去被顶出屏幕的行数才是屏幕行(与 reflow 的 topIdx
+	// 同一公式)。评审修复:此前拿内容下标当屏幕行,溢出一屏后收口 0 字节写出、
+	// running 行永久滞留,顶部块还会盖掉实时视图。
+	start := t.blockStartRow(id) - max(0, t.totalRowsLocked()-t.visible())
+	if start < 0 {
+		// 块头在视口上方(超长块跨视口):局部改写无从下手,整区重画保真。
+		t.repaintLocked(t.width)
 		return
+	}
+	if start >= t.visible() {
+		return // 整块在视口下方(非贴底态):不可见,等重画
 	}
 	for i, r := range b.rows(t.width) {
 		rr := start + i

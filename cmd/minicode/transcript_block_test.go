@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -132,5 +133,50 @@ func TestUpdateBlockAfterWrapLeavesNoStaleRows(t *testing.T) {
 	}
 	if !strings.Contains(joined, "final") {
 		t.Fatalf("最终内容应在视图里: %q", joined)
+	}
+}
+
+// 溢出一屏后 updateBlock 的收口(评审修复):内容下标必须换算成屏幕行。
+// 此前拿内容下标当屏幕行:溢出后最后一块的 Finish 直接 0 字节写出,
+// running 行永久滞留;顶部块更新则画错位置覆盖实时视图。
+func TestUpdateBlockOverflowRewritesVisibleRow(t *testing.T) {
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 0, 3) // 滚动区只有 4 行
+	var ids []blockID
+	for i := 0; i < 8; i++ {
+		ids = append(ids, tr.addLine(fmt.Sprintf("line-%d", i), 40))
+	}
+	buf.Reset()
+	tr.updateBlock(ids[7], "line-7-final", 40) // 溢出后的最后一块收口
+	out := buf.String()
+	if !strings.Contains(out, "line-7-final") {
+		t.Fatalf("溢出后收口必须真写出最终行, got %q", out)
+	}
+	joined := ansiStripAll(strings.Join(tr.view(40), "\n"))
+	if !strings.Contains(joined, "line-7-final") || strings.Contains(joined, "line-3") {
+		t.Fatalf("视图应贴底显示最终行而非旧行/滚出内容: %q", joined)
+	}
+}
+
+// 顶部块(滚出视口上方)更新走整区重画,不得画到屏顶覆盖实时视图。
+func TestUpdateBlockAboveViewportRepaints(t *testing.T) {
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 0, 3)
+	id := tr.addLine("top-block", 40)
+	for i := 0; i < 6; i++ {
+		tr.addLine(fmt.Sprintf("tail-%d", i), 40)
+	}
+	buf.Reset()
+	tr.updateBlock(id, "top-block-final", 40)
+	out := buf.String()
+	// 顶部块在视口外:重画只画可见窗口,不把块内容画到屏顶盖住实时视图。
+	if strings.Contains(out, "top-block") {
+		t.Fatalf("视口外的块不得画上屏, got %q", out)
+	}
+	if !strings.Contains(out, "tail-5") {
+		t.Fatalf("实时视图应完整重画, got %q", out)
+	}
+	if tr.blocks[0].raw != "top-block-final" {
+		t.Fatalf("账本应更新, got %q", tr.blocks[0].raw)
 	}
 }

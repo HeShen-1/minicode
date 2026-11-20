@@ -187,7 +187,9 @@ func (tv *toolView) Start(name string, input map[string]any) bool {
 		return false
 	}
 	tv.collapseLocked()
-	line := statusTheme.RenderToolRunning(name, input)
+	// 渲染边界才做 OSC 8 链接化:存进 cur.input 的必须是原始 map(snapshot 的
+	// os.Stat、Finish 的 diff 复读都依赖它,转义序列进了数据链 diff 全错)。
+	line := statusTheme.RenderToolRunning(name, linkToolInput(input))
 	id := tv.trans.addLine(line, tv.termWidth())
 	old := ""
 	if name == "write_file" || name == "edit_file" {
@@ -219,7 +221,7 @@ func (tv *toolView) StreamAt(id blockID, name string, input map[string]any, chun
 	if !tv.enabledLocked() {
 		return
 	}
-	line := statusTheme.RenderToolLine(name, input, chunk, false, 0)
+	line := statusTheme.RenderToolLine(name, linkToolInput(input), chunk, false, 0)
 	line = strings.TrimRight(line, " ·") // 运行行没有耗时,收掉悬空分隔符
 	tv.trans.updateBlock(id, line, tv.termWidth())
 }
@@ -239,7 +241,7 @@ func (tv *toolView) FinishBackground(id blockID, name string, input map[string]a
 	if elapsed > 0 {
 		d = elapsed
 	}
-	line := statusTheme.RenderToolLine(name, input, text, exitCode != 0, d)
+	line := statusTheme.RenderToolLine(name, linkToolInput(input), text, exitCode != 0, d)
 	tv.trans.updateBlock(id, line, tv.termWidth())
 }
 

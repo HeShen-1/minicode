@@ -66,6 +66,72 @@ func TestParserMultilineKeys(t *testing.T) {
 	}
 }
 
+// kitty disambiguate 开启后 Esc/Ctrl/Alt 组合以 CSI u 形式到达(评审修复):
+// 主屏 line-mode 的 Esc、Ctrl+C/L、Alt+B/F/D、Alt+Backspace 在 kitty/ghostty/
+// wezterm/foot/iTerm2 里此前全部静默失效。逐组验证与裸字节同一套事件词汇。
+func TestParserKittyCSIuKeys(t *testing.T) {
+	cases := []struct {
+		seq  string
+		want evKind
+	}{
+		{"\x1b[27u", evEsc},           // Esc 键
+		{"\x1b[27;1u", evEsc},         // Esc 键(显式无修饰)
+		{"\x1b[99;5u", evCtrlC},       // Ctrl+C
+		{"\x1b[108;5u", evCtrlL},      // Ctrl+L
+		{"\x1b[103;5u", evEditor},     // Ctrl+G
+		{"\x1b[47;5u", evUndo},        // Ctrl+/
+		{"\x1b[98;3u", evWordLeft},    // Alt+B
+		{"\x1b[102;3u", evWordRight},  // Alt+F
+		{"\x1b[100;3u", evWordDelete}, // Alt+D
+		{"\x1b[127;3u", evWordBackspace},
+		{"\x1b[47;3u", evRedo},    // Alt+/
+		{"\x1b[9;2u", evShiftTab}, // Shift+Tab
+		// xterm modifyOtherKeys 全局模式的等价形式
+		{"\x1b[27;3;98~", evWordLeft},  // Alt+B
+		{"\x1b[27;5;99~", evCtrlC},    // Ctrl+C
+		{"\x1b[27;3;127~", evWordBackspace},
+	}
+	for _, c := range cases {
+		p := newInputParser()
+		p.SetRich(true)
+		evs := p.feed([]byte(c.seq))
+		if len(evs) != 1 || evs[0].Kind != c.want {
+			t.Fatalf("%q 应出 %v, got %+v", c.seq, c.want, evs)
+		}
+	}
+	// 无绑定组合整段吞掉,不留半截序列污染后续输入。
+	p := newInputParser()
+	p.SetRich(true)
+	evs := p.feed([]byte("\x1b[97;6u")) // Ctrl+Shift+A:无绑定
+	if len(evs) != 0 {
+		t.Fatalf("无绑定组合应吞掉, got %+v", evs)
+	}
+	p.feed([]byte("ok"))
+	if p.Text() != "ok" {
+		t.Fatalf("吞掉后后续文本应正常, got %q", p.Text())
+	}
+}
+
+// TestKittyModalAndSearchCancel:kitty 终端里模态/搜索的 Ctrl+C(CSI u 形式)
+// 与 Esc 同义取消——裸 0x03 在 parser 层有同款翻译,两条到达路径必须一致。
+func TestKittyModalAndSearchCancel(t *testing.T) {
+	p := newInputParser()
+	p.SetRich(true)
+	p.SetModal(true)
+	evs := p.feed([]byte("\x1b[99;5u"))
+	if len(evs) != 1 || evs[0].Kind != evEsc {
+		t.Fatalf("模态里 CSI u Ctrl+C 应译成 evEsc, got %+v", evs)
+	}
+
+	q := newInputParser()
+	q.SetRich(true)
+	q.StartSearch()
+	evs = q.feed([]byte("\x1b[99;5u"))
+	if len(evs) != 1 || evs[0].Kind != evSearchCancel {
+		t.Fatalf("搜索里 CSI u Ctrl+C 应译成 evSearchCancel, got %+v", evs)
+	}
+}
+
 // Ctrl-R 搜索:可打印字符进搜索词,Ctrl-R 下一处,⏎ 采用,Esc 取消。
 func TestParserSearchMode(t *testing.T) {
 	p := newInputParser()

@@ -52,6 +52,22 @@ func TestFuzzyFileMatches(t *testing.T) {
 	}
 }
 
+// 中文查询按 rune 匹配(评审修复:此前按字节取查询串,中文永不命中)。
+func TestFuzzyCJKQuery(t *testing.T) {
+	files := []string{
+		"internal/agent/agent.go",
+		"docs/架构设计.md",
+		"docs/会议记录.md",
+	}
+	got := fuzzyFileMatches(files, "架构", 50)
+	if len(got) != 1 || got[0] != "docs/架构设计.md" {
+		t.Fatalf("中文查询应命中, got %v", got)
+	}
+	if got := fuzzyFileMatches(files, "AG", 50); len(got) == 0 {
+		t.Fatalf("查询应大小写不敏感, got %v", got)
+	}
+}
+
 // @ 展开:原文保留 + 附件(路径/内容/行段),附件 ≤ maxBytes,全文可 jq 读(#44A)。
 func TestExpandAtMessage(t *testing.T) {
 	base := t.TempDir()

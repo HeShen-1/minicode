@@ -133,6 +133,20 @@ func TestLinkifyPaths(t *testing.T) {
 	}
 }
 
+// 中文路径必须命中链接化(评审修复:字符类区间错,只有「一」恰好匹配)。
+func TestLinkifyCJKPaths(t *testing.T) {
+	setLinkContext("/proj", true)
+	for _, p := range []string{"src/演.go", "文档.md", "内部/文件.go"} {
+		got := linkifyPaths("编辑 " + p + " 完成")
+		if !strings.Contains(got, "\x1b]8;;file:///proj/") {
+			t.Fatalf("%q 应被链接化, got %q", p, got)
+		}
+		if !strings.Contains(ansi.Strip(got), p) {
+			t.Fatalf("可见文本应保留原路径, got %q", got)
+		}
+	}
+}
+
 // 工具入参路径链接化:复制 map,不改原值(#46)。
 func TestLinkToolInput(t *testing.T) {
 	setLinkContext("/proj", true)

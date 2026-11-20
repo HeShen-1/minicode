@@ -82,6 +82,11 @@ type Request struct {
 	// Diff 是展示用的变更预览(v3 权限模态):write/edit 在问询前算好,
 	// 上层只负责渲染,不再自己读文件。空 = 没有 diff 可展示。
 	Diff string
+	// OldText/NewText 是变更前后原文(#50 全屏查看器):折叠过的 Diff 文本
+	// 恢复不出被跳过行的行号,z 展开也无从谈起,查看器必须从原文重渲染。
+	// 两者皆空 = 生产方只给了展示文本,查看器退回文本模式。
+	OldText string
+	NewText string
 }
 
 // Rules 是 .minicode.toml [permissions] 解析出的规则集。

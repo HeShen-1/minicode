@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -64,36 +65,43 @@ func renderDiff(oldText, newText string, expand, withNo bool) []string {
 }
 
 // diffLinesFromText 把现成的 diff 字符串(权限请求里的 req.Diff)转成带行号的
-// 结构化行(#50):按前缀识别 +/-/空格,行号按各自侧递增;@@ 行原样保留。
+// 结构化行(#50):按前缀识别 +/-/空格,行号按各自侧递增;@@ 头按声明的起点
+// 重置两侧行号。评审修复:「…」跳行代表的行数从文本里恢复不出来,跳行之后
+// 的行号不再标注(留空栏,不给错数),直到出现下一个 @@ 头重新锚定。
 func diffLinesFromText(text string) []diff.Line {
 	if text == "" {
 		return nil
 	}
+	raws := strings.Split(text, "\n")
+	if n := len(raws); n > 0 && raws[n-1] == "" && strings.HasSuffix(text, "\n") {
+		raws = raws[:n-1] // 末尾换行不是一行
+	}
 	var out []diff.Line
 	oldNo, newNo := 1, 1
-	for _, raw := range strings.Split(text, "\n") {
-		l := diff.Line{Kind: ' ', Text: raw}
-		if len(raw) > 0 {
-			switch raw[0] {
-			case '+':
-				l.Kind, l.Text, l.NewNo = '+', raw[1:], newNo
-				newNo++
-			case '-':
-				l.Kind, l.Text, l.OldNo = '-', raw[1:], oldNo
-				oldNo++
-			case ' ', '@', 0xE2: // 0xE2:省略号 "…" 首字节(UTF-8)
-				l.OldNo, l.NewNo = oldNo, newNo
-				if raw[0] == '@' {
-					l.Kind = '@'
-					l.Text = raw
-				}
-				if strings.HasPrefix(raw, "…") {
-					l.Kind = '~'
-					l.Text = raw
-				}
-				oldNo++
-				newNo++
+	known := true // 行号是否还可推:遇到 … 置假,@@ 头重新锚定
+	for _, raw := range raws {
+		l := diff.Line{Kind: ' ', Text: raw, OldNo: oldNo, NewNo: newNo}
+		switch {
+		case strings.HasPrefix(raw, "@@"):
+			if o, n, ok := parseHunkHeader(raw); ok {
+				oldNo, newNo, known = o, n, true
 			}
+			l.Kind, l.Text, l.OldNo, l.NewNo = '@', raw, 0, 0
+		case strings.HasPrefix(raw, "…"):
+			l.Kind, l.Text, l.OldNo, l.NewNo = '~', raw, 0, 0
+			known = false
+		case len(raw) > 0 && raw[0] == '+':
+			l.Kind, l.Text, l.OldNo, l.NewNo = '+', raw[1:], 0, newNo
+			newNo++
+		case len(raw) > 0 && raw[0] == '-':
+			l.Kind, l.Text, l.OldNo, l.NewNo = '-', raw[1:], oldNo, 0
+			oldNo++
+		default:
+			oldNo++
+			newNo++
+		}
+		if !known && l.Kind != '@' && l.Kind != '~' {
+			l.OldNo, l.NewNo = 0, 0 // 不可推的行号:空栏,绝不给错数
 		}
 		out = append(out, l)
 	}
@@ -108,6 +116,23 @@ func renderDiffText(text string, withNo bool) []string {
 		out = append(out, renderDiffLine(l, withNo))
 	}
 	return out
+}
+
+// parseHunkHeader 解析 @@ -a[,b] +c[,d] @@ 头声明的两侧行号起点。
+// Sscanf 会被 ",b" 截断格式匹配,这里手动切。
+func parseHunkHeader(raw string) (oldNo, newNo int, ok bool) {
+	rest := strings.TrimPrefix(raw, "@@")
+	i := strings.Index(rest, "-")
+	j := strings.Index(rest, "+")
+	if i < 0 || j <= i {
+		return 0, 0, false
+	}
+	o, err1 := strconv.Atoi(strings.SplitN(strings.TrimSpace(rest[i+1:j]), ",", 2)[0])
+	n, err2 := strconv.Atoi(strings.SplitN(strings.TrimSpace(rest[j+1:]), ",", 2)[0])
+	if err1 != nil || err2 != nil {
+		return 0, 0, false
+	}
+	return o, n, true
 }
 
 // diffSummaryLines 权限模态 ≤3 行摘要(#50:单一渲染实现,复用同一 token)。
@@ -176,7 +201,10 @@ func runDiffViewer(s *screen, src *lineSource, oldText, newText string) {
 	}
 }
 
-// runDiffViewerText 从现成 diff 字符串打开查看器(权限模态入口,#50)。
+// runDiffViewerText 从现成 diff 字符串打开查看器(无原文时的回退入口)。
+// 评审修复:文本视图没有原文可 ParseAll,z 无法「展开」——真实入口(权限
+// 模态)现已带 Old/New 走 runDiffViewer;这里 z 改为切行号栏并如实标名,
+// 不再挂「z 展开」的空头承诺。
 func runDiffViewerText(s *screen, src *lineSource, text string) {
 	events := src.BeginOverlay()
 	defer src.EndOverlay()
@@ -184,13 +212,13 @@ func runDiffViewerText(s *screen, src *lineSource, text string) {
 	s.BeginFullscreen()
 	defer s.EndFullscreen()
 
-	expand, offset := false, 0
+	showNo, offset := true, 0
 	draw := func() {
-		lines := renderDiffText(text, true)
+		lines := renderDiffText(text, showNo)
 		s.BeginFrame()
 		defer s.EndFrame()
 		w, h := src.Width(), src.Height()
-		fmt.Fprint(out, viewerFrame(renderViewer([]viewTab{{Name: "diff · z 展开", Lines: lines}}, 0, offset, w, h)))
+		fmt.Fprint(out, viewerFrame(renderViewer([]viewTab{{Name: "diff · z 行号", Lines: lines}}, 0, offset, w, h)))
 	}
 	draw()
 	for ev := range events {
@@ -206,7 +234,7 @@ func runDiffViewerText(s *screen, src *lineSource, text string) {
 		case evEcho:
 			switch ev.Text {
 			case "z", "Z":
-				expand = !expand
+				showNo = !showNo
 				draw()
 			case "q", "Q":
 				return
@@ -215,7 +243,6 @@ func runDiffViewerText(s *screen, src *lineSource, text string) {
 			return
 		}
 	}
-	_ = expand // 文本视图无 ParseAll 可切,保留 z 键位形状
 }
 
 // diffTokenStyle 供测试/工具块展开复用:同一主题的 add 色。

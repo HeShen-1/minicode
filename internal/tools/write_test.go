@@ -75,6 +75,51 @@ func TestWriteFileAskFlow(t *testing.T) {
 	}
 }
 
+// 问询请求要携带变更前后原文(#50 全屏查看器,评审修复):折叠 Diff 恢复不出
+// 行号,查看器必须能从原文重渲染。未知档位 fail-safe 走 Ask,正好捕获请求。
+func TestWriteEditAskCarriesOriginals(t *testing.T) {
+	dir := t.TempDir()
+	var got *permission.Request
+	asker := func(req permission.Request, _ string) (bool, bool) {
+		got = &req
+		return false, false // 拒绝:不落盘,只验请求
+	}
+	gate := permission.NewGate(permission.Mode("bogus"), permission.Rules{}, asker, nil)
+
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("old body\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _ = NewWriteFile(dir, gate).Run(context.Background(), map[string]any{
+		"path": "a.txt", "content": "new body\n",
+	}); got == nil || got.Tool != "write_file" {
+		t.Fatalf("应捕获 write_file 请求, got %+v", got)
+	} else {
+		if got.OldText != "old body\n" || got.NewText != "new body\n" {
+			t.Fatalf("write_file 应带原文, got old=%q new=%q", got.OldText, got.NewText)
+		}
+		if got.Diff == "" || !strings.Contains(got.Diff, "+new body") {
+			t.Fatalf("展示 Diff 照旧, got %q", got.Diff)
+		}
+	}
+
+	got = nil
+	if err := os.WriteFile(filepath.Join(dir, "e.txt"), []byte("x=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reads := NewReadTracker()
+	if _, isErr := NewReadFileTracked(dir, gate, reads).Run(context.Background(),
+		map[string]any{"path": "e.txt"}); isErr {
+		t.Fatal("前置 read_file 失败")
+	}
+	if _, _ = NewEditFile(dir, gate, reads).Run(context.Background(), map[string]any{
+		"path": "e.txt", "old_string": "x=1", "new_string": "x=2",
+	}); got == nil || got.Tool != "edit_file" {
+		t.Fatalf("应捕获 edit_file 请求, got %+v", got)
+	} else if got.OldText != "x=1\n" || got.NewText != "x=2\n" {
+		t.Fatalf("edit_file 应带原文, got old=%q new=%q", got.OldText, got.NewText)
+	}
+}
+
 func TestRunCommandDeniedAndApproved(t *testing.T) {
 	dir := t.TempDir()
 	never := func(permission.Request, string) (bool, bool) { return false, false }

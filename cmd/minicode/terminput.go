@@ -19,6 +19,7 @@ package main
 
 import (
 	"bytes"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -211,63 +212,12 @@ func (p *inputParser) step() (int, *inputEvent) {
 		return 1, p.newline()
 	case b == 0x7f || b == 0x08: // 退格
 		return 1, p.erase()
-	case b == 0x04: // Ctrl-D:空行 = EOF,非空 = 删字(readline 语义)
-		if p.buf.Len() == 0 {
-			return 1, &inputEvent{Kind: evEOF}
-		}
-		if p.rich {
-			if p.buf.Delete() {
-				return 1, &inputEvent{Kind: evChanged}
-			}
-			return 1, nil
-		}
-		return 1, p.erase()
-	case b == 0x03: // Ctrl-C(#41):ISIG 已关,作为分级事件交给 dispatch
-		return 1, &inputEvent{Kind: evCtrlC}
-	case b == 0x0c: // Ctrl-L(#41):整屏重画信号,不进缓冲
-		return 1, &inputEvent{Kind: evCtrlL}
-	case b == 0x1f: // Ctrl-/(Ctrl-_)(#45):撤销
-		return 1, &inputEvent{Kind: evUndo}
-	case b == 0x07: // Ctrl-G(#45):外部编辑器改写缓冲
-		return 1, &inputEvent{Kind: evEditor}
 	case b == '\t': // Tab:补全事件,不进缓冲(制表符混进缓冲会炸框排版)
 		return 1, &inputEvent{Kind: evTab}
-	case b == 0x01: // Ctrl-A
-		if p.rich && p.buf.MoveHome() {
-			return 1, &inputEvent{Kind: evMove}
-		}
-		return 1, nil
-	case b == 0x05: // Ctrl-E
-		if p.rich && p.buf.MoveEnd() {
-			return 1, &inputEvent{Kind: evMove}
-		}
-		return 1, nil
-	case b == 0x0b: // Ctrl-K
-		if p.rich && p.buf.KillToEnd() {
-			return 1, &inputEvent{Kind: evChanged}
-		}
-		return 1, nil
-	case b == 0x15: // Ctrl-U
-		if p.rich && p.buf.KillToStart() {
-			return 1, &inputEvent{Kind: evChanged}
-		}
-		return 1, nil
-	case b == 0x17: // Ctrl-W
-		if p.rich && p.buf.KillWord() {
-			return 1, &inputEvent{Kind: evChanged}
-		}
-		return 1, nil
-	case b == 0x0f: // Ctrl-O:展开工具输出(有无 alt-screen 由 dispatch 决定)
-		return 1, &inputEvent{Kind: evCtrlO}
-	case b == 0x14: // Ctrl-T:#47:todo 全屏面板,交给主循环(它有 screen)
-		return 1, &inputEvent{Kind: evTodo}
-	case b == 0x12: // Ctrl-R:反向搜索(仅富编辑)
-		if p.rich {
-			return 1, &inputEvent{Kind: evCtrlR}
-		}
-		return 1, nil
-	case b < 0x20 && b != '\t': // 其余控制字符:忽略
-		return 1, nil
+	case b < 0x20:
+		// Ctrl 组合键:裸字节与 kitty CSI u(见 modsKeyEvent)共用同一分发,
+		// 两条到达路径的行为永远一致(评审修复 #3 的核心约束)。
+		return 1, p.ctrlEvent(b)
 	default: // 可见字节:按 rune 解码(跨块半截留到下次)
 		r, size := utf8.DecodeRune(p.pend)
 		if r == utf8.RuneError && size == 1 {
@@ -286,6 +236,167 @@ func (p *inputParser) step() (int, *inputEvent) {
 	}
 }
 
+// ctrlEvent 控制字节的统一分发(裸 Ctrl 键与 kitty CSI u 的 ctrl+key 都走这里)。
+// 未绑定的控制字节返回 nil = 吞掉。
+func (p *inputParser) ctrlEvent(b byte) *inputEvent {
+	switch b {
+	case 0x03: // Ctrl-C(#41):ISIG 已关,作为分级事件交给 dispatch
+		return &inputEvent{Kind: evCtrlC}
+	case 0x0c: // Ctrl-L(#41):整屏重画信号,不进缓冲
+		return &inputEvent{Kind: evCtrlL}
+	case 0x1f: // Ctrl-/(Ctrl-_)(#45):撤销
+		return &inputEvent{Kind: evUndo}
+	case 0x07: // Ctrl-G(#45):外部编辑器改写缓冲
+		return &inputEvent{Kind: evEditor}
+	case 0x04: // Ctrl-D:空行 = EOF,非空 = 删字(readline 语义)
+		if p.buf.Len() == 0 {
+			return &inputEvent{Kind: evEOF}
+		}
+		if p.rich {
+			if p.buf.Delete() {
+				return &inputEvent{Kind: evChanged}
+			}
+			return nil
+		}
+		return p.erase()
+	case 0x01: // Ctrl-A
+		if p.rich && p.buf.MoveHome() {
+			return &inputEvent{Kind: evMove}
+		}
+		return nil
+	case 0x05: // Ctrl-E
+		if p.rich && p.buf.MoveEnd() {
+			return &inputEvent{Kind: evMove}
+		}
+		return nil
+	case 0x0b: // Ctrl-K
+		if p.rich && p.buf.KillToEnd() {
+			return &inputEvent{Kind: evChanged}
+		}
+		return nil
+	case 0x15: // Ctrl-U
+		if p.rich && p.buf.KillToStart() {
+			return &inputEvent{Kind: evChanged}
+		}
+		return nil
+	case 0x17: // Ctrl-W
+		if p.rich && p.buf.KillWord() {
+			return &inputEvent{Kind: evChanged}
+		}
+		return nil
+	case 0x0f: // Ctrl-O:展开工具输出(有无 alt-screen 由 dispatch 决定)
+		return &inputEvent{Kind: evCtrlO}
+	case 0x14: // Ctrl-T:#47:todo 全屏面板,交给主循环(它有 screen)
+		return &inputEvent{Kind: evTodo}
+	case 0x12: // Ctrl-R:反向搜索(仅富编辑)
+		if p.rich {
+			return &inputEvent{Kind: evCtrlR}
+		}
+		return nil
+	}
+	return nil
+}
+
+// altEvent Alt+键的统一分发(ESC 前缀与 kitty CSI u 的 alt+key 都走这里)。
+// code 是键的 unicode 码点;未绑定返回 nil = 吞掉。
+func (p *inputParser) altEvent(code rune) *inputEvent {
+	switch code {
+	case 'b': // Alt+B
+		return &inputEvent{Kind: evWordLeft}
+	case 'f': // Alt+F
+		return &inputEvent{Kind: evWordRight}
+	case 'd': // Alt+D
+		return &inputEvent{Kind: evWordDelete}
+	case 0x7f, 0x08: // Alt+Backspace
+		return &inputEvent{Kind: evWordBackspace}
+	case 0x1f, '/': // Alt+/ (重做)
+		return &inputEvent{Kind: evRedo}
+	}
+	return nil
+}
+
+// modsKeyEvent 把「keycode + kitty 修饰值」还原成内部事件(kitty CSI u 与
+// xterm modifyOtherKeys 的公共映射)。mods 是 kitty 编码:1+位掩码
+// (shift=1→"2"、alt=2→"3"、ctrl=4→"5");1 或缺省 = 无修饰。
+// 返回 nil = 无绑定,整段吞掉。
+//
+// 评审修复(#36 的暗坑):termproto 开了 kitty disambiguate 后,Esc/Ctrl/Alt
+// 组合在 kitty/ghostty/wezterm/foot/iTerm2 里不再发裸字节,而是 CSI u 形式
+// ——此前只认 Shift/Alt+Enter 两种,主屏 Esc、Ctrl+C/L/G、Alt+B/F/D 全部
+// 静默失效。这里把常见组合映射回与裸字节同一套事件词汇。
+func (p *inputParser) modsKeyEvent(code, mods int) *inputEvent {
+	if mods < 1 {
+		mods = 1 // 防御:0 视为无修饰
+	}
+	mask := mods - 1
+	shift, alt, ctrl := mask&1 != 0, mask&2 != 0, mask&4 != 0
+	switch {
+	case !shift && !alt && !ctrl:
+		if code == 27 {
+			return &inputEvent{Kind: evEsc} // kitty disambiguate 下的 Esc 键
+		}
+		return nil // 可打印键不带修饰按文本到达,CSI u 形式无绑定
+	case shift && !alt && !ctrl:
+		switch code {
+		case 13:
+			return p.newline() // Shift+Enter(#40 同一路径)
+		case 9:
+			return &inputEvent{Kind: evShiftTab}
+		}
+		return nil
+	case alt && !shift && !ctrl:
+		if code == 13 {
+			return p.newline() // Alt+Enter
+		}
+		return p.altEvent(rune(code))
+	case ctrl && !shift && !alt:
+		switch code {
+		case 9, 10, 13:
+			return nil // Tab/Enter 的 ctrl 变体无绑定:吞,不与原生字节路径抢
+		case 47:
+			// Ctrl+/:裸字节与 Ctrl+O 同折叠为 0x0f 不可分;CSI u 保留了码点,
+			// 这里按 #45 的键位定义直接给撤销。
+			return &inputEvent{Kind: evUndo}
+		}
+		return p.ctrlEvent(byte(code & 0x1f))
+	}
+	return nil // 组合修饰(shift+ctrl 等)无绑定
+}
+
+// kittyKey 解析 kitty CSI u 参数(keycode[;mods[;event]])。
+func (p *inputParser) kittyKey(params string) *inputEvent {
+	f := strings.Split(params, ";")
+	if f[0] == "" {
+		return nil
+	}
+	code, err := strconv.Atoi(f[0])
+	if err != nil {
+		return nil
+	}
+	mods := 1
+	if len(f) > 1 && f[1] != "" {
+		if m, err := strconv.Atoi(f[1]); err == nil {
+			mods = m
+		}
+	}
+	// 第三段(event types/alternate keys)只在更高标志位才出现,忽略。
+	return p.modsKeyEvent(code, mods)
+}
+
+// momKey 解析 xterm modifyOtherKeys 的 CSI 27;<mods>;<code>~ 形式。
+func (p *inputParser) momKey(params string) *inputEvent {
+	f := strings.Split(params, ";")
+	if len(f) != 3 {
+		return nil
+	}
+	mods, err1 := strconv.Atoi(f[1])
+	code, err2 := strconv.Atoi(f[2])
+	if err1 != nil || err2 != nil {
+		return nil
+	}
+	return p.modsKeyEvent(code, mods)
+}
+
 // stepSearch 处理 Ctrl-R 搜索模式:可打印字符进搜索词,⏎ 采用,Esc 取消,
 // Ctrl-R 继续向更旧一条跳;方向键等其余按键吞掉(不污染搜索词)。
 func (p *inputParser) stepSearch() (int, *inputEvent) {
@@ -293,7 +404,8 @@ func (p *inputParser) stepSearch() (int, *inputEvent) {
 	switch {
 	case b == 0x1b:
 		n, ev := p.stepEscape()
-		if ev != nil && ev.Kind == evEsc {
+		// Esc 与 Ctrl+C(kitty CSI u 形式)都是取消;裸 0x03 在下面单列,两条路径语义一致。
+		if ev != nil && (ev.Kind == evEsc || ev.Kind == evCtrlC) {
 			return n, &inputEvent{Kind: evSearchCancel}
 		}
 		return n, nil
@@ -334,7 +446,12 @@ func (p *inputParser) stepModal() (int, *inputEvent) {
 	b := p.pend[0]
 	switch {
 	case b == 0x1b:
-		return p.stepEscape()
+		n, ev := p.stepEscape()
+		// 模态里 Ctrl+C = 取消当前层(等同 Esc,#41);kitty CSI u 形式在此对齐。
+		if ev != nil && (ev.Kind == evEsc || ev.Kind == evCtrlC) {
+			return n, &inputEvent{Kind: evEsc}
+		}
+		return n, nil
 	case b == '\r' || b == '\n':
 		if p.skipNL && b == '\n' {
 			p.skipNL = false
@@ -464,10 +581,10 @@ func (p *inputParser) stepEscape() (int, *inputEvent) {
 				return i + 1, &inputEvent{Kind: evHome}
 			case final == 'F':
 				return i + 1, &inputEvent{Kind: evEnd}
-			case final == 'u' && (params == "13;2" || params == "13;3"):
-				return i + 1, p.newline() // kitty Shift/Alt+Enter
-			case final == '~' && (params == "27;2;13" || params == "27;3;13"):
-				return i + 1, p.newline() // xterm modifyOtherKeys Shift/Alt+Enter
+			case final == 'u':
+				return i + 1, p.kittyKey(params) // kitty CSI u:通用键+修饰解析(评审修复)
+			case final == '~' && strings.HasPrefix(params, "27;"):
+				return i + 1, p.momKey(params) // xterm modifyOtherKeys 的 27;<mods>;<code>
 			case final == '~' && (params == "1" || params == "7"):
 				return i + 1, &inputEvent{Kind: evHome}
 			case final == '~' && (params == "4" || params == "8"):
@@ -508,17 +625,8 @@ func (p *inputParser) stepEscape() (int, *inputEvent) {
 		}
 		return 3, nil
 	default: // ESC + 单字节(Alt 键一类)
-		switch p.pend[1] {
-		case 'b': // Alt+B
-			return 2, &inputEvent{Kind: evWordLeft}
-		case 'f': // Alt+F
-			return 2, &inputEvent{Kind: evWordRight}
-		case 'd': // Alt+D
-			return 2, &inputEvent{Kind: evWordDelete}
-		case 0x7f, 0x08: // Alt+Backspace
-			return 2, &inputEvent{Kind: evWordBackspace}
-		case 0x1f, '/': // Alt+/ (重做)
-			return 2, &inputEvent{Kind: evRedo}
+		if ev := p.altEvent(rune(p.pend[1])); ev != nil {
+			return 2, ev
 		}
 		return 2, nil
 	}
