@@ -31,6 +31,20 @@ func TestTerminalProtocolNoop(t *testing.T) {
 	newTerminalProtocol(nil).Enable()
 }
 
+// $EDITOR 往返的协议让位(评审修复):Disable → Enable 必须能重新武装协议,
+// 编辑器退出时自发关掉的 bracketed paste 由此恢复。kitty 栈 push/pop 平衡。
+func TestTerminalProtocolRearmAfterEditor(t *testing.T) {
+	var buf bytes.Buffer
+	p := newTerminalProtocol(&buf)
+	p.Enable()
+	buf.Reset()
+	p.Disable() // 让位给 $EDITOR
+	p.Enable()  // 编辑器退出,重新武装
+	if got := buf.String(); got != modifyDisable+kittyDisable+pasteDisable+pasteEnable+kittyEnable+modifyEnable {
+		t.Fatalf("让位/重武装序列错: %q", got)
+	}
+}
+
 // 多行粘贴整段进缓冲,内部换行不是 Enter;超长粘贴不丢字。
 func TestPasteMultilineAndLarge(t *testing.T) {
 	p := newInputParser()

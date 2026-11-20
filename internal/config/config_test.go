@@ -664,6 +664,24 @@ func TestLoadUIExitGuardMs(t *testing.T) {
 	}
 }
 
+// [ui].at_attach_max_bytes(#44A):0/缺省=默认,负值点名报错(评审修复:
+// 此前负值静默回落默认,违反「非法值绝不静默吞」)。
+func TestLoadUIAtAttachMax(t *testing.T) {
+	writeToml(t, "[ui]\nat_attach_max_bytes = 1024\n")
+	spec, err := LoadUI()
+	if err != nil {
+		t.Fatalf("合法配置不该报错: %v", err)
+	}
+	if spec.AtAttachMax != 1024 {
+		t.Fatalf("want 1024, got %d", spec.AtAttachMax)
+	}
+
+	writeToml(t, "[ui]\nat_attach_max_bytes = -1\n")
+	if _, err := LoadUI(); err == nil || !strings.Contains(err.Error(), "at_attach_max_bytes") {
+		t.Fatalf("负值应点名报错, got %v", err)
+	}
+}
+
 // #48:命令超时缺省 60s,可显式配置,低于下限点名报错。
 func TestLoadAgentCommandTimeout(t *testing.T) {
 	writeToml(t, "[agent]\n")
@@ -707,5 +725,23 @@ func TestLoadAgentTodoTool(t *testing.T) {
 	spec, err = LoadAgent()
 	if err != nil || spec.TodoTool {
 		t.Fatalf("显式关闭, got %+v err=%v", spec, err)
+	}
+}
+
+// [agent].interactive_extra_commands(评审 #17):追加交互黑名单可配;
+// 带空格的项点名报错(每项必须是单个命令名)。
+func TestLoadAgentInteractiveExtra(t *testing.T) {
+	writeToml(t, "[agent]\ninteractive_extra_commands = [\"psql\", \"mysql\"]\n")
+	spec, err := LoadAgent()
+	if err != nil {
+		t.Fatalf("合法配置不该报错: %v", err)
+	}
+	if len(spec.InteractiveExtra) != 2 || spec.InteractiveExtra[0] != "psql" {
+		t.Fatalf("want [psql mysql], got %v", spec.InteractiveExtra)
+	}
+
+	writeToml(t, "[agent]\ninteractive_extra_commands = [\"git log\"]\n")
+	if _, err := LoadAgent(); err == nil || !strings.Contains(err.Error(), "interactive_extra_commands") {
+		t.Fatalf("带空格的项应点名报错, got %v", err)
 	}
 }

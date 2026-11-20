@@ -78,6 +78,9 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 	}
 
 	var res RunResult
+	// #47:plan 审批一个用户回合只弹一次(评审修复:此前声明在轮循环内,
+	// 每个模型轮都重置——「继续只读」后模型再写 todo 会连环重弹模态)。
+	planPaused := false
 	for turn := 1; turn <= a.MaxTurns; turn++ {
 		res.Turns = turn
 		if a.Events != nil {
@@ -146,7 +149,6 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 		}
 
 		um := llm.Message{Role: "user"}
-		planPaused := false // #47:一个回合里只有首次 todo 写触发计划审批,避免连弹
 		for _, tc := range gen.ToolCalls {
 			// 计时只服务进度行展示(v2):nil Chrome 路径照样测,但渲染层不用,
 			// 历史纯文本格式逐字节不变(评测口径)。

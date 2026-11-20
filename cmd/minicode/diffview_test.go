@@ -34,16 +34,13 @@ func TestRenderDiffTokens(t *testing.T) {
 	}
 }
 
-// #50:权限摘要 ≤3 行;展开 z 后全文比折叠版行数多。
+// #50:展开 z 后全文比折叠版行数多(模态 ≤3 行摘要在 permission_render,
+// 各自独立;此处钉住折叠/全展开的渲染行为)。
 func TestDiffSummaryAndExpand(t *testing.T) {
 	withTheme(t, theme.Spectrum())
 	var b strings.Builder
 	for i := 0; i < 40; i++ {
 		b.WriteString("line\n")
-	}
-	text := "-old\n+new\n"
-	if got := diffSummaryLines(text); len(got) > 3 {
-		t.Fatalf("摘要应 ≤3 行, got %d", len(got))
 	}
 	old, new := b.String(), strings.Replace(b.String(), "line\n", "LINE\n", 1)
 	folded := renderDiff(old, new, false, true)

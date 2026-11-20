@@ -169,3 +169,46 @@ func waitFor(t *testing.T, limit time.Duration, ok func() bool) {
 	}
 	t.Fatal("等待条件超时")
 }
+
+// 交互命令检测(评审修复):sudo/&&/sh -c 一类的常见逃逸都要拦下。
+func TestInteractiveCommandDetection(t *testing.T) {
+	r := NewCommandRunner()
+	deny := []string{
+		"vim file.go",             // 直接
+		"sudo vim /etc/hosts",     // sudo 前缀
+		"cd /tmp && top",          // 分段
+		"bash -c top",             // sh -c 无引号
+		"sh -c \"htop\"",          // sh -c 带引号
+		"bash -c 'watch ls'",      // 嵌套引号
+		"make || less log.txt",    // || 分段
+		"tail -f app.log",         // 跟随输出
+		"env PAGER=less less big", // env 前缀 + VAR= 对
+	}
+	for _, cmd := range deny {
+		if why := r.interactiveCommand(cmd); why == "" {
+			t.Errorf("%q 应被识别为交互命令", cmd)
+		}
+	}
+	allow := []string{
+		"echo hi", "go test ./...", "ls -la", "cat a.go | head -5",
+		"VAR=x ./run.sh", "topless scanner", // 词形相近但不是命令名
+	}
+	for _, cmd := range allow {
+		if why := r.interactiveCommand(cmd); why != "" {
+			t.Errorf("%q 不该被拦(%s)", cmd, why)
+		}
+	}
+}
+
+// 用户追加的交互命令黑名单(评审 #17:配置口)。
+func TestInteractiveExtraCommands(t *testing.T) {
+	r := NewCommandRunner(WithInteractiveExtra([]string{"psql", " /usr/bin/mysql "}))
+	for _, cmd := range []string{"psql -h db", "mysql -u root", "/usr/local/bin/psql"} {
+		if why := r.interactiveCommand(cmd); why == "" {
+			t.Errorf("%q 应被追加表拦下", cmd)
+		}
+	}
+	if why := r.interactiveCommand("echo psql"); why != "" {
+		t.Errorf("参数里出现命令名不该拦(%s)", why)
+	}
+}

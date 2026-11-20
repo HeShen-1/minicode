@@ -135,15 +135,6 @@ func parseHunkHeader(raw string) (oldNo, newNo int, ok bool) {
 	return o, n, true
 }
 
-// diffSummaryLines 权限模态 ≤3 行摘要(#50:单一渲染实现,复用同一 token)。
-func diffSummaryLines(text string) []string {
-	lines := renderDiffText(text, false)
-	if len(lines) > 3 {
-		return lines[:3]
-	}
-	return lines
-}
-
 // runDiffViewer 全屏 diff 查看器(#50):↑↓ 滚动,z 折叠/展开全部,q/Esc/⏎ 退出。
 // 大 diff 的虚拟滚动由 renderViewer 的 offset 窗口天然支持——只画可见行。
 func runDiffViewer(s *screen, src *lineSource, oldText, newText string) {

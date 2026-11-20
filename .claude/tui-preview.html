@@ -867,7 +867,7 @@ PHOSPHOR BUILD v0.1.0 · 60HZ · CRT-1</span>
   </div>
   <ul class="notes">
     <li><b>命名说明</b>:issue #50 写作 <code>diff_linenoe</code>,系笔误;本页与实现统一为 <code>diff_lineno</code>(配置同时兼容旧拼写别名,避免既有主题报错)。</li>
-    <li><b>单一实现</b>:<code>internal/diff.Parse</code> 产出带行号与 hunk 头的结构化行;权限模态 ≤3 行摘要、write/edit 工具块展开、Ctrl+O 全场查看器、全屏 diff 查看器四处只消费这一个渲染函数。</li>
+    <li><b>单一实现</b>:<code>internal/diff.Parse</code> 产出带行号与 hunk 头的结构化行;write/edit 工具块展开、Ctrl+O 全场查看器、全屏 diff 查看器三处只消费这一个渲染函数;权限模态的 ≤3 行摘要走独立的紧凑渲染(Ok/Err 令牌),有 diff 时「Enter 看完整 diff」进全屏查看器从原文重渲染。</li>
     <li><b>折叠</b>:默认每个变更块 ±3 行上下文;<code>z</code> 展开/收起全部;省略处用 <code>…</code> 占位。大 diff(&gt;500 行)只渲染可见窗,块模型天然支持,滚动不卡。</li>
     <li><b>权限模态</b>:维持 ≤3 行摘要;选中「查看完整 diff」按 Enter 进全屏,Esc 返回且选中态不丢。<code>y/a/N</code> 直按保持原义。</li>
     <li><b>字节契约</b>:plain / 非 TTY / 评测路径不出令牌色、不出行号栏;新增视觉只在 TTY + alt-screen + 非 plain 主题生效。非法颜色启动时点名报错,绝不静默吞。</li>

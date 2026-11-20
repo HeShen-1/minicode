@@ -2,12 +2,16 @@
 // 新配置优先进 internal/config/ 新文件(AGENTS.md 模块规模条款)。
 package config
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // agentSpec 是 [agent] 段的解码目标。键用指针以区分「缺省」与「显式 0」。
 type agentSpec struct {
-	CommandTimeoutMS *int  `toml:"command_timeout_ms"` // #48:run_command 超时毫秒;缺省 60000,下限 5000
-	TodoTool         *bool `toml:"todo_tool"`          // #47:todo 工具开关;缺省 true
+	CommandTimeoutMS *int     `toml:"command_timeout_ms"`       // #48:run_command 超时毫秒;缺省 60000,下限 5000
+	TodoTool         *bool    `toml:"todo_tool"`                // #47:todo 工具开关;缺省 true
+	InteractiveExtra []string `toml:"interactive_extra_commands"` // 评审 #17:追加的交互命令黑名单;内置表不可移除
 }
 
 const (
@@ -36,11 +40,23 @@ func LoadAgent() (AgentSpec, error) {
 	if fc.Agent.TodoTool != nil {
 		todoTool = *fc.Agent.TodoTool
 	}
-	return AgentSpec{CommandTimeoutMS: timeout, TodoTool: todoTool}, nil
+	var extra []string
+	for _, name := range fc.Agent.InteractiveExtra {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if strings.ContainsAny(name, " \t") {
+			return AgentSpec{}, fmt.Errorf("agent.interactive_extra_commands 的每一项必须是单个命令名( got %q)", name)
+		}
+		extra = append(extra, name)
+	}
+	return AgentSpec{CommandTimeoutMS: timeout, TodoTool: todoTool, InteractiveExtra: extra}, nil
 }
 
 // AgentSpec 是 LoadAgent 的导出形态(缺省已解析)。
 type AgentSpec struct {
 	CommandTimeoutMS int
 	TodoTool         bool
+	InteractiveExtra []string
 }

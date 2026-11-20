@@ -140,7 +140,9 @@ func (s *screen) ExitAlt() {
 		return
 	}
 	s.alt = false
-	_, _ = io.WriteString(s.color, "\x1b[?25h\x1b[?1049l")
+	// CSI r 复位滚动区(评审修复):DECSTBM 在 xterm 系终端跨屏幕缓冲存续,
+	// 只发 ?1049l 回主屏会带着 alt 里设的滚动区——与 Teardown 同款收尾。
+	_, _ = io.WriteString(s.color, "\x1b[?25h\x1b[r\x1b[?1049l")
 }
 
 // BeginFullscreen 把屏幕临时让给全屏子视图(查看器)。两种起点都必须可逆:

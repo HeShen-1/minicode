@@ -93,3 +93,27 @@ func TestPlanHookApproveAndNone(t *testing.T) {
 		})
 	}
 }
+
+// 评审修复:plan 审批一个用户回合只弹一次。「继续只读」后,后续模型轮再写
+// todo 不重弹模态(此前 planPaused 声明在轮循环内,每轮重置导致连环弹)。
+func TestPlanHookPauseOncePerRun(t *testing.T) {
+	var runs int
+	h := &recordingPlanHook{dec: PlanContinueReadOnly}
+	a := planAgent(h, &runs)
+	todo := llm.ToolCall{ID: "c1", Name: "todo", Input: map[string]any{
+		"items": []any{map[string]any{"content": "重构 A", "status": "pending"}},
+	}}
+	a.Model = &scriptModel{results: []llm.Result{
+		{ToolCalls: []llm.ToolCall{todo}, Usage: llm.Usage{Input: 1}},
+		{ToolCalls: []llm.ToolCall{todo}, Usage: llm.Usage{Input: 2}},
+		{Text: "完成", Usage: llm.Usage{Input: 3}},
+	}}
+	msgs := []llm.Message{{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "go"}}}}
+	a.Run(context.Background(), &msgs)
+	if h.calls != 1 {
+		t.Fatalf("整个回合只应弹一次审批, got %d", h.calls)
+	}
+	if runs != 2 {
+		t.Fatalf("只读决策下 todo 照常执行两次, got %d", runs)
+	}
+}

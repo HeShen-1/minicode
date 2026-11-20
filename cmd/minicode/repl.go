@@ -186,6 +186,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	cmdRunner := tools.NewCommandRunner(
 		tools.WithCommandTimeout(time.Duration(agentCfg.CommandTimeoutMS)*time.Millisecond),
 		tools.WithCommandHooks(cmdHooks),
+		tools.WithInteractiveExtra(agentCfg.InteractiveExtra), // 评审 #17:交互黑名单配置口
 	)
 	// toolset 工厂(#22):主 registry 与 task 子代理共用同一工厂——工具进工厂,
 	// 主会话与子代理两端同享(子代理侧 task 已剔除,禁止嵌套 spawn)。
@@ -616,9 +617,13 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			case <-src.Editors(): // #45:Ctrl-G 外部编辑器改写缓冲
 				src.ClearBox() // 让编辑器独占终端
 				src.SuspendReader()
+				// 协议让位(评审修复):编辑器退出时会自发关 bracketed paste,
+				// 而 proto.on 仍真——不重新 Enable,多行粘贴从此逐行提交。
+				src.proto.Disable()
 				if text, ok := openInputEditor(src.Current(), scr.writer()); ok {
 					src.SetBufferText(text) // 整块替换,记为一步撤销
 				}
+				src.proto.Enable()
 				src.ResumeReader()
 				continue // 回到循环顶重画框
 			case <-src.Todos(): // #47:Ctrl-T 全屏 todo 面板

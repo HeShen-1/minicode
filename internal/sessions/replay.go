@@ -51,39 +51,6 @@ func Replay(r io.Reader) ([]llm.Message, error) {
 	return msgs, nil
 }
 
-// RewindTotals 从事件流重放累计口径(#51):最后一条 rewind 标记的绝对计数优先,
-// 否则把全部 turn_end 求和(旧文件兼容)。undo 后状态行 tokens/turn 据此回退。
-func RewindTotals(r io.Reader) (turns, in, out, cacheRead, cacheCreate int, err error) {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
-	line := 0
-	marked := false
-	for sc.Scan() {
-		line++
-		var ev event
-		if e := json.Unmarshal(sc.Bytes(), &ev); e != nil {
-			err = fmt.Errorf("第 %d 行不是合法事件: %w", line, e)
-			return
-		}
-		switch {
-		case ev.Type == "rewind":
-			turns, in, out = ev.RewindTurns, ev.RewindIn, ev.RewindOut
-			cacheRead, cacheCreate = ev.RewindCacheRead, ev.RewindCacheCreation
-			marked = true
-		case !marked && ev.Type == "turn_end" && ev.Usage != nil:
-			turns++
-			in += ev.Usage.Input
-			out += ev.Usage.Output
-			cacheRead += ev.Usage.CacheRead
-			cacheCreate += ev.Usage.CacheCreation
-		}
-	}
-	if e := sc.Err(); e != nil {
-		err = fmt.Errorf("读事件流: %w", e)
-	}
-	return
-}
-
 // splice 把 compact 事件落实为历史替换:msgs[:from] + replacement + msgs[to:]。
 // 范围越界 = 文件损坏,显式报错绝不静默吞。
 func splice(msgs []llm.Message, ev event) ([]llm.Message, error) {

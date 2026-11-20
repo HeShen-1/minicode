@@ -85,3 +85,22 @@ func TestScreenNoTTYStripsSGR(t *testing.T) {
 		t.Fatalf("非 TTY 应剥色: %q", got)
 	}
 }
+
+// ExitAlt 也必须复位滚动区(评审修复):DECSTBM 跨屏幕缓冲存续,
+// 缩窗退 line-mode 后主屏不能带着 alt 里设的滚动区。
+func TestScreenExitAltResetsScrollRegion(t *testing.T) {
+	var buf bytes.Buffer
+	s := newScreenProfile(&buf, colorprofile.TrueColor)
+	s.EnterAlt(2, 20)
+	buf.Reset()
+	s.ExitAlt()
+	want := "\x1b[?25h" + scrollAll + "\x1b[?1049l"
+	if buf.String() != want {
+		t.Fatalf("ExitAlt 顺序错:\n got %q\nwant %q", buf.String(), want)
+	}
+	buf.Reset()
+	s.ExitAlt() // 幂等
+	if buf.Len() != 0 {
+		t.Fatalf("重复 ExitAlt 应零字节, got %q", buf.String())
+	}
+}

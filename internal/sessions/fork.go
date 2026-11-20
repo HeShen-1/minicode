@@ -97,6 +97,8 @@ func fuzzySubsequence(s, q string) bool {
 }
 
 // Preview 返回 3 行摘要(#52 /resume 选中项底部预览):首问 / 最近一问一答 / 轮数与时间/模型。
+// 评审修复:与 Replay 同款 rewind 回退——undo 之后预览不得显示已撤销的问题
+// 与虚高的轮数(最后一条 rewind 标记决定有效前缀与累计口径)。
 func Preview(root, cwd, id string) []string {
 	path, err := ResolvePath(root, cwd, id)
 	if err != nil {
@@ -109,7 +111,12 @@ func Preview(root, cwd, id string) []string {
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
-	var first, lastUser, lastAnswer, model string
+	type pvMsg struct {
+		role string
+		text string
+	}
+	var msgs []pvMsg
+	var model string
 	var started time.Time
 	var turns int
 	for sc.Scan() {
@@ -120,19 +127,30 @@ func Preview(root, cwd, id string) []string {
 		switch {
 		case ev.Type == "session_meta":
 			model, started = ev.Model, zeroIfNil(ev.StartedAt)
+		case ev.Type == "message" && ev.Message != nil:
+			msgs = append(msgs, pvMsg{ev.Message.Role, firstBlockText(*ev.Message)})
 		case ev.Type == "turn_end":
 			turns++
-		case ev.Type == "message" && ev.Message != nil && ev.Message.Role == "user":
-			if text := firstBlockText(*ev.Message); text != "" {
-				if first == "" {
-					first = text
-				}
-				lastUser = text
+		case ev.Type == "rewind": // 每问结束/undo/redo 都写检查点:就地回退
+			if ev.RewindKeep >= 0 && ev.RewindKeep <= len(msgs) {
+				msgs = msgs[:ev.RewindKeep]
 			}
-		case ev.Type == "message" && ev.Message != nil && ev.Message.Role == "assistant":
-			if text := firstBlockText(*ev.Message); text != "" {
-				lastAnswer = text
+			turns = ev.RewindTurns
+		}
+	}
+	var first, lastUser, lastAnswer string
+	for _, m := range msgs {
+		if m.text == "" {
+			continue
+		}
+		switch m.role {
+		case "user":
+			if first == "" {
+				first = m.text
 			}
+			lastUser = m.text
+		case "assistant":
+			lastAnswer = m.text
 		}
 	}
 	clip := func(s string) string {

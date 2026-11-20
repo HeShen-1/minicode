@@ -1,6 +1,8 @@
 package sessions
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -32,17 +34,47 @@ func TestRewindReplay(t *testing.T) {
 	}
 }
 
-// #51:累计口径与 reads 随 rewind 回退(状态行/stats 不重复计数)。
+// #51:累计口径与 reads 随 rewind 回退(stats 不重复计数)。
+// 评审修复:rewind 计数口径的真值在 stats.go 的 collectFile(上线路径),
+// 这里直接钉它;reads 走 Replay,被回退段的 read_file 调用自然不算数。
 func TestRewindTotalsAndReads(t *testing.T) {
+	writeEvents := func(content string) string {
+		path := filepath.Join(t.TempDir(), "s.jsonl")
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
 	undone := twoQuestions + `{"type":"rewind","ts":"2026-11-20T00:00:07Z","rewind_keep":1,"rewind_turns":1,"rewind_in":10,"rewind_out":2}` + "\n"
-	turns, in, out, _, _, err := RewindTotals(strings.NewReader(undone))
-	if err != nil || turns != 1 || in != 10 || out != 2 {
-		t.Fatalf("rewind 后计数不对: %d %d %d err=%v", turns, in, out, err)
+	rec, err := collectFile(writeEvents(undone))
+	if err != nil {
+		t.Fatal(err)
 	}
-	turns, in, out, _, _, err = RewindTotals(strings.NewReader(twoQuestions))
-	if err != nil || turns != 2 || in != 30 || out != 7 {
-		t.Fatalf("旧文件计数不对: %d %d %d err=%v", turns, in, out, err)
+	if rec.Input != 10 || rec.Output != 2 {
+		t.Fatalf("rewind 后计数不对: in=%d out=%d", rec.Input, rec.Output)
 	}
+
+	rec, err = collectFile(writeEvents(twoQuestions))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Input != 30 || rec.Output != 7 {
+		t.Fatalf("旧文件计数不对: in=%d out=%d", rec.Input, rec.Output)
+	}
+
+	// undo 后再问新问题:标记的绝对计数覆盖,其后的 turn_end 从回退点续算。
+	requed := undone +
+		`{"type":"message","ts":"2026-11-20T00:00:08Z","message":{"role":"user","blocks":[{"type":"text","text":"q3"}]}}` + "\n" +
+		`{"type":"message","ts":"2026-11-20T00:00:09Z","message":{"role":"assistant","blocks":[{"type":"text","text":"a3"}]}}` + "\n" +
+		`{"type":"turn_end","ts":"2026-11-20T00:00:10Z","turn":2,"usage":{"input":15,"output":3}}` + "\n"
+	rec, err = collectFile(writeEvents(requed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Input != 25 || rec.Output != 5 {
+		t.Fatalf("undo 后新问应从回退点续算: in=%d out=%d", rec.Input, rec.Output)
+	}
+
 	// reads 走 Replay:被回退段的 read_file 调用自然不算数
 	withRead := twoQuestions + `{"type":"message","ts":"2026-11-20T00:00:06Z","message":{"role":"assistant","blocks":[{"type":"tool_call","id":"c","name":"read_file","input":{"path":"x.go"}}]}}` + "\n" +
 		`{"type":"rewind","ts":"2026-11-20T00:00:07Z","rewind_keep":1,"rewind_turns":1,"rewind_in":10,"rewind_out":2}` + "\n"

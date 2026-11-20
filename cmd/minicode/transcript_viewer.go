@@ -377,7 +377,10 @@ func runTranscriptViewer(s *screen, src *lineSource, trans *transcript, tool *to
 				return
 			case "v": // #43:导出临时 md + $EDITOR
 				src.SuspendReader() // 编辑器独占 stdin(评审 P1),退出后收回
+				// 协议让位同 Ctrl-G(评审修复):编辑器自发关 paste,回来要重开。
+				src.proto.Disable()
 				openTranscriptEditor(st.rows, s, renderTranscriptView(st, w, h, statusTheme, ""))
+				src.proto.Enable()
 				src.ResumeReader()
 				draw()
 			}

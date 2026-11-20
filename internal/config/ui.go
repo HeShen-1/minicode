@@ -12,7 +12,7 @@ type uiSpec struct {
 	ExitGuardMs    int    `toml:"exit_guard_ms"`        // #41:两段式 Ctrl-C 退出确认窗口毫秒;0=默认 2000
 	PasteFoldMin   *int   `toml:"paste_fold_min_lines"` // #40:粘贴折叠阈值;nil=默认 5,显式 0=关闭
 	ShowKeyHints   *bool  `toml:"show_key_hints"`       // #42:框底键位行开关;nil/true=显示
-	AtAttachMax    int    `toml:"at_attach_max_bytes"`  // #44A:单附件上限;<=0=默认 32768
+	AtAttachMax    int    `toml:"at_attach_max_bytes"`  // #44A:单附件上限;0=默认 32768,负数报错
 	BangShell      *bool  `toml:"bang_shell"`           // #44B:! shell 模式;nil/true=开
 	SetTitle       *bool  `toml:"set_title"`            // #46:OSC 0 终端标题;nil/true=开
 	Bell           string `toml:"bell"`                 // #46:always|never;空=always
@@ -51,7 +51,10 @@ func LoadUI() (UISpec, error) {
 		showHints = *fc.UI.ShowKeyHints
 	}
 	atMax := fc.UI.AtAttachMax
-	if atMax <= 0 {
+	if atMax < 0 { // 评审修复:负值点名报错,与同段兄弟键一致,不静默回落
+		return UISpec{}, fmt.Errorf("ui.at_attach_max_bytes 不能为负( got %d)", atMax)
+	}
+	if atMax == 0 {
 		atMax = DefaultAtAttachMaxBytes
 	}
 	bangShell := true

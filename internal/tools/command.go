@@ -28,11 +28,12 @@ type CommandHooks interface {
 // CommandRunner 持有 run_command 的跨调用状态(#48):超时、后台任务表、显示回调。
 // 它是工厂——gate 由 NewTool 时传入,父/子代理各用各的档位。
 type CommandRunner struct {
-	timeout time.Duration
-	bg      *BackgroundJobs
-	hooks   CommandHooks
-	nextID  int
-	mu      sync.Mutex
+	timeout    time.Duration
+	bg         *BackgroundJobs
+	hooks      CommandHooks
+	extraIact  map[string]string // 用户追加的交互命令(评审 #17:黑名单不再硬编码)
+	nextID     int
+	mu         sync.Mutex
 }
 
 // CommandOption 配置 CommandRunner 的可选口子(#48)。
@@ -46,6 +47,19 @@ func WithCommandTimeout(d time.Duration) CommandOption {
 // WithCommandHooks 注入显示层回调(#48);nil = 不流式。
 func WithCommandHooks(h CommandHooks) CommandOption {
 	return func(r *CommandRunner) { r.hooks = h }
+}
+
+// WithInteractiveExtra 追加交互命令黑名单(评审 #17:可配置口)。
+// 追加语义:内置表是不可移除的安全底线,用户只能往上加项目专属命令。
+func WithInteractiveExtra(names []string) CommandOption {
+	return func(r *CommandRunner) {
+		if r.extraIact == nil {
+			r.extraIact = make(map[string]string, len(names))
+		}
+		for _, n := range names {
+			r.extraIact[filepath.Base(strings.TrimSpace(n))] = "用户配置的交互命令"
+		}
+	}
 }
 
 // NewCommandRunner 造一个 runner:默认 60s 超时(与历史硬编码同口径)。
@@ -108,7 +122,7 @@ func (r *CommandRunner) run(ctx context.Context, base string, gate *permission.G
 			return "用户拒绝执行该命令。", false
 		}
 	}
-	if why := interactiveCommand(command); why != "" {
+	if why := r.interactiveCommand(command); why != "" {
 		return fmt.Sprintf("错误: 命令 %q 需要交互式终端(TTY:%s),minicode 不分配 PTY,请改用非交互方式。", command, why), true
 	}
 
@@ -120,6 +134,7 @@ func (r *CommandRunner) run(ctx context.Context, base string, gate *permission.G
 	cmd := exec.Command("sh", "-c", command)
 	cmd.Dir = base
 	configureProcessGroup(cmd)
+	hardenProcess(cmd) // Linux:Pdeathsig 防 minicode 崩溃留孤儿(#48)
 	stdout := &streamCollector{hooks: r.hooks, jobID: jobID}
 	stderr := &streamCollector{hooks: r.hooks, jobID: jobID}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
@@ -254,6 +269,8 @@ func (c *streamCollector) tail(n int) []string {
 
 // interactiveCommands 需要 TTY 才能工作的命令(#48):minicode 不分配 PTY,
 // 直接拒绝并说明,避免命令挂死等超时。键是命令名(filepath.Base 后)。
+// 评审 #17:这是安全底线(不可配置移除);项目专属命令经
+// [agent].interactive_extra_commands 追加(WithInteractiveExtra)。
 var interactiveCommands = map[string]string{
 	"top": "全屏进程监视器", "htop": "全屏进程监视器", "btop": "全屏进程监视器",
 	"vim": "全屏编辑器", "vi": "全屏编辑器", "nvim": "全屏编辑器", "nano": "全屏编辑器", "emacs": "全屏编辑器",
@@ -261,12 +278,37 @@ var interactiveCommands = map[string]string{
 	"watch": "全屏周期刷新", "ssh": "远程交互会话", "tmux": "终端复用器", "screen": "终端复用器",
 }
 
+// interactiveShellNames 会把后续字符串当命令跑的 shell(#48):解开一层再查。
+var interactiveShellNames = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true}
+
 // interactiveCommand 识别需要 TTY 的命令(#48);拒绝时返回原因,否则空串。
-// 只查首个非赋值 token( skipping VAR=x 与绝对路径 ),不做 shell 全解析。
-func interactiveCommand(command string) string {
-	fields := strings.Fields(strings.TrimSpace(command))
-	for len(fields) > 0 && strings.Contains(fields[0], "=") {
-		fields = fields[1:]
+// 评审修复:此前「只查首个非赋值 token」漏掉 sudo vim、cd x && vim、
+// bash -c top 一类——按 ;/&&/||/| 分段逐段查,剥 sudo/env/nice/nohup 前缀,
+// 解开一层 sh -c "…"。仍是启发式(不做完整 shell 解析),但常见逃逸都堵上。
+func (r *CommandRunner) interactiveCommand(command string) string {
+	for _, seg := range strings.FieldsFunc(command, func(c rune) bool {
+		return c == ';' || c == '&' || c == '|'
+	}) {
+		if why := r.interactiveSegment(seg, 0); why != "" {
+			return why
+		}
+	}
+	return ""
+}
+
+func (r *CommandRunner) interactiveSegment(seg string, depth int) string {
+	fields := strings.Fields(strings.TrimSpace(seg))
+	for len(fields) > 0 { // VAR=x 与 sudo/env/nice/nohup 都不是命令本体
+		b := filepath.Base(fields[0])
+		if strings.Contains(fields[0], "=") {
+			fields = fields[1:]
+			continue
+		}
+		if b == "sudo" || b == "env" || b == "nice" || b == "nohup" {
+			fields = fields[1:]
+			continue
+		}
+		break
 	}
 	if len(fields) == 0 {
 		return ""
@@ -274,6 +316,16 @@ func interactiveCommand(command string) string {
 	name := filepath.Base(fields[0])
 	if why, ok := interactiveCommands[name]; ok {
 		return why
+	}
+	if why, ok := r.extraIact[name]; ok {
+		return why
+	}
+	if interactiveShellNames[name] && depth < 2 {
+		for i := 1; i < len(fields); i++ {
+			if fields[i] == "-c" && i+1 < len(fields) {
+				return r.interactiveSegment(strings.Trim(fields[i+1], `"'`), depth+1)
+			}
+		}
 	}
 	if name == "tail" {
 		for _, f := range fields[1:] {
