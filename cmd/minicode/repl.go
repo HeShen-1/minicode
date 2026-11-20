@@ -18,7 +18,6 @@ import (
 	"github.com/HeShen-1/minicode/internal/history"
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/mdrender"
-	"github.com/HeShen-1/minicode/internal/mcp"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/sessions"
 	"github.com/HeShen-1/minicode/internal/task"
@@ -135,25 +134,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	if err != nil {
 		return fmt.Errorf("permissions 配置: %w", err)
 	}
-	ask := func(req permission.Request, reason string) (bool, bool) {
-		// TTY:模态/文本三段式由行源接管,按键不进编辑缓冲;非 TTY
-		// (管道/评测)仍从行通道读,EOF = 拒绝,fail-safe。
-		if src.IsTTY() {
-			return src.AskPermission(req, reason)
-		}
-		l, ok := <-lines
-		if !ok {
-			return false, false
-		}
-		switch strings.ToLower(strings.TrimSpace(l)) {
-		case "y":
-			return true, false // 一次
-		case "a":
-			return true, true // 总是:命令规则永久落项目配置,文件批准仅本会话
-		default:
-			return false, false
-		}
-	}
+	ask := askDecision(src, lines) // TTY 走模态;管道/评测读行,EOF = 拒绝
 	gate := permission.NewGate(mode, rules, ask, config.AppendAllowCommands)
 	// read-before-edit 登记簿(#20):活会话由 read_file 喂,resume 时从
 	// 事件流继承(feedReads);edit_file 动手前查同一本簿。
@@ -254,13 +235,11 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	}))
 	// #57:MCP server(无配置零开销):启动时发现工具清单注入 prompt,
 	// 发现完即停进程;首次调用才真正 spawn(惰性)。
-	mcpCfg, err := config.LoadMCP()
+	mcpMgr, mcpTools, err := setupMCP(gate)
 	if err != nil {
 		return fmt.Errorf("mcp 配置: %w", err)
 	}
-	mcpMgr := mcp.NewManager(mcpCfg)
-	mcpMgr.Discover()
-	parentTools = append(parentTools, mcpMgr.ToolDefs(gate)...)
+	parentTools = append(parentTools, mcpTools...)
 	reg := tools.NewRegistry(parentTools...)
 	meta := sessions.CollectMeta()
 	metaPtr := &meta       // /model 热切同步已开会话元信息(#33 评审 #3)
@@ -360,31 +339,10 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			refreshBoxStatus()
 		},
 	}
-	// effort 动效(#33):思考开启时底栏 effort 段旋转帧(400ms/帧);
+	// effort 动效(#33):思考开启时底栏 effort 段旋转帧(400ms/帧),
 	// 框不在场 Redraw 自行 no-op;repl 退出即停。
-	stopTick := make(chan struct{})
-	if bx != nil {
-		go func() {
-			tk := time.NewTicker(400 * time.Millisecond)
-			defer tk.Stop()
-			for {
-				select {
-				case <-stopTick:
-					return
-				case <-tk.C:
-					if (effortPtr == nil || *effortPtr == "" || *effortPtr == "off") && !bx.GaugeActive() {
-						continue // effort 关且数轴没开:不动
-					}
-					effortTick++
-					snap, w := bx.StatusSnapshot()
-					if w > 0 {
-						bx.SetStatusText(renderStatusLineW(snap, w))
-						src.ReDrawCurrent()
-					}
-				}
-			}
-		}()
-		defer close(stopTick)
+	if stopTicker := startEffortTicker(bx, effortPtr, src); stopTicker != nil {
+		defer stopTicker()
 	}
 	messages := []llm.Message{}                   // 跨轮历史:模型唯一的记忆
 	shell := shellState{enabled: uiCfg.BangShell} // #44B
@@ -394,21 +352,14 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		if err := resumeInto(scr.writer(), &messages, reads, base, resumeID); err != nil {
 			return err
 		}
-		// #47:resume 重放恢复 todo 面板状态(静默 Load,不重写事件流)。
-		if path, err := sessions.ResolvePath(sessions.Dir(), base, resumeID); err == nil {
-			// #53 A:续写原会话文件——新事件追加进去,真相不分裂成两个 JSONL。
-			if err := rec.Adopt(path); err != nil {
-				fmt.Fprintf(scr.writer(), "警告: 接管会话文件失败(%v),新对话将另开新文件\n", err)
-			}
-			if f, err := os.Open(path); err == nil {
-				if items, e := sessions.TodoState(f); e == nil {
-					todoStore.Load(items)
-					if rs.inAlt() {
-						rs.drawHeader()
-					}
-				}
-				f.Close()
-			}
+		// #53 A:续写原会话文件——新事件追加进去,真相不分裂成两个 JSONL;
+		// #47:todo 面板状态随事件流恢复(静默 Load,不重写事件流)。
+		adoptErr, todoLoaded := adoptSession(rec, todoStore, base, resumeID)
+		if adoptErr != nil {
+			fmt.Fprintf(scr.writer(), "警告: 接管会话文件失败(%v),新对话将另开新文件\n", adoptErr)
+		}
+		if todoLoaded && rs.inAlt() {
+			rs.drawHeader()
 		}
 	}
 
@@ -499,41 +450,10 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	}
 	customCmdWarned := false
 
-	// #51:undo/redo 栈(栈深 10)+ 恢复动作。undo 不碰文件系统、不收回权限授权。
-	undoStack, redoStack := rewindStack{}, rewindStack{}
-	checkpoint := func() {
-		rec.Checkpoint(len(messages), status.Turn, status.TokensIn, status.TokensOut,
-			status.CacheRead, status.CacheCreation)
-	}
-	doUndo := func() string {
-		snap, ok := undoStack.pop()
-		if !ok {
-			return ""
-		}
-		redoStack.push(snapshotRewind(messages, reads, status))
-		restoreRewind(&messages, reads, &status, snap)
-		// #53 B:undo/redo 落 restore 事件(恢复态整段直存),不再用条数检查点——
-		// compact 会 splice 改写历史,条数跨压缩必错位;直存让 --resume 重放
-		// 与内存态逐消息相等。
-		rec.Restore(messages, status.Turn, status.TokensIn, status.TokensOut,
-			status.CacheRead, status.CacheCreation)
-		refreshBoxStatus()
-		return fmt.Sprintf("已撤销最近一问,历史回到 %d 条消息(turn %d)。文件系统改动不回滚,请配合 git 检查点;会话内 always-allow 授权保留。",
-			len(messages), status.Turn)
-	}
-	doRedo := func() string {
-		snap, ok := redoStack.pop()
-		if !ok {
-			return ""
-		}
-		undoStack.push(snapshotRewind(messages, reads, status))
-		restoreRewind(&messages, reads, &status, snap)
-		rec.Restore(messages, status.Turn, status.TokensIn, status.TokensOut, // #53 B:同 undo
-			status.CacheRead, status.CacheCreation)
-		refreshBoxStatus()
-		return fmt.Sprintf("已重做一问,历史恢复到 %d 条消息(turn %d)。", len(messages), status.Turn)
-	}
-	slash.undo, slash.redo = doUndo, doRedo
+	// #51/#53 B:undo/redo 控制面(栈深 10;restore 事件整段直存,跨压缩
+	// 的多级 undo 重放与内存态逐消息相等)。undo 不碰文件系统、不收回权限授权。
+	rwc := newRewindCtl(rec, &messages, reads, &status, refreshBoxStatus)
+	slash.undo, slash.redo = rwc.undo, rwc.redo
 	// #54:/init 扫描项目生成 AGENTS.md 模板(一次模型调用,不污染会话事件流)。
 	// 取 ag.Model 而非启动 model:/model 热切后 /init 跟随当前后端。
 	slash.doInit = func() string { return runInit(ag.Model, base) }
@@ -546,18 +466,10 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		if err := resumeInto(scr.writer(), &messages, reads, base, id); err != nil {
 			return "续聊失败: " + err.Error()
 		}
-		undoStack, redoStack = rewindStack{}, rewindStack{}
-		if path, e := sessions.ResolvePath(sessions.Dir(), base, id); e == nil {
-			// #53 A:续写原会话文件(与 --resume 同一语义);失败降级新文件并点名。
-			if e := rec.Adopt(path); e != nil {
-				return "已重建历史,但接管会话文件失败(将另开新文件): " + e.Error()
-			}
-			if f, e := os.Open(path); e == nil {
-				if items, e := sessions.TodoState(f); e == nil {
-					todoStore.Load(items)
-				}
-				f.Close()
-			}
+		rwc.reset()
+		// #53 A:续写原会话文件(与 --resume 同一语义);失败降级新文件并点名。
+		if adoptErr, _ := adoptSession(rec, todoStore, base, id); adoptErr != nil {
+			return "已重建历史,但接管会话文件失败(将另开新文件): " + adoptErr.Error()
 		}
 		return fmt.Sprintf("已续最近会话 %s(重建 %d 条历史,续写同一文件)。", id, len(messages))
 	}
@@ -742,8 +654,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		// #44A:@ 引用展开(TTY/管道同一语义):附件正文进消息与事件流,模型收全文。
 		userText, _ := expandAtMessage(q, base, uiCfg.AtAttachMax)
 		// #51:提问前压入撤销快照;新问清空 redo 栈(队列里的待处理项不受影响)。
-		undoStack.push(snapshotRewind(messages, reads, status))
-		redoStack = rewindStack{}
+		rwc.push()
 		rec.Open(meta, userText) // 首问定文件名并写 session_meta;后续调用是 no-op
 		userMsg := llm.Message{
 			Role:   "user",
@@ -860,7 +771,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		// 与回合日志 [turn n/20] 同一个数字、同一语义(口径唯一,不再是两套数字)。
 		foldRun(&status, res)
 		// #51:每问结束追加 rewind 检查点,保证 undo 后再提问/redo 都能被重放正确重建。
-		checkpoint()
+		rwc.checkpoint()
 		refreshBoxStatus()
 		printStatus(status)
 		nt.Bell("turn") // #46:回合完成响一次(key 去重,下一轮 ClearBell)

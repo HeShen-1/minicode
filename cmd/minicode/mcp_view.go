@@ -5,7 +5,10 @@ package main
 import (
 	"fmt"
 
+	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/mcp"
+	"github.com/HeShen-1/minicode/internal/permission"
+	"github.com/HeShen-1/minicode/internal/tools"
 )
 
 func mcpStatusLines(mgr *mcp.Manager, sel int, msg string) []string {
@@ -122,4 +125,17 @@ func mcpToolCount(st []mcp.Status) int {
 		n += len(s.Tools)
 	}
 	return n
+}
+
+// setupMCP 装配 MCP 工具面(#57):严格加载配置(非法值点名报错)、发现
+// 工具清单进注册表,发现完即停进程(真正调用才 spawn)。无配置零开销
+// (不启任何进程)。拆自 repl.go 的装配段,零逻辑改动。
+func setupMCP(gate *permission.Gate) (*mcp.Manager, []tools.Tool, error) {
+	cfg, err := config.LoadMCP()
+	if err != nil {
+		return nil, nil, err
+	}
+	mgr := mcp.NewManager(cfg)
+	mgr.Discover()
+	return mgr, mgr.ToolDefs(gate), nil
 }

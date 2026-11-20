@@ -5,6 +5,7 @@ package main
 
 import (
 	"charm.land/lipgloss/v2"
+	"time"
 )
 
 // effortColor 档位语义色(跨主题统一:思考程度是语义,不是主题装饰)。
@@ -65,4 +66,35 @@ func renderEffortSeg(level string, frame int) string {
 		st = st.Foreground(lipgloss.Color(c))
 	}
 	return st.Render("effort " + effortFrame(frame) + " " + level)
+}
+
+// startEffortTicker 底栏 effort 段的旋转帧驱动(#33):思考开启时 400ms/帧
+// 重画状态行;effort 关且数轴没开则不动。框不在场(非 TTY/无框)返回 nil,
+// Redraw 自行 no-op。拆自 repl.go,零逻辑改动;返回的 stop 关闭即停。
+func startEffortTicker(bx *inputBox, effortPtr *string, src *lineSource) (stop func()) {
+	if bx == nil {
+		return nil
+	}
+	stopTick := make(chan struct{})
+	go func() {
+		tk := time.NewTicker(400 * time.Millisecond)
+		defer tk.Stop()
+		for {
+			select {
+			case <-stopTick:
+				return
+			case <-tk.C:
+				if (effortPtr == nil || *effortPtr == "" || *effortPtr == "off") && !bx.GaugeActive() {
+					continue // effort 关且数轴没开:不动
+				}
+				effortTick++
+				snap, w := bx.StatusSnapshot()
+				if w > 0 {
+					bx.SetStatusText(renderStatusLineW(snap, w))
+					src.ReDrawCurrent()
+				}
+			}
+		}
+	}()
+	return func() { close(stopTick) }
 }

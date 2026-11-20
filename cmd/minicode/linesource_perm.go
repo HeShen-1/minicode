@@ -214,3 +214,26 @@ func (s *lineSource) finishPermission(allow, always bool) {
 		pw.ch <- permDecision{allow: allow, always: always}
 	}
 }
+
+// askDecision 权限问询端构造(REPL 主门与 task 子代理共用):TTY 走行源的
+// 模态问询(按键不进编辑缓冲);非 TTY(管道/评测)从行通道读一行 y/a,
+// EOF 与其余输入 = 拒绝,fail-safe。拆自 repl.go,零逻辑改动。
+func askDecision(src *lineSource, lines <-chan string) func(permission.Request, string) (bool, bool) {
+	return func(req permission.Request, reason string) (bool, bool) {
+		if src.IsTTY() {
+			return src.AskPermission(req, reason)
+		}
+		l, ok := <-lines
+		if !ok {
+			return false, false
+		}
+		switch strings.ToLower(strings.TrimSpace(l)) {
+		case "y":
+			return true, false // 一次
+		case "a":
+			return true, true // 总是:命令规则永久落项目配置,文件批准仅本会话
+		default:
+			return false, false
+		}
+	}
+}

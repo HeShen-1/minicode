@@ -79,7 +79,10 @@ type rpcResponse struct {
 }
 
 // Server 单个 MCP server 的连接与状态。mu 只保护短临界区(状态/pending 查表),
-// callMu 串行化请求——读循环回调能拿到 mu,不会被等待中的调用堵死。
+// callMu 串行化「spawn + 单请求」——读循环回调能拿到 mu,不会被等待中的调用
+// 堵死。callMu 同时是唯一 spawn 闸:Discover/Preheat/callTool 任何并发组合
+// 都不会双 spawn(双 spawn 会重置 pending、孤儿化先前等待者并泄漏进程,
+// 2026-11-20 #57 评审修复)。
 type Server struct {
 	name string
 	cfg  config.MCPServer
@@ -128,10 +131,11 @@ func (m *Manager) Names() []string {
 func (m *Manager) Discover() {
 	for _, name := range m.Names() {
 		s := m.servers[name]
+		// initialize 与 notifications/initialized 都在 ensure 里成对发出
+		// (#57 评审修复:通知跟连接走,不跟调用方走)。
 		if err := s.ensure(); err != nil {
 			continue
 		}
-		s.notify("notifications/initialized", map[string]any{})
 		var list struct {
 			Tools []ToolInfo `json:"tools"`
 		}
@@ -209,7 +213,7 @@ func (m *Manager) callTool(name, tool string, args map[string]any) (string, bool
 	}
 	s.callMu.Lock()
 	defer s.callMu.Unlock()
-	if err := s.ensure(); err != nil {
+	if err := s.ensureLocked(); err != nil { // 已持 callMu(调用全程串行),走无锁版
 		return "", true, err
 	}
 	var res struct {
@@ -233,7 +237,18 @@ func (m *Manager) callTool(name, tool string, args map[string]any) (string, bool
 
 // ===== Server 生命周期 =====
 
+// ensure 串行化的 spawn 入口:Discover(启动)/ Preheat(/mcp 面板)/ callTool
+// (agent goroutine)都从这里进。callMu 保证同一时刻只有一次 spawn——评审
+// #57 修复前 Preheat 与 callTool 可并发双 spawn:后到的 spawn 重置 pending,
+// 先前的等待者被孤儿化干等到超时;先 spawn 的进程无人 stop,泄漏到主程序退出。
 func (s *Server) ensure() error {
+	s.callMu.Lock()
+	defer s.callMu.Unlock()
+	return s.ensureLocked()
+}
+
+// ensureLocked spawn + initialize;调用方必须已持 callMu。
+func (s *Server) ensureLocked() error {
 	s.mu.Lock()
 	if s.state == "ready" && s.proc.stdin != nil {
 		s.mu.Unlock()
@@ -280,6 +295,11 @@ func (s *Server) ensure() error {
 	s.mu.Lock()
 	s.state = "ready"
 	s.mu.Unlock()
+	// MCP 规范:initialize 响应之后、任何其他请求之前,客户端必须发
+	// notifications/initialized。放在 ensure 里而不是只在 Discover——
+	// Discover 抓完清单即停进程,惰性重连的 tools/call 此前从未发过,
+	// 严格实现的 server 会拒收未初始化的请求(#57 评审修复)。
+	s.notify("notifications/initialized", map[string]any{})
 	return nil
 }
 
