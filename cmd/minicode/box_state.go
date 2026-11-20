@@ -19,6 +19,14 @@ import (
 	"github.com/HeShen-1/minicode/internal/theme"
 )
 
+// SetLayout 换固定布局快照(#35/#38):主 goroutine 改窗时整体替换,读循环
+// 在自己的锁内读,不再直接摸 alt/trans 字段。alt 指针一旦发布就不再改字段。
+func (b *inputBox) SetLayout(alt *altLayout, trans *transcript, vis int) {
+	b.mu.Lock()
+	b.alt, b.trans, b.vis = alt, trans, vis
+	b.mu.Unlock()
+}
+
 // inputBox 有状态壳:记住屏上物理行数,串行化读/主两个 goroutine 的画框动作。
 type inputBox struct {
 	mu           sync.Mutex
@@ -45,9 +53,11 @@ type inputBox struct {
 	gaugePrefix  string
 	// alt-screen 固定布局(用户 2026-11-19 选 C):非 nil 时输入框绝对定位在
 	// 底部保留区,输出走滚动区;nil = 老 line-mode 相对光标序列。
-	alt    *altLayout
-	topRow int         // alt 模式下框顶的绝对行号(1 基)
-	trans  *transcript // 下一段输出该落的行(alt 模式)
+	alt     *altLayout
+	topRow  int         // alt 模式下框顶的绝对行号(1 基)
+	trans   *transcript // 下一段输出该落的行(alt 模式)
+	frame   *screen     // 单一输出管线的帧同步(#37);回看整屏重绘时加帧
+	draftOn bool        // 底部是否已有预打字草稿行(#38)
 
 	// v3 输入编辑器:最近一次渲染的缓冲/光标(权限模态关闭后恢复输入框)。
 	lastBuffer string
@@ -289,6 +299,10 @@ func (b *inputBox) Live(buffer string, cursor int) {
 
 // paintScrollLocked 重绘滚动区(transcript 视图)+ 底部输入框。调用方持锁。
 func (b *inputBox) paintScrollLocked(buffer string, cursor int) {
+	if b.frame != nil {
+		b.frame.BeginFrame()
+		defer b.frame.EndFrame()
+	}
 	usable := b.termWidth() - 1
 	if usable < 40 {
 		usable = 40

@@ -43,11 +43,12 @@ type lineSource struct {
 	out        io.Writer
 	lines      chan string
 	modeKeys   chan struct{}
-	picks      chan string     // 候选子框的选中值(/resume,#33)
-	overlay    chan inputEvent // 全屏查看器事件通道(#33);nil=关闭,非 nil 时 dispatch 全量转发
-	interrupts chan struct{}   // 干活中 Esc 打断(v3);容量 1,合并
-	restore    func()          // TTY 时还原 termios;非 TTY(或 cbreak 失败)为 nil → Scanner 路径
-	box        *inputBox       // TTY 且主题带框时的输入框渲染器(#31);nil = 传统行回显
+	picks      chan string       // 候选子框的选中值(/resume,#33)
+	overlay    chan inputEvent   // 全屏查看器事件通道(#33);nil=关闭,非 nil 时 dispatch 全量转发
+	interrupts chan struct{}     // 干活中 Esc 打断(v3);容量 1,合并
+	restore    func()            // TTY 时还原 termios;非 TTY(或 cbreak 失败)为 nil → Scanner 路径
+	proto      *terminalProtocol // TTY 时开启/关闭 bracketed paste 与增强键盘协议(#36)
+	box        *inputBox         // TTY 且主题带框时的输入框渲染器(#31);nil = 传统行回显
 
 	history   *promptHistory // 提示历史(v3);非 TTY 也保留内存态
 	histIdx   int            // 历史浏览位置:len = 草稿
@@ -64,6 +65,7 @@ type lineSource struct {
 	toolToggle func() // Ctrl-O 展开/收起最近工具输出(v3)
 
 	mu       sync.Mutex   // 保护 parser:读循环与 Current() 并发访问
+	outMu    sync.Mutex   // 权限文本三段式的写串行(问询端 vs 读循环,#38)
 	escTimer *time.Timer  // 孤立 ESC 判定器(30ms;fd deadline 对 TTY 不可靠)
 	parser   *inputParser // TTY 路径的字节→事件状态机(含编辑缓冲)
 }
@@ -82,6 +84,8 @@ func newLineSource(in *os.File, out io.Writer) *lineSource {
 	}
 	src.restore = enableCbreak(in.Fd()) // nil = 非 TTY 或 ioctl 失败 → Scanner 路径
 	if src.restore != nil {             // 历史只服务交互路径:评测/管道不碰用户 home
+		src.proto = newTerminalProtocol(out)
+		src.proto.Enable() // 开启 paste/键盘协议;非 TTY 一行序列都不写(#36)
 		src.history.load()
 	}
 	src.histIdx = src.history.len()
@@ -93,6 +97,13 @@ func (s *lineSource) Lines() <-chan string { return s.lines }
 
 // Interrupts 干活中 Esc 打断通道(v3);主循环在 agent 运行 select 里消费。
 func (s *lineSource) Interrupts() <-chan struct{} { return s.interrupts }
+
+// IsRunning 报告 agent 是否正在干活(#38):预打字据此走输入框草稿区而非 transcript。
+func (s *lineSource) IsRunning() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.running
+}
 
 // SetToolToggle 挂 Ctrl-O 回调(展开/收起最近工具输出)。
 func (s *lineSource) SetToolToggle(fn func()) { s.toolToggle = fn }
@@ -207,9 +218,29 @@ func (s *lineSource) Picks() <-chan string { return s.picks }
 // ModeKeys Shift+Tab 换档信号通道。
 func (s *lineSource) ModeKeys() <-chan struct{} { return s.modeKeys }
 
+// outLock 权限文本三段式的写出口:问询端(agent goroutine)与落槌端(读
+// 循环)会并发写同一个 out。生产 out 是 screenWriter 自带锁;这里再串行一次,
+// 让注入裸 buffer 的测试在 -race 下也干净(#38)。
+func (s *lineSource) outLock() io.Writer {
+	s.outMu.Lock()
+	return lockedWriter{s}
+}
+
+// lockedWriter 与 outLock 配对:Write 返回时释放锁。
+type lockedWriter struct{ s *lineSource }
+
+func (w lockedWriter) Write(p []byte) (int, error) {
+	n, err := w.s.out.Write(p)
+	w.s.outMu.Unlock()
+	return n, err
+}
+
 // Restore 还原终端状态。REPL 每条退出路径都必须调它:cbreak 不还原,
 // 等于把无回显的终端留给用户 shell。
 func (s *lineSource) Restore() {
+	if s.proto != nil { // 关 paste/键盘协议(幂等:重复 Restore 只发一次关闭)
+		s.proto.Disable()
+	}
 	if s.restore != nil {
 		s.restore()
 		s.restore = nil
@@ -293,7 +324,7 @@ func (s *lineSource) AskPermission(req permission.Request, reason string) (bool,
 		if target == "" {
 			target = req.RelPath
 		}
-		fmt.Fprintf(s.out, "  [确认] 要执行: %s\n         原因: %s\n         允许吗? [y=一次/a=总是允许/N=拒绝] ", target, reason)
+		fmt.Fprintf(s.outLock(), "  [确认] 要执行: %s\n         原因: %s\n         允许吗? [y=一次/a=总是允许/N=拒绝] ", target, reason)
 	}
 	d := <-ch
 	return d.allow, d.always
@@ -314,7 +345,7 @@ func (s *lineSource) CancelPermission() {
 	}
 	s.mu.Unlock()
 	if !modal && pw != nil {
-		fmt.Fprintln(s.out) // 文本三段式没有用户回显,补行分隔
+		fmt.Fprintln(s.outLock()) // 文本三段式没有用户回显,补行分隔
 	}
 	if pw != nil {
 		pw.ch <- permDecision{}
@@ -364,6 +395,14 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 				s.box.ReopenMenu()   // 输入变化重开菜单(Esc 收起后,再敲键重现)
 				s.box.Live(buf, cur) // 回看中一打字就回到实时
 				s.box.Redraw(buf, cur)
+			} else if s.IsRunning() && s.box != nil {
+				// agent 干活期间的预打字(#38):显示在输入框草稿区,不进 transcript。
+				s.mu.Lock()
+				buf, cur := s.parser.Text(), s.parser.Cursor()
+				s.mu.Unlock()
+				if !s.box.Draft(buf, cur) {
+					fmt.Fprint(s.out, e.Text) // 矮屏 line-mode:Draft 没画,退回逐字回显
+				}
 			} else {
 				fmt.Fprint(s.out, e.Text)
 			}
@@ -436,6 +475,11 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 				buf, cur := s.parser.Text(), s.parser.Cursor()
 				s.mu.Unlock()
 				s.box.Redraw(buf, cur)
+			} else if s.IsRunning() && s.box != nil {
+				s.mu.Lock()
+				buf, cur := s.parser.Text(), s.parser.Cursor()
+				s.mu.Unlock()
+				s.box.Draft(buf, cur)
 			}
 		case evCtrlO:
 			if s.toolToggle != nil {
@@ -770,7 +814,7 @@ func (s *lineSource) finishPermission(allow, always bool) {
 	}
 	s.mu.Unlock()
 	if !modal {
-		fmt.Fprintln(s.out) // 文本三段式:用户按键不回显,补行分隔
+		fmt.Fprintln(s.outLock()) // 文本三段式:用户按键不回显,补行分隔
 	}
 	if pw != nil {
 		pw.ch <- permDecision{allow: allow, always: always}

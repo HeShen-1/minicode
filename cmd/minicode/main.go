@@ -3,11 +3,9 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -17,15 +15,12 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
 
-	"github.com/HeShen-1/minicode/internal/agent"
 	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/eval"
-	"github.com/HeShen-1/minicode/internal/history"
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/mdrender"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/sessions"
-	"github.com/HeShen-1/minicode/internal/task"
 	"github.com/HeShen-1/minicode/internal/theme"
 	"github.com/HeShen-1/minicode/internal/tools"
 )
@@ -187,9 +182,9 @@ func (p *streamPrinter) ThinkingDelta(string) {
 }
 
 // replChrome 是 agent 进度行的主题渲染器(主题系统):工具/回合行按当前
-// 主题着色,写经 lipgloss.Writer——非 TTY 自动剥色,与状态行同一条降级路。
-// 热切主题(/theme)后无需通知:每次渲染都读 statusTheme 当下值。
-// w 是测试缝:生产零值走 lipgloss.Writer,测试换成可观察 buffer。
+// 主题着色。w 是动态出口(经 Screen 的 colorprofile 降级,固定布局下再套
+// transcript 记账,#37/#38)。热切主题(/theme)后无需通知:每次渲染都读
+// statusTheme 当下值。w 为 nil 是零值兜底(测试/历史路径),生产恒注入。
 type replChrome struct {
 	w    io.Writer
 	busy *busySpinner // 工具行落到前收掉转轮(可 nil)
@@ -427,6 +422,8 @@ type slashState struct {
 	refresh    func()                   // 状态行快照刷新(#33 评审:/new、/theme 后立即生效)
 	banner     func()                   // TTY 重印横幅(#33:主题切换后顶部标识跟着换)
 	src        *lineSource              // 查看器要拿它切 overlay 路由(#33 /status)
+	scr        *screen                  // 唯一输出管线(#37):查看器也走它
+	layout     *replScreen              // 查看器退出后重画 REPL(#37:进出同一出口)
 	info       *theme.BannerInfo        // 状态页数据源(#33)
 	statusSt   *statusState             // 同上(别名避撞字段名 status)
 	setEffort  func(level string)       // /effort 热切(#33):改 agent opts + 底栏 + 快照
@@ -580,7 +577,12 @@ func runSlash(q string, st *slashState) bool {
 			if q == "/usage" {
 				initial = 1
 			}
-			runViewer(os.Stdout, st.src, tabs, initial)
+			runViewer(st.scr, st.src, tabs, initial)
+			// 查看器退出后 REPL 必须自己重画:EndFullscreen 只清屏复位,
+			// header/滚动区内容/输入框都在这补(#37 验收:进出走同一对函数)。
+			if st.layout != nil {
+				st.layout.resumeViewer()
+			}
 			return true
 		}
 		if err := runStats(st.out, 30); err != nil { // 非 TTY:文本报表
@@ -728,507 +730,4 @@ func sortedThemeNames(themes map[string]theme.Theme) []string {
 	}
 	slices.Sort(names)
 	return names
-}
-
-// repl 与 eval 走同一条配置路径:LoadSecretEnv(兜底 env)→ config.Load(选 provider)
-// → llm.NewProvider(protocol 决定适配器)。密钥只在环境变量里,不落盘。
-// 主题(themeFlag --theme > toml > plain)在 provider 之后装载:主题错误
-// 与配置错误同待遇——启动即报错点名,绝不静默回落。
-func repl(mode permission.Mode, resumeID, themeFlag string) error {
-	config.LoadSecretEnv() // 必须在 Load 之前(secret.env 兜底终端缺的 env)
-	base := config.BaseDir()
-	sel, err := config.Load()
-	if err != nil {
-		return fmt.Errorf("provider 配置: %w", err)
-	}
-	cur, themes, err := config.LoadTheme(themeFlag)
-	ttyDefaultTheme := themeFlag == "" && config.ThemeKey() == "" // 未显式选择:TTY 默认进设计世界
-	if err != nil {
-		return fmt.Errorf("主题配置: %w", err)
-	}
-	SetStatusTheme(cur)
-	model, err := llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL, sel.APIKeyEnv)
-	if err != nil {
-		return fmt.Errorf("provider 构造: %w", err)
-	}
-
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt)
-	// 行源(#24):TTY 进 cbreak——Shift+Tab 换档、bracketed paste 多行输入、
-	// 自己回显才有这些键;非 TTY(管道/评测/测试)退回逐行 Scanner,
-	// 非交互路径零 TTY 假设。退出前必须还原终端:cbreak 不还原,
-	// 等于把无回显的终端留给用户 shell。
-	src := newLineSource(os.Stdin, os.Stdout)
-	defer src.Restore()
-	// 边框输入框(#31):真终端 + 主题带框才装配;管道/评测/测试路径
-	// box 恒为 nil,回显逐字节保持历史行为。
-	if ttyDefaultTheme && src.IsTTY() { // TTY 默认 spectrum(#33 反馈:要丰富的颜色);管道/评测仍 plain
-		if t, ok := themes["spectrum"]; ok {
-			cur = t
-			SetStatusTheme(t)
-		}
-	}
-	var bx *inputBox
-	if src.IsTTY() && (statusTheme.InputFrame == "round" || statusTheme.InputFrame == "double") {
-		bx = newInputBox(os.Stdout, src.Width)
-		bx.vis = src.Height() // 菜单/子框窗口行数预算(#33):全屏给全高
-		src.EnableBox(bx)
-	}
-	// 固定布局(用户选 C):够高就切 alt-screen,header 钉顶、输出滚中间、
-	// 输入框钉底。矮屏/非 TTY 保留上面的 line-mode 路径。
-	var alt *altLayout
-	var trans *transcript
-	if bx != nil && usableAlt(src.Height()) {
-		alt = &altLayout{height: src.Height(), width: src.Width()}
-		trans = newTranscript(os.Stdout, alt.regionTop(), alt.regionBottom())
-		bx.alt, bx.trans = alt, trans
-		bx.vis = altFooterRows - 2 // 菜单/子框预算压到底部保留区内
-		altMode = true
-		fmt.Fprint(bx.out, alt.enter()+alt.setup()+at(alt.regionTop(), 1))
-		fmt.Fprint(lipgloss.Writer, at(1, 1)+"\x1b[2K"+alt.headerText(sel.Model, displayCwd(base))+"\n")
-		defer fmt.Fprint(bx.out, alt.exit())
-	}
-	// 固定布局下所有 transcript 输出走 counting writer,保证下一段落在 header
-	// 下方而不是滚动区底;line-mode 仍直接写 os.Stdout,字节不变。
-	ttyOut := io.Writer(os.Stdout)
-	if trans != nil {
-		ttyOut = trans.writer()
-	}
-	statusTTY = src.IsTTY()
-	lines, modeKeys := src.Lines(), src.ModeKeys()
-	picks := src.Picks()
-	go src.run() // 独立 goroutine 读行,主循环才能同时 select 信号
-
-	// 权限门(#17):档位来自 --mode,规则来自 [permissions] 配置段,
-	// 问询端读同一 stdin(REPL 与工具共享行源);命令 always-allow
-	// 永久写项目配置,文件批准仅本会话。EOF = 拒绝,fail-safe。
-	rules, err := config.LoadPermissions()
-	if err != nil {
-		return fmt.Errorf("permissions 配置: %w", err)
-	}
-	ask := func(req permission.Request, reason string) (bool, bool) {
-		// TTY:模态/文本三段式由行源接管,按键不进编辑缓冲;非 TTY
-		// (管道/评测)仍从行通道读,EOF = 拒绝,fail-safe。
-		if src.IsTTY() {
-			return src.AskPermission(req, reason)
-		}
-		l, ok := <-lines
-		if !ok {
-			return false, false
-		}
-		switch strings.ToLower(strings.TrimSpace(l)) {
-		case "y":
-			return true, false // 一次
-		case "a":
-			return true, true // 总是:命令规则永久落项目配置,文件批准仅本会话
-		default:
-			return false, false
-		}
-	}
-	gate := permission.NewGate(mode, rules, ask, config.AppendAllowCommands)
-	// read-before-edit 登记簿(#20):活会话由 read_file 喂,resume 时从
-	// 事件流继承(feedReads);edit_file 动手前查同一本簿。
-	reads := tools.NewReadTracker()
-	// toolset 工厂(#22):主 registry 与 task 子代理共用同一工厂——工具进工厂,
-	// 主会话与子代理两端同享(子代理侧 task 已剔除,禁止嵌套 spawn)。
-	toolset := func(gate *permission.Gate) []tools.Tool {
-		return toolsetList(base, gate, reads)
-	}
-	// 会话事件流(#16):首问落盘,一会话一 JSONL,append-only。
-	// 每个事件都 fsync,进程崩溃不丢已写入历史;落盘失败只停用记录,不影响会话。
-	// 提前建 recorder:task 子代理的血缘(parent_session_id)取自父会话文件。
-	rec := sessions.New(sessions.Dir())
-	defer rec.Close()
-	// 权限审计(#28):主门的判定终局落进会话事件流——auto 档的弹窗频率、
-	// 拒绝原因分布、批准了什么,观测数据喂后续决策。载荷映射显式:会话
-	// 格式归 sessions 所有;审计是旁路,rec 未开会话时落点自动 no-op。
-	gate.SetAudit(func(a permission.PermissionAudit) {
-		rec.PermissionDecision(sessions.PermissionDecision{
-			Tool:     a.Tool,
-			Action:   string(a.Action),
-			Mode:     string(a.Mode),
-			Decision: string(a.Decision),
-			Asked:    a.Asked,
-			Answer:   a.Answer,
-			Reason:   a.Reason,
-			Detail:   a.Detail,
-		})
-	})
-	var agRef *agent.Agent     // Deps 懒取当前主模型(#33 评审 #2):ag 构造后回填
-	modelPtrMeta := &sel.Model // 主模型名懒取;setModel 与 task 同源
-	parentTools := append(toolset(gate), task.NewTool(task.Deps{
-		Base:             base,
-		Mode:             mode,
-		Rules:            rules,
-		Ask:              ask,
-		Persist:          config.AppendAllowCommands,
-		Toolset:          toolset,
-		MainModelGet:     func() llm.LanguageModel { return agRef.Model }, // /model 热切跟随(评审 #2)
-		MainModelNameGet: func() string { return *modelPtrMeta },
-		SessionsRoot:     sessions.Dir(),
-		ParentID:         func() string { return task.SessionID(rec.Path()) },
-		Out:              os.Stdout,
-	}))
-	reg := tools.NewRegistry(parentTools...)
-	meta := sessions.CollectMeta()
-	metaPtr := &meta       // /model 热切同步已开会话元信息(#33 评审 #3)
-	meta.Model = sel.Model // #15 之后实际用的模型来自 provider 配置,元信息必须同源
-	// 固定布局的进度行走 counting writer;line-mode 保持 w=nil → 原 lipgloss.Writer
-	// 剥色路径,管道/评测逐字节不变。
-	var chromeOut io.Writer
-	if trans != nil {
-		chromeOut = trans.writer()
-	}
-	chrome := &replChrome{w: chromeOut} // 指针:每轮注入当前 busySpinner,读循环共享
-	// v3 实时工具行:只有 alt-screen 且非 plain 主题才落运行行;其余路径
-	// 仍由 ToolCalled 在完成后打印历史行。
-	toolView := newToolView(trans, src.Width, base)
-	chrome.tool = toolView
-	flow := &turnFlow{}
-	chrome.flow = flow
-	src.SetToolToggle(toolView.Toggle)
-	ag := &agent.Agent{
-		Model:  model,
-		System: config.SystemPromptFor(config.Profile(), mode),
-		Tools:  reg,
-		Out:    os.Stdout,
-		Events: rec,                   // agent loop 的 turn/message 事件走同一记录器
-		Opts:   config.GenerateOpts(), // #18 + #33:[effort] 键/env 兜底;nil = thinking 关
-		Chrome: chrome,                // 进度行按主题着色(热切即时生效)
-	}
-	agRef = ag // task 子代理懒取当前主模型(#33 评审 #2)
-	// 启动横幅 = 主题的第一屏(plain 的 "line" 形态:管道与历史 printf 逐字节
-	// 一致,真终端换成吉祥物形态 #31;其余主题 quiet/boot/wordmark)。
-	// TTY 横幅用短形目录防整行折行(2026-11-18 实机截图:满路径把第三行顶爆)。
-	// 经 lipgloss.Writer:非 TTY 自动剥色。
-	bannerInfo := theme.BannerInfo{
-		Version:  config.Version,
-		Provider: sel.Name,
-		Model:    sel.Model,
-		Profile:  config.Profile(),
-		Mode:     string(gate.Mode()),
-		Dir:      base,
-		DirShort: displayCwd(base),
-		IsTTY:    src.IsTTY(),
-		Clock:    time.Now().Format("15:04:05"),
-	}
-	if trans != nil {
-		trans.writeLines(statusTheme.BannerLines(bannerInfo))
-	} else {
-		statusTheme.WriteBanner(lipgloss.Writer, bannerInfo)
-	}
-	// 状态行(#24):启动即刷一行;此前提后刷时机不变;回合结束与 Shift+Tab
-	// 换档时各刷一次;/new 立即刷归零行(#25)。宽度探测接终端:底栏超宽
-	// 从右整段丢弃,绝不折行(折行会撕碎单行底栏的形态)。
-	probeStatusWidth = src.Width
-	status := statusState{
-		Model:    sel.Model,
-		Profile:  config.Profile(),
-		Mode:     gate.Mode(),
-		MaxTurns: config.MaxTurns,
-	}
-	fillHostCwdGit(&status, base) // 底栏环境段(#31):user@host / cwd / git 分支
-	if bx != nil {                // 状态行钉在框下随框渲染(#33 反馈)
-		statusInBox = true // 框形态:独立 printStatus 静默
-	}
-	refreshBoxStatus := func() { // 主 goroutine 快照状态行;读 goroutine 只读字符串(防数据竞争)
-		if bx != nil {
-			w := probeStatusWidth() - 1 // 与框同款 w-1 余量(评审:全宽会触发 pending-wrap 漂移)
-			if w < 40 {
-				w = 40
-			}
-			bx.SetStatusText(renderStatusLineW(status, w))
-			bx.SetStatusSnapshot(status, w) // effort 动效 ticker 换帧复算用(#33)
-		}
-	}
-	// 上下文窗口 = 显式配置优先,否则取模型支持的最大值(GLM = 1M)。
-	// 与 effort 无关:选思考程度既不改生成上限也不改上下文窗口。
-	uiCfg, uierr := config.LoadUI()
-	if uierr != nil {
-		return fmt.Errorf("ui 配置: %w", uierr)
-	}
-	ctxConfigured := uiCfg.ContextWindow
-	status.CtxWindow = contextWindowFor(status.Model, ctxConfigured)
-	effortLvl, err := config.LoadEffort()
-	if err != nil {
-		return fmt.Errorf("effort 配置: %w", err)
-	}
-	status.Effort = effortLvl
-	effortPtr := &effortLvl
-	refreshBoxStatus() // 首帧快照(effort 已装载;CtxWindow 亦已定)
-	printStatus(status)
-	// effort 动效(#33):思考开启时底栏 effort 段旋转帧(400ms/帧);
-	// 框不在场 Redraw 自行 no-op;repl 退出即停。
-	stopTick := make(chan struct{})
-	if bx != nil {
-		go func() {
-			tk := time.NewTicker(400 * time.Millisecond)
-			defer tk.Stop()
-			for {
-				select {
-				case <-stopTick:
-					return
-				case <-tk.C:
-					if (effortPtr == nil || *effortPtr == "" || *effortPtr == "off") && !bx.GaugeActive() {
-						continue // effort 关且数轴没开:不动
-					}
-					effortTick++
-					snap, w := bx.StatusSnapshot()
-					if w > 0 {
-						bx.SetStatusText(renderStatusLineW(snap, w))
-						src.ReDrawCurrent()
-					}
-				}
-			}
-		}()
-		defer close(stopTick)
-	}
-	messages := []llm.Message{} // 跨轮历史:模型唯一的记忆
-	quit := false
-	if resumeID != "" {
-		// --resume(#19):只重建对话,不重跑工具副作用(与 /resume 同一条语义)。
-		if err := resumeInto(os.Stdout, &messages, reads, base, resumeID); err != nil {
-			return err
-		}
-	}
-
-	curSel := sel // 当前 selection:裸 id 回退落这里,不落启动值(评审 #1)
-	// 内置斜杠命令(#25):指针直通 repl 的活局部量,/new 在提问入口就地复位。
-	cmdOut := io.Writer(os.Stdout) // 斜杠命令输出统一出口(#33)
-	slash := &slashState{
-		messages:  &messages,
-		rec:       rec,
-		meta:      &meta,
-		model:     sel.Model,
-		modelMeta: modelPtrMeta,
-		status:    &status,
-		themes:    themes,
-		base:      base,
-		reads:     reads,
-		quit:      &quit,
-		out:       cmdOut, // 输出后下一次框落位随文流(#33)
-		box:       bx,
-		refresh:   refreshBoxStatus,
-		setEffort: func(level string) { // /effort 热切(#33):agent opts 即时生效
-			*effortPtr = level
-			ag.Opts = config.EffortOptsFor(level)
-			status.Effort = level
-			refreshBoxStatus()
-		},
-		setModel: func(target string) { // /model 热切(#33):provider 名或裸 id
-			// 先按名字匹配 provider(评审:此前把 LoadProvider 的一切错误
-			// 都当"裸 id"回退到启动 provider,热切后会静默打错后端)
-			isProvider := false
-			for _, pe := range config.ListProviders() {
-				if pe.Name == target {
-					isProvider = true
-					break
-				}
-			}
-			if isProvider {
-				if p, err := config.LoadProvider(target); err == nil {
-					curSel = p
-				} else {
-					fmt.Fprintf(cmdOut, "provider %s 配置错误: %v\n", target, err)
-					return
-				}
-			} else {
-				// 裸模型 id:落在「当前」selection 上,不是启动值(评审 #1)
-				cs := curSel
-				cs.Model = target
-				curSel = cs
-			}
-			nm, err := llm.NewProvider(curSel.Protocol, curSel.Model, curSel.BaseURL, curSel.APIKeyEnv)
-			if err != nil {
-				fmt.Fprintf(cmdOut, "模型切换失败: %v\n", err)
-				return
-			}
-			ag.Model = nm
-			status.Model = curSel.Model
-			status.CtxWindow = contextWindowFor(status.Model, ctxConfigured) // 上下文随模型走,与 effort 无关
-			*modelPtrMeta = curSel.Model
-			metaPtr.Model = curSel.Model    // 已开/将开会话的 meta 同步(评审 #3)
-			bannerInfo.Model = curSel.Model // 横幅/状态页同源(评审 minor)
-			bannerInfo.Provider = curSel.Name
-			fmt.Fprintf(cmdOut, "模型已切换: %s(provider=%s)\n", curSel.Model, curSel.Name)
-			refreshBoxStatus()
-		},
-		listModels: func() ([]string, error) { // /model 无参候选(#33 反馈轮 11)
-			return llm.FetchModelIDs(curSel.Protocol, curSel.BaseURL, curSel.APIKeyEnv)
-		},
-		doCompact: func() { // /compact(#33):模型摘要替换旧历史
-			history.CompactNow(context.Background(), ag.Model, &messages, cmdOut, rec)
-		},
-		effort:   &status.Effort,
-		src:      src,
-		info:     &bannerInfo,
-		statusSt: &status,
-		banner: func() { // TTY 清屏重印新主题横幅(#33 反馈:顶部标识跟着换)
-			if src.IsTTY() {
-				if alt != nil { // 固定布局:只清滚动区,header 与滚动区设置重建
-					fmt.Fprint(bx.out, alt.setup()+at(alt.regionTop(), 1))
-					fmt.Fprint(lipgloss.Writer, at(1, 1)+"\x1b[2K"+alt.headerText(bannerInfo.Model, bannerInfo.DirShort)+"\n")
-					trans.reset()
-				} else {
-					fmt.Print("\x1b[2J\x1b[H")
-				}
-				if trans != nil {
-					trans.writeLines(statusTheme.BannerLines(bannerInfo))
-				} else {
-					statusTheme.WriteBanner(lipgloss.Writer, bannerInfo)
-				}
-			}
-		},
-	}
-	for {
-		// 回到等输入态只从这一个出口重绘(Review #12/#13)。框形态(#31)
-		// 走 DrawPromptBox(自带主题快照与光标控制,直写终端);
-		// 行形态经 lipgloss.Writer:主题化提示词在非 TTY 自动剥色,
-		// plain 本就无色、逐字节不变。
-		if src.UseBox() {
-			// Fresh placement \n handled inside DrawPrompt (only when box not on screen):
-			// 新落位的换行收进 DrawPrompt(仅框不在屏时);shift+tab 回环是纯重画,
-			// 在这里补换行会每按一次把整框下推一行、顶边框叠一层(实机截图 9)
-			src.DrawPromptBox()
-		} else {
-			fmt.Fprint(lipgloss.Writer, replPrompt(src))
-		}
-		var line string
-		select {
-		case l, ok := <-lines:
-			if !ok {
-				fmt.Fprintln(lipgloss.Writer, "\n"+statusTheme.RenderExit())
-				return nil
-			}
-			line = l
-		case <-modeKeys: // Shift+Tab(#24):default → work → plan → yolo 循环,即时生效
-			status.Mode = permission.NextMode(gate.Mode())
-			gate.SetMode(status.Mode)
-			refreshBoxStatus()
-			continue
-		case cmd := <-picks: // 子框选中(#33 /resume、/theme):取到的已是完整命令
-			if cmd != "" {
-				runSlash(cmd, slash)
-				if quit {
-					return nil
-				}
-			}
-			continue
-		case <-sig:
-			src.ClearBox() // 等待输入时 Ctrl-C:框退场不留残影
-			fmt.Println("\n(已中断退出)")
-			return nil
-		}
-		q := strings.TrimSpace(line)
-		if q == "" {
-			continue
-		}
-		if q == "exit" || q == "quit" {
-			return nil
-		}
-		if strings.HasPrefix(q, "/") { // 内置命令(#25):斜杠一律本地消化,绝不发给模型
-			runSlash(q, slash)
-			if quit {
-				return nil
-			}
-			continue
-		}
-		rec.Open(meta, q) // 首问定文件名并写 session_meta;后续调用是 no-op
-		userMsg := llm.Message{
-			Role:   "user",
-			Blocks: []llm.Block{{Type: llm.BlockText, Text: q}},
-		}
-		messages = append(messages, userMsg)
-		rec.Message(userMsg) // IR 消息原样内嵌进事件行
-
-		// 对话边界压缩:动手前先瘦身(切点安全,见 history.MaybeCompact)
-		history.MaybeCompact(context.Background(), ag.Model, &messages, os.Stdout, rec) // /model 热切跟随(评审 #2)
-
-		// 每轮动手前按当前档位重建 system prompt(#24):Shift+Tab 换档对模型
-		// 同样即时生效。只在 Run 间隙的主 goroutine 写,不与 agent goroutine 竞态。
-		ag.System = config.SystemPromptFor(config.Profile(), gate.Mode())
-		// 回答另起一行(#25);提示词先落,正文/进度随后流入(打字机)。
-		// 同样经 lipgloss.Writer:非 TTY 剥色。
-		switch {
-		case src.UseBox():
-			// 收框序列已自带行分隔(Collapse 光标落在回显下一行)
-		case src.IsTTY():
-			fmt.Fprint(lipgloss.Writer, "\n") // TTY 无框(paperwhite):补行分隔,无前缀
-		default:
-			fmt.Fprint(lipgloss.Writer, answerPrefix(line)) // 管道:历史口径
-		}
-		runCtx, cancel := context.WithCancel(context.Background())
-		busy := newBusySpinner(os.Stdout, src.IsTTY())
-		chrome.busy = busy
-		flow.toolSinceText = false // 新一问:上一问的工具批次已经结束
-		printer := &streamPrinter{
-			w: ttyOut, tty: src.IsTTY(), th: statusTheme, busy: busy,
-			rich: toolView.enabled(), flow: flow,
-		}
-		busy.Start()               // 提交即给反馈,别让 GLM 的首次沉默像卡死
-		src.ResetPermissionAbort() // 新一轮解封权限问询(上轮 Esc 取消过也恢复)
-		src.SetRunning(true)       // 此刻起 Esc = 打断本回合
-		done := make(chan agent.RunResult, 1)
-		go func() { done <- ag.RunStream(runCtx, &messages, printer) }()
-		var res agent.RunResult
-		interrupted := false
-		for finished := false; !finished; {
-			select {
-			case res = <-done:
-				cancel()
-				finished = true
-			case <-src.Interrupts(): // Esc:打断本回合(v3),与 Ctrl-C 同语义
-				src.CancelPermission() // 挂起的权限问询按拒绝落地,别让 <-done 永等
-				cancel()
-				res = <-done
-				interrupted = true
-				busy.Stop()
-				fmt.Fprintln(ttyOut, "\n(本轮已中断,可继续提问)")
-				finished = true
-			case <-sig: // 干活时按 Ctrl-C:取消本轮,等收尾,对话继续
-				src.CancelPermission()
-				cancel()
-				res = <-done
-				interrupted = true
-				busy.Stop()
-				fmt.Fprintln(ttyOut, "\n(本轮已中断,可继续提问)")
-				finished = true
-			case <-modeKeys: // 干活中换档照样即时生效(#24):门已切,刷状态行
-				status.Mode = permission.NextMode(gate.Mode())
-				gate.SetMode(status.Mode)
-				refreshBoxStatus()
-				printStatus(status)
-			}
-		}
-		src.SetRunning(false) // 本轮收口:Esc 回到普通编辑语义
-		cancel()              // 本轮显式收口,幂等(Review #14:defer 在 for 里一轮堆一个,直到 repl 退出才释放)
-		busy.Stop()           // 一轮没出任何内容也别留转轮
-		printer.Flush()       // 冲出最后一段(中断/失败也冲,已渲染的部分不留半截)
-		if !interrupted {
-			if res.Streamed && !strings.HasSuffix(res.Answer, "\n") {
-				fmt.Fprintln(ttyOut) // 正文已流完,收尾换行
-			}
-			if !res.Streamed {
-				if printer.wroteText {
-					fmt.Fprintln(ttyOut) // 流了一半被打断/失败,状态文案另起一行
-				}
-				if src.IsTTY() {
-					fmt.Fprintln(ttyOut, mdrender.Render(res.Answer, statusTheme)) // 非流式整答同走渲染
-				} else {
-					fmt.Fprintln(ttyOut, res.Answer)
-				}
-			}
-		}
-		// 富主题的回合收据(v3.1):逐模型轮次的 TurnStats 已静默,这里在
-		// 本问结束后只落一条——滚动区里不再每隔几行插一条 token 账。
-		if toolView.enabled() && !interrupted && res.Turns > 0 {
-			trans.gap()
-			fmt.Fprintln(ttyOut, statusTheme.RenderTurnLine(res.Turns, config.MaxTurns, res.TokensIn, res.TokensOut))
-		}
-		// 状态行折账(#25):token 会话累计;turn 取当前/上一问的 loop 轮次,
-		// 与回合日志 [turn n/20] 同一个数字、同一语义(口径唯一,不再是两套数字)。
-		foldRun(&status, res)
-		refreshBoxStatus()
-		printStatus(status)
-	}
 }

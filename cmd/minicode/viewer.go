@@ -11,7 +11,6 @@ package main
 
 import (
 	"fmt"
-	"io"
 	"sort"
 	"strings"
 	"time"
@@ -100,9 +99,11 @@ func renderViewer(tabs []viewTab, active, offset, width, height int) string {
 }
 
 // viewerFrame 一屏的终端序列:清屏归位 + 内容(逐行,避免行尾 \n 触发滚动)。
+// 进出 alt-screen 由 screen.BeginFullscreen/EndFullscreen 负责(#37 同一出口),
+// 这里不再自写 ?1049h。
 func viewerFrame(screen string) string {
 	var b strings.Builder
-	b.WriteString("\x1b[?1049h\x1b[H\x1b[2J")
+	b.WriteString("\x1b[H\x1b[2J")
 	for i, ln := range strings.Split(screen, "\n") {
 		if i > 0 {
 			b.WriteString("\x1b[E") // CNL:下一行行首,最后一行之后不再下移
@@ -115,11 +116,15 @@ func viewerFrame(screen string) string {
 
 // runViewer 查看器主循环:返回用户是否切过 tab(暂不消费)。
 // 事件:←→/Tab 切页,↑↓ 滚动,q/Esc/Enter 退出;其余忽略。
-func runViewer(out io.Writer, src *lineSource, tabs []viewTab, initial int) {
+// 进出全屏走 screen.BeginFullscreen/EndFullscreen(#37):REPL 在 alt 就复用
+// 同一个 alt-screen(EndFullscreen 后由 resumeViewer 重画 REPL),在
+// line-mode 就临时进 alt、退出还原——两种起点都成对、可逆。
+func runViewer(s *screen, src *lineSource, tabs []viewTab, initial int) {
 	events := src.BeginOverlay()
 	defer src.EndOverlay()
-	fmt.Fprint(out, "\x1b[?1049h\x1b[?25l") // 进 alt-screen、藏光标
-	defer fmt.Fprint(out, "\x1b[?25h\x1b[?1049l")
+	out := s.writer()
+	s.BeginFullscreen()
+	defer s.EndFullscreen()
 
 	active := initial
 	if active < 0 || active >= len(tabs) {
@@ -127,6 +132,8 @@ func runViewer(out io.Writer, src *lineSource, tabs []viewTab, initial int) {
 	}
 	offsets := make([]int, len(tabs))
 	draw := func() {
+		s.BeginFrame() // 全屏重绘帧同步(#37);流式正文不裹
+		defer s.EndFrame()
 		w, h := src.Width(), src.Height()
 		fmt.Fprint(out, viewerFrame(renderViewer(tabs, active, offsets[active], w, h)))
 	}
@@ -161,6 +168,19 @@ func runViewer(out io.Writer, src *lineSource, tabs []viewTab, initial int) {
 
 // ===== 数据页组装(#33:/status 图 21、/usage 图 22、overview 图 23、models 图 24)=====
 
+// cacheLine 缓存命中/写入展示行(#39):两者都无则留空;命中率以最近一轮
+// prompt 为分母,分母为 0 时记 0%,绝不除零。
+func cacheLine(row func(string, string) string, cacheRead, cacheCreation, prompt int) string {
+	if cacheRead == 0 && cacheCreation == 0 {
+		return ""
+	}
+	rate := 0
+	if prompt > 0 {
+		rate = cacheRead * 100 / prompt
+	}
+	return row("cache", fmt.Sprintf("read %s · write %s · 命中 %d%%", comma(cacheRead), comma(cacheCreation), rate))
+}
+
 // statusTabLines 运行状态页:版本/模型/目录/档位/主题/用量快照(图 21 版式)。
 func statusTabLines(info theme.BannerInfo, s statusState, themeName string) []string {
 	base := lipgloss.NewStyle()
@@ -181,6 +201,7 @@ func statusTabLines(info theme.BannerInfo, s statusState, themeName string) []st
 		row("effort", coloredEffort(s.Effort)+"(/effort 切换)"),
 		row("tokens", fmt.Sprintf("in %s · out %s(会话累计)", comma(s.TokensIn), comma(s.TokensOut))),
 		row("turn", fmt.Sprintf("%d/%d", s.Turn, s.MaxTurns)),
+		cacheLine(row, s.CacheRead, s.CacheCreation, s.CtxUsed),
 		"",
 		dim.Render("  会话文件在 " + info.Dir),
 	}
@@ -195,6 +216,14 @@ func usageTabLines(recs []sessionRec, days int) []string {
 	st := aggregateRecs(recs, days)
 	lines := []string{"", acc.Render(fmt.Sprintf("  近 %d 天 · %d 场", days, st.Sessions))}
 	lines = append(lines, dim.Render(fmt.Sprintf("  in %s · out %s", comma(st.Input), comma(st.Output))))
+	if st.CacheRead > 0 || st.CacheCreation > 0 {
+		rate := 0
+		if st.Input > 0 {
+			rate = st.CacheRead * 100 / st.Input
+		}
+		lines = append(lines, dim.Render(fmt.Sprintf("  cache read %s · write %s · 命中 %d%%",
+			comma(st.CacheRead), comma(st.CacheCreation), rate)))
+	}
 	maxIn := 1
 	for _, d := range st.Days {
 		if d.Input > maxIn {
@@ -226,14 +255,26 @@ func overviewTabLines(recs []sessionRec, days int) []string {
 	dim := base.Foreground(lipgloss.Color(statusTheme.Colors.Dim))
 	faint := base.Foreground(lipgloss.Color(statusTheme.Colors.Faint))
 	st := aggregateRecs(recs, days)
-	lines := []string{"", faint.Render("  日期          场次      in        out"),
+	hasCache := st.CacheRead > 0 || st.CacheCreation > 0
+	header := "  日期          场次      in        out"
+	if hasCache {
+		header += "     cache r/w"
+	}
+	lines := []string{"", faint.Render(header),
 		dim.Render("  ─────────────────────────────────────")}
 	for _, d := range st.Days {
-		lines = append(lines, fmt.Sprintf("  %s      %3d   %8s   %8s",
-			d.Date.Format("2006-01-02"), d.Sessions, comma(d.Input), comma(d.Output)))
+		line := fmt.Sprintf("  %s      %3d   %8s   %8s",
+			d.Date.Format("2006-01-02"), d.Sessions, comma(d.Input), comma(d.Output))
+		if hasCache {
+			line += fmt.Sprintf("   %s/%s", comma(d.CacheRead), comma(d.CacheCreation))
+		}
+		lines = append(lines, line)
 	}
-	lines = append(lines, dim.Render("  ─────────────────────────────────────"),
-		fmt.Sprintf("  合计          %3d   %8s   %8s", st.Sessions, comma(st.Input), comma(st.Output)))
+	total := fmt.Sprintf("  合计          %3d   %8s   %8s", st.Sessions, comma(st.Input), comma(st.Output))
+	if hasCache {
+		total += fmt.Sprintf("   %s/%s", comma(st.CacheRead), comma(st.CacheCreation))
+	}
+	lines = append(lines, dim.Render("  ─────────────────────────────────────"), total)
 	return lines
 }
 

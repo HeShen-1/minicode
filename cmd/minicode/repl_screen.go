@@ -1,0 +1,223 @@
+// repl_screen.go — 固定布局装配、改窗重排与全屏查看器返回(#35/#37/#38)。
+//
+// main.go 只留 REPL 主循环;几何、alt 进出、transcript 视图与「当前出口」
+// 都收在这个对象里。跨 goroutine 的读者(agent / task / 读循环)只拿
+// layoutState 的快照,resize 由主 goroutine 整体替换指针——不原地改字段。
+package main
+
+import (
+	"fmt"
+	"io"
+	"sync"
+
+	"github.com/HeShen-1/minicode/internal/theme"
+)
+
+// layoutState 是当前输出目标(transcript 或屏幕)的并发安全快照。transcript
+// 一旦创建就不再替换:line-mode 期间也继续记账,窗口长高后能完整重放(#35)。
+type layoutState struct {
+	mu       sync.RWMutex
+	trans    *transcript
+	fallback io.Writer
+}
+
+func newLayoutState(fallback io.Writer) *layoutState {
+	return &layoutState{fallback: fallback}
+}
+
+func (l *layoutState) set(trans *transcript) {
+	l.mu.Lock()
+	l.trans = trans
+	l.mu.Unlock()
+}
+
+// writer 当前输出去向:有 transcript 就经它(自带块锁,且记录原文),
+// 否则直写屏幕。
+func (l *layoutState) writer() io.Writer {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if l.trans != nil {
+		return l.trans.writer()
+	}
+	return l.fallback
+}
+
+// replScreen 固定布局的装配与改窗状态。字段只由主 goroutine 写;publish
+// 把快照发布给其他 goroutine,并同步输入框/工具行自己的锁。
+type replScreen struct {
+	scr   *screen
+	src   *lineSource
+	bx    *inputBox
+	tool  *toolView
+	state *layoutState
+
+	header func() string // 固定身份栏文本(模型/主题热切后跟随)
+	alt    *altLayout
+	trans  *transcript
+}
+
+func newReplScreen(scr *screen, src *lineSource) *replScreen {
+	return &replScreen{scr: scr, src: src, state: newLayoutState(scr.writer())}
+}
+
+// start 进行启动装配:够高且有输入框才进 alt-screen;矮屏保持 line-mode,
+// 但仍建 transcript——line-mode 的输出也记块,窗口长高后可重放。
+func (r *replScreen) start() {
+	if r.bx == nil {
+		r.publish()
+		return
+	}
+	if usableAlt(r.src.Height()) {
+		alt := layoutFor(r.src.Width(), r.src.Height())
+		r.alt = &alt
+		r.trans = newTranscript(r.scr.writer(), alt.regionTop(), alt.regionBottom())
+	} else {
+		h := r.src.Height()
+		if h < 1 {
+			h = 1
+		}
+		r.trans = newTranscript(r.scr.writer(), 1, h)
+	}
+	r.trans.SetFrame(r.scr)
+	r.publish()
+	if r.alt != nil {
+		r.scr.EnterAlt(r.alt.regionTop(), r.alt.regionBottom())
+		fmt.Fprint(r.scr.writer(), at(r.alt.regionTop(), 1))
+		r.drawHeader()
+	}
+}
+
+// inAlt 报告 REPL 当前是否在固定布局(工具行/转轮据此选渲染路径)。
+func (r *replScreen) inAlt() bool { return r.alt != nil && r.trans != nil }
+
+// drawHeader 重画第 1 行身份栏(header 闭包为空时 no-op)。
+func (r *replScreen) drawHeader() {
+	if r.header == nil {
+		return
+	}
+	if text := r.header(); text != "" {
+		fmt.Fprint(r.scr.writer(), at(1, 1)+"\x1b[2K"+text+"\n")
+	}
+}
+
+// publish 把当前布局同时发布给所有读者(跨 goroutine 快照 + 输入框/工具行)。
+func (r *replScreen) publish() {
+	if r.bx != nil {
+		vis := r.src.Height()
+		if r.alt != nil {
+			vis = altFooterRows - 2 // 菜单/子框预算压到底部保留区内
+		}
+		r.bx.SetLayout(r.alt, r.trans, vis)
+	}
+	if r.tool != nil {
+		var trans *transcript
+		if r.alt != nil {
+			trans = r.trans
+		}
+		r.tool.SetTranscript(trans)
+	}
+	r.state.set(r.trans)
+}
+
+// out 是 agent.Out / task.Out / spinner 的动态出口(#38):持有它的一方
+// 不需要在改窗后重建,写自然落到当前 transcript 或屏幕。
+func (r *replScreen) out() io.Writer { return r.state.writer() }
+
+// dynamicOut 供跨 goroutine 长期持有的出口:每次 Write 都重新解析。
+func (r *replScreen) dynamicOut() io.Writer { return dynamicWriter{get: r.out} }
+
+// resize 是改窗后的唯一重排入口(#35):几何 → 滚动区 → header →
+// transcript 按新宽重折 → 输入框/状态行重排。只在主 goroutine 调。
+func (r *replScreen) resize() {
+	if !r.src.IsTTY() || r.bx == nil {
+		return
+	}
+	w, h := r.src.Width(), r.src.Height()
+	if w <= 0 || h <= 0 {
+		return // 探测失败:保留旧几何,不 panic 不退出
+	}
+	if r.alt == nil { // 之前缩到 line-mode:重新进固定布局并重放旧内容
+		if !usableAlt(h) {
+			return
+		}
+		next := layoutFor(w, h)
+		r.alt = &next
+		r.scr.EnterAlt(next.regionTop(), next.regionBottom())
+		if r.trans == nil {
+			r.trans = newTranscript(r.scr.writer(), next.regionTop(), next.regionBottom())
+			r.trans.SetFrame(r.scr)
+		}
+		r.trans.reflow(w, next.regionTop(), next.regionBottom())
+		r.publish()
+		fmt.Fprint(r.scr.writer(), at(next.regionTop(), 1))
+		r.drawHeader()
+		r.trans.repaint(w)
+		r.src.ReDrawCurrent()
+		return
+	}
+	next := layoutFor(w, h)
+	if !usableAlt(next.height) { // 太矮:安全退回 line-mode,transcript 保留可重放
+		r.scr.ExitAlt()
+		r.alt = nil
+		r.publish()
+		r.src.ReDrawCurrent()
+		return
+	}
+	r.alt = &next // 换新指针,不原地改字段:其他 goroutine 可能持有旧快照
+	if r.trans != nil {
+		r.trans.reflow(w, next.regionTop(), next.regionBottom())
+	}
+	r.publish()
+	r.scr.BeginFrame()
+	fmt.Fprint(r.scr.writer(), next.setup())
+	r.drawHeader()
+	if r.trans != nil {
+		r.trans.repaint(w) // 保留回看锚点,不跳底
+	}
+	r.scr.EndFrame()
+	r.src.ReDrawCurrent() // 输入框按新宽/新高度重画(缓冲/光标不变)
+}
+
+// resumeViewer 全屏查看器关闭后重绘 REPL:EndFullscreen 已清屏并重设滚动区,
+// 这里补身份栏/滚动区/输入框。
+func (r *replScreen) resumeViewer() {
+	if !r.src.IsTTY() {
+		return
+	}
+	if r.alt != nil && r.trans != nil {
+		r.drawHeader()
+		fmt.Fprint(r.scr.writer(), at(r.alt.regionTop(), 1))
+		r.trans.repaint(r.src.Width())
+	}
+	r.src.ReDrawCurrent()
+}
+
+// reprintTheme 主题热切后清屏重印横幅(#33 反馈):alt 下只清滚动区并重建
+// header/滚动区,line-mode 清整屏。
+func (r *replScreen) reprintTheme(info theme.BannerInfo) {
+	if !r.src.IsTTY() {
+		return
+	}
+	if r.alt != nil {
+		r.scr.BeginFrame()
+		fmt.Fprint(r.scr.writer(), r.alt.setup()+at(r.alt.regionTop(), 1))
+		r.drawHeader()
+		if r.trans != nil {
+			r.trans.reset()
+		}
+		if r.trans != nil {
+			r.trans.writeLines(statusTheme.BannerLines(info))
+		} else {
+			statusTheme.WriteBanner(r.scr.writer(), info)
+		}
+		r.scr.EndFrame()
+		return
+	}
+	fmt.Fprint(r.scr.writer(), "\x1b[2J\x1b[H")
+	if r.trans != nil {
+		r.trans.reset()
+		r.trans.writeLines(statusTheme.BannerLines(info))
+	} else {
+		statusTheme.WriteBanner(r.scr.writer(), info)
+	}
+}

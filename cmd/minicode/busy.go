@@ -11,15 +11,25 @@ import (
 )
 
 type busySpinner struct {
-	w    io.Writer
-	tty  bool
-	mu   sync.Mutex
-	on   bool
-	stop chan struct{}
-	done chan struct{}
+	w        io.Writer
+	tty      bool
+	altTrans *transcript // alt-screen:转轮作为一个块进 transcript,不 \r 原地清行(#38)
+	altBlock blockID     // 当前转轮块 ID;-1 = 无
+	mu       sync.Mutex
+	on       bool
+	stop     chan struct{}
+	done     chan struct{}
 }
 
-func newBusySpinner(w io.Writer, tty bool) *busySpinner { return &busySpinner{w: w, tty: tty} }
+func newBusySpinner(w io.Writer, tty bool) *busySpinner {
+	return &busySpinner{w: w, tty: tty, altBlock: -1}
+}
+
+// newAltBusySpinner 在固定布局下用 transcript 块承载「思考中」:启停都走
+// 同一把 trans 锁,完成收口按块删除并整区重画,不留残行(#38)。
+func newAltBusySpinner(trans *transcript) *busySpinner {
+	return &busySpinner{w: trans.writer(), tty: true, altTrans: trans, altBlock: -1}
+}
 
 // Start 开转;非 TTY 与重复调用都是 no-op。
 func (b *busySpinner) Start() {
@@ -32,6 +42,11 @@ func (b *busySpinner) Start() {
 		return
 	}
 	b.on = true
+	if b.altTrans != nil { // alt:一块「思考中」,不动画、不 \r 清行
+		b.altBlock = b.altTrans.addLine("✦ 思考中…", 0)
+		b.mu.Unlock()
+		return
+	}
 	b.stop, b.done = make(chan struct{}), make(chan struct{})
 	b.mu.Unlock()
 
@@ -62,6 +77,15 @@ func (b *busySpinner) Stop() {
 		return
 	}
 	b.on = false
+	if b.altTrans != nil { // alt:按块删掉转轮,不留下残行(#38)
+		id := b.altBlock
+		b.altBlock = -1
+		b.mu.Unlock()
+		if id >= 0 {
+			b.altTrans.removeBlocks([]blockID{id})
+		}
+		return
+	}
 	close(b.stop)
 	b.mu.Unlock()
 	<-b.done
