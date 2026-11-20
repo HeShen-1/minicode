@@ -690,7 +690,14 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		rec.Message(userMsg) // IR 消息原样内嵌进事件行
 
 		// 对话边界压缩:动手前先瘦身(切点安全,见 history.MaybeCompact)
+		preCompact := len(messages)
 		history.MaybeCompact(context.Background(), ag.Model, &messages, scr.writer(), rec) // /model 热切跟随(评审 #2)
+		if len(messages) != preCompact {
+			// 评审 #14:压缩把历史改写成 [摘要, 确认, 本问],栈顶快照必须跟着
+			// 换到压缩后视图(去掉本问 user 消息),否则 undo 的 keep 在
+			// --resume 重放里错位、被撤销的一问复活。
+			undoStack.realignTop(messages[:len(messages)-1], reads, status)
+		}
 
 		// 每轮动手前按当前档位重建 system prompt(#24):Shift+Tab 换档对模型
 		// 同样即时生效。只在 Run 间隙的主 goroutine 写,不与 agent goroutine 竞态。

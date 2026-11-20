@@ -83,3 +83,31 @@ func TestRewindTotalsAndReads(t *testing.T) {
 		t.Fatalf("被回退的 read 不该计入: %v err=%v", reads, err)
 	}
 }
+
+// compact + undo 组合(评审 #14):undo 检查点的 keep 必须落在 splice 后的
+// 视图上——Replay 先落实 compact 再截断,keep=压缩后长度才能正确丢弃本问。
+func TestReplayCompactThenRewind(t *testing.T) {
+	stream := `{"type":"session_meta","ts":"2026-11-20T00:00:00Z","cwd":"/tmp","started_at":"2026-11-20T00:00:00Z","profile":"default","model":"m"}` + "\n" +
+		`{"type":"message","ts":"2026-11-20T00:00:01Z","message":{"role":"user","blocks":[{"type":"text","text":"q1"}]}}` + "\n" +
+		`{"type":"message","ts":"2026-11-20T00:00:02Z","message":{"role":"assistant","blocks":[{"type":"text","text":"a1"}]}}` + "\n" +
+		`{"type":"message","ts":"2026-11-20T00:00:03Z","message":{"role":"user","blocks":[{"type":"text","text":"q2"}]}}` + "\n" +
+		`{"type":"message","ts":"2026-11-20T00:00:04Z","message":{"role":"user","blocks":[{"type":"text","text":"q5-本问"}]}}` + "\n" +
+		`{"type":"compact","ts":"2026-11-20T00:00:05Z","replaced":{"from":0,"to":4},"messages":[{"role":"user","blocks":[{"type":"text","text":"[之前对话的摘要]"}]},{"role":"assistant","blocks":[{"type":"text","text":"收到,我在这个基础上继续。"}]}]}` + "\n" +
+		`{"type":"turn_end","ts":"2026-11-20T00:00:06Z","turn":5,"usage":{"input":50,"output":9}}` + "\n" +
+		`{"type":"rewind","ts":"2026-11-20T00:00:07Z","rewind_keep":2,"rewind_turns":4,"rewind_in":40,"rewind_out":7}` + "\n"
+	msgs, err := Replay(strings.NewReader(stream))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 2 {
+		t.Fatalf("undo 后应回到 [摘要, 确认] 2 条, got %d", len(msgs))
+	}
+	if !strings.HasPrefix(msgs[0].Blocks[0].Text, "[之前对话的摘要]") {
+		t.Fatalf("首条应是摘要, got %q", msgs[0].Blocks[0].Text)
+	}
+	for _, m := range msgs {
+		if strings.Contains(m.Blocks[0].Text, "本问") {
+			t.Fatalf("被撤销的本问不得复活: %+v", m)
+		}
+	}
+}

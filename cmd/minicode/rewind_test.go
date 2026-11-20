@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/HeShen-1/minicode/internal/llm"
@@ -72,5 +73,37 @@ func TestRewindStackDepth(t *testing.T) {
 	last, _ := s.pop()
 	if last.status.Turn != 14 {
 		t.Fatalf("栈顶应是最新一条, got %d", last.status.Turn)
+	}
+}
+
+// 评审 #14:压缩把历史改写成 [摘要, 确认, 本问] 后,栈顶快照必须重新对齐
+// (去掉本问 user 消息的压缩后视图);否则 undo 的 keep 在 --resume 重放里
+// 越过 splice 后长度,被撤销的一问复活。
+func TestRewindRealignAfterCompact(t *testing.T) {
+	reads := tools.NewReadTracker()
+	status := statusState{Turn: 4, TokensIn: 100, TokensOut: 20}
+	preQuestion := []llm.Message{msg("q1"), msg("a1"), msg("q2"), msg("a2")}
+	undo := rewindStack{}
+	undo.push(snapshotRewind(preQuestion, reads, status))
+
+	// 本问:追加 user 消息后触发压缩(签名 [摘要, 确认, 本问])。
+	compacted := []llm.Message{
+		{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "[之前对话的摘要]\nq1 a1 q2 a2"}}},
+		{Role: "assistant", Blocks: []llm.Block{{Type: llm.BlockText, Text: "收到,我在这个基础上继续。"}}},
+		msg("q5"),
+	}
+	undo.realignTop(compacted[:len(compacted)-1], reads, status)
+
+	snap, ok := undo.pop()
+	if !ok {
+		t.Fatal("栈顶应有快照")
+	}
+	var restored []llm.Message
+	restoreRewind(&restored, reads, &status, snap)
+	if len(restored) != 2 || !strings.HasPrefix(restored[0].Blocks[0].Text, "[之前对话的摘要]") {
+		t.Fatalf("undo 应回到压缩后视图(2 条), got %d 条", len(restored))
+	}
+	if restored[len(restored)-1].Blocks[0].Text == "q5" {
+		t.Fatal("本问的 user 消息不该在恢复结果里")
 	}
 }
