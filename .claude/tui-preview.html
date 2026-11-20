@@ -874,7 +874,62 @@ PHOSPHOR BUILD v0.1.0 · 60HZ · CRT-1</span>
   </ul>
 </section>
 
-<footer class="colophon">规格均为设计推演值,选定方向后按本页色板/字符/动效表出实现票;终端字形以等宽字体渲染为准。v2 增量结构见「v2 精致行式规范」一节,v3 交互增量见「输入编辑器 · 工具实时行 · 权限模态」一节,v3.1 排版见「滚动区排版:回合块」一节,diff 令牌见「diff 令牌规范」一节。</footer>
+<!-- ===================================================== SYNTAX / SELECTION -->
+<section class="vs" id="syntax-selection">
+  <h2 class="vs-h">syntax / selection 令牌 + 键位配置 + 亮暗探测(#56 · 2026-11-20 决策落地)</h2>
+  <p class="tagline">主题护城河的自然延伸:代码/正文的词法色与选中态走主题令牌;键位从硬编码升为<b>配置即产品</b>;未显式选主题时按终端背景色自动落 paperwhite / spectrum。plain / 非 TTY 零新字节。</p>
+  <div class="chips">
+    <span class="chip">令牌 <b>syntax_keyword / syntax_string / syntax_comment / selection</b></span>
+    <span class="chip">词法白名单 <b>md / go / py / ts</b>,其余纯文本</span>
+    <span class="chip">配置 <b>[keys] action = "ctrl+j"</b></span>
+    <span class="chip">探测 <b>OSC 11 → paperwhite / spectrum</b></span>
+  </div>
+  <div class="matrix" style="margin-top:14px">
+    <table>
+      <tr><th>令牌</th><th>作用</th><th>plain</th><th>phosphor 磷光</th><th>paperwhite 纸白</th><th>spectrum 光谱</th></tr>
+      <tr>
+        <td><b>syntax_keyword</b></td>
+        <td>关键字(<code>func</code> <code>def</code> <code>const</code> <code>#</code> 标题等)</td>
+        <td>无色,原样输出</td>
+        <td><code>#33FF66</code></td>
+        <td><code>#1B6E3C</code></td>
+        <td><code>#FF60FF</code></td>
+      </tr>
+      <tr>
+        <td><b>syntax_string</b></td>
+        <td>字符串字面量(<code>"…"</code> <code>'…'</code> <code>`…`</code>)</td>
+        <td>无色,原样输出</td>
+        <td><code>#FFB000</code></td>
+        <td><code>#8A5A00</code></td>
+        <td><code>#FFD166</code></td>
+      </tr>
+      <tr>
+        <td><b>syntax_comment</b></td>
+        <td>注释(<code>//</code> <code>#</code> <code>/*…*/</code>)</td>
+        <td>无色,原样输出</td>
+        <td><code>#1D6B3B</code></td>
+        <td><code>#8A8A82</code></td>
+        <td><code>#5A6578</code></td>
+      </tr>
+      <tr>
+        <td><b>selection</b></td>
+        <td>选中/焦点行底色(菜单、查看器选中行)</td>
+        <td>反色 SGR(历史字节不变)</td>
+        <td><code>#33FF66</code> 前景 + 反色</td>
+        <td><code>#191917</code> 前景 + 反色</td>
+        <td><code>#FF60FF</code> 前景 + 反色</td>
+      </tr>
+    </table>
+  </div>
+  <ul class="notes">
+    <li><b>词法白名单</b>:按扩展名 <code>md / go / py / ts</code> 决定词法器,其余一律纯文本(no-op)。<code>internal/syntax</code> 是唯一实现;Ctrl-O 展开明细、全场 transcript 查看器、全屏 diff 的代码块共用它。非法颜色启动时点名报错。</li>
+    <li><b>[keys] 键位配置</b>:<code>.minicode.toml</code> 的 <code>[keys]</code> 段以 <code>action = "ctrl+j"</code> 形式覆盖默认键;action 名即键位表的动作名(穷举校验),未知 action / 非法键序列 / 同键绑两个 action 启动时点名报错。模态内固定键(权限 <code>y/a/N</code>、菜单 <code>↑↓</code>、取消 <code>Esc</code>)不参与配置。<code>?</code> 面板与框底键位行渲染改后的键。</li>
+    <li><b>亮暗探测</b>:未显式选主题(<code>--theme</code> / toml 都无)且 TTY 支持时发 OSC 11 背景查询(带超时回退);亮色 → paperwhite,暗色 → spectrum,探测失败维持 spectrum。<code>[ui].theme_auto = false</code> 可关(默认开)。非 TTY 一个字节都不发。</li>
+    <li><b>字节契约</b>:所有新增视觉只在 TTY + 非 plain 主题生效;plain / 管道 / 评测输出与历史逐字节一致,<code>make eval</code> 10/10 不变。</li>
+  </ul>
+</section>
+
+<footer class="colophon">规格均为设计推演值,选定方向后按本页色板/字符/动效表出实现票;终端字形以等宽字体渲染为准。v2 增量结构见「v2 精致行式规范」一节,v3 交互增量见「输入编辑器 · 工具实时行 · 权限模态」一节,v3.1 排版见「滚动区排版:回合块」一节,diff 令牌见「diff 令牌规范」一节,syntax/selection 与键位/亮暗探测见「syntax / selection 令牌 + 键位配置 + 亮暗探测」一节。</footer>
 
 </body>
 </html>

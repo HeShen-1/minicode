@@ -14,11 +14,13 @@ type slashCmd struct {
 	Short string
 }
 
-// slashCommandList 内置命令表。顺序即 /help 与菜单的展示序。
-func slashCommandList() []slashCmd {
+// builtinSlashCommandList 内置命令表。顺序即 /help 与菜单的展示序。
+func builtinSlashCommandList() []slashCmd {
 	return []slashCmd{
+		{"/init", "项目根无 AGENTS.md 时,一次 agent 调用扫描项目生成模板;已存在则拒绝覆盖", "生成项目指令"},
 		{"/new", "开新会话:清空对话历史,下一个问题落进全新会话文件,token/turn 计数归零", "开新会话"},
 		{"/resume", "续聊历史会话:/resume 列出可选,/resume <id或前缀> 就地重建(不重跑副作用)", "续聊会话"},
+		{"/rename", "/rename <新名>:会话重命名(≤40 字);列表与 /resume 优先显示新名,原首问降级次行", "重命名会话"},
 		{"/continue", "续本项目最近会话(同 minicode -c)", "续最近会话"},
 		{"/fork", "当前历史深拷贝到新会话(新 id),当前会话不变;可与 /undo 组合", "分叉会话"},
 		{"/undo", "撤销最近一问(事件流追加 restore 事件,连本问触发的压缩一起回退;文件系统不回滚,栈深 10)", "撤销一问"},
@@ -27,6 +29,7 @@ func slashCommandList() []slashCmd {
 		{"/status", "全屏面板:运行状态/用量/总览/模型 四个 tab(←→ 切换,q 退出)", "运行面板"},
 		{"/usage", "全屏面板落在用量 tab:近 30 天用量、按天、按模型(同 /status)", "用量面板"},
 		{"/tasks", "全屏面板:超时转后台的命令列表(↑↓ 选,k 杀,r 刷新,q 退出)", "后台任务"},
+		{"/mcp", "全屏面板:MCP server 状态/工具清单(↑↓ 选,p 预热,s 停止,q 退出);默认全 Ask", "MCP 面板"},
 		{"/effort", "思考强度数轴:low/medium/high/xhigh/max(←→ 滑动);/effort off 关闭", "思考强度"},
 		{"/model", "选择模型:后端模型清单上下选(● 当前);或 /model <provider 名|模型 id> 直切", "选模型"},
 		{"/clear", "清屏并开新会话(同 /new,CC 同名命令)", "清屏新开"},
@@ -36,6 +39,16 @@ func slashCommandList() []slashCmd {
 		{"/help", "列出内置命令(本清单)", "本清单"},
 		{"/exit", "退出(同 exit,或等待输入时按 Ctrl-C)", "退出"},
 	}
+}
+
+// slashCommandList 内置 + 项目命令的同一张表(#55):菜单 / Tab 补全 / /help
+// 全部走它,项目命令来源标注「项目」。每问前 reload,增删下一问生效。
+func slashCommandList() []slashCmd {
+	cmds := builtinSlashCommandList()
+	customSlashMu.RLock()
+	cmds = append(cmds, customSlashCmds...)
+	customSlashMu.RUnlock()
+	return cmds
 }
 
 // completeSlash 对 "/" 开头且未带参数的缓冲做补全:

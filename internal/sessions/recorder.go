@@ -67,6 +67,8 @@ type event struct {
 	AuditAnswer   string `json:"answer,omitempty"`
 	AuditReason   string `json:"reason,omitempty"`
 	AuditDetail   string `json:"detail,omitempty"`
+	// #58:会话重命名——append-only 事件,不改文件名(id 与 --resume 前缀不受影响)
+	RenameName string `json:"rename_name,omitempty"`
 }
 
 // PermissionDecision permission_decision 事件的载荷(#28 权限审计):一次权限
@@ -366,6 +368,12 @@ func (r *Recorder) PermissionDecision(d PermissionDecision) {
 		AuditReason:   d.Reason,
 		AuditDetail:   d.Detail,
 	})
+}
+
+// Rename 记录一次会话重命名(#58):append-only 事件,最后一条即当前显示名。
+// 不改文件名——id 与 --resume 前缀匹配完全不受影响;旧文件无此事件照常显示。
+func (r *Recorder) Rename(name string) {
+	r.emit(event{Type: "rename", TS: time.Now(), RenameName: name})
 }
 
 // emit 加锁写一行事件;未打开或已停用一律 no-op。

@@ -18,6 +18,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/history"
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/mdrender"
+	"github.com/HeShen-1/minicode/internal/mcp"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/sessions"
 	"github.com/HeShen-1/minicode/internal/task"
@@ -59,6 +60,12 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	// 等于把无回显的终端留给用户 shell。
 	src := newLineSource(os.Stdin, scr.writer())
 	defer src.Restore()
+	// #56:[keys] 键位配置启动期校验并装进 parser(非法配置点名报错)。
+	keyActions, err := loadKeyActions()
+	if err != nil {
+		return fmt.Errorf("键位配置: %w", err)
+	}
+	src.parser.SetKeyActions(keyActions)
 	scr.proto = src.proto // #36:统一 teardown 关闭 paste/键盘协议
 	if src.IsTTY() {
 		defer scr.Teardown() // 正常/Ctrl-C/错误统一收尾(#37);含 resize 后进出 alt
@@ -73,6 +80,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	src.SetExitGuard(time.Duration(uiCfg.ExitGuardMs) * time.Millisecond) // #41:两段式 Ctrl-C 窗口
 	src.SetPasteFoldMin(uiCfg.PasteFoldMin)                               // #40:粘贴折叠阈值(0 = 关闭)
 	keyHintsEnabled = uiCfg.ShowKeyHints                                  // #42:框底键位行开关
+	src.SetEscEscUndo(uiCfg.EscEscUndo)                                    // #58:双 Esc 撤销开关
 	nt := newNotifier(scr.writer(), src.IsTTY())                          // #46
 	nt.titleOn, nt.bell = uiCfg.SetTitle, uiCfg.Bell
 	setLinkContext(base, src.IsTTY() && uiCfg.Hyperlinks) // #46:OSC 8
@@ -89,8 +97,12 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	}
 	// 边框输入框(#31):真终端 + 主题带框才装配;管道/评测/测试路径
 	// box 恒为 nil,回显逐字节保持历史行为。
-	if ttyDefaultTheme && src.IsTTY() { // TTY 默认 spectrum(#33 反馈:要丰富的颜色);管道/评测仍 plain
-		if t, ok := themes["spectrum"]; ok {
+	if ttyDefaultTheme && src.IsTTY() { // TTY 默认主题;管道/评测仍 plain
+		want := "spectrum" // #56:探测失败/关闭 → 维持现状
+		if uiCfg.ThemeAuto && detectBackgroundLight(src.in, scr.writer(), 150*time.Millisecond) {
+			want = "paperwhite" // 亮色终端 → 纸白
+		}
+		if t, ok := themes[want]; ok {
 			cur = t
 			SetStatusTheme(t)
 		}
@@ -163,7 +175,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	// 生产方(只有折叠文本)退回文本模式。
 	src.diffViewer = func(req permission.Request) {
 		if req.OldText != "" || req.NewText != "" {
-			runDiffViewer(scr, src, req.OldText, req.NewText)
+			runDiffViewer(scr, src, req.OldText, req.NewText, req.AbsPath) // #56:按扩展名着色
 			return
 		}
 		runDiffViewerText(scr, src, req.Diff)
@@ -240,6 +252,15 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		Out:              dynamicWriter{get: rs.out},           // #38:子代理进度行落 transcript 块,不旁路 stdout
 		Progress:         newTaskProgressBridge(toolView, rec), // #49:嵌套进度块 + 主会话节流事件
 	}))
+	// #57:MCP server(无配置零开销):启动时发现工具清单注入 prompt,
+	// 发现完即停进程;首次调用才真正 spawn(惰性)。
+	mcpCfg, err := config.LoadMCP()
+	if err != nil {
+		return fmt.Errorf("mcp 配置: %w", err)
+	}
+	mcpMgr := mcp.NewManager(mcpCfg)
+	mcpMgr.Discover()
+	parentTools = append(parentTools, mcpMgr.ToolDefs(gate)...)
 	reg := tools.NewRegistry(parentTools...)
 	meta := sessions.CollectMeta()
 	metaPtr := &meta       // /model 热切同步已开会话元信息(#33 评审 #3)
@@ -469,7 +490,14 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		clearQueue: func() { src.ClearQueue() },                                   // #44C
 		setTitle:   func() { nt.SetTitle(bannerInfo.Model, bannerInfo.DirShort) }, // #46
 		tasks:      cmdRunner.Background(),                                        // #48
+		mcp:        mcpMgr, // #57
 	}
+
+	// #55:项目命令启动期先校验一次(非法配置点名报错,绝不静默);之后每问 lazy 重读。
+	if err := reloadCustomCommands(base); err != nil {
+		return fmt.Errorf("自定义命令配置: %w", err)
+	}
+	customCmdWarned := false
 
 	// #51:undo/redo 栈(栈深 10)+ 恢复动作。undo 不碰文件系统、不收回权限授权。
 	undoStack, redoStack := rewindStack{}, rewindStack{}
@@ -506,6 +534,9 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		return fmt.Sprintf("已重做一问,历史恢复到 %d 条消息(turn %d)。", len(messages), status.Turn)
 	}
 	slash.undo, slash.redo = doUndo, doRedo
+	// #54:/init 扫描项目生成 AGENTS.md 模板(一次模型调用,不污染会话事件流)。
+	// 取 ag.Model 而非启动 model:/model 热切后 /init 跟随当前后端。
+	slash.doInit = func() string { return runInit(ag.Model, base) }
 	// #52:续最近会话 / 分叉当前历史。
 	slash.doContinue = func() string {
 		id := sessions.Latest(sessions.Dir(), base)
@@ -618,6 +649,9 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				runKeyPanel(scr, src)
 				rs.resumeViewer()
 				continue
+			case <-src.Undos(): // #58:空闲空缓冲双 Esc = /undo(提示与 /undo 同款)
+				runSlash("/undo", slash)
+				continue
 			case <-src.Viewers(): // #43:空闲 Ctrl-O 全场 transcript 查看器
 				if rs.inAlt() {
 					runTranscriptViewer(scr, src, rs.trans, rs.tool)
@@ -645,6 +679,16 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				continue
 			}
 		}
+		// #55:每问读取前 lazy 重读 .minicode/commands/(增删下一问生效)。
+		// 运行期校验失败只提示一次并保留上一版好表,不打断会话。
+		if err := reloadCustomCommands(base); err != nil {
+			if !customCmdWarned {
+				fmt.Fprintf(scr.writer(), "自定义命令加载失败(保留上一版):%v\n", err)
+				customCmdWarned = true
+			}
+		} else {
+			customCmdWarned = false
+		}
 		q := strings.TrimSpace(line)
 		if q == "" {
 			continue
@@ -653,13 +697,19 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			exitWithTasks()
 			return nil
 		}
-		if strings.HasPrefix(q, "/") { // 内置命令(#25):斜杠一律本地消化,绝不发给模型
+		if strings.HasPrefix(q, "/") { // 斜杠一律本地消化,绝不直接发给模型
 			runSlash(q, slash)
 			if quit {
 				exitWithTasks()
 				return nil
 			}
-			continue
+			if slash.pendingPrompt != "" {
+				// #55:项目命令展开后的提示词,走下面的正常提问流程(事件流照记)。
+				q = slash.pendingPrompt
+				slash.pendingPrompt = ""
+			} else {
+				continue
+			}
 		}
 		// #44B:! shell 模式(空缓冲行首 !):不问权限直接跑,deny 规则照拒,审计照发。
 		// 仅 TTY:非 TTY 管道逐行照读、行为不变是硬验收项,管道里的 !cmd

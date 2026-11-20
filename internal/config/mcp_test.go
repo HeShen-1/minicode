@@ -1,0 +1,59 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestLoadMCP(t *testing.T) {
+	writeToml(t, `[mcp]
+allow = ["fs"]
+
+[mcp.fs]
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem"]
+timeout_ms = 5000
+
+[mcp.echo]
+command = "./fake"
+[mcp.echo.env]
+TOKEN = "abc"
+`)
+	cfg, err := LoadMCP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Allow) != 1 || cfg.Allow[0] != "fs" {
+		t.Fatalf("allow: %+v", cfg.Allow)
+	}
+	fs := cfg.Servers["fs"]
+	if fs.Command != "npx" || len(fs.Args) != 2 || fs.TimeoutMS != 5000 {
+		t.Fatalf("fs: %+v", fs)
+	}
+	if cfg.Servers["echo"].Env["TOKEN"] != "abc" || cfg.Servers["echo"].TimeoutMS != DefaultMCPTimeoutMS {
+		t.Fatalf("echo: %+v", cfg.Servers["echo"])
+	}
+}
+
+func TestLoadMCPZeroAndErrors(t *testing.T) {
+	writeToml(t, "")
+	cfg, err := LoadMCP()
+	if err != nil || len(cfg.Servers) != 0 || len(cfg.Allow) != 0 {
+		t.Fatalf("无配置零开销: %+v err=%v", cfg, err)
+	}
+	for _, tc := range []struct {
+		name, toml, want string
+	}{
+		{"missing-command", "[mcp.x]\nargs = [\"a\"]\n", "缺 command"},
+		{"unknown-field", "[mcp.x]\ncommand = \"c\"\nbogus = 1\n", "未知字段"},
+		{"bad-timeout", "[mcp.x]\ncommand = \"c\"\ntimeout_ms = 5\n", "timeout_ms"},
+		{"bad-allow", "[mcp]\nallow = \"fs\"\n", "allow"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeToml(t, tc.toml)
+			if _, err := LoadMCP(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+		})
+	}
+}

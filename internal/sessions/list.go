@@ -21,7 +21,8 @@ import (
 type SessionInfo struct {
 	ID        string
 	StartedAt time.Time
-	Summary   string
+	Summary   string // 原首问摘要(降级为次行)
+	Name      string // #58:rename 事件覆盖的显示名;空 = 未重命名
 }
 
 // List 列出 cwd 对应项目的历史会话,新 → 旧。
@@ -54,8 +55,9 @@ func List(root, cwd string) ([]SessionInfo, error) {
 	return rows, nil
 }
 
-// readHead 只读文件头:session_meta 行给 started_at,其后第一条带文本的
-// user 消息给首问。拿到首问即停,大文件不整读。
+// readHead 读事件流真值:session_meta 给 started_at,首条带文本的 user 消息
+// 给首问,#58 的 rename 事件给显示名。rename 在文件尾部,故扫到 EOF;
+// 首问只取第一次命中,不影响性能大头(不再遇到首问就早退)。
 func readHead(path string) SessionInfo {
 	stem := strings.TrimSuffix(filepath.Base(path), ".jsonl")
 	info := SessionInfo{ID: stem, StartedAt: timestampFromStem(stem), Summary: summaryFromStem(stem)}
@@ -66,23 +68,26 @@ func readHead(path string) SessionInfo {
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	gotSummary := false
 	for sc.Scan() {
 		var ev event
 		err = json.Unmarshal(sc.Bytes(), &ev)
 		if err != nil {
-			break // 损坏头:回落文件名,列表永不因一个坏文件而失败
+			break // 损坏行:回落已知真值,列表永不因一个坏文件而失败
 		}
-		if ev.Type == "session_meta" && ev.StartedAt != nil {
+		switch {
+		case ev.Type == "session_meta" && ev.StartedAt != nil:
 			info.StartedAt = *ev.StartedAt
-			continue
-		}
-		// 首条带文本的 user 消息 = 首问真值。tool_result 虽然也住 user 角色,
-		// 但那是 BlockToolResult 不是 BlockText,天然不会误判。
-		if ev.Type == "message" && ev.Message != nil && ev.Message.Role == "user" {
+		case ev.Type == "rename" && ev.RenameName != "":
+			info.Name = ev.RenameName // 最后一条即当前名
+		case !gotSummary && ev.Type == "message" && ev.Message != nil && ev.Message.Role == "user":
+			// 首条带文本的 user 消息 = 首问真值。tool_result 也住 user 角色,
+			// 但那是 BlockToolResult 不是 BlockText,天然不会误判。
 			for _, b := range ev.Message.Blocks {
 				if b.Type == llm.BlockText && strings.TrimSpace(b.Text) != "" {
 					info.Summary = strings.TrimSpace(b.Text)
-					return info
+					gotSummary = true
+					break
 				}
 			}
 		}

@@ -347,7 +347,8 @@ func (tv *toolView) hasDetailsLocked(cur *liveTool) bool {
 // detailsLocked 展开明细:write/edit 走统一 diff,其余显示完整输出。
 func (tv *toolView) detailsLocked(cur *liveTool) []string {
 	if cur.name == "write_file" || cur.name == "edit_file" {
-		return tv.diffDetails(cur.oldText, cur.curText)
+		p, _ := cur.input["path"].(string)
+		return tv.diffDetails(cur.oldText, cur.curText, p) // #56:按扩展名着色
 	}
 	if strings.TrimSpace(cur.output) == "" {
 		return nil
@@ -355,9 +356,9 @@ func (tv *toolView) detailsLocked(cur *liveTool) []string {
 	return tv.outputDetails(cur.output)
 }
 
-func (tv *toolView) diffDetails(oldText, newText string) []string {
+func (tv *toolView) diffDetails(oldText, newText, path string) []string {
 	// #50:工具块展开与全屏查看器共用同一 diff 渲染(单一实现,两处消费)。
-	lines := renderDiff(oldText, newText, false, false)
+	lines := renderDiff(oldText, newText, false, false, path)
 	if len(lines) == 0 {
 		return nil
 	}

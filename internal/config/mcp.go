@@ -1,0 +1,126 @@
+// mcp.go — [mcp] 段配置(#57):一个 [mcp.<name>] 一个 stdio server,
+// [mcp].allow 是整 server 免问的白名单(配置即信任)。无配置零开销。
+package config
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// MCPServer 一个 stdio MCP server 的启动与调用参数。
+type MCPServer struct {
+	Name    string
+	Command string
+	Args    []string
+	Env     map[string]string
+	TimeoutMS int
+}
+
+// MCPConfig 全部 MCP 配置(allow + 各 server)。
+type MCPConfig struct {
+	Allow   []string
+	Servers map[string]MCPServer
+}
+
+// DefaultMCPTimeoutMS server 无响应时的默认超时(#57)。
+const DefaultMCPTimeoutMS = 30000
+
+// LoadMCP 严格解析 [mcp]:未知字段 / 非法类型 / 缺 command 点名报错。
+func LoadMCP() (MCPConfig, error) {
+	fc, err := loadFile()
+	if err != nil {
+		return MCPConfig{}, err
+	}
+	out := MCPConfig{Servers: map[string]MCPServer{}}
+	if len(fc.MCP) == 0 {
+		return out, nil
+	}
+	if raw, ok := fc.MCP["allow"]; ok {
+		list, ok := raw.([]any)
+		if !ok {
+			return MCPConfig{}, fmt.Errorf("[mcp].allow 必须是字符串数组")
+		}
+		for _, v := range list {
+			s, ok := v.(string)
+			if !ok || strings.TrimSpace(s) == "" {
+				return MCPConfig{}, fmt.Errorf("[mcp].allow 含非字符串或空项 %v", v)
+			}
+			out.Allow = append(out.Allow, strings.TrimSpace(s))
+		}
+	}
+	names := make([]string, 0, len(fc.MCP))
+	for name := range fc.MCP {
+		if name != "allow" {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names) // 稳定报错
+	for _, name := range names {
+		raw, ok := fc.MCP[name].(map[string]any)
+		if !ok {
+			return MCPConfig{}, fmt.Errorf("[mcp.%s] 必须是表(command/args/env/timeout_ms)", name)
+		}
+		srv := MCPServer{Name: name, Env: map[string]string{}, TimeoutMS: DefaultMCPTimeoutMS}
+		for key, val := range raw {
+			switch key {
+			case "command":
+				s, ok := val.(string)
+				if !ok || strings.TrimSpace(s) == "" {
+					return MCPConfig{}, fmt.Errorf("[mcp.%s].command 必须是非空字符串", name)
+				}
+				srv.Command = strings.TrimSpace(s)
+			case "args":
+				list, ok := val.([]any)
+				if !ok {
+					return MCPConfig{}, fmt.Errorf("[mcp.%s].args 必须是字符串数组", name)
+				}
+				for _, v := range list {
+					s, ok := v.(string)
+					if !ok {
+						return MCPConfig{}, fmt.Errorf("[mcp.%s].args 含非字符串项 %v", name, v)
+					}
+					srv.Args = append(srv.Args, s)
+				}
+			case "env":
+				m, ok := val.(map[string]any)
+				if !ok {
+					return MCPConfig{}, fmt.Errorf("[mcp.%s].env 必须是表", name)
+				}
+				for k, v := range m {
+					s, ok := v.(string)
+					if !ok {
+						return MCPConfig{}, fmt.Errorf("[mcp.%s].env.%s 必须是字符串", name, k)
+					}
+					srv.Env[k] = s
+				}
+			case "timeout_ms":
+				n, ok := toInt(val)
+				if !ok || n < 1000 {
+					return MCPConfig{}, fmt.Errorf("[mcp.%s].timeout_ms 必须是 ≥1000 的整数", name)
+				}
+				srv.TimeoutMS = n
+			default:
+				return MCPConfig{}, fmt.Errorf("[mcp.%s]: 未知字段 %q(合法: command|args|env|timeout_ms)", name, key)
+			}
+		}
+		if srv.Command == "" {
+			return MCPConfig{}, fmt.Errorf("[mcp.%s] 缺 command 字段", name)
+		}
+		out.Servers[name] = srv
+	}
+	return out, nil
+}
+
+func toInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case int64:
+		return int(n), true
+	case int:
+		return n, true
+	case float64:
+		return int(n), true
+	default:
+		return 0, false
+	}
+}

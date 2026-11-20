@@ -1,0 +1,398 @@
+// Package mcp 是最小 stdio MCP 客户端(#57):JSON-RPC 2.0 over stdin/stdout,
+// initialize → tools/list → tools/call。server 是任意代码执行——默认全 Ask;
+// [mcp].allow 白名单整 server 放行(配置即信任)。无配置零开销、零进程。
+package mcp
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/HeShen-1/minicode/internal/config"
+)
+
+// ToolInfo 一个远端工具(来自 tools/list)。
+type ToolInfo struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"inputSchema"`
+}
+
+// process 是可替换的 server 进程出口(测试注入假 server)。
+type process struct {
+	stdin  io.WriteCloser
+	stdout io.Reader
+	stop   func()
+}
+
+// spawnProcess 真身:command + args + env,stderr 丢弃(不污染 TUI 输出)。
+var spawnProcess = func(cfg config.MCPServer) (process, error) {
+	cmd := exec.Command(cfg.Command, cfg.Args...)
+	env := os.Environ()
+	for k, v := range cfg.Env {
+		env = append(env, k+"="+v)
+	}
+	cmd.Env = env
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return process{}, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		stdin.Close()
+		return process{}, err
+	}
+	cmd.Stderr = io.Discard
+	if err := cmd.Start(); err != nil {
+		stdin.Close()
+		return process{}, err
+	}
+	return process{
+		stdin: stdin, stdout: stdout,
+		stop: func() {
+			stdin.Close()
+			if cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+			_ = cmd.Wait()
+		},
+	}, nil
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+func (e *rpcError) Error() string { return e.Message }
+
+type rpcResponse struct {
+	result json.RawMessage
+	err    error
+}
+
+// Server 单个 MCP server 的连接与状态。mu 只保护短临界区(状态/pending 查表),
+// callMu 串行化请求——读循环回调能拿到 mu,不会被等待中的调用堵死。
+type Server struct {
+	name string
+	cfg  config.MCPServer
+
+	mu        sync.Mutex
+	callMu    sync.Mutex
+	proc      process
+	pending   map[int]chan rpcResponse
+	nextID    int
+	tools     []ToolInfo
+	state     string // stopped|ready|error
+	lastErr   error
+	gen       int // 进程代次:旧 readLoop 退出时不得清掉新进程
+}
+
+// Manager 管理全部 server(无配置时空表,零开销)。
+type Manager struct {
+	servers map[string]*Server
+	allow   map[string]bool
+}
+
+// NewManager 构造管理器;allow 是整 server 免问白名单。
+func NewManager(cfg config.MCPConfig) *Manager {
+	m := &Manager{servers: map[string]*Server{}, allow: map[string]bool{}}
+	for _, name := range cfg.Allow {
+		m.allow[name] = true
+	}
+	for name, srv := range cfg.Servers {
+		m.servers[name] = &Server{name: name, cfg: srv, state: "stopped"}
+	}
+	return m
+}
+
+// Names 稳定排序的 server 名。
+func (m *Manager) Names() []string {
+	out := make([]string, 0, len(m.servers))
+	for name := range m.servers {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Discover 启动时抓每个 server 的工具清单(用于 system prompt 的工具描述/schema),
+// 抓完即停进程——真正调用时才 spawn(惰性)。失败只标记该 server,不影响会话。
+func (m *Manager) Discover() {
+	for _, name := range m.Names() {
+		s := m.servers[name]
+		if err := s.ensure(); err != nil {
+			continue
+		}
+		s.notify("notifications/initialized", map[string]any{})
+		var list struct {
+			Tools []ToolInfo `json:"tools"`
+		}
+		if err := s.callLocked("tools/list", map[string]any{}, &list); err == nil {
+			s.mu.Lock()
+			s.tools = list.Tools
+			s.mu.Unlock()
+		}
+		s.stop()
+	}
+}
+
+// Tools 返回已发现工具(供 ToolDefs 用),拷贝防外部改动。
+func (m *Manager) toolsOf(name string) []ToolInfo {
+	s := m.servers[name]
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]ToolInfo(nil), s.tools...)
+}
+
+func (m *Manager) allowed(name string) bool { return m.allow[name] }
+
+// Status 一行状态 + 工具摘要(供 /mcp 与 /status)。
+type Status struct {
+	Name  string
+	State string
+	Err   string
+	Tools []ToolInfo
+}
+
+func (m *Manager) Status() []Status {
+	out := make([]Status, 0, len(m.servers))
+	for _, name := range m.Names() {
+		s := m.servers[name]
+		s.mu.Lock()
+		out = append(out, Status{Name: name, State: s.state, Err: errText(s.lastErr), Tools: append([]ToolInfo(nil), s.tools...)})
+		s.mu.Unlock()
+	}
+	return out
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// Preheat 预热(首次调用前主动连通);Stop 停掉连接(下次调用重连)。
+func (m *Manager) Preheat(name string) string {
+	s, ok := m.servers[name]
+	if !ok {
+		return "未知 MCP server: " + name
+	}
+	if err := s.ensure(); err != nil {
+		return fmt.Sprintf("%s 连接失败: %v", name, err)
+	}
+	return fmt.Sprintf("%s 已预热(%d 个工具)", name, len(m.toolsOf(name)))
+}
+
+func (m *Manager) Stop(name string) string {
+	s, ok := m.servers[name]
+	if !ok {
+		return "未知 MCP server: " + name
+	}
+	s.stop()
+	return name + " 已停止,下次调用自动重连"
+}
+
+// callTool 调远端工具;超时/崩溃 → 明确错误,不拖垮会话。
+func (m *Manager) callTool(name, tool string, args map[string]any) (string, bool, error) {
+	s, ok := m.servers[name]
+	if !ok {
+		return "", true, fmt.Errorf("未知 MCP server %q", name)
+	}
+	s.callMu.Lock()
+	defer s.callMu.Unlock()
+	if err := s.ensure(); err != nil {
+		return "", true, err
+	}
+	var res struct {
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+		IsError bool `json:"isError"`
+	}
+	if err := s.callLocked("tools/call", map[string]any{"name": tool, "arguments": args}, &res); err != nil {
+		return "", true, err
+	}
+	var b strings.Builder
+	for _, c := range res.Content {
+		if c.Type == "text" || c.Type == "" {
+			b.WriteString(c.Text)
+		}
+	}
+	return b.String(), res.IsError, nil
+}
+
+// ===== Server 生命周期 =====
+
+func (s *Server) ensure() error {
+	s.mu.Lock()
+	if s.state == "ready" && s.proc.stdin != nil {
+		s.mu.Unlock()
+		return nil
+	}
+	if s.lastErr != nil {
+		err := s.lastErr // 报告一次,下次调用允许重连
+		s.lastErr = nil
+		s.mu.Unlock()
+		return err
+	}
+	s.mu.Unlock()
+
+	// spawn 与 initialize 都不持 mu:callLocked 内部要拿 mu 登记 pending。
+	pr, err := spawnProcess(s.cfg)
+	if err != nil {
+		s.mu.Lock()
+		s.lastErr = err
+		s.mu.Unlock()
+		return err
+	}
+	s.mu.Lock()
+	s.proc = pr
+	s.pending = map[int]chan rpcResponse{}
+	s.nextID = 1
+	s.state = "stopped"
+	s.gen++
+	gen := s.gen
+	s.mu.Unlock()
+	go s.readLoop(pr.stdout, gen)
+
+	var init json.RawMessage
+	if err := s.callLocked("initialize", map[string]any{
+		"protocolVersion": "2024-11-05",
+		"capabilities":    map[string]any{},
+		"clientInfo":      map[string]any{"name": "minicode", "version": "0.1.0"},
+	}, &init); err != nil {
+		s.stop()
+		s.mu.Lock()
+		s.lastErr = err
+		s.mu.Unlock()
+		return err
+	}
+	s.mu.Lock()
+	s.state = "ready"
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Server) stop() {
+	s.mu.Lock()
+	s.stopLocked()
+	s.mu.Unlock()
+}
+
+func (s *Server) stopLocked() {
+	if s.proc.stop != nil {
+		s.proc.stop()
+	}
+	s.proc = process{}
+	s.state = "stopped"
+	for id, ch := range s.pending {
+		ch <- rpcResponse{err: fmt.Errorf("MCP %s: server 已退出", s.name)}
+		delete(s.pending, id)
+	}
+}
+
+// notify 发一个无 id 的通知(不等待响应),如 initialized。
+func (s *Server) notify(method string, params any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.proc.stdin == nil {
+		return
+	}
+	req, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
+	_, _ = fmt.Fprintf(s.proc.stdin, "%s\n", req)
+}
+
+// callLocked 发一个带 id 的请求并等响应(out 可为 nil)。mu 在等待前释放。
+func (s *Server) callLocked(method string, params any, out any) error {
+	s.mu.Lock()
+	if s.proc.stdin == nil {
+		s.mu.Unlock()
+		return fmt.Errorf("MCP %s: 连接未就绪", s.name)
+	}
+	id := s.nextID
+	s.nextID++
+	ch := make(chan rpcResponse, 1)
+	s.pending[id] = ch
+	req, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+	_, writeErr := fmt.Fprintf(s.proc.stdin, "%s\n", req)
+	stdin := s.proc.stdin
+	s.mu.Unlock()
+	if writeErr != nil {
+		return fmt.Errorf("MCP %s: 写请求失败: %w", s.name, writeErr)
+	}
+	timeout := time.Duration(s.cfg.TimeoutMS) * time.Millisecond
+	if timeout <= 0 {
+		timeout = time.Duration(config.DefaultMCPTimeoutMS) * time.Millisecond
+	}
+	select {
+	case r := <-ch:
+		if r.err != nil {
+			return r.err
+		}
+		if out != nil && len(r.result) > 0 && string(r.result) != "null" {
+			return json.Unmarshal(r.result, out)
+		}
+		return nil
+	case <-time.After(timeout):
+		_ = stdin.Close()
+		s.mu.Lock()
+		s.stopLocked()
+		s.lastErr = fmt.Errorf("MCP %s: %s 超时(%s)", s.name, method, timeout)
+		err := s.lastErr
+		s.mu.Unlock()
+		return err
+	}
+}
+
+func (s *Server) readLoop(r io.Reader, gen int) {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	for sc.Scan() {
+		var raw struct {
+			ID     *int            `json:"id"`
+			Result json.RawMessage `json:"result"`
+			Error  *rpcError       `json:"error"`
+		}
+		if json.Unmarshal(sc.Bytes(), &raw) != nil || raw.ID == nil {
+			continue // server 主动通知:忽略
+		}
+		s.mu.Lock()
+		var ch chan rpcResponse
+		if s.gen == gen {
+			ch = s.pending[*raw.ID]
+			delete(s.pending, *raw.ID)
+		}
+		s.mu.Unlock()
+		if ch == nil {
+			continue
+		}
+		var resp rpcResponse
+		if raw.Error != nil {
+			resp.err = fmt.Errorf("MCP %s: %s(code %d)", s.name, raw.Error.Message, raw.Error.Code)
+		} else {
+			resp.result = raw.Result
+		}
+		ch <- resp
+	}
+	// 进程退出:唤醒本代等待者,清连接(旧代绝不动新代的 pending)
+	s.mu.Lock()
+	if s.gen == gen {
+		for id, ch := range s.pending {
+			ch <- rpcResponse{err: fmt.Errorf("MCP %s: server 已退出", s.name)}
+			delete(s.pending, id)
+		}
+		s.proc = process{}
+		s.state = "stopped"
+	}
+	s.mu.Unlock()
+}

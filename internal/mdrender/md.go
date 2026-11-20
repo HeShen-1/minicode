@@ -58,12 +58,16 @@ func Render(block string, th theme.Theme) string {
 	var out []string
 	inCode := false
 	var codeBuf []string
+	codeLang := "" // #56:围栏语言 → 词法白名单(md/go/py/ts)
 
 	flushCode := func() {
 		for _, l := range codeBuf {
-			out = append(out, "  "+st.codeBlock.Render(l))
+			// #56:codeBlock 是 dim 底;关键字/字符串/注释令牌叠在其上。
+			// plain 主题 HighlightSyntax 原样返回,输出逐字节不变。
+			out = append(out, "  "+st.codeBlock.Render(th.HighlightSyntax(l, codeLang)))
 		}
 		codeBuf = nil
+		codeLang = ""
 	}
 
 	for _, line := range strings.Split(block, "\n") {
@@ -76,6 +80,7 @@ func Render(block string, th theme.Theme) string {
 				inCode = false
 			} else {
 				inCode = true
+				codeLang = strings.TrimSpace(strings.TrimPrefix(trimmed, "```"))
 			}
 			continue
 		}

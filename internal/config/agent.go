@@ -9,9 +9,12 @@ import (
 
 // agentSpec 是 [agent] 段的解码目标。键用指针以区分「缺省」与「显式 0」。
 type agentSpec struct {
-	CommandTimeoutMS *int     `toml:"command_timeout_ms"`       // #48:run_command 超时毫秒;缺省 60000,下限 5000
-	TodoTool         *bool    `toml:"todo_tool"`                // #47:todo 工具开关;缺省 true
-	InteractiveExtra []string `toml:"interactive_extra_commands"` // 评审 #17:追加的交互命令黑名单;内置表不可移除
+	CommandTimeoutMS   *int     `toml:"command_timeout_ms"`       // #48:run_command 超时毫秒;缺省 60000,下限 5000
+	TodoTool           *bool    `toml:"todo_tool"`                // #47:todo 工具开关;缺省 true
+	InteractiveExtra   []string `toml:"interactive_extra_commands"` // 评审 #17:追加的交互命令黑名单;内置表不可移除
+	InstructionsBudget *int     `toml:"instructions_budget"`      // #54:项目指令注入预算;缺省 8000,下限 100
+	ProjectInstructions *bool  `toml:"project_instructions"`      // #54:项目指令注入总开关;缺省 true
+	CustomCommands      *bool  `toml:"custom_commands"`           // #55:项目自定义斜杠命令开关;缺省 true
 }
 
 const (
@@ -19,6 +22,11 @@ const (
 	DefaultCommandTimeoutMS = 60000
 	// MinCommandTimeoutMS 超时下限(#48):低于 5s,「超时前 5s 提示 + 转后台」失去意义。
 	MinCommandTimeoutMS = 5000
+	// DefaultInstructionsBudget 项目指令默认预算(#54):8000 字符够 AGENTS.md 长文,
+	// 又不至于把整份仓库文档塞进每问的 system prompt。
+	DefaultInstructionsBudget = 8000
+	// MinInstructionsBudget 指令预算下限(#54):100 字符以下注入没有意义。
+	MinInstructionsBudget = 100
 )
 
 // LoadAgent 解析 [agent] 段(#48):无 toml/无段 → 默认超时;非法值点名报错,
@@ -51,12 +59,32 @@ func LoadAgent() (AgentSpec, error) {
 		}
 		extra = append(extra, name)
 	}
-	return AgentSpec{CommandTimeoutMS: timeout, TodoTool: todoTool, InteractiveExtra: extra}, nil
+	budget := DefaultInstructionsBudget
+	if fc.Agent.InstructionsBudget != nil {
+		v := *fc.Agent.InstructionsBudget
+		if v < MinInstructionsBudget {
+			return AgentSpec{}, fmt.Errorf("agent.instructions_budget 不能小于 %d( got %d)", MinInstructionsBudget, v)
+		}
+		budget = v
+	}
+	projectInstructions := true
+	if fc.Agent.ProjectInstructions != nil {
+		projectInstructions = *fc.Agent.ProjectInstructions
+	}
+	customCommands := true
+	if fc.Agent.CustomCommands != nil {
+		customCommands = *fc.Agent.CustomCommands
+	}
+	return AgentSpec{CommandTimeoutMS: timeout, TodoTool: todoTool, InteractiveExtra: extra,
+		InstructionsBudget: budget, ProjectInstructions: projectInstructions, CustomCommands: customCommands}, nil
 }
 
 // AgentSpec 是 LoadAgent 的导出形态(缺省已解析)。
 type AgentSpec struct {
-	CommandTimeoutMS int
-	TodoTool         bool
-	InteractiveExtra []string
+	CommandTimeoutMS    int
+	TodoTool            bool
+	InteractiveExtra    []string
+	InstructionsBudget  int
+	ProjectInstructions bool
+	CustomCommands      bool
 }

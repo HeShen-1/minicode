@@ -100,6 +100,14 @@ type Theme struct {
 	DiffContext string
 	DiffHunk    string
 	DiffLineno  string
+
+	// #56 词法/选中令牌(规格真值:.claude/tui-preview.html「syntax / selection」节):
+	// 代码/正文的关键字、字符串、注释,以及选中/焦点行。plain 全空 = 无色;
+	// selection 为空时降级为历史反色 SGR,逐字节契约不变。
+	SyntaxKeyword string
+	SyntaxString  string
+	SyntaxComment string
+	Selection     string
 }
 
 // ===== 内置主题 =====
@@ -168,6 +176,10 @@ func Phosphor() Theme {
 		DiffContext:       "#2E9E57",
 		DiffHunk:          "#33FF66",
 		DiffLineno:        "#1D6B3B",
+		SyntaxKeyword:     "#33FF66",
+		SyntaxString:      "#FFB000",
+		SyntaxComment:     "#1D6B3B",
+		Selection:         "#B6FFC9",
 	}
 }
 
@@ -208,6 +220,10 @@ func Paperwhite() Theme {
 		DiffContext:      "#6E6E66",
 		DiffHunk:         "#191917",
 		DiffLineno:       "#A0A098",
+		SyntaxKeyword:    "#1B6E3C",
+		SyntaxString:     "#8A5A00",
+		SyntaxComment:    "#8A8A82",
+		Selection:        "#191917",
 	}
 }
 
@@ -252,6 +268,10 @@ func Spectrum() Theme {
 		DiffContext:       "#8A94A8",
 		DiffHunk:          "#FF60FF",
 		DiffLineno:        "#5A6578",
+		SyntaxKeyword:     "#FF60FF",
+		SyntaxString:      "#FFD166",
+		SyntaxComment:     "#5A6578",
+		Selection:         "#FF60FF",
 	}
 }
 
@@ -396,6 +416,18 @@ func (t Theme) Overlay(src Theme) Theme {
 	if src.DiffLineno != "" {
 		out.DiffLineno = src.DiffLineno
 	}
+	if src.SyntaxKeyword != "" {
+		out.SyntaxKeyword = src.SyntaxKeyword
+	}
+	if src.SyntaxString != "" {
+		out.SyntaxString = src.SyntaxString
+	}
+	if src.SyntaxComment != "" {
+		out.SyntaxComment = src.SyntaxComment
+	}
+	if src.Selection != "" {
+		out.Selection = src.Selection
+	}
 	return out
 }
 
@@ -426,6 +458,10 @@ func (t Theme) Validate() error {
 		"diff_context":        t.DiffContext,
 		"diff_hunk":           t.DiffHunk,
 		"diff_lineno":         t.DiffLineno,
+		"syntax_keyword":      t.SyntaxKeyword,
+		"syntax_string":       t.SyntaxString,
+		"syntax_comment":      t.SyntaxComment,
+		"selection":           t.Selection,
 	}
 	for _, c := range t.BannerGradient {
 		colors["banner_gradient"] = c

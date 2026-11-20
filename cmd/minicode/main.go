@@ -18,6 +18,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/eval"
 	"github.com/HeShen-1/minicode/internal/llm"
+	"github.com/HeShen-1/minicode/internal/mcp"
 	"github.com/HeShen-1/minicode/internal/mdrender"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/sessions"
@@ -276,7 +277,11 @@ func sessionPicker() (rows, ids []string, previews [][]string) {
 		if r.StartedAt.IsZero() {
 			ts = "-----"
 		}
-		rows = append(rows, ts+"  "+displaySummary(r.Summary))
+		shown := r.Summary
+		if r.Name != "" { // #58:重命名优先,原首问由 Preview 次行呈现
+			shown = r.Name
+		}
+		rows = append(rows, ts+"  "+displaySummary(shown))
 		ids = append(ids, r.ID)
 		previews = append(previews, sessions.Preview(sessions.Dir(), config.BaseDir(), r.ID))
 	}
@@ -343,7 +348,14 @@ func listSessions(out io.Writer) error {
 		if r.StartedAt.IsZero() {
 			ts = "-"
 		}
-		fmt.Fprintf(out, "%s  %s  %s\n", ts, r.ID, displaySummary(r.Summary))
+		shown := r.Summary
+		if r.Name != "" { // #58:重命名优先显示
+			shown = r.Name
+		}
+		fmt.Fprintf(out, "%s  %s  %s\n", ts, r.ID, displaySummary(shown))
+		if r.Name != "" { // 原首问降级为次行
+			fmt.Fprintf(out, "    (原首问: %s)\n", displaySummary(r.Summary))
+		}
 	}
 	return nil
 }
@@ -463,6 +475,9 @@ type slashState struct {
 	redo       func() string            // #51:重做一问
 	doContinue func() string            // #52:续最近会话
 	doFork     func() string            // #52:分叉当前历史
+	doInit     func() string            // #54:扫描项目生成 AGENTS.md 模板
+	pendingPrompt string                // #55:项目命令展开后的提示词,由 repl 送进正常对话流
+	mcp           *mcp.Manager          // #57:MCP server 面板/预热/停止
 }
 
 // resumeInto 就地重建历史会话(--resume 与 /resume 共用一条语义):只重建
@@ -484,6 +499,13 @@ func resumeInto(out io.Writer, messages *[]llm.Message, reads *tools.ReadTracker
 // 绝不进对话、绝不发给模型)。
 func runSlash(q string, st *slashState) bool {
 	switch q {
+	case "/init":
+		if st.doInit != nil {
+			fmt.Fprintln(st.out, st.doInit())
+		} else {
+			fmt.Fprintln(st.out, "当前环境不支持生成项目指令模板。")
+		}
+		return true
 	case "/new":
 		*st.messages = nil // 对话历史清空:模型从此只剩 system prompt
 		st.rec.Reset()     // 会话文件复位:下一个问题落进全新 JSONL(新 session_meta)
@@ -618,6 +640,10 @@ func runSlash(q string, st *slashState) bool {
 				{Name: "overview", Lines: overviewTabLines(recs, 30)},
 				{Name: "models", Lines: modelsTabLines(recs)},
 			}
+			// #57:MCP 状态进 /status 总览一行(未配置显示"未配置")。
+			if st.mcp != nil {
+				tabs[2].Lines = append([]string{mcpSummaryLine(st.mcp)}, tabs[2].Lines...)
+			}
 			initial := 0
 			if q == "/usage" {
 				initial = 1
@@ -633,6 +659,9 @@ func runSlash(q string, st *slashState) bool {
 		if err := runStats(st.out, 30); err != nil { // 非 TTY:文本报表
 			fmt.Fprintf(st.out, "统计读取失败: %v\n", err)
 		}
+		return true
+	case "/rename":
+		fmt.Fprintln(st.out, "用法:/rename <新名>(≤40 字);原首问摘要降级为次行。")
 		return true
 	case "/continue", "/fork":
 		msg := ""
@@ -656,6 +685,23 @@ func runSlash(q string, st *slashState) bool {
 			msg = "没有可" + map[bool]string{true: "撤销", false: "重做"}[q == "/undo"] + "的提问。"
 		}
 		fmt.Fprintln(st.out, msg)
+		return true
+	case "/mcp":
+		// #57:MCP 面板(复用查看器骨架);非 TTY 退化成文本清单。
+		if st.mcp == nil {
+			fmt.Fprintln(st.out, "MCP 未启用。")
+			return true
+		}
+		if st.src != nil && st.src.IsTTY() && st.scr != nil {
+			runMCPViewer(st.scr, st.src, st.mcp)
+			if st.layout != nil {
+				st.layout.resumeViewer()
+			}
+			return true
+		}
+		for _, l := range mcpStatusLines(st.mcp, 0, "") {
+			fmt.Fprintln(st.out, l)
+		}
 		return true
 	case "/tasks":
 		// #48:后台命令面板(复用 runViewer 的 overlay/全屏进出);k 杀选中、
@@ -783,6 +829,24 @@ func runSlash(q string, st *slashState) bool {
 			}
 			return true
 		}
+		if arg, ok := strings.CutPrefix(q, "/rename "); ok {
+			name := strings.TrimSpace(arg)
+			if name == "" {
+				fmt.Fprintln(st.out, "用法:/rename <新名>(≤40 字);名字不能为空。")
+				return true
+			}
+			if len([]rune(name)) > 40 {
+				fmt.Fprintf(st.out, "会话名不能超过 40 字(当前 %d 字)。\n", len([]rune(name)))
+				return true
+			}
+			if st.rec == nil || st.rec.Path() == "" {
+				fmt.Fprintln(st.out, "当前会话尚未开始(先提问再重命名)。")
+				return true
+			}
+			st.rec.Rename(name)
+			fmt.Fprintf(st.out, "会话已重命名为「%s」(文件名/id 不变,--resume 照旧)。\n", name)
+			return true
+		}
 		if id, ok := strings.CutPrefix(q, "/resume "); ok {
 			id = strings.TrimSpace(id)
 			if id == "" {
@@ -799,6 +863,12 @@ func runSlash(q string, st *slashState) bool {
 				st.setTitle()
 			}
 			printStatus(*st.status)
+			return true
+		}
+		// #55:项目自定义命令 —— 展开模板后交给 repl 送进正常对话流,
+		// 不是 shell 别名、不另开通道;展开后的消息照常落会话事件流。
+		if prompt, ok := customCommandPrompt(q); ok {
+			st.pendingPrompt = prompt
 			return true
 		}
 		fmt.Fprintf(st.out, "未知命令 %s(内置命令用 /help 查看;若要正常提问,请不要以 / 开头)。\n", q)

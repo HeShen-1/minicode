@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+
+	"github.com/HeShen-1/minicode/internal/syntax"
 )
 
 // ===== 渲染(全部返回字符串;带不带色由颜色字段决定) =====
@@ -19,6 +21,31 @@ func styleOf(color string) lipgloss.Style {
 		return lipgloss.NewStyle()
 	}
 	return lipgloss.NewStyle().Foreground(lipgloss.Color(color))
+}
+
+// HighlightSyntax 按词法 token 给一行代码着色(#56)。
+// lang 不在白名单 / 主题无令牌 / 文本为空 → 原样返回(plain 逐字节契约不变)。
+func (t Theme) HighlightSyntax(line, lang string) string {
+	if lang == "" || line == "" {
+		return line
+	}
+	if t.SyntaxKeyword == "" && t.SyntaxString == "" && t.SyntaxComment == "" {
+		return line
+	}
+	var b strings.Builder
+	for _, tok := range syntax.Tokens(line, lang) {
+		switch tok.Kind {
+		case "keyword":
+			b.WriteString(styleOf(t.SyntaxKeyword).Render(tok.Text))
+		case "string":
+			b.WriteString(styleOf(t.SyntaxString).Render(tok.Text))
+		case "comment":
+			b.WriteString(styleOf(t.SyntaxComment).Render(tok.Text))
+		default:
+			b.WriteString(tok.Text)
+		}
+	}
+	return b.String()
 }
 
 // RenderPrompt 提示词(Accent;plain 空色 = 无样式)。

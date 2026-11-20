@@ -190,18 +190,19 @@ func SystemPrompt(profile string) string {
 // 逐字节一致(评测分数口径不动);非 default 档追加一行档位边界说明,
 // 让模型知道自己当前能做什么、什么会被拒(错误文本即指令的延伸)。
 func SystemPromptFor(profile string, mode permission.Mode) string {
-	base := SystemPrompt(profile)
+	prompt := SystemPrompt(profile)
 	switch mode {
 	case permission.ModeWork:
-		return base + "\n\n权限档位 work:allow_commands 白名单内的命令自动执行,其余命令需要用户确认。"
+		prompt += "\n\n权限档位 work:allow_commands 白名单内的命令自动执行,其余命令需要用户确认。"
 	case permission.ModePlan:
-		return base + "\n\n权限档位 plan:只读探索——写文件与非只读命令会被直接拒绝;" +
+		prompt += "\n\n权限档位 plan:只读探索——写文件与非只读命令会被直接拒绝;" +
 			"请只做探查并输出计划,不要尝试写入,被拒不重试。"
 	case permission.ModeYolo:
-		return base + "\n\n权限档位 yolo:命令自动执行,仅危险命令(如 rm -rf / sudo / 强制推送)会拦下请用户确认。"
-	default:
-		return base
+		prompt += "\n\n权限档位 yolo:命令自动执行,仅危险命令(如 rm -rf / sudo / 强制推送)会拦下请用户确认。"
 	}
+	// #54:项目指令在尾部注入;每问重建时重读(文件改了下一问生效)。
+	// 评测路径显式豁免:eval 直接调 SystemPrompt,见 internal/eval/eval.go 的说明。
+	return AppendProjectInstructions(prompt, BaseDir())
 }
 
 // ===== provider 路由(#15/#18)=====
@@ -240,6 +241,8 @@ type fileConfig struct {
 	Agent           agentSpec               `toml:"agent"`
 	Themes          map[string]themeSpec    `toml:"themes"`
 	UI              uiSpec                  `toml:"ui"`
+	Keys            map[string]string       `toml:"keys"` // #56:action = "ctrl+j"
+	MCP             map[string]any          `toml:"mcp"`  // #57:[mcp] allow + [mcp.<name>] 段;严格校验在 LoadMCP
 }
 
 // permissionsSpec 是 [permissions] 段:命令前缀规则与禁写 glob(#17)。
@@ -358,11 +361,19 @@ func loadFile() (fileConfig, error) {
 	if undecoded := md.Undecoded(); len(undecoded) > 0 {
 		keys := make([]string, 0, len(undecoded))
 		for _, k := range undecoded {
-			keys = append(keys, k.String())
+			ks := k.String()
+			// #57:[mcp.<name>] 的任意键由 LoadMCP 严格校验(map[string]any 捕获),
+			// 不在这里当成"未知字段"重复报错。
+			if ks == "mcp" || strings.HasPrefix(ks, "mcp.") {
+				continue
+			}
+			keys = append(keys, ks)
 		}
+		if len(keys) > 0 {
 		return fileConfig{}, fmt.Errorf(
-			"%s: 未知配置字段: %s(合法字段: default_provider / provider.<name>.protocol|base_url_env|api_key_env|model / permissions.allow_commands|deny_commands|protect_paths / agent.command_timeout_ms|todo_tool / theme / themes.<name> 的 base|light|colors.*|banner|banner_gradient|prompt|answer|exit_line|input_frame|placeholder|input_label|tool_line|turn_line|status_segments|status_sep|status_label_color|status_value_color|diff_add|diff_del|diff_context|diff_hunk|diff_lineno|diff_linenoe / ui.context_window|resize_debounce_ms|exit_guard_ms|paste_fold_min_lines|show_key_hints|at_attach_max_bytes|bang_shell|set_title|bell|hyperlinks|task_progress)",
+			"%s: 未知配置字段: %s(合法字段: default_provider / provider.<name>.protocol|base_url_env|api_key_env|model / permissions.allow_commands|deny_commands|protect_paths / agent.command_timeout_ms|todo_tool|instructions_budget|project_instructions|custom_commands / theme / themes.<name> 的 base|light|colors.*|banner|banner_gradient|prompt|answer|exit_line|input_frame|placeholder|input_label|tool_line|turn_line|status_segments|status_sep|status_label_color|status_value_color|diff_add|diff_del|diff_context|diff_hunk|diff_lineno|diff_linenoe|syntax_keyword|syntax_string|syntax_comment|selection / keys.<action> / ui.context_window|resize_debounce_ms|exit_guard_ms|paste_fold_min_lines|show_key_hints|at_attach_max_bytes|bang_shell|set_title|bell|hyperlinks|task_progress|esc_esc_undo|theme_auto)",
 			ConfigPath(), strings.Join(keys, ", "))
+		}
 	}
 	return fc, nil
 }

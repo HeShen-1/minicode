@@ -18,6 +18,8 @@ type uiSpec struct {
 	Bell           string `toml:"bell"`                 // #46:always|never;空=always
 	Hyperlinks     *bool  `toml:"hyperlinks"`           // #46:OSC 8 文件链接;nil/true=开
 	TaskProgress   *bool  `toml:"task_progress"`        // #49:子代理实时进度块;nil/true=开
+	EscEscUndo     *bool  `toml:"esc_esc_undo"`         // #58:空闲空缓冲双 Esc 撤销;nil/true=开
+	ThemeAuto      *bool  `toml:"theme_auto"`           // #56:未显式选主题时 OSC 11 探测亮暗;nil/true=开
 }
 
 // DefaultPasteFoldMin 粘贴折叠默认行数(#40):配置缺省时的阈值。
@@ -80,6 +82,14 @@ func LoadUI() (UISpec, error) {
 	if fc.UI.TaskProgress != nil {
 		taskProgress = *fc.UI.TaskProgress
 	}
+	escEscUndo := true
+	if fc.UI.EscEscUndo != nil {
+		escEscUndo = *fc.UI.EscEscUndo
+	}
+	themeAuto := true
+	if fc.UI.ThemeAuto != nil {
+		themeAuto = *fc.UI.ThemeAuto
+	}
 	return UISpec{
 		ContextWindow:  fc.UI.ContextWindow,
 		ResizeDebounce: fc.UI.ResizeDebounce,
@@ -92,6 +102,8 @@ func LoadUI() (UISpec, error) {
 		Bell:           bell,
 		Hyperlinks:     hyperlinks,
 		TaskProgress:   taskProgress,
+		EscEscUndo:     escEscUndo,
+		ThemeAuto:      themeAuto,
 	}, nil
 }
 
@@ -108,6 +120,8 @@ type UISpec struct {
 	Bell           string
 	Hyperlinks     bool
 	TaskProgress   bool
+	EscEscUndo     bool
+	ThemeAuto      bool
 }
 
 // DefaultAtAttachMaxBytes 单附件默认上限(#44A)。

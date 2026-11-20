@@ -72,7 +72,17 @@ menu_keycap_color = "#5CE0FF"# v2 菜单选中行 ⏎ 提示
 accent  = "#FF60FF"
 ```
 
+项目定制与外观口(2026-11-20,#54–#58):`[agent].instructions_budget`(项目指令注入预算,默认 8000、下限 100)、`[agent].project_instructions`(默认开)、`[agent].custom_commands`(默认开)、`[ui].esc_esc_undo`(默认开)、`[ui].theme_auto`(默认开)、`[keys]` 段(`action = "ctrl+j"`,未知 action/非法键/同键两用点名报错)。启动顺序:项目根 `AGENTS.md` > `CLAUDE.md` > `MINICODE.md` 首个命中注入 system prompt 尾部,每问重读;`.minicode/commands/*.md` 一文件一命令(`{{arg}}` / `{{selection}}` 占位,未知占位加载即报错),菜单/补全/`/help` 同源。`/init` 扫描项目生成 AGENTS.md(已存在拒绝覆盖),`/rename <名>` 重命名会话。模态内固定键(权限 `y/a/N`、菜单 ↑↓、取消 Esc)不参与 `[keys]` 配置。
+
+**安全警示**:注入的项目指令、自定义命令模板都会进模型上下文与会话事件流(进而进缓存)——别把密钥写进 `AGENTS.md` 或命令模板;MCP server 是任意代码执行,配置即信任。
+
 新增配置口(2026-11-20,#47–#50):`[agent].command_timeout_ms`(命令超时,默认 60000、下限 5000)、`[agent].todo_tool`(todo 工具开关,默认开)、`[ui].task_progress`(子代理实时进度块,默认开)、`[themes.*]` 的 `diff_add` / `diff_del` / `diff_context` / `diff_hunk` / `diff_lineno`(diff 令牌色;`diff_linenoe` 为兼容别名)。全部遵守未知字段/非法值点名报错。
+
+## MCP(#57,作品集压轴)
+
+`.minicode.toml` 配 `[mcp.<名>]`(`command`/`args`/`env`/`timeout_ms`)即可接入 stdio MCP server;无配置时不启动任何进程。工具以 `mcp_<server>_<tool>` 进注册表,描述与输入 schema 进 system prompt 的工具清单;真正的连接惰性到首次调用(`/mcp` 面板可预热/停止)。`/mcp` 看各 server 状态与工具清单,状态也进 `/status` 总览一行。
+
+**安全边界**:MCP server 是任意代码执行,配置即信任——所以 MCP 工具默认档一律 Ask(它不在沙箱根圈内、能力未知),这不是不便而是设计。`[mcp] allow = ["<server>"]` 可整 server 放行(白名单即信任),决策照常落会话审计事件。
 
 会话存储在 `~/.minicode/sessions/`(旧 `~/.mini-agent/` 首次运行自动迁移)。`-c/--continue` 续最近会话(新对话续写同一 JSONL,不分裂文件),`/fork` 深拷贝当前历史,`/undo`/`/redo` 用 append-only restore 事件(恢复态整段直存,跨压缩也逐消息可重放)回退/重做一问(文件系统改动不回滚)。
 

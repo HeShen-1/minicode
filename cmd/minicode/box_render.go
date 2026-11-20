@@ -307,8 +307,13 @@ func centerRow(s string, inner int) string {
 // reverseStyle 反色强调统一出口:个性主题再叠 Accent 前景,plain 空色 → 原样。
 func reverseStyle(th theme.Theme) lipgloss.Style {
 	st := lipgloss.NewStyle().Reverse(true)
-	if th.Colors.Accent != "" {
-		st = st.Foreground(lipgloss.Color(th.Colors.Accent))
+	// #56:selection 令牌优先(选中/焦点行);未配置回落 Accent,plain 两者皆空。
+	fg := th.Colors.Accent
+	if th.Selection != "" {
+		fg = th.Selection
+	}
+	if fg != "" {
+		st = st.Foreground(lipgloss.Color(fg))
 	}
 	return st
 }

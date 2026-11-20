@@ -74,9 +74,9 @@ func Filter(rows []SessionInfo, query string) []SessionInfo {
 	}
 	var out []SessionInfo
 	for _, r := range rows {
-		id, summary := strings.ToLower(r.ID), strings.ToLower(r.Summary)
-		if strings.HasPrefix(id, q) || strings.HasPrefix(summary, q) ||
-			fuzzySubsequence(id, q) || fuzzySubsequence(summary, q) {
+		id, summary, name := strings.ToLower(r.ID), strings.ToLower(r.Summary), strings.ToLower(r.Name)
+		if strings.HasPrefix(id, q) || strings.HasPrefix(summary, q) || strings.HasPrefix(name, q) ||
+			fuzzySubsequence(id, q) || fuzzySubsequence(summary, q) || fuzzySubsequence(name, q) {
 			out = append(out, r)
 		}
 	}
@@ -116,7 +116,7 @@ func Preview(root, cwd, id string) []string {
 		text string
 	}
 	var msgs []pvMsg
-	var model string
+	var model, rename string
 	var started time.Time
 	var turns int
 	for sc.Scan() {
@@ -127,6 +127,8 @@ func Preview(root, cwd, id string) []string {
 		switch {
 		case ev.Type == "session_meta":
 			model, started = ev.Model, zeroIfNil(ev.StartedAt)
+		case ev.Type == "rename" && ev.RenameName != "": // #58:显示名优先,原首问降级次行
+			rename = ev.RenameName
 		case ev.Type == "message" && ev.Message != nil:
 			msgs = append(msgs, pvMsg{ev.Message.Role, firstBlockText(*ev.Message)})
 		case ev.Type == "turn_end":
@@ -166,11 +168,15 @@ func Preview(root, cwd, id string) []string {
 		}
 		return s
 	}
-	return []string{
-		"首问: " + clip(first),
-		"近问: " + clip(lastUser) + " → " + clip(lastAnswer),
-		fmt.Sprintf("轮数 %d · %s · %s", turns, started.Format("01-02 15:04"), model),
+	lines := []string{}
+	if rename != "" {
+		lines = append(lines, "名称: "+clip(rename))
 	}
+	return append(lines,
+		"首问: "+clip(first),
+		"近问: "+clip(lastUser)+" → "+clip(lastAnswer),
+		fmt.Sprintf("轮数 %d · %s · %s", turns, started.Format("01-02 15:04"), model),
+	)
 }
 
 func zeroIfNil(t *time.Time) time.Time {

@@ -72,6 +72,10 @@ type themeSpec struct {
 	DiffHunk          string          `toml:"diff_hunk"`
 	DiffLineno        string          `toml:"diff_lineno"`
 	DiffLinenoTypo    string          `toml:"diff_linenoe"` // issue #50 原拼写别名,兼容避免既有主题报错
+	SyntaxKeyword     string          `toml:"syntax_keyword"`
+	SyntaxString      string          `toml:"syntax_string"`
+	SyntaxComment     string          `toml:"syntax_comment"`
+	Selection         string          `toml:"selection"`
 }
 
 // themesFromSpec 把内置主题 + 用户 [themes.*] 合成一张可用主题表。
@@ -133,6 +137,10 @@ func themesFromSpec(specs map[string]themeSpec) (map[string]theme.Theme, error) 
 			DiffContext:       spec.DiffContext,
 			DiffHunk:          spec.DiffHunk,
 			DiffLineno:        lineno,
+			SyntaxKeyword:     spec.SyntaxKeyword,
+			SyntaxString:      spec.SyntaxString,
+			SyntaxComment:     spec.SyntaxComment,
+			Selection:         spec.Selection,
 		})
 		if err := merged.Validate(); err != nil {
 			return nil, err

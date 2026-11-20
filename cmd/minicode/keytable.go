@@ -65,6 +65,7 @@ func keyBindingTable() []keyBinding {
 		{keyGlobal, "Ctrl-C", "打断 / 清空 / 两段式退出"},
 		{keyGlobal, "Ctrl-L", "整屏重画"},
 		{keyGlobal, "Esc", "取消当前层 / 打断"},
+		{keyGlobal, "Esc Esc", "空闲空缓冲连按:撤销一问(#58)"},
 		{keyGlobal, "! / !!", "shell 模式 / 重复上一条(@、! 均见 /help)"},
 		// 编辑
 		{keyEdit, "← →", "光标左右移动"},
@@ -158,7 +159,7 @@ func keyPanelLines() []string {
 		}
 		lines = append(lines, "", acc.Render("  "+k.label()))
 		for _, b := range entries {
-			lines = append(lines, "    "+cap.Render(padKey(b.Key))+"  "+desc.Render(b.Desc))
+			lines = append(lines, "    "+cap.Render(padKey(displayKeyLabel(b.Key)))+"  "+desc.Render(b.Desc))
 		}
 	}
 	return lines
@@ -220,7 +221,7 @@ func contextKeyHint(ctx keyContext, th theme.Theme) string {
 	var parts []string
 	for _, w := range want {
 		if d, ok := byKey[w]; ok {
-			parts = append(parts, cap.Render(w.key)+desc.Render(" "+d))
+			parts = append(parts, cap.Render(displayKeyLabel(w.key))+desc.Render(" "+d))
 		}
 	}
 	return strings.Join(parts, sep)
@@ -236,7 +237,7 @@ func helpKeyLines() []string {
 		}
 		lines = append(lines, fmt.Sprintf("  %s", k.label()))
 		for _, b := range entries {
-			lines = append(lines, fmt.Sprintf("    %-22s %s", b.Key, b.Desc))
+			lines = append(lines, fmt.Sprintf("    %-22s %s", displayKeyLabel(b.Key), b.Desc))
 		}
 	}
 	return lines

@@ -132,6 +132,15 @@ func (g *Gate) Check(req Request) (Decision, string) {
 	return d, reason
 }
 
+// RecordAllow 记录一次外部来源的终局放行(#57:[mcp].allow 整 server 白名单)。
+// 白名单是"配置即信任",不弹窗,但决策照常落审计事件(与 Check 同款 sink)。
+func (g *Gate) RecordAllow(req Request, reason string) {
+	if g == nil {
+		return
+	}
+	g.report(auditOf(req, g.Mode(), Allow, false, "-", reason))
+}
+
 // Prompt 在 Ask 决策时问人;人选"总是"则落授权:
 //   - 命令 → 会话 grant + 切段逐条持久化到项目配置(黑名单段/重定向段不落;
 //     切分失败不持久化;持久化失败只告警不回滚本次放行)

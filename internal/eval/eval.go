@@ -153,6 +153,10 @@ func Run(out io.Writer) error {
 		tools.NewWriteFile(base, gate),
 		tools.NewRunCommand(base, gate),
 	)
+	// #54 项目指令注入的评测豁免(显式决策,不静默跳过):
+	// 这里故意调 SystemPrompt(裸骨架)而非 SystemPromptFor(带项目指令)。
+	// 原因:评测夹具目录 test/ 无 AGENTS.md,且评测输出要求逐字节稳定——
+	// 注入会随 fixture 内容漂移,污染 10/10 的判分口径。
 	ag := &agent.Agent{
 		Model:  model,
 		System: config.SystemPrompt("default"),
@@ -209,6 +213,7 @@ func Run(out io.Writer) error {
 	summary := map[string]any{
 		"passed": passed, "total": len(records),
 		"tokens_in": in, "tokens_out": outTok, "results": records,
+		"project_instructions": "exempt: eval 用裸 SystemPrompt,test/ 夹具无 AGENTS.md;注入会使逐字节判分口径漂移(#54)",
 	}
 	data, _ := json.MarshalIndent(summary, "", "  ")
 	if err := os.WriteFile(filepath.Join(base, "results", "latest.json"), data, 0o644); err != nil {

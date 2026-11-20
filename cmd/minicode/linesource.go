@@ -39,6 +39,7 @@ type lineSource struct {
 	scrollbacks chan struct{}     // #43:[ 灌回 scrollback 后会话转 line-mode;容量 1
 	editors     chan struct{}     // #45:Ctrl-G 外部编辑器改写缓冲;容量 1
 	todos       chan struct{}     // #47:Ctrl-T todo 全屏面板;容量 1
+	undos       chan struct{}     // #58:空闲空缓冲双 Esc 撤销;容量 1
 	diffViewReq chan permission.Request // #50:权限模态「查看完整 diff」请求(agent goroutine 消费)
 	diffViewer  func(permission.Request) // #50:全屏 diff 查看器回调(由 repl 注入,持有 screen)
 	pickerType  func(string)      // #52:子框内打字即时过滤(/resume),由 repl 注入
@@ -67,8 +68,10 @@ type lineSource struct {
 
 	mu       sync.Mutex   // 保护 parser:读循环与 Current() 并发访问
 	outMu    sync.Mutex   // 权限文本三段式的写串行(问询端 vs 读循环,#38)
-	escTimer *time.Timer  // 孤立 ESC 判定器(30ms;fd deadline 对 TTY 不可靠)
-	parser   *inputParser // TTY 路径的字节→事件状态机(含编辑缓冲)
+	escTimer   *time.Timer  // 孤立 ESC 判定器(30ms;fd deadline 对 TTY 不可靠)
+	escUndoAt  time.Time    // #58:上一次孤立 Esc 的时刻,用于 500ms 双 Esc 判定
+	escEscUndo bool         // #58:[ui].esc_esc_undo;false 关闭双 Esc 撤销
+	parser     *inputParser // TTY 路径的字节→事件状态机(含编辑缓冲)
 
 	queue messageQueue // #44C:忙时消息队列(mu 保护,不落盘)
 
@@ -94,6 +97,8 @@ func newLineSource(in *os.File, out io.Writer) *lineSource {
 		scrollbacks: make(chan struct{}, 1),
 		editors:     make(chan struct{}, 1),
 		todos:       make(chan struct{}, 1),
+		undos:       make(chan struct{}, 1),
+		escEscUndo:  true, // #58:默认开;[ui].esc_esc_undo 可关
 		diffViewReq: make(chan permission.Request, 1),
 		history:     newPromptHistory(),
 		parser:      newInputParser(),
@@ -114,6 +119,12 @@ func (s *lineSource) Lines() <-chan string { return s.lines }
 
 // Interrupts 干活中 Esc 打断通道(v3);主循环在 agent 运行 select 里消费。
 func (s *lineSource) Interrupts() <-chan struct{} { return s.interrupts }
+
+// Undos #58:空闲空缓冲连按两次 Esc 的撤销通道;主循环消费并调 /undo。
+func (s *lineSource) Undos() <-chan struct{} { return s.undos }
+
+// SetEscEscUndo #58:配置 [ui].esc_esc_undo 开关(false 关闭双 Esc 撤销)。
+func (s *lineSource) SetEscEscUndo(on bool) { s.escEscUndo = on }
 
 // Exits #41:两段式 Ctrl-C 二次确认后的退出通道。主循环消费;非 TTY 永不投递。
 func (s *lineSource) Exits() <-chan struct{} { return s.exits }
@@ -404,6 +415,9 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 		switch e.Kind {
 		case evEcho, evErase:
 			s.disarmExit() // #41:一打字就撤销退出守卫,提示随之消失
+			s.mu.Lock()    // #58:一打字就撤销双 Esc 撤销的武装
+			s.escUndoAt = time.Time{}
+			s.mu.Unlock()
 			if s.box != nil && s.box.IsActive() && s.box.PickerActive() &&
 				s.pickerType != nil && e.Kind == evEcho && len(e.Text) == 1 {
 				s.pickerType(e.Text) // #52:子框内输入即过滤,字符不进缓冲
@@ -430,7 +444,10 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 				fmt.Fprint(s.out, e.Text)
 			}
 		case evLine:
-			s.disarmExit()                                               // #41:提交即撤销守卫
+			s.disarmExit() // #41:提交即撤销守卫
+			s.mu.Lock()    // #58:提交后撤销窗口作废
+			s.escUndoAt = time.Time{}
+			s.mu.Unlock()
 			if s.box != nil && s.box.IsActive() && s.box.GaugeActive() { // 数轴优先(#33)
 				if v, ok := s.box.GaugePick(); ok {
 					s.mu.Lock()
@@ -738,6 +755,8 @@ func (s *lineSource) feedBytes(b []byte) []inputEvent {
 }
 
 // fireEsc 孤立 ESC 判定到点:仍孤立才消费出 evEsc(锁内复核)。
+// #58:空闲 + 空缓冲 + 无菜单/子框/数轴 + agent 不忙时,500ms 内连按两次
+// Esc = 撤销一问;其余情形维持单 Esc 语义(取消层/清草稿/打断)。
 func (s *lineSource) fireEsc() {
 	s.mu.Lock()
 	s.escTimer = nil
@@ -746,6 +765,29 @@ func (s *lineSource) fireEsc() {
 		return
 	}
 	ev := s.parser.TakeEsc()
+	now, prev := time.Now(), s.escUndoAt
+	allowed := s.escEscUndo && !s.running && s.perm == nil
+	if allowed {
+		buf, cur := s.parser.View()
+		allowed = buf == ""
+		if allowed && s.box != nil && s.box.IsActive() {
+			allowed = !s.box.GaugeActive() && !s.box.PickerActive() && !s.box.MenuOpen(buf, cur)
+		}
+	}
+	if allowed && !prev.IsZero() && now.Sub(prev) <= 500*time.Millisecond {
+		s.escUndoAt = time.Time{}
+		s.mu.Unlock()
+		select {
+		case s.undos <- struct{}{}:
+		default:
+		}
+		return
+	}
+	if allowed {
+		s.escUndoAt = now
+	} else {
+		s.escUndoAt = time.Time{}
+	}
 	s.mu.Unlock()
 	if ev != nil {
 		s.dispatch([]inputEvent{*ev})

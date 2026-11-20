@@ -10,7 +10,12 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/HeShen-1/minicode/internal/diff"
+	"github.com/HeShen-1/minicode/internal/syntax"
 )
+
+// diffSyntaxLang #56:全屏 diff 查看器按文件路径推词法语言(白名单外空串)。
+// 查看器是单线程全屏独占,包级变量足够;进入时设、退出时还原。
+var diffSyntaxLang string
 
 // renderDiffLine 把一条结构化 diff 行渲染成带令牌色的文本(#50)。
 // plain 主题返回纯前缀字符 + 正文(不出行号栏),逐字节契约不变。
@@ -36,7 +41,9 @@ func renderDiffLine(l diff.Line, withNo bool) string {
 		gutter = fmt.Sprintf("%5s %5s │ ", diffNo(l.OldNo), diffNo(l.NewNo))
 		gutter = fgStyle(statusTheme.DiffLineno).Render(gutter)
 	}
-	return gutter + fgStyle(color).Render(prefix+l.Text)
+	// #56:关键字/字符串/注释令牌叠在 diff 令牌之上;lang 空或 plain 无色时原样。
+	body := statusTheme.HighlightSyntax(l.Text, diffSyntaxLang)
+	return gutter + fgStyle(color).Render(prefix+body)
 }
 
 func diffNo(n int) string {
@@ -47,7 +54,14 @@ func diffNo(n int) string {
 }
 
 // renderDiff 把两条原文渲染成行(#50:单一实现)。expand=true 用 ParseAll 不折叠。
-func renderDiff(oldText, newText string, expand, withNo bool) []string {
+func renderDiff(oldText, newText string, expand, withNo bool, path ...string) []string {
+	prevLang := diffSyntaxLang
+	if len(path) > 0 {
+		diffSyntaxLang = syntax.Lang(path[0])
+	} else {
+		diffSyntaxLang = ""
+	}
+	defer func() { diffSyntaxLang = prevLang }()
 	var parsed []diff.Line
 	if expand {
 		parsed = diff.ParseAll(oldText, newText)
@@ -137,7 +151,14 @@ func parseHunkHeader(raw string) (oldNo, newNo int, ok bool) {
 
 // runDiffViewer 全屏 diff 查看器(#50):↑↓ 滚动,z 折叠/展开全部,q/Esc/⏎ 退出。
 // 大 diff 的虚拟滚动由 renderViewer 的 offset 窗口天然支持——只画可见行。
-func runDiffViewer(s *screen, src *lineSource, oldText, newText string) {
+func runDiffViewer(s *screen, src *lineSource, oldText, newText string, path ...string) {
+	prevLang := diffSyntaxLang
+	if len(path) > 0 {
+		diffSyntaxLang = syntax.Lang(path[0])
+	} else {
+		diffSyntaxLang = ""
+	}
+	defer func() { diffSyntaxLang = prevLang }()
 	events := src.BeginOverlay()
 	defer src.EndOverlay()
 	out := s.writer()

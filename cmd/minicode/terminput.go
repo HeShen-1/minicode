@@ -105,6 +105,8 @@ type inputParser struct {
 	modal   bool       // 权限模态:可打印键走 evKey,不进缓冲
 	search  *searchInput
 	foldMin int // #40:粘贴折叠阈值(<=0 关闭);0 值由 parser 默认补齐为 5
+
+	keyActions map[string]keyBehavior // #56:[keys] 规范键序列 → 行为;nil = 全默认
 }
 
 // defaultPasteFoldMin 粘贴折叠默认阈值(#40);配置 [ui].paste_fold_min_lines
@@ -217,6 +219,9 @@ func (p *inputParser) step() (int, *inputEvent) {
 	case b < 0x20:
 		// Ctrl 组合键:裸字节与 kitty CSI u(见 modsKeyEvent)共用同一分发,
 		// 两条到达路径的行为永远一致(评审修复 #3 的核心约束)。
+		if ev := p.configured(ctrlSpec(b)); ev != nil {
+			return 1, ev
+		}
 		return 1, p.ctrlEvent(b)
 	default: // 可见字节:按 rune 解码(跨块半截留到下次)
 		r, size := utf8.DecodeRune(p.pend)
@@ -227,6 +232,9 @@ func (p *inputParser) step() (int, *inputEvent) {
 			// 非法字节(0xC0/0xC1/0xF5-0xFF 或续字节已坏):丢一个字节重同步。
 			// 单个坏字节绝不永久挂起解析器(Review #4)。
 			return 1, nil
+		}
+		if ev := p.configured(runeSpec(r)); ev != nil { // #56:可打印键也可配置
+			return size, ev
 		}
 		if r == '?' && p.buf.Len() == 0 && p.rich { // #42:空缓冲 ? = 快捷键面板
 			return size, &inputEvent{Kind: evHelp}
@@ -239,6 +247,9 @@ func (p *inputParser) step() (int, *inputEvent) {
 // ctrlEvent 控制字节的统一分发(裸 Ctrl 键与 kitty CSI u 的 ctrl+key 都走这里)。
 // 未绑定的控制字节返回 nil = 吞掉。
 func (p *inputParser) ctrlEvent(b byte) *inputEvent {
+	if ev := p.configured(ctrlSpec(b)); ev != nil {
+		return ev
+	}
 	switch b {
 	case 0x03: // Ctrl-C(#41):ISIG 已关,作为分级事件交给 dispatch
 		return &inputEvent{Kind: evCtrlC}
@@ -300,6 +311,9 @@ func (p *inputParser) ctrlEvent(b byte) *inputEvent {
 // altEvent Alt+键的统一分发(ESC 前缀与 kitty CSI u 的 alt+key 都走这里)。
 // code 是键的 unicode 码点;未绑定返回 nil = 吞掉。
 func (p *inputParser) altEvent(code rune) *inputEvent {
+	if ev := p.configured(altSpec(code)); ev != nil {
+		return ev
+	}
 	switch code {
 	case 'b': // Alt+B
 		return &inputEvent{Kind: evWordLeft}
@@ -566,6 +580,9 @@ func (p *inputParser) stepEscape() (int, *inputEvent) {
 			}
 			params := string(p.pend[2:i])
 			final := p.pend[i]
+			if ev := p.configured(csiSpec(final, params)); ev != nil { // #56:CSI 键位可配置
+				return i + 1, ev
+			}
 			switch {
 			case final == 'Z': // ESC [ Z = Shift+Tab(#24)
 				return i + 1, &inputEvent{Kind: evShiftTab}
