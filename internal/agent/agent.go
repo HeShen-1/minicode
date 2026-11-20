@@ -33,68 +33,9 @@ type RunResult struct {
 	Streamed    bool
 }
 
-// EventSink 会话事件流出口(#16):agent 在 loop 里发射 turn/消息事件,
-// 落盘由 internal/sessions 实现;nil = 不记录(评测路径)。
-// 接口长在消费方(agent),sessions.Recorder 天然满足它。
-type EventSink interface {
-	TurnStart(turn int)
-	Message(m llm.Message)
-	TurnEnd(turn int, usage llm.Usage)
-}
-
-// StreamSink 流式渲染口(#23,REPL 打字机):TextDelta 正文增量、ThinkingDelta
-// 思考增量(渲染层决定占位)。nil = 非流式路径(评测行为不变),Run 内部走 Generate。
-type StreamSink interface {
-	TextDelta(string)
-	ThinkingDelta(string)
-}
-
-// Chrome 进度行外观口(主题系统):nil = 历史纯文本格式(评测/测试口径不动);
-// REPL 注入主题渲染器,工具/回合行按主题着色。接口长在消费方(agent),
-// 与 EventSink/StreamSink 同款约定:agent 不感知主题,只感知"谁替我画进度行"。
-type Chrome interface {
-	// ToolCalled 收到工具名、入参、结果预览,以及执行结果成败与耗时(v2 工具行)。
-	// isErr/duration 由 agent 测量后透传,渲染层决定是否展示;nil Chrome 的旧纯文本
-	// 路径完全不碰这两个值,历史输出逐字节不变。
-	ToolCalled(name string, input map[string]any, preview string, isErr bool, duration time.Duration)
-	TurnStats(turn, max, in, out int)
-}
-
-// ToolStarter 可选扩展(v3):工具开始执行前落一条运行行。只实现 Chrome
-// 的旧渲染器不受影响;agent 用类型断言探测。
-type ToolStarter interface {
-	ToolStarted(name string, input map[string]any)
-}
-
-// ToolOutputSink 可选扩展(v3):把完整工具输出交给渲染层(展开明细用),
-// ToolCalled 仍只拿 60 字预览——旧接口与旧字节契约不动。
-type ToolOutputSink interface {
-	ToolOutput(name, output string)
-}
-
-// PlanDecision plan 档下模型首次写 todo 时的审批结果(#47)。
-type PlanDecision int
-
-const (
-	PlanNone             PlanDecision = iota // 非 plan 档:不暂停,照常执行
-	PlanReject                               // 拒绝:计划文本作为 tool_result 回传,不执行 todo
-	PlanContinueReadOnly                     // 继续只读:记下计划,但仍不改档位
-	PlanApproveExecute                       // 批准并执行:由 hook 切回用户原档
-)
-
-// ProgressSink 子代理过程上报口(#49):task 子代理把每轮/每工具的关键节点
-// 推给主会话做嵌套进度块。nil = 旧行为(只有最终报告),评测字节不变。
-// 接口长在消费方(agent),实现在 task 包。
-type ProgressSink interface {
-	TurnStart(turn int)
-	ToolCalled(name string, input map[string]any)
-}
-
-// PlanHook 在 plan 档下模型首次写 todo 时暂停,交用户三选审批(#47)。
-// 接口长在消费方(agent),实现在 REPL;nil = 不暂停(旧行为字节不变)。
-type PlanHook interface {
-	OnPlanTodo(ctx context.Context, call llm.ToolCall) (PlanDecision, error)
-}
+// (端口类型 EventSink/StreamSink/Chrome/ToolStarter/ToolOutputSink/ProgressSink
+// 与 PlanDecision/PlanHook 拆在 sinks.go / plan.go——评审拆分:接口堆在 loop
+// 前面会把 Run 挤出评测任务的读取窗口,loop 本体文件开门见山。)
 
 type Agent struct {
 	Model    llm.LanguageModel
