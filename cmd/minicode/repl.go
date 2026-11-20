@@ -447,6 +447,37 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		tasks:      cmdRunner.Background(),                                        // #48
 	}
 
+	// #51:undo/redo 栈(栈深 10)+ 恢复动作。undo 不碰文件系统、不收回权限授权。
+	undoStack, redoStack := rewindStack{}, rewindStack{}
+	checkpoint := func() {
+		rec.Checkpoint(len(messages), status.Turn, status.TokensIn, status.TokensOut,
+			status.CacheRead, status.CacheCreation)
+	}
+	doUndo := func() string {
+		snap, ok := undoStack.pop()
+		if !ok {
+			return ""
+		}
+		redoStack.push(snapshotRewind(messages, reads, status))
+		restoreRewind(&messages, reads, &status, snap)
+		checkpoint()
+		refreshBoxStatus()
+		return fmt.Sprintf("已撤销最近一问,历史回到 %d 条消息(turn %d)。文件系统改动不回滚,请配合 git 检查点;会话内 always-allow 授权保留。",
+			len(messages), status.Turn)
+	}
+	doRedo := func() string {
+		snap, ok := redoStack.pop()
+		if !ok {
+			return ""
+		}
+		undoStack.push(snapshotRewind(messages, reads, status))
+		restoreRewind(&messages, reads, &status, snap)
+		checkpoint()
+		refreshBoxStatus()
+		return fmt.Sprintf("已重做一问,历史恢复到 %d 条消息(turn %d)。", len(messages), status.Turn)
+	}
+	slash.undo, slash.redo = doUndo, doRedo
+
 	// #48:退出前若有活后台任务,确认杀掉还是孤儿化。所有退出出口统一走这里。
 	exitWithTasks := func() {
 		tasks := cmdRunner.Background()
@@ -596,6 +627,9 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		}
 		// #44A:@ 引用展开(TTY/管道同一语义):附件正文进消息与事件流,模型收全文。
 		userText, _ := expandAtMessage(q, base, uiCfg.AtAttachMax)
+		// #51:提问前压入撤销快照;新问清空 redo 栈(队列里的待处理项不受影响)。
+		undoStack.push(snapshotRewind(messages, reads, status))
+		redoStack = rewindStack{}
 		rec.Open(meta, userText) // 首问定文件名并写 session_meta;后续调用是 no-op
 		userMsg := llm.Message{
 			Role:   "user",
@@ -708,6 +742,8 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		// 状态行折账(#25):token 会话累计;turn 取当前/上一问的 loop 轮次,
 		// 与回合日志 [turn n/20] 同一个数字、同一语义(口径唯一,不再是两套数字)。
 		foldRun(&status, res)
+		// #51:每问结束追加 rewind 检查点,保证 undo 后再提问/redo 都能被重放正确重建。
+		checkpoint()
 		refreshBoxStatus()
 		printStatus(status)
 		nt.Bell("turn") // #46:回合完成响一次(key 去重,下一轮 ClearBell)

@@ -100,6 +100,11 @@ func collectFile(path string) (SessionStat, error) {
 			if ev.Model != "" {
 				rec.Model = ev.Model
 			}
+		case ev.Type == "rewind": // #51:最后一条标记重置累计口径,丢弃回退段的重复计数
+			rec.Input = ev.RewindIn
+			rec.Output = ev.RewindOut
+			rec.CacheRead = ev.RewindCacheRead
+			rec.CacheCreation = ev.RewindCacheCreation
 		case ev.Type == "turn_end" && ev.Usage != nil:
 			rec.Input += ev.Usage.Input
 			rec.Output += ev.Usage.Output

@@ -27,6 +27,30 @@ func (t *ReadTracker) Mark(abs string) {
 	t.paths[abs] = true
 }
 
+// Reset 清空登记簿(#51:undo 重建 read-before-edit 状态)。
+func (t *ReadTracker) Reset() {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.paths = make(map[string]bool)
+	t.mu.Unlock()
+}
+
+// Snapshot 导出已读路径副本(#51:undo 快照)。
+func (t *ReadTracker) Snapshot() map[string]bool {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := make(map[string]bool, len(t.paths))
+	for p := range t.paths {
+		out[p] = true
+	}
+	return out
+}
+
 // Seen 查询该绝对路径本会话是否读过;nil 簿恒 false。
 func (t *ReadTracker) Seen(abs string) bool {
 	if t == nil {

@@ -51,6 +51,13 @@ type event struct {
 	TaskID          int           `json:"task_id,omitempty"`    // #49:task_progress 摘要事件
 	TaskTurn        int           `json:"task_turn,omitempty"`
 	TaskSummary     string        `json:"task_summary,omitempty"`
+	// #51:rewind 检查点——最后一条标记决定保留多少消息/累计计数(绝对值)。
+	RewindKeep          int `json:"rewind_keep,omitempty"`
+	RewindTurns         int `json:"rewind_turns,omitempty"`
+	RewindIn            int `json:"rewind_in,omitempty"`
+	RewindOut           int `json:"rewind_out,omitempty"`
+	RewindCacheRead     int `json:"rewind_cache_read,omitempty"`
+	RewindCacheCreation int `json:"rewind_cache_creation,omitempty"`
 	// permission_decision 拍平列(仅该事件填写;Asked 用指针——false 也是数据)
 	AuditTool     string `json:"tool,omitempty"`
 	AuditAction   string `json:"action,omitempty"`
@@ -253,6 +260,16 @@ func (r *Recorder) Compact(from, to int, replacement []llm.Message) {
 		TS:       time.Now(),
 		Replaced: &span{From: from, To: to},
 		Messages: replacement,
+	})
+}
+
+// Checkpoint 追加一条 rewind 标记(#51):最后一条决定重放保留多少消息与计数。
+// 事件流保持 append-only——回退不删历史,只声明「截至这里有效」。
+func (r *Recorder) Checkpoint(keepMsgs, turns, in, out, cacheRead, cacheCreate int) {
+	r.emit(event{
+		Type: "rewind", TS: time.Now(),
+		RewindKeep: keepMsgs, RewindTurns: turns, RewindIn: in, RewindOut: out,
+		RewindCacheRead: cacheRead, RewindCacheCreation: cacheCreate,
 	})
 }
 

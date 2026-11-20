@@ -19,6 +19,8 @@ func slashCommandList() []slashCmd {
 	return []slashCmd{
 		{"/new", "开新会话:清空对话历史,下一个问题落进全新会话文件,token/turn 计数归零", "开新会话"},
 		{"/resume", "续聊历史会话:/resume 列出可选,/resume <id或前缀> 就地重建(不重跑副作用)", "续聊会话"},
+		{"/undo", "撤销最近一问(事件流追加 rewind 检查点,文件系统不回滚,栈深 10)", "撤销一问"},
+		{"/redo", "重做被撤销的一问(redo 后再 undo 仍成立)", "重做一问"},
 		{"/sessions", "列出本项目历史会话(同 minicode sessions)", "会话列表"},
 		{"/status", "全屏面板:运行状态/用量/总览/模型 四个 tab(←→ 切换,q 退出)", "运行面板"},
 		{"/usage", "全屏面板落在用量 tab:近 30 天用量、按天、按模型(同 /status)", "用量面板"},

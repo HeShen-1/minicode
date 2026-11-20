@@ -347,7 +347,7 @@ func toolsetList(base string, gate *permission.Gate, reads *tools.ReadTracker, c
 		tools.NewReadFileTracked(base, gate, reads),
 		tools.NewWriteFile(base, gate),
 		tools.NewEditFile(base, gate, reads),
-		cmd.NewTool(base, gate), // #48:runner 持超时/后台表/流式回调
+		cmd.NewTool(base, gate),   // #48:runner 持超时/后台表/流式回调
 		tools.NewGlob(base, gate), // 检索两件套(#21):只读档自动放行
 		tools.NewGrep(base, gate),
 	}
@@ -436,6 +436,8 @@ type slashState struct {
 	clearQueue func()                   // #44C:/new 清空忙时消息队列
 	setTitle   func()                   // #46:/new、/resume 后刷新终端标题
 	tasks      *tools.BackgroundJobs    // #48:后台任务表(/tasks 面板、退出确认)
+	undo       func() string            // #51:撤销一问,返回提示文案
+	redo       func() string            // #51:重做一问
 }
 
 // resumeInto 就地重建历史会话(--resume 与 /resume 共用一条语义):只重建
@@ -605,6 +607,18 @@ func runSlash(q string, st *slashState) bool {
 		if err := runStats(st.out, 30); err != nil { // 非 TTY:文本报表
 			fmt.Fprintf(st.out, "统计读取失败: %v\n", err)
 		}
+		return true
+	case "/undo", "/redo":
+		msg := ""
+		if q == "/undo" && st.undo != nil {
+			msg = st.undo()
+		} else if q == "/redo" && st.redo != nil {
+			msg = st.redo()
+		}
+		if msg == "" {
+			msg = "没有可" + map[bool]string{true: "撤销", false: "重做"}[q == "/undo"] + "的提问。"
+		}
+		fmt.Fprintln(st.out, msg)
 		return true
 	case "/tasks":
 		// #48:后台命令面板(复用 runViewer 的 overlay/全屏进出);k 杀选中、

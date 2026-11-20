@@ -16,6 +16,7 @@ import (
 // 执行——重放只重建对话,副作用永远来自磁盘上已发生的现实。
 func Replay(r io.Reader) ([]llm.Message, error) {
 	var msgs []llm.Message
+	keep := -1 // #51:最后一条 rewind 标记的有效消息数;-1 = 从无标记(旧文件照常)
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 16*1024*1024) // write_file 的消息行可以很大
 	line := 0
@@ -37,12 +38,50 @@ func Replay(r io.Reader) ([]llm.Message, error) {
 				return nil, fmt.Errorf("第 %d 行 compact 事件: %w", line, err)
 			}
 			msgs = spliced
+		case "rewind": // #51:回退只声明有效前缀,历史行照旧保留在文件里
+			keep = ev.RewindKeep
 		}
 	}
 	if err := sc.Err(); err != nil {
 		return nil, fmt.Errorf("读事件流: %w", err)
 	}
+	if keep >= 0 && keep < len(msgs) { // 最后一条标记决定当前有效历史
+		msgs = msgs[:keep]
+	}
 	return msgs, nil
+}
+
+// RewindTotals 从事件流重放累计口径(#51):最后一条 rewind 标记的绝对计数优先,
+// 否则把全部 turn_end 求和(旧文件兼容)。undo 后状态行 tokens/turn 据此回退。
+func RewindTotals(r io.Reader) (turns, in, out, cacheRead, cacheCreate int, err error) {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	line := 0
+	marked := false
+	for sc.Scan() {
+		line++
+		var ev event
+		if e := json.Unmarshal(sc.Bytes(), &ev); e != nil {
+			err = fmt.Errorf("第 %d 行不是合法事件: %w", line, e)
+			return
+		}
+		switch {
+		case ev.Type == "rewind":
+			turns, in, out = ev.RewindTurns, ev.RewindIn, ev.RewindOut
+			cacheRead, cacheCreate = ev.RewindCacheRead, ev.RewindCacheCreation
+			marked = true
+		case !marked && ev.Type == "turn_end" && ev.Usage != nil:
+			turns++
+			in += ev.Usage.Input
+			out += ev.Usage.Output
+			cacheRead += ev.Usage.CacheRead
+			cacheCreate += ev.Usage.CacheCreation
+		}
+	}
+	if e := sc.Err(); e != nil {
+		err = fmt.Errorf("读事件流: %w", e)
+	}
+	return
 }
 
 // splice 把 compact 事件落实为历史替换:msgs[:from] + replacement + msgs[to:]。
