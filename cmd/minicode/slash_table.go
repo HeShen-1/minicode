@@ -22,6 +22,7 @@ func slashCommandList() []slashCmd {
 		{"/sessions", "列出本项目历史会话(同 minicode sessions)", "会话列表"},
 		{"/status", "全屏面板:运行状态/用量/总览/模型 四个 tab(←→ 切换,q 退出)", "运行面板"},
 		{"/usage", "全屏面板落在用量 tab:近 30 天用量、按天、按模型(同 /status)", "用量面板"},
+		{"/tasks", "全屏面板:超时转后台的命令列表(↑↓ 选,k 杀,r 刷新,q 退出)", "后台任务"},
 		{"/effort", "思考强度数轴:low/medium/high/xhigh/max(←→ 滑动);/effort off 关闭", "思考强度"},
 		{"/model", "选择模型:后端模型清单上下选(● 当前);或 /model <provider 名|模型 id> 直切", "选模型"},
 		{"/clear", "清屏并开新会话(同 /new,CC 同名命令)", "清屏新开"},

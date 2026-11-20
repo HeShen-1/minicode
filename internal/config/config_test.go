@@ -663,3 +663,21 @@ func TestLoadUIExitGuardMs(t *testing.T) {
 		t.Fatalf("负值应点名报错, got %v", err)
 	}
 }
+
+// #48:命令超时缺省 60s,可显式配置,低于下限点名报错。
+func TestLoadAgentCommandTimeout(t *testing.T) {
+	writeToml(t, "[agent]\n")
+	spec, err := LoadAgent()
+	if err != nil || spec.CommandTimeoutMS != DefaultCommandTimeoutMS {
+		t.Fatalf("缺省, got %+v err=%v", spec, err)
+	}
+	writeToml(t, "[agent]\ncommand_timeout_ms = 12000\n")
+	spec, err = LoadAgent()
+	if err != nil || spec.CommandTimeoutMS != 12000 {
+		t.Fatalf("显式配置, got %+v err=%v", spec, err)
+	}
+	writeToml(t, "[agent]\ncommand_timeout_ms = 1000\n")
+	if _, err := LoadAgent(); err == nil || !strings.Contains(err.Error(), "command_timeout_ms") {
+		t.Fatalf("低于下限应点名报错, got %v", err)
+	}
+}

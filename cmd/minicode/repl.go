@@ -145,10 +145,29 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	// read-before-edit 登记簿(#20):活会话由 read_file 喂,resume 时从
 	// 事件流继承(feedReads);edit_file 动手前查同一本簿。
 	reads := tools.NewReadTracker()
+
+	// #48:命令 runner 要在工具装配前建好——它持超时、后台任务表与流式回调。
+	// toolView/chrome 也提前到此处:newCommandHooks 必须在 toolset 之前绑到它,
+	// 否则 Started 回调拿不到刚落下的运行行。
+	toolView := newToolView(nil, src.Width, base)
+	chrome := &replChrome{w: dynamicWriter{get: rs.out}, tool: toolView}
+	flow := &turnFlow{}
+	chrome.flow = flow
+	rs.tool = toolView
+	src.SetToolToggle(toolView.Toggle)
+	agentCfg, err := config.LoadAgent()
+	if err != nil {
+		return fmt.Errorf("agent 配置: %w", err)
+	}
+	cmdHooks := newCommandHooks(toolView, nt)
+	cmdRunner := tools.NewCommandRunner(
+		tools.WithCommandTimeout(time.Duration(agentCfg.CommandTimeoutMS)*time.Millisecond),
+		tools.WithCommandHooks(cmdHooks),
+	)
 	// toolset 工厂(#22):主 registry 与 task 子代理共用同一工厂——工具进工厂,
 	// 主会话与子代理两端同享(子代理侧 task 已剔除,禁止嵌套 spawn)。
 	toolset := func(gate *permission.Gate) []tools.Tool {
-		return toolsetList(base, gate, reads)
+		return toolsetList(base, gate, reads, cmdRunner)
 	}
 	// 会话事件流(#16):首问落盘,一会话一 JSONL,append-only。
 	// 每个事件都 fsync,进程崩溃不丢已写入历史;落盘失败只停用记录,不影响会话。
@@ -191,15 +210,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	meta.Model = sel.Model // #15 之后实际用的模型来自 provider 配置,元信息必须同源
 	// 进度行统一经 Screen(#37);固定布局下经 transcript 记账(动态出口,
 	// 改窗后自然跟随,#38)。replChrome.w 持动态 writer:不再被 resize 原地改。
-	chrome := &replChrome{w: dynamicWriter{get: rs.out}}
-	// v3 实时工具行:只有固定布局且非 plain 主题才落运行行;其余路径
-	// 仍由 ToolCalled 在完成后打印历史行。
-	toolView := newToolView(nil, src.Width, base)
-	rs.tool = toolView
-	chrome.tool = toolView
-	flow := &turnFlow{}
-	chrome.flow = flow
-	src.SetToolToggle(toolView.Toggle)
+	// 实时工具行与命令 runner 已在 toolset 装配前建好(见上)。
 	ag := &agent.Agent{
 		Model:  model,
 		System: config.SystemPromptFor(config.Profile(), mode),
@@ -386,6 +397,23 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		banner:     func() { rs.reprintTheme(bannerInfo) },
 		clearQueue: func() { src.ClearQueue() },                                   // #44C
 		setTitle:   func() { nt.SetTitle(bannerInfo.Model, bannerInfo.DirShort) }, // #46
+		tasks:      cmdRunner.Background(),                                        // #48
+	}
+
+	// #48:退出前若有活后台任务,确认杀掉还是孤儿化。所有退出出口统一走这里。
+	exitWithTasks := func() {
+		tasks := cmdRunner.Background()
+		if tasks.Live() == 0 {
+			return
+		}
+		if confirmExitTasks(scr, src, tasks) {
+			tasks.KillAll()
+			fmt.Fprintln(scr.writer(), "已杀掉全部后台任务。")
+		} else {
+			for _, t := range tasks.LiveTasks() {
+				fmt.Fprintf(scr.writer(), "后台任务 #%d (pid %d) 已孤儿化,进程继续运行。\n", t.ID, t.PID)
+			}
+		}
 	}
 
 	pending := ""
@@ -410,6 +438,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			case l, ok := <-lines:
 				if !ok {
 					fmt.Fprintln(scr.writer(), "\n"+statusTheme.RenderExit())
+					exitWithTasks()
 					return nil
 				}
 				line = l
@@ -422,6 +451,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				if cmd != "" {
 					runSlash(cmd, slash)
 					if quit {
+						exitWithTasks()
 						return nil
 					}
 				}
@@ -429,6 +459,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			case <-sig:
 				src.ClearBox() // 等待输入时 Ctrl-C:框退场不留残影
 				fmt.Fprintln(scr.writer(), "\n(已中断退出)")
+				exitWithTasks()
 				return nil
 			case <-resized: // 改窗:重算几何/滚动区/折行/输入框(#35)
 				rs.resize()
@@ -436,6 +467,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			case <-src.Exits(): // #41:两段式 Ctrl-C 二次确认;统一收尾走 defer scr.Teardown
 				src.ClearBox()
 				fmt.Fprintln(scr.writer(), "\n(已退出)")
+				exitWithTasks()
 				return nil
 			case <-src.Redraws(): // #41:Ctrl-L 整屏重画(不丢历史/草稿/回看位置)
 				rs.redraw()
@@ -468,11 +500,13 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			continue
 		}
 		if q == "exit" || q == "quit" {
+			exitWithTasks()
 			return nil
 		}
 		if strings.HasPrefix(q, "/") { // 内置命令(#25):斜杠一律本地消化,绝不发给模型
 			runSlash(q, slash)
 			if quit {
+				exitWithTasks()
 				return nil
 			}
 			continue

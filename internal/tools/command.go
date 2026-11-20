@@ -7,18 +7,73 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/HeShen-1/minicode/internal/history"
 	"github.com/HeShen-1/minicode/internal/permission"
 )
 
-// NewRunCommand 构造 run_command 工具:权限门升级版确认门(#17)。
-// shell 的能力没法像路径那样圈死(cd /、curl 都出得去),所以判定全交
-// permission.Decide 纯函数流水线:deny 规则 > 黑名单 > 档位逻辑;
-// Ask 才问人,人可选"总是允许"(命令规则永久落项目配置)。
-// "用户拒绝"仍是普通结果而非错误——它是模型的输入,不是死刑。
+// CommandHooks 是 run_command 的显示层回调(#48)。tools 包不认识 TUI,只认这五个口子。
+// nil = 非流式路径(评测/测试逐字节不变)。jobID 每次调用唯一,显示层据此把回调
+// 绑定到正确的 transcript 块——后台任务完成时该块早已不是「当前工具」。
+type CommandHooks interface {
+	Started(jobID int, command string)           // 命令启动(在 cmd.Start 前,块绑定此时有效)
+	Chunk(jobID int, line string)                // 一行输出到达
+	TimeoutSoon(jobID int, remain time.Duration) // 即将转后台的提示
+	Backgrounded(jobID, bgID int)                // 超时转后台,停掉实时刷新
+	Finished(jobID, bgID, exitCode int)          // 后台任务完成(BEL + 块收口)
+}
+
+// CommandRunner 持有 run_command 的跨调用状态(#48):超时、后台任务表、显示回调。
+// 它是工厂——gate 由 NewTool 时传入,父/子代理各用各的档位。
+type CommandRunner struct {
+	timeout time.Duration
+	bg      *BackgroundJobs
+	hooks   CommandHooks
+	nextID  int
+	mu      sync.Mutex
+}
+
+// CommandOption 配置 CommandRunner 的可选口子(#48)。
+type CommandOption func(*CommandRunner)
+
+// WithCommandTimeout 设置命令超时(#48)。
+func WithCommandTimeout(d time.Duration) CommandOption {
+	return func(r *CommandRunner) { r.timeout = d }
+}
+
+// WithCommandHooks 注入显示层回调(#48);nil = 不流式。
+func WithCommandHooks(h CommandHooks) CommandOption {
+	return func(r *CommandRunner) { r.hooks = h }
+}
+
+// NewCommandRunner 造一个 runner:默认 60s 超时(与历史硬编码同口径)。
+func NewCommandRunner(opts ...CommandOption) *CommandRunner {
+	r := &CommandRunner{timeout: 60 * time.Second, bg: NewBackgroundJobs()}
+	for _, o := range opts {
+		o(r)
+	}
+	return r
+}
+
+// Background 返回后台任务表,供 /tasks 面板与退出确认消费(#48)。
+func (r *CommandRunner) Background() *BackgroundJobs { return r.bg }
+
+func (r *CommandRunner) nextJobID() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.nextID++
+	return r.nextID
+}
+
+// NewRunCommand 兼容旧签名(评测/单测):默认超时、无显示回调、独立后台表。
 func NewRunCommand(base string, gate *permission.Gate) Tool {
+	return NewCommandRunner().NewTool(base, gate)
+}
+
+// NewTool 造一条绑定 gate 的 run_command 工具(#48)。
+func (r *CommandRunner) NewTool(base string, gate *permission.Gate) Tool {
 	base, _ = filepath.Abs(base)
 	return Tool{
 		Name:        "run_command",
@@ -32,43 +87,200 @@ func NewRunCommand(base string, gate *permission.Gate) Tool {
 		},
 		Required: []string{"command"},
 		Run: func(ctx context.Context, input map[string]any) (string, bool) {
-			command, _ := input["command"].(string)
-			if command == "" {
-				return "错误: 缺少 command 参数", true
-			}
-			req := permission.Request{Tool: "run_command", Action: permission.ActionExecute, Command: command}
-			d, reason := gate.Check(req)
-			switch d {
-			case permission.Deny:
-				return fmt.Sprintf("错误: 权限拒绝: %s(如需执行,请让用户调整 --mode 档位或 .minicode.toml [permissions] 规则)", reason), true
-			case permission.Ask:
-				// 问询端负责展示与决策(v3):模态在 alt-screen,行模式退回
-				// 文本三段式;工具层不再直接 Printf,免得与模态抢屏。
-				if !gate.Prompt(req, reason) {
-					return "用户拒绝执行该命令。", false
-				}
-			}
-			runCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(runCtx, "sh", "-c", command)
-			cmd.Dir = base
-			var stdout, stderr bytes.Buffer
-			cmd.Stdout = &stdout
-			cmd.Stderr = &stderr
-			err := cmd.Run()
-			if runCtx.Err() == context.DeadlineExceeded {
-				return "错误: 命令超过 60 秒未完成,已终止。", true
-			}
-			if err != nil {
-				if _, ok := err.(*exec.ExitError); !ok {
-					return fmt.Sprintf("错误: 命令无法启动: %v", err), true
-				}
-			}
-			out := stdout.String()
-			if s := stderr.String(); s != "" {
-				out += "\n[stderr]\n" + s
-			}
-			return history.Truncate(fmt.Sprintf("[exit %d]\n%s", cmd.ProcessState.ExitCode(), strings.TrimRight(out, "\n"))), false
+			return r.run(ctx, base, gate, input)
 		},
 	}
+}
+
+func (r *CommandRunner) run(ctx context.Context, base string, gate *permission.Gate, input map[string]any) (string, bool) {
+	command, _ := input["command"].(string)
+	if command == "" {
+		return "错误: 缺少 command 参数", true
+	}
+	req := permission.Request{Tool: "run_command", Action: permission.ActionExecute, Command: command}
+	switch d, reason := gate.Check(req); d {
+	case permission.Deny:
+		return fmt.Sprintf("错误: 权限拒绝: %s(如需执行,请让用户调整 --mode 档位或 .minicode.toml [permissions] 规则)", reason), true
+	case permission.Ask:
+		// 问询端负责展示与决策(v3):模态在 alt-screen,行模式退回文本三段式;
+		// 工具层不再直接 Printf,免得与模态抢屏。
+		if !gate.Prompt(req, reason) {
+			return "用户拒绝执行该命令。", false
+		}
+	}
+	if why := interactiveCommand(command); why != "" {
+		return fmt.Sprintf("错误: 命令 %q 需要交互式终端(TTY:%s),minicode 不分配 PTY,请改用非交互方式。", command, why), true
+	}
+
+	jobID := r.nextJobID()
+	if r.hooks != nil {
+		r.hooks.Started(jobID, command) // 必须在 cmd.Start 前:此后输出 goroutine 就可能回调
+	}
+
+	cmd := exec.Command("sh", "-c", command)
+	cmd.Dir = base
+	configureProcessGroup(cmd)
+	stdout := &streamCollector{hooks: r.hooks, jobID: jobID}
+	stderr := &streamCollector{hooks: r.hooks, jobID: jobID}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	if err := cmd.Start(); err != nil {
+		return fmt.Sprintf("错误: 命令无法启动: %v", err), true
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+
+	// 超时前 5s 提示;5s 超时的命令没有提示窗口,直接不挂这个定时器。
+	var soonC <-chan time.Time
+	if r.timeout > 5*time.Second {
+		t := time.NewTimer(r.timeout - 5*time.Second)
+		defer t.Stop()
+		soonC = t.C
+	}
+	to := time.NewTimer(r.timeout)
+	defer to.Stop()
+	started := time.Now()
+
+	for {
+		select {
+		case err := <-done:
+			return commandResult(cmd, err, stdout, stderr)
+		case <-soonC:
+			if r.hooks != nil {
+				r.hooks.TimeoutSoon(jobID, 5*time.Second)
+			}
+		case <-to.C:
+			// 超时转后台:进程照跑,工具立即返回,agent 继续干别的(#48)。
+			bg := r.bg.add(command, jobID, cmd.Process, stdout, stderr, started)
+			if r.hooks != nil {
+				r.hooks.Backgrounded(jobID, bg.ID)
+			}
+			go r.follow(bg, done, cmd)
+			return fmt.Sprintf("已转后台任务 #%d(命令仍在运行,用 /tasks 查看)", bg.ID), false
+		case <-ctx.Done():
+			// 用户 Esc/Ctrl-C 打断:仍杀进程(现语义保留,#48)。
+			_ = killProcessGroup(cmd.Process)
+			<-done
+			return "(命令已被用户中断)", true
+		}
+	}
+}
+
+// follow 等待已转后台的进程退出,记账并通知显示层(#48)。
+func (r *CommandRunner) follow(bg *bgJob, done <-chan error, cmd *exec.Cmd) {
+	err := <-done
+	code := -1
+	if cmd.ProcessState != nil {
+		code = cmd.ProcessState.ExitCode()
+	}
+	r.bg.finish(bg.ID, code, err)
+	if r.hooks != nil {
+		r.hooks.Finished(bg.jobID, bg.ID, code)
+	}
+}
+
+// commandResult 组装回传模型的工具结果:截断口径与 #48 之前逐字节一致。
+func commandResult(cmd *exec.Cmd, err error, stdout, stderr *streamCollector) (string, bool) {
+	if err != nil {
+		if _, ok := err.(*exec.ExitError); !ok {
+			return fmt.Sprintf("错误: 命令无法启动: %v", err), true
+		}
+	}
+	out := stdout.text()
+	if s := stderr.text(); s != "" {
+		out += "\n[stderr]\n" + s
+	}
+	code := -1
+	if cmd.ProcessState != nil {
+		code = cmd.ProcessState.ExitCode()
+	}
+	return history.Truncate(fmt.Sprintf("[exit %d]\n%s", code, strings.TrimRight(out, "\n"))), false
+}
+
+// streamCollector 把输出按行切开回调显示层,同时保留完整文本供模型结果使用。
+// stdout/stderr 各一个;os/exec 对非 *os.File writer 各起一条拷贝 goroutine,故加锁。
+type streamCollector struct {
+	mu      sync.Mutex
+	full    bytes.Buffer
+	pending []byte
+	hooks   CommandHooks
+	jobID   int
+}
+
+func (c *streamCollector) Write(p []byte) (int, error) {
+	n := len(p)
+	c.mu.Lock()
+	c.pending = append(c.pending, p...)
+	for {
+		i := bytes.IndexByte(c.pending, '\n')
+		if i < 0 {
+			break
+		}
+		line := string(c.pending[:i])
+		c.pending = c.pending[i+1:]
+		c.full.WriteString(line)
+		c.full.WriteByte('\n')
+		if c.hooks != nil {
+			c.hooks.Chunk(c.jobID, line)
+		}
+	}
+	c.mu.Unlock()
+	return n, nil
+}
+
+func (c *streamCollector) text() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.pending) > 0 {
+		c.full.Write(c.pending) // 末尾无换行的残留也算输出
+		c.pending = nil
+	}
+	return c.full.String()
+}
+
+// tail 返回最近 n 行(输出尾部预览,#48 的 /tasks 面板用)。
+func (c *streamCollector) tail(n int) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	lines := strings.Split(strings.TrimRight(c.full.String(), "\n"), "\n")
+	if len(lines) == 0 || (len(lines) == 1 && lines[0] == "") {
+		return nil
+	}
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return lines
+}
+
+// interactiveCommands 需要 TTY 才能工作的命令(#48):minicode 不分配 PTY,
+// 直接拒绝并说明,避免命令挂死等超时。键是命令名(filepath.Base 后)。
+var interactiveCommands = map[string]string{
+	"top": "全屏进程监视器", "htop": "全屏进程监视器", "btop": "全屏进程监视器",
+	"vim": "全屏编辑器", "vi": "全屏编辑器", "nvim": "全屏编辑器", "nano": "全屏编辑器", "emacs": "全屏编辑器",
+	"less": "翻页器", "more": "翻页器", "man": "手册翻页器",
+	"watch": "全屏周期刷新", "ssh": "远程交互会话", "tmux": "终端复用器", "screen": "终端复用器",
+}
+
+// interactiveCommand 识别需要 TTY 的命令(#48);拒绝时返回原因,否则空串。
+// 只查首个非赋值 token( skipping VAR=x 与绝对路径 ),不做 shell 全解析。
+func interactiveCommand(command string) string {
+	fields := strings.Fields(strings.TrimSpace(command))
+	for len(fields) > 0 && strings.Contains(fields[0], "=") {
+		fields = fields[1:]
+	}
+	if len(fields) == 0 {
+		return ""
+	}
+	name := filepath.Base(fields[0])
+	if why, ok := interactiveCommands[name]; ok {
+		return why
+	}
+	if name == "tail" {
+		for _, f := range fields[1:] {
+			if f == "-f" || f == "-F" || strings.HasPrefix(f, "-") && strings.Contains(f, "f") {
+				return "持续跟随输出"
+			}
+		}
+	}
+	return ""
 }

@@ -342,12 +342,12 @@ func displaySummary(s string) string {
 // 是喂簿版——读成功即登记,edit_file 据此强制 read-before-edit。
 // glob/grep(#21)只读,所有权限档自动放行。
 // eval 保持自己的注册表,不带 edit_file 与登记簿。
-func toolsetList(base string, gate *permission.Gate, reads *tools.ReadTracker) []tools.Tool {
+func toolsetList(base string, gate *permission.Gate, reads *tools.ReadTracker, cmd *tools.CommandRunner) []tools.Tool {
 	return []tools.Tool{
 		tools.NewReadFileTracked(base, gate, reads),
 		tools.NewWriteFile(base, gate),
 		tools.NewEditFile(base, gate, reads),
-		tools.NewRunCommand(base, gate),
+		cmd.NewTool(base, gate), // #48:runner 持超时/后台表/流式回调
 		tools.NewGlob(base, gate), // 检索两件套(#21):只读档自动放行
 		tools.NewGrep(base, gate),
 	}
@@ -355,7 +355,7 @@ func toolsetList(base string, gate *permission.Gate, reads *tools.ReadTracker) [
 
 // newToolRegistry 主会话 registry(toolsetList 的注册表形态,兼容既有调用方)。
 func newToolRegistry(base string, gate *permission.Gate, reads *tools.ReadTracker) *tools.Registry {
-	return tools.NewRegistry(toolsetList(base, gate, reads)...)
+	return tools.NewRegistry(toolsetList(base, gate, reads, tools.NewCommandRunner())...)
 }
 
 // feedReads 从会话事件流重建 read-before-edit 状态(#20):原会话 read_file
@@ -435,6 +435,7 @@ type slashState struct {
 	doCompact  func()                   // /compact 手动压缩(#33)
 	clearQueue func()                   // #44C:/new 清空忙时消息队列
 	setTitle   func()                   // #46:/new、/resume 后刷新终端标题
+	tasks      *tools.BackgroundJobs    // #48:后台任务表(/tasks 面板、退出确认)
 }
 
 // resumeInto 就地重建历史会话(--resume 与 /resume 共用一条语义):只重建
@@ -604,6 +605,18 @@ func runSlash(q string, st *slashState) bool {
 		if err := runStats(st.out, 30); err != nil { // 非 TTY:文本报表
 			fmt.Fprintf(st.out, "统计读取失败: %v\n", err)
 		}
+		return true
+	case "/tasks":
+		// #48:后台命令面板(复用 runViewer 的 overlay/全屏进出);k 杀选中、
+		// r 刷新。非 TTY 退化成文本列表。
+		if st.src != nil && st.src.IsTTY() && st.scr != nil {
+			runTasksViewer(st.scr, st.src, st.tasks)
+			if st.layout != nil {
+				st.layout.resumeViewer()
+			}
+			return true
+		}
+		listTasks(st.out, st.tasks)
 		return true
 	case "/resume":
 		// 子框选择(#33):只挂 box 即开——提交路径已收框,loop-top 的

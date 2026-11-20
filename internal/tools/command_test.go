@@ -1,0 +1,171 @@
+package tools
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/HeShen-1/minicode/internal/config"
+	"github.com/HeShen-1/minicode/internal/permission"
+)
+
+// hookLog 记录 CommandHooks 的回调(#48 测试用)。
+type hookLog struct {
+	mu       sync.Mutex
+	chunks   []string
+	timeout  bool
+	bgs      []int
+	finished []int
+}
+
+func (h *hookLog) Started(int, string) {}
+func (h *hookLog) Chunk(_ int, line string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.chunks = append(h.chunks, line)
+}
+func (h *hookLog) TimeoutSoon(int, time.Duration) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.timeout = true
+}
+func (h *hookLog) Backgrounded(_ int, id int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.bgs = append(h.bgs, id)
+}
+func (h *hookLog) Finished(_ int, bgID, _ int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.finished = append(h.finished, bgID)
+}
+func (h *hookLog) snapshot() ([]string, bool, []int, []int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.chunks...), h.timeout, append([]int(nil), h.bgs...), append([]int(nil), h.finished...)
+}
+
+func allowAllGate() *permission.Gate {
+	return permission.NewGate(permission.ModeYolo, permission.Rules{},
+		func(permission.Request, string) (bool, bool) { return true, false }, nil)
+}
+
+// 流式:每行到达即回调,且回传模型的仍是既有截断口径(#48)。
+func TestCommandStreamsLinesAndKeepsTruncation(t *testing.T) {
+	h := &hookLog{}
+	r := NewCommandRunner(WithCommandHooks(h))
+	tool := r.NewTool(t.TempDir(), allowAllGate())
+	// 输出 3 行;sh 的 printf 逐行写出。
+	out, isErr := tool.Run(context.Background(), map[string]any{
+		"command": "printf 'alpha\\nbeta\\ngamma\\n'",
+	})
+	if isErr {
+		t.Fatalf("不该报错: %s", out)
+	}
+	chunks, _, _, _ := h.snapshot()
+	if len(chunks) != 3 || chunks[0] != "alpha" || chunks[2] != "gamma" {
+		t.Fatalf("流式行数/顺序不对: %q", chunks)
+	}
+	if !strings.HasPrefix(out, "[exit 0]\n") || !strings.Contains(out, "gamma") {
+		t.Fatalf("回传结果口径变了: %q", out)
+	}
+	if config.MaxToolLines < 1 {
+		t.Fatal("MaxToolLines 配置异常")
+	}
+}
+
+// 超时转后台:进程不杀,工具立即返回任务号;kill 后收到完成通知(#48)。
+func TestCommandTimeoutGoesBackgroundAndKill(t *testing.T) {
+	h := &hookLog{}
+	r := NewCommandRunner(WithCommandTimeout(200*time.Millisecond), WithCommandHooks(h))
+	tool := r.NewTool(t.TempDir(), allowAllGate())
+	start := time.Now()
+	out, isErr := tool.Run(context.Background(), map[string]any{"command": "sleep 5"})
+	if isErr {
+		t.Fatalf("转后台不是错误: %s", out)
+	}
+	if !strings.Contains(out, "已转后台任务 #1") {
+		t.Fatalf("返回文案不对: %q", out)
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Fatalf("转后台应立即返回,耗时 %v", time.Since(start))
+	}
+	if r.Background().Live() != 1 {
+		t.Fatalf("应有 1 个活后台任务")
+	}
+	_, _, bgs, _ := h.snapshot()
+	if len(bgs) != 1 || bgs[0] != 1 {
+		t.Fatalf("Backgrounded 回调不对: %v", bgs)
+	}
+	if err := r.Background().Kill(1); err != nil {
+		t.Fatalf("kill: %v", err)
+	}
+	waitFor(t, 2*time.Second, func() bool {
+		_, _, _, fin := h.snapshot()
+		return r.Background().Live() == 0 && len(fin) == 1
+	})
+}
+
+// 超时前 5s 提示:超时 > 5s 时触发 TimeoutSoon(#48)。
+func TestCommandTimeoutSoonHint(t *testing.T) {
+	h := &hookLog{}
+	// 5.3s 超时,0.3s 触发提示;命令 5s 后自然结束,不转后台。
+	r := NewCommandRunner(WithCommandTimeout(5300*time.Millisecond), WithCommandHooks(h))
+	tool := r.NewTool(t.TempDir(), allowAllGate())
+	done := make(chan struct{})
+	go func() {
+		tool.Run(context.Background(), map[string]any{"command": "sleep 0.35"})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("命令未结束")
+	}
+	_, soon, _, _ := h.snapshot()
+	if !soon {
+		t.Fatal("应触发超时前提示")
+	}
+}
+
+// 等待中的 Esc/Ctrl-C 打断仍杀进程(#48:现语义保留)。
+func TestCommandContextCancelKills(t *testing.T) {
+	h := &hookLog{}
+	r := NewCommandRunner(WithCommandTimeout(10*time.Second), WithCommandHooks(h))
+	tool := r.NewTool(t.TempDir(), allowAllGate())
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { time.Sleep(100 * time.Millisecond); cancel() }()
+	out, _ := tool.Run(ctx, map[string]any{"command": "sleep 5"})
+	if !strings.Contains(out, "中断") {
+		t.Fatalf("中断返回文案不对: %q", out)
+	}
+	if r.Background().Live() != 0 {
+		t.Fatal("被打断的命令不该转后台")
+	}
+}
+
+// 交互式命令直接拒绝,不分配 PTY(#48)。
+func TestCommandRejectsInteractive(t *testing.T) {
+	r := NewCommandRunner()
+	tool := r.NewTool(t.TempDir(), allowAllGate())
+	for _, cmd := range []string{"top", "vim foo.txt", "tail -f /var/log/x", "FOO=1 htop"} {
+		out, isErr := tool.Run(context.Background(), map[string]any{"command": cmd})
+		if !isErr || !strings.Contains(out, "TTY") {
+			t.Fatalf("交互式命令 %q 应被拒绝: isErr=%v out=%q", cmd, isErr, out)
+		}
+	}
+}
+
+func waitFor(t *testing.T, limit time.Duration, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(limit)
+	for time.Now().Before(deadline) {
+		if ok() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("等待条件超时")
+}

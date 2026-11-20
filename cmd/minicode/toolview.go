@@ -124,6 +124,52 @@ func (tv *toolView) Start(name string, input map[string]any) bool {
 	return true
 }
 
+// isRunningBlock 报告某块是否仍是「当前正在跑的工具」(#48):commandHooks
+// 用它判断迟到的流式刷新是否该跳过(工具已被 Finish 收口则别覆盖最终行)。
+func (tv *toolView) isRunningBlock(id blockID) bool {
+	if tv == nil {
+		return false
+	}
+	tv.mu.Lock()
+	defer tv.mu.Unlock()
+	return tv.cur != nil && tv.cur.id == id && tv.cur.duration == 0
+}
+
+// StreamAt 流式改写一条运行中的工具行(#48):显示层回调按块 ID 就地更新,
+// 不碰绝对行号。节流由调用方(commandHooks)负责 ≥80ms,这里只管渲染+收口。
+func (tv *toolView) StreamAt(id blockID, name string, input map[string]any, chunk string) {
+	if tv == nil {
+		return
+	}
+	tv.mu.Lock()
+	defer tv.mu.Unlock()
+	if !tv.enabledLocked() {
+		return
+	}
+	line := statusTheme.RenderToolLine(name, input, chunk, false, 0)
+	line = strings.TrimRight(line, " ·") // 运行行没有耗时,收掉悬空分隔符
+	tv.trans.updateBlock(id, line, tv.termWidth())
+}
+
+// FinishBackground 后台任务完成时在它自己的块上收口(#48):exit 码入行,
+// 成败字形按退出码走;旧的「当前工具」可能已换人,故按块 ID 定点更新。
+func (tv *toolView) FinishBackground(id blockID, name string, input map[string]any, text string, exitCode int, elapsed time.Duration) {
+	if tv == nil {
+		return
+	}
+	tv.mu.Lock()
+	defer tv.mu.Unlock()
+	if !tv.enabledLocked() {
+		return
+	}
+	d := time.Duration(1) // formatDuration(0) 为空;给 1ns 让完成字形与 "<1ms" 出现
+	if elapsed > 0 {
+		d = elapsed
+	}
+	line := statusTheme.RenderToolLine(name, input, text, exitCode != 0, d)
+	tv.trans.updateBlock(id, line, tv.termWidth())
+}
+
 // Output 完整工具输出(agent 在 ToolCalled 前喂进来):展开时用全文,
 // 不用 60 字预览。
 func (tv *toolView) Output(name string, output string) {
