@@ -23,6 +23,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/task"
 	"github.com/HeShen-1/minicode/internal/theme"
 	"github.com/HeShen-1/minicode/internal/tools"
+	"github.com/HeShen-1/minicode/internal/todos"
 )
 
 // repl 与 eval 走同一条配置路径:LoadSecretEnv(兜底 env)→ config.Load(选 provider)
@@ -145,6 +146,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	// read-before-edit 登记簿(#20):活会话由 read_file 喂,resume 时从
 	// 事件流继承(feedReads);edit_file 动手前查同一本簿。
 	reads := tools.NewReadTracker()
+	todoStore := todos.NewStore() // #47:todo 真值(工具写入 → 事件流 + 常驻面板)
 
 	// #48:命令 runner 要在工具装配前建好——它持超时、后台任务表与流式回调。
 	// toolView/chrome 也提前到此处:newCommandHooks 必须在 toolset 之前绑到它,
@@ -174,6 +176,13 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	// 提前建 recorder:task 子代理的血缘(parent_session_id)取自父会话文件。
 	rec := sessions.New(sessions.Dir())
 	defer rec.Close()
+	// #47:todo 全量替换 → 事件流落盘 + 常驻面板原地重画(不刷 transcript)。
+	todoStore.OnChange(func(items []todos.Item) {
+		rec.Todo(items)
+		if rs.inAlt() {
+			rs.drawHeader()
+		}
+	})
 	// 权限审计(#28):主门的判定终局落进会话事件流——auto 档的弹窗频率、
 	// 拒绝原因分布、批准了什么,观测数据喂后续决策。载荷映射显式:会话
 	// 格式归 sessions 所有;审计是旁路,rec 未开会话时落点自动 no-op。
@@ -191,7 +200,11 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	})
 	var agRef *agent.Agent     // Deps 懒取当前主模型(#33 评审 #2):ag 构造后回填
 	modelPtrMeta := &sel.Model // 主模型名懒取;setModel 与 task 同源
-	parentTools := append(toolset(gate), task.NewTool(task.Deps{
+	parentTools := toolset(gate)
+	if agentCfg.TodoTool { // #47:todo 工具可关;子代理走 toolset 工厂,不含 todo
+		parentTools = append(parentTools, tools.NewTodo(todoStore))
+	}
+	parentTools = append(parentTools, task.NewTool(task.Deps{
 		Base:             base,
 		Mode:             mode,
 		Rules:            rules,
@@ -239,7 +252,13 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	// 固定布局此刻装配(#35):header 文本与横幅同源(模型热切后 drawHeader
 	// 闭包读 bannerInfo,不再各记一份)。line-mode 也建 transcript——矮屏期间
 	// 的输出同样记块,窗口长高后 repaint 完整重放,不丢字(#35)。
-	rs.header = func() string { return altLayout{}.headerText(bannerInfo.Model, bannerInfo.DirShort) }
+	rs.header = func() string {
+		base := altLayout{}.headerText(bannerInfo.Model, bannerInfo.DirShort)
+		if panel := todoPanel(todoStore); panel != "" {
+			return base + "   " + panel // #47:常驻面板挂在 header 行,原地重画不刷屏
+		}
+		return base
+	}
 	nt.SetTitle(bannerInfo.Model, bannerInfo.DirShort) // #46:启动设标题
 	rs.start()
 	if rs.trans != nil {
@@ -284,6 +303,19 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	effortPtr := &effortLvl
 	refreshBoxStatus() // 首帧快照(effort 已装载;CtxWindow 亦已定)
 	printStatus(status)
+	// #47:plan 档 todo 审批钩子。prePlanMode 记住进 plan 前的档位,批准即切回。
+	prePlanMode := mode
+	ag.PlanHook = &replPlanHook{
+		gate: gate, rec: rec, src: src, scr: scr,
+		prevMode: func() permission.Mode { return prePlanMode },
+		onApprove: func(m permission.Mode) {
+			gate.SetMode(m)
+			status.Mode = m
+			mode = m
+			ag.System = config.SystemPromptFor(config.Profile(), m)
+			refreshBoxStatus()
+		},
+	}
 	// effort 动效(#33):思考开启时底栏 effort 段旋转帧(400ms/帧);
 	// 框不在场 Redraw 自行 no-op;repl 退出即停。
 	stopTick := make(chan struct{})
@@ -317,6 +349,18 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		// --resume(#19):只重建对话,不重跑工具副作用(与 /resume 同一条语义)。
 		if err := resumeInto(scr.writer(), &messages, reads, base, resumeID); err != nil {
 			return err
+		}
+		// #47:resume 重放恢复 todo 面板状态(静默 Load,不重写事件流)。
+		if path, err := sessions.ResolvePath(sessions.Dir(), base, resumeID); err == nil {
+			if f, err := os.Open(path); err == nil {
+				if items, e := sessions.TodoState(f); e == nil {
+					todoStore.Load(items)
+					if rs.inAlt() {
+						rs.drawHeader()
+					}
+				}
+				f.Close()
+			}
 		}
 	}
 
@@ -443,7 +487,11 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				}
 				line = l
 			case <-modeKeys: // Shift+Tab(#24):default → work → plan → yolo 循环,即时生效
-				status.Mode = permission.NextMode(gate.Mode())
+				next := permission.NextMode(gate.Mode())
+				if next == permission.ModePlan { // #47:记住进 plan 前的档位,审批通过后切回
+					prePlanMode = gate.Mode()
+				}
+				status.Mode = next
 				gate.SetMode(status.Mode)
 				refreshBoxStatus()
 				continue
@@ -493,6 +541,10 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				}
 				src.ResumeReader()
 				continue // 回到循环顶重画框
+			case <-src.Todos(): // #47:Ctrl-T 全屏 todo 面板
+				runViewer(scr, src, []viewTab{{Name: "todo", Lines: todoPanelLines(todoStore)}}, 0)
+				rs.resumeViewer()
+				continue
 			}
 		}
 		q := strings.TrimSpace(line)

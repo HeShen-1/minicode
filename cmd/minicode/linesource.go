@@ -36,6 +36,7 @@ type lineSource struct {
 	viewers     chan struct{}     // #43:空闲 Ctrl-O 全场 transcript 查看器;容量 1
 	scrollbacks chan struct{}     // #43:[ 灌回 scrollback 后会话转 line-mode;容量 1
 	editors     chan struct{}     // #45:Ctrl-G 外部编辑器改写缓冲;容量 1
+	todos       chan struct{}     // #47:Ctrl-T todo 全屏面板;容量 1
 	restore     func()            // TTY 时还原 termios;非 TTY(或 cbreak 失败)为 nil → Scanner 路径
 	proto       *terminalProtocol // TTY 时开启/关闭 bracketed paste 与增强键盘协议(#36)
 	gate        *readerGate       // 读循环让位闸(#45/#43 评审 P1):$EDITOR 独占 stdin 期间不再抢键
@@ -87,6 +88,7 @@ func newLineSource(in *os.File, out io.Writer) *lineSource {
 		viewers:     make(chan struct{}, 1),
 		scrollbacks: make(chan struct{}, 1),
 		editors:     make(chan struct{}, 1),
+		todos:       make(chan struct{}, 1),
 		history:     newPromptHistory(),
 		parser:      newInputParser(),
 	}
@@ -124,6 +126,9 @@ func (s *lineSource) Scrollbacks() <-chan struct{} { return s.scrollbacks }
 
 // Editors #45:Ctrl-G 外部编辑器通道,主循环消费(它有 screen 与终端控制权)。
 func (s *lineSource) Editors() <-chan struct{} { return s.editors }
+
+// Todos #47:Ctrl-T todo 全屏面板通道,主循环消费。
+func (s *lineSource) Todos() <-chan struct{} { return s.todos }
 
 // SetBufferText #45:外部编辑器成功后整块替换缓冲(SetText 自带一步撤销),
 // 并整框重画;多行内容按现有软换行布局落框。
@@ -553,6 +558,11 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 		case evEditor: // #45:Ctrl-G 外部编辑器,走主循环
 			select {
 			case s.editors <- struct{}{}:
+			default:
+			}
+		case evTodo: // #47:Ctrl-T todo 全屏面板,走主循环
+			select {
+			case s.todos <- struct{}{}:
 			default:
 			}
 		case evTab: // 斜杠补全(#31 实机反馈):就地改缓冲并整框重画;

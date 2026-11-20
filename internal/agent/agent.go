@@ -72,6 +72,22 @@ type ToolOutputSink interface {
 	ToolOutput(name, output string)
 }
 
+// PlanDecision plan 档下模型首次写 todo 时的审批结果(#47)。
+type PlanDecision int
+
+const (
+	PlanNone             PlanDecision = iota // 非 plan 档:不暂停,照常执行
+	PlanReject                               // 拒绝:计划文本作为 tool_result 回传,不执行 todo
+	PlanContinueReadOnly                     // 继续只读:记下计划,但仍不改档位
+	PlanApproveExecute                       // 批准并执行:由 hook 切回用户原档
+)
+
+// PlanHook 在 plan 档下模型首次写 todo 时暂停,交用户三选审批(#47)。
+// 接口长在消费方(agent),实现在 REPL;nil = 不暂停(旧行为字节不变)。
+type PlanHook interface {
+	OnPlanTodo(ctx context.Context, call llm.ToolCall) (PlanDecision, error)
+}
+
 type Agent struct {
 	Model    llm.LanguageModel
 	System   string
@@ -81,6 +97,7 @@ type Agent struct {
 	Events   EventSink      // 会话事件流(t16);nil = 静默
 	Opts     map[string]any // Generate 逃生舱参数(#18);nil = 全默认
 	Chrome   Chrome         // 进度行渲染器(主题);nil = 历史纯文本
+	PlanHook PlanHook       // plan 档 todo 审批暂停(#47);nil = 旧行为
 }
 
 // Run 处理一轮用户输入(非流式):就地扩展 messages(历史跨轮保留,模型唯一的记忆)。
@@ -176,6 +193,7 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 		}
 
 		um := llm.Message{Role: "user"}
+		planPaused := false // #47:一个回合里只有首次 todo 写触发计划审批,避免连弹
 		for _, tc := range gen.ToolCalls {
 			// 计时只服务进度行展示(v2):nil Chrome 路径照样测,但渲染层不用,
 			// 历史纯文本格式逐字节不变(评测口径)。
@@ -183,7 +201,23 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 				starter.ToolStarted(tc.Name, tc.Input)
 			}
 			start := time.Now()
-			output, isErr := a.Tools.Run(ctx, tc.Name, tc.Input)
+			decision := PlanNone
+			if a.PlanHook != nil && tc.Name == "todo" && !planPaused {
+				planPaused = true
+				var hookErr error
+				decision, hookErr = a.PlanHook.OnPlanTodo(ctx, tc)
+				if hookErr != nil {
+					decision = PlanReject // hook 失败 fail-safe:绝不悄悄放行
+				}
+			}
+			var output string
+			var isErr bool
+			if decision == PlanReject {
+				output = "用户拒绝了计划,未执行。计划内容:\n" + planTodoText(tc.Input)
+				isErr = true
+			} else {
+				output, isErr = a.Tools.Run(ctx, tc.Name, tc.Input)
+			}
 			duration := time.Since(start)
 			preview := output
 			if len(preview) > 60 {
@@ -242,4 +276,25 @@ func (a *Agent) streamTurn(ctx context.Context, infos []llm.ToolInfo, msgs []llm
 		return llm.Result{}, fmt.Errorf("流式响应在 Done 事件前结束")
 	}
 	return gen, nil
+}
+
+// planTodoText 把 todo 入参摊成可读计划(#47):拒绝时作为 tool_result 回传,
+// 让模型知道用户看到了什么、拒的是什么。
+func planTodoText(input map[string]any) string {
+	raw, _ := input["items"].([]any)
+	var b strings.Builder
+	for _, v := range raw {
+		m, _ := v.(map[string]any)
+		content, _ := m["content"].(string)
+		status, _ := m["status"].(string)
+		if content == "" {
+			continue
+		}
+		box := " "
+		if status == "done" {
+			box = "x"
+		}
+		fmt.Fprintf(&b, "- [%s] %s\n", box, content)
+	}
+	return strings.TrimRight(b.String(), "\n")
 }

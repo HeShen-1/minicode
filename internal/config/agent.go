@@ -6,7 +6,8 @@ import "fmt"
 
 // agentSpec 是 [agent] 段的解码目标。键用指针以区分「缺省」与「显式 0」。
 type agentSpec struct {
-	CommandTimeoutMS *int `toml:"command_timeout_ms"` // #48:run_command 超时毫秒;缺省 60000,下限 5000
+	CommandTimeoutMS *int  `toml:"command_timeout_ms"` // #48:run_command 超时毫秒;缺省 60000,下限 5000
+	TodoTool         *bool `toml:"todo_tool"`          // #47:todo 工具开关;缺省 true
 }
 
 const (
@@ -31,10 +32,15 @@ func LoadAgent() (AgentSpec, error) {
 		}
 		timeout = v
 	}
-	return AgentSpec{CommandTimeoutMS: timeout}, nil
+	todoTool := true
+	if fc.Agent.TodoTool != nil {
+		todoTool = *fc.Agent.TodoTool
+	}
+	return AgentSpec{CommandTimeoutMS: timeout, TodoTool: todoTool}, nil
 }
 
 // AgentSpec 是 LoadAgent 的导出形态(缺省已解析)。
 type AgentSpec struct {
 	CommandTimeoutMS int
+	TodoTool         bool
 }

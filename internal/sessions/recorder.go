@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/HeShen-1/minicode/internal/llm"
+	"github.com/HeShen-1/minicode/internal/todos"
 )
 
 // Meta 会话元信息:session_meta 事件的载荷。拍平进事件行,jq 直读。
@@ -46,6 +47,7 @@ type event struct {
 	Message         *llm.Message  `json:"message,omitempty"`
 	Replaced        *span         `json:"replaced,omitempty"`
 	Messages        []llm.Message `json:"messages,omitempty"`
+	TodoItems       []todos.Item  `json:"todo_items,omitempty"` // #47:todo 事件载荷(jq 可读)
 	// permission_decision 拍平列(仅该事件填写;Asked 用指针——false 也是数据)
 	AuditTool     string `json:"tool,omitempty"`
 	AuditAction   string `json:"action,omitempty"`
@@ -249,6 +251,12 @@ func (r *Recorder) Compact(from, to int, replacement []llm.Message) {
 		Replaced: &span{From: from, To: to},
 		Messages: replacement,
 	})
+}
+
+// Todo 记录一份完整清单替换(#47):append-only 事件流里最后一条 todo 即当前态,
+// resume 按它重建常驻面板。载荷拍平列,todo_items 直接 jq 可读。
+func (r *Recorder) Todo(items []todos.Item) {
+	r.emit(event{Type: "todo", TS: time.Now(), TodoItems: items})
 }
 
 // PermissionDecision 记录一条 permission_decision 事件(#28 权限审计):

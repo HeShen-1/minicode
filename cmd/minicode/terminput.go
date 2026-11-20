@@ -64,6 +64,7 @@ const (
 	evUndo                        // Ctrl-/ (Ctrl-_):撤销(#45)
 	evRedo                        // Alt+/:重做(#45)
 	evEditor                      // Ctrl+G:外部编辑器改写缓冲(#45)
+	evTodo                        // Ctrl+T:#47:todo 全屏面板
 )
 
 // inputEvent 是解析器的一个输出事件。Kind 判别,Text 只在部分事件有值。
@@ -258,6 +259,8 @@ func (p *inputParser) step() (int, *inputEvent) {
 		return 1, nil
 	case b == 0x0f: // Ctrl-O:展开工具输出(有无 alt-screen 由 dispatch 决定)
 		return 1, &inputEvent{Kind: evCtrlO}
+	case b == 0x14: // Ctrl-T:#47:todo 全屏面板,交给主循环(它有 screen)
+		return 1, &inputEvent{Kind: evTodo}
 	case b == 0x12: // Ctrl-R:反向搜索(仅富编辑)
 		if p.rich {
 			return 1, &inputEvent{Kind: evCtrlR}

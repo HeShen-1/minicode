@@ -86,6 +86,7 @@ func keyBindingTable() []keyBinding {
 		{keyReview, "打字", "回到实时"},
 		// 工具
 		{keyTool, "Ctrl-O", "展开 / 收起最近工具输出"},
+		{keyTool, "Ctrl-T", "全屏 todo 面板(#47)"},
 		// 权限
 		{keyPermission, "y / a / n", "允许一次 / 总是 / 拒绝"},
 		{keyPermission, "↑ ↓", "选择"},

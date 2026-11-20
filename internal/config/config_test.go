@@ -681,3 +681,17 @@ func TestLoadAgentCommandTimeout(t *testing.T) {
 		t.Fatalf("低于下限应点名报错, got %v", err)
 	}
 }
+
+// #47:todo 工具缺省开,可显式关闭(关则不注册工具)。
+func TestLoadAgentTodoTool(t *testing.T) {
+	writeToml(t, "[agent]\n")
+	spec, err := LoadAgent()
+	if err != nil || !spec.TodoTool {
+		t.Fatalf("缺省应开, got %+v err=%v", spec, err)
+	}
+	writeToml(t, "[agent]\ntodo_tool = false\n")
+	spec, err = LoadAgent()
+	if err != nil || spec.TodoTool {
+		t.Fatalf("显式关闭, got %+v err=%v", spec, err)
+	}
+}
