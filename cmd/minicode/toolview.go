@@ -14,8 +14,6 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
-
-	"github.com/HeShen-1/minicode/internal/diff"
 )
 
 const (
@@ -126,6 +124,8 @@ type toolBlockInfo struct {
 	ID      blockID
 	Name    string
 	Details []string // 展开明细(已截断);空 = 无明细
+	OldText string   // #50:write/edit 的 diff 两侧,供查看器 d 打开全屏
+	NewText string
 }
 
 // ToolBlocks 返回当前所有完成工具行的快照(#43):viewer 按 ID 找到工具块,
@@ -140,7 +140,10 @@ func (tv *toolView) ToolBlocks() []toolBlockInfo {
 	// cur 之外还有旧工具行也留在 transcript 里;它们的明细已随 collapseLocked
 	// 收起,这里只对 cur 给出可展开明细(与 Ctrl-O 的历史语义一致)。
 	if tv.cur != nil && tv.cur.duration != 0 {
-		out = append(out, toolBlockInfo{ID: tv.cur.id, Name: tv.cur.name, Details: tv.detailsLocked(tv.cur)})
+		out = append(out, toolBlockInfo{
+			ID: tv.cur.id, Name: tv.cur.name, Details: tv.detailsLocked(tv.cur),
+			OldText: tv.cur.oldText, NewText: tv.cur.curText,
+		})
 	}
 	if tv.tasks != nil { // #49:子代理进度块也能在 Ctrl+O 查看器里展开
 		out = append(out, tv.tasks.blocksLocked()...)
@@ -342,7 +345,7 @@ func (tv *toolView) hasDetailsLocked(cur *liveTool) bool {
 // detailsLocked 展开明细:write/edit 走统一 diff,其余显示完整输出。
 func (tv *toolView) detailsLocked(cur *liveTool) []string {
 	if cur.name == "write_file" || cur.name == "edit_file" {
-		return tv.diffDetails(diff.Text(cur.oldText, cur.curText))
+		return tv.diffDetails(cur.oldText, cur.curText)
 	}
 	if strings.TrimSpace(cur.output) == "" {
 		return nil
@@ -350,11 +353,12 @@ func (tv *toolView) detailsLocked(cur *liveTool) []string {
 	return tv.outputDetails(cur.output)
 }
 
-func (tv *toolView) diffDetails(text string) []string {
-	if text == "" {
+func (tv *toolView) diffDetails(oldText, newText string) []string {
+	// #50:工具块展开与全屏查看器共用同一 diff 渲染(单一实现,两处消费)。
+	lines := renderDiff(oldText, newText, false, false)
+	if len(lines) == 0 {
 		return nil
 	}
-	lines := strings.Split(text, "\n")
 	var out []string
 	for i, ln := range lines {
 		if len(out) >= toolDetailMaxLines {
@@ -365,16 +369,7 @@ func (tv *toolView) diffDetails(text string) []string {
 		if i > 0 {
 			rail = "     "
 		}
-		var styled string
-		switch {
-		case strings.HasPrefix(ln, "+"):
-			styled = fgStyle(statusTheme.Colors.Ok).Render(ln)
-		case strings.HasPrefix(ln, "-"):
-			styled = fgStyle(statusTheme.Colors.Err).Render(ln)
-		default:
-			styled = dimStyle().Render(ln)
-		}
-		out = append(out, dimStyle().Render(rail)+styled)
+		out = append(out, dimStyle().Render(rail)+ln)
 	}
 	return out
 }

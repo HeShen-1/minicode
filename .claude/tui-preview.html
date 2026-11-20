@@ -811,7 +811,70 @@ PHOSPHOR BUILD v0.1.0 · 60HZ · CRT-1</span>
   </ul>
 </section>
 
-<footer class="colophon">规格均为设计推演值,选定方向后按本页色板/字符/动效表出实现票;终端字形以等宽字体渲染为准。v2 增量结构见「v2 精致行式规范」一节,v3 交互增量见「输入编辑器 · 工具实时行 · 权限模态」一节,v3.1 排版见「滚动区排版:回合块」一节。</footer>
+<!-- ============================================================ DIFF TOKENS -->
+<section class="vs" id="diff-tokens">
+  <h2 class="vs-h">diff 令牌规范(#50 · 2026-11-20 决策落地)</h2>
+  <p class="tagline">diff 从「± 两色」升级为<b>带行号、上下文折叠、hunk 头</b>的统一视图。颜色全部走主题令牌;plain 无色,只输出 <code>+</code> / <code>-</code> / 空格前缀字符——<b>逐字节契约不变</b>。这是实现真值:代码评审过本表才动手。</p>
+  <div class="chips">
+    <span class="chip">令牌 <b>add / del / context / hunk / lineno</b></span>
+    <span class="chip">交互 <b>z 折叠 · Enter 模态看全文</b></span>
+    <span class="chip">降级 <b>plain 纯前缀字符</b></span>
+  </div>
+  <div class="matrix" style="margin-top:14px">
+    <table>
+      <tr><th>令牌</th><th>作用</th><th>plain</th><th>phosphor 磷光</th><th>paperwhite 纸白</th><th>spectrum 光谱</th></tr>
+      <tr>
+        <td><b>diff_add</b></td>
+        <td>新增行(<code>+</code> 前缀 + 正文)</td>
+        <td>无色,<code>+…</code></td>
+        <td><code>#33FF66</code></td>
+        <td><code>#1B6E3C</code></td>
+        <td><code>#7CFFB2</code></td>
+      </tr>
+      <tr>
+        <td><b>diff_del</b></td>
+        <td>删除行(<code>-</code> 前缀 + 正文)</td>
+        <td>无色,<code>-…</code></td>
+        <td><code>#FF5C5C</code></td>
+        <td><code>#B3261E</code></td>
+        <td><code>#FF6B9D</code></td>
+      </tr>
+      <tr>
+        <td><b>diff_context</b></td>
+        <td>上下文行(空格前缀,±3 行窗口)</td>
+        <td>无色,空格前缀原样</td>
+        <td><code>#2E9E57</code></td>
+        <td><code>#6E6E66</code></td>
+        <td><code>#8A94A8</code></td>
+      </tr>
+      <tr>
+        <td><b>diff_hunk</b></td>
+        <td>hunk 头 <code>@@ -a,b +c,d @@</code></td>
+        <td>无色,原样 <code>@@ …</code></td>
+        <td><code>#33FF66</code> + 粗体</td>
+        <td><code>#191917</code> + 粗体</td>
+        <td><code>#FF60FF</code></td>
+      </tr>
+      <tr>
+        <td><b>diff_lineno</b></td>
+        <td>旧/新双行号栏(<code>12  13 │</code>)</td>
+        <td>不输出行号(纯前缀行)</td>
+        <td><code>#1D6B3B</code></td>
+        <td><code>#A0A098</code></td>
+        <td><code>#5A6578</code></td>
+      </tr>
+    </table>
+  </div>
+  <ul class="notes">
+    <li><b>命名说明</b>:issue #50 写作 <code>diff_linenoe</code>,系笔误;本页与实现统一为 <code>diff_lineno</code>(配置同时兼容旧拼写别名,避免既有主题报错)。</li>
+    <li><b>单一实现</b>:<code>internal/diff.Parse</code> 产出带行号与 hunk 头的结构化行;权限模态 ≤3 行摘要、write/edit 工具块展开、Ctrl+O 全场查看器、全屏 diff 查看器四处只消费这一个渲染函数。</li>
+    <li><b>折叠</b>:默认每个变更块 ±3 行上下文;<code>z</code> 展开/收起全部;省略处用 <code>…</code> 占位。大 diff(&gt;500 行)只渲染可见窗,块模型天然支持,滚动不卡。</li>
+    <li><b>权限模态</b>:维持 ≤3 行摘要;选中「查看完整 diff」按 Enter 进全屏,Esc 返回且选中态不丢。<code>y/a/N</code> 直按保持原义。</li>
+    <li><b>字节契约</b>:plain / 非 TTY / 评测路径不出令牌色、不出行号栏;新增视觉只在 TTY + alt-screen + 非 plain 主题生效。非法颜色启动时点名报错,绝不静默吞。</li>
+  </ul>
+</section>
+
+<footer class="colophon">规格均为设计推演值,选定方向后按本页色板/字符/动效表出实现票;终端字形以等宽字体渲染为准。v2 增量结构见「v2 精致行式规范」一节,v3 交互增量见「输入编辑器 · 工具实时行 · 权限模态」一节,v3.1 排版见「滚动区排版:回合块」一节,diff 令牌见「diff 令牌规范」一节。</footer>
 
 </body>
 </html>

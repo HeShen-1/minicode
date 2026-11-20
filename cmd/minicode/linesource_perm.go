@@ -70,8 +70,32 @@ func (s *lineSource) AskPermission(req permission.Request, reason string) (bool,
 		}
 		fmt.Fprintf(s.outLock(), "  [确认] 要执行: %s\n         原因: %s\n         允许吗? [y=一次/a=总是允许/N=拒绝] ", target, reason)
 	}
-	d := <-ch
-	return d.allow, d.always
+	// #50:权限模态里选中「查看完整 diff」→ agent goroutine 在这里开全屏查看器
+	// (reader goroutine 不能开 overlay,否则事件没人转发会死锁)。模态不落槌,
+	// Esc 返回后重画,选中态 permSel 不变。
+	for {
+		select {
+		case d := <-ch:
+			return d.allow, d.always
+		case text := <-s.diffViewReq:
+			if s.diffViewer != nil {
+				s.diffViewer(text)
+			}
+			if s.box != nil {
+				s.box.RedrawPermission()
+			}
+		}
+	}
+}
+
+// permDiff 安全读取挂起问询的 diff 载荷(#50):perm 字段受 s.mu 保护。
+func (s *lineSource) permDiff() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.perm == nil {
+		return ""
+	}
+	return s.perm.req.Diff
 }
 
 // stopPermBell #46:落槌/打断即取消挂起的权限等待铃,允许下次再响。
@@ -142,6 +166,15 @@ func (s *lineSource) dispatchPermission(e inputEvent) {
 		}
 	case evLine:
 		if s.box != nil && s.box.PermissionActive() {
+			// #50:选中「查看完整 diff」→ 把请求交给 agent goroutine 开全屏查看器,
+			// 模态不落槌、permSel 不变(Esc 返回后选中态保留)。
+			if _, _, view := s.box.PermissionPickEx(); view {
+				select {
+				case s.diffViewReq <- s.permDiff():
+				default:
+				}
+				return
+			}
 			if allow, always, ok := s.box.PermissionPick(); ok {
 				s.finishPermission(allow, always)
 			}

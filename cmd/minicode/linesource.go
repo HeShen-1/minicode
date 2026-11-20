@@ -37,6 +37,8 @@ type lineSource struct {
 	scrollbacks chan struct{}     // #43:[ 灌回 scrollback 后会话转 line-mode;容量 1
 	editors     chan struct{}     // #45:Ctrl-G 外部编辑器改写缓冲;容量 1
 	todos       chan struct{}     // #47:Ctrl-T todo 全屏面板;容量 1
+	diffViewReq chan string       // #50:权限模态「查看完整 diff」请求(agent goroutine 消费)
+	diffViewer  func(string)      // #50:全屏 diff 查看器回调(由 repl 注入,持有 screen)
 	restore     func()            // TTY 时还原 termios;非 TTY(或 cbreak 失败)为 nil → Scanner 路径
 	proto       *terminalProtocol // TTY 时开启/关闭 bracketed paste 与增强键盘协议(#36)
 	gate        *readerGate       // 读循环让位闸(#45/#43 评审 P1):$EDITOR 独占 stdin 期间不再抢键
@@ -89,6 +91,7 @@ func newLineSource(in *os.File, out io.Writer) *lineSource {
 		scrollbacks: make(chan struct{}, 1),
 		editors:     make(chan struct{}, 1),
 		todos:       make(chan struct{}, 1),
+		diffViewReq: make(chan string, 1),
 		history:     newPromptHistory(),
 		parser:      newInputParser(),
 	}

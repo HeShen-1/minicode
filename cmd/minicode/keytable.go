@@ -96,6 +96,8 @@ func keyBindingTable() []keyBinding {
 		{keyViewer, "↑ ↓ / PgUp/PgDn", "滚动"},
 		{keyViewer, "/ · n/N", "搜索 / 下一个 / 上一个"},
 		{keyViewer, "q / Esc", "退出"},
+		{keyViewer, "d", "展开 write/edit 的 diff(#50)"},
+		{keyViewer, "z", "diff 全文 / 折叠切换(#50)"},
 		// 菜单
 		{keyMenu, "↑ ↓", "选择"},
 		{keyMenu, "Tab / Enter", "补全 / 采用"},

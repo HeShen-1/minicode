@@ -66,6 +66,12 @@ type themeSpec struct {
 	StatusModePill    bool            `toml:"status_mode_pill"`
 	StatusLabelColor  string          `toml:"status_label_color"`
 	StatusValueColor  string          `toml:"status_value_color"`
+	DiffAdd           string          `toml:"diff_add"`
+	DiffDel           string          `toml:"diff_del"`
+	DiffContext       string          `toml:"diff_context"`
+	DiffHunk          string          `toml:"diff_hunk"`
+	DiffLineno        string          `toml:"diff_lineno"`
+	DiffLinenoTypo    string          `toml:"diff_linenoe"` // issue #50 原拼写别名,兼容避免既有主题报错
 }
 
 // themesFromSpec 把内置主题 + 用户 [themes.*] 合成一张可用主题表。
@@ -89,6 +95,10 @@ func themesFromSpec(specs map[string]themeSpec) (map[string]theme.Theme, error) 
 		if !ok {
 			return nil, fmt.Errorf("[themes.%s] base=%q 不是内置主题(可用: %s)",
 				name, base, strings.Join(theme.BuiltinNames(), ", "))
+		}
+		lineno := spec.DiffLineno
+		if lineno == "" {
+			lineno = spec.DiffLinenoTypo // #50:兼容 issue 原文 diff_linenoe 拼写
 		}
 		merged := bt.Overlay(theme.Theme{
 			Name:  name,
@@ -118,6 +128,11 @@ func themesFromSpec(specs map[string]themeSpec) (map[string]theme.Theme, error) 
 			StatusModePill:    spec.StatusModePill,
 			StatusLabelColor:  spec.StatusLabelColor,
 			StatusValueColor:  spec.StatusValueColor,
+			DiffAdd:           spec.DiffAdd,
+			DiffDel:           spec.DiffDel,
+			DiffContext:       spec.DiffContext,
+			DiffHunk:          spec.DiffHunk,
+			DiffLineno:        lineno,
 		})
 		if err := merged.Validate(); err != nil {
 			return nil, err

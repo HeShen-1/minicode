@@ -344,6 +344,14 @@ func runTranscriptViewer(s *screen, src *lineSource, trans *transcript, tool *to
 			case " ": // 空格 = 展开/收起
 				toggle()
 				draw()
+			case "d", "D": // #50:write/edit 块 → 全屏 diff 查看器
+				for _, t := range tool.ToolBlocks() {
+					if t.ID == st.cursor && (t.Name == "write_file" || t.Name == "edit_file") {
+						runDiffViewer(s, src, t.OldText, t.NewText)
+						draw()
+						break
+					}
+				}
 			case "/":
 				st.searching = true
 				st.query = ""

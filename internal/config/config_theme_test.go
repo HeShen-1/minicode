@@ -109,6 +109,28 @@ tool_duration_color = "#zzz"
 	}
 }
 
+// #50:diff 令牌可配置、旧拼写别名兼容、非法色点名报错。
+func TestLoadThemeDiffTokens(t *testing.T) {
+	writeConfig(t, `
+[themes.mine]
+base = "spectrum"
+diff_add = "#123456"
+diff_linenoe = "#654321"
+`)
+	th, _, err := LoadTheme("mine")
+	if err != nil || th.DiffAdd != "#123456" || th.DiffLineno != "#654321" {
+		t.Fatalf("diff 令牌/别名解析不对: %+v err=%v", th, err)
+	}
+	writeConfig(t, `
+[themes.bad]
+base = "spectrum"
+diff_del = "#zzz"
+`)
+	if _, _, err := LoadTheme("bad"); err == nil || !strings.Contains(err.Error(), "diff_del") {
+		t.Fatalf("非法 diff 色必须点名, got %v", err)
+	}
+}
+
 // 未知主题名:报错并列出全部可用名(错误即下一步指引)。
 func TestLoadThemeUnknownNameListsAvailable(t *testing.T) {
 	writeConfig(t, "theme = \"neon\"\n")

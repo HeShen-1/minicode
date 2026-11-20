@@ -36,10 +36,41 @@ func (b *inputBox) PermissionMove(d int) {
 	if b.permSel < 0 {
 		b.permSel = 0
 	}
-	if b.permSel > 2 {
-		b.permSel = 2
+	maxSel := 2
+	if b.permReq.Diff != "" { // #50:有 diff 时多一枚「查看完整 diff」
+		maxSel = 3
+	}
+	if b.permSel > maxSel {
+		b.permSel = maxSel
 	}
 	b.drawPermissionLocked()
+}
+
+// RedrawPermission 全屏 diff 查看器返回后重画模态(#50:选中态 permSel 不变)。
+func (b *inputBox) RedrawPermission() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.drawPermissionLocked()
+}
+
+// PermissionPickEx #50:多返回一个 view=true 表示选中了「查看完整 diff」。
+func (b *inputBox) PermissionPickEx() (allow, always, view bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.permOpen {
+		return false, false, false
+	}
+	switch b.permSel {
+	case 0:
+		return true, false, false
+	case 1:
+		return true, true, false
+	case 3:
+		if b.permReq.Diff != "" {
+			return false, false, true
+		}
+	}
+	return false, false, false
 }
 
 // PermissionActive 报告模态是否真的画在屏上(无 alt-screen 时 OpenPermission

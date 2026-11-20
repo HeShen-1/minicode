@@ -68,9 +68,13 @@ func renderPermission(th theme.Theme, width int, req permission.Request, reason 
 	// diff:第一处变更前后各带一点上下文,最多 3 行。
 	rows = append(rows, permissionDiffRows(th, req.Diff, inner, 3)...)
 
-	// 选项:三枚,选中反色 + 语义色;整行居中。
+	// 选项:三枚 + 有 diff 时追加「查看完整 diff」(#50),选中反色 + 语义色。
 	labels := []string{"允许一次", "总是允许", "拒绝"}
 	colors := []string{th.Colors.Ok, th.Colors.Warn, th.Colors.Err}
+	if req.Diff != "" {
+		labels = append(labels, "查看完整 diff")
+		colors = append(colors, th.Colors.Dim)
+	}
 	var segs []string
 	for i, label := range labels {
 		st := dim(th)

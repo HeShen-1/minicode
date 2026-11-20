@@ -96,6 +96,14 @@ type Theme struct {
 	FaintAttr        bool
 	StatusLabelColor string
 	StatusValueColor string
+
+	// #50 diff 令牌(规格真值:.claude/tui-preview.html「diff 令牌规范」):
+	// 新增/删除/上下文/hunk 头/行号栏五种语义色。plain 全空 = 无颜色,纯前缀字符。
+	DiffAdd     string
+	DiffDel     string
+	DiffContext string
+	DiffHunk    string
+	DiffLineno  string
 }
 
 // ===== 内置主题 =====
@@ -159,6 +167,11 @@ func Phosphor() Theme {
 		FaintAttr:         false,
 		StatusLabelColor:  "#1D6B3B",
 		StatusValueColor:  "#2E9E57",
+		DiffAdd:           "#33FF66",
+		DiffDel:           "#FF5C5C",
+		DiffContext:       "#2E9E57",
+		DiffHunk:          "#33FF66",
+		DiffLineno:        "#1D6B3B",
 	}
 }
 
@@ -194,6 +207,11 @@ func Paperwhite() Theme {
 		FaintAttr:        false,
 		StatusLabelColor: "#77776F",
 		StatusValueColor: "#6E6E66",
+		DiffAdd:          "#1B6E3C",
+		DiffDel:          "#B3261E",
+		DiffContext:      "#6E6E66",
+		DiffHunk:         "#191917",
+		DiffLineno:       "#A0A098",
 	}
 }
 
@@ -233,6 +251,11 @@ func Spectrum() Theme {
 		FaintAttr:         false,
 		StatusLabelColor:  "#5E5580",
 		StatusValueColor:  "#8F87B8",
+		DiffAdd:           "#7CFFB2",
+		DiffDel:           "#FF6B9D",
+		DiffContext:       "#8A94A8",
+		DiffHunk:          "#FF60FF",
+		DiffLineno:        "#5A6578",
 	}
 }
 
@@ -362,6 +385,21 @@ func (t Theme) Overlay(src Theme) Theme {
 	if src.StatusValueColor != "" {
 		out.StatusValueColor = src.StatusValueColor
 	}
+	if src.DiffAdd != "" {
+		out.DiffAdd = src.DiffAdd
+	}
+	if src.DiffDel != "" {
+		out.DiffDel = src.DiffDel
+	}
+	if src.DiffContext != "" {
+		out.DiffContext = src.DiffContext
+	}
+	if src.DiffHunk != "" {
+		out.DiffHunk = src.DiffHunk
+	}
+	if src.DiffLineno != "" {
+		out.DiffLineno = src.DiffLineno
+	}
 	return out
 }
 
@@ -387,6 +425,11 @@ func (t Theme) Validate() error {
 		"status_value_color":  t.StatusValueColor,
 		"tool_duration_color": t.ToolDurationColor,
 		"menu_keycap_color":   t.MenuKeycapColor,
+		"diff_add":            t.DiffAdd,
+		"diff_del":            t.DiffDel,
+		"diff_context":        t.DiffContext,
+		"diff_hunk":           t.DiffHunk,
+		"diff_lineno":         t.DiffLineno,
 	}
 	for _, c := range t.BannerGradient {
 		colors["banner_gradient"] = c

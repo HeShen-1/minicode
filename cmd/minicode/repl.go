@@ -158,6 +158,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	chrome.flow = flow
 	rs.tool = toolView
 	src.SetToolToggle(toolView.Toggle)
+	src.diffViewer = func(text string) { runDiffViewerText(scr, src, text) } // #50:权限模态看全文
 	agentCfg, err := config.LoadAgent()
 	if err != nil {
 		return fmt.Errorf("agent 配置: %w", err)
