@@ -1,6 +1,9 @@
-// transcript.go — 固定布局下跟踪输出位置,并保留全部输出行供 PageUp/PageDown 回看。
+// transcript.go — 固定布局下跟踪输出位置,并保留全部输出供 PageUp/PageDown 回看。
 // ANSI 滚动区自己处理溢出滚动,我们只在内容少时把下一段输出放在 header 下方;
-// 所有 TTY 输出经 trans.writer() 写出,按 \n 推进 row 并存行,越界后夹在区底。
+// 所有 TTY 输出经 trans.writer() 写出,按 \n 推进 row 并存块,越界后夹在区底。
+//
+// #34:真值是 blocks([]*tblock),lines 只是「每块原文」的兼容镜像——回看与
+// 工具行改写都走块,折行在渲染时按宽度算。绝对行号会随物理折行漂移,块 ID 不会。
 package main
 
 import (
@@ -14,17 +17,28 @@ type transcript struct {
 	mu          sync.Mutex // agent 写行 / 读循环展开工具行 / 回看重画共用
 	out         io.Writer
 	top, bottom int
-	row         int      // 下一段输出的绝对行号(1 基)
-	lines       []string // 全部输出行(含 SGR),供回看
-	open        bool     // 末行尚未收到 \n(下一段要接在它后面)
-	offset      int      // 0 = 实时(看最新);>0 = 向上回看的行数
+	row         int       // 下一段输出的绝对行号(1 基)
+	lines       []string  // 兼容镜像:每块的未截断原文(供既有断言/回看读取)
+	blocks      []*tblock // 真值:逻辑输出块(id + 原文 + 折行缓存)
+	nextID      blockID   // 自增块 ID,删除/插入后依旧唯一
+	width       int       // 最近一次渲染宽度;折行与 row 估算都用它
+	open        bool      // 末行尚未收到 \n(下一段要接在它后面)
+	offset      int       // 0 = 实时;>0 = 向上回看的「视觉行」数
+	frame       *screen   // 单一输出管线的帧同步(#37);nil = 不加帧
+}
+
+// SetFrame 接上帧同步(#37)。整块重绘时由它包裹 ?2026h/l,流式正文不裹。
+func (t *transcript) SetFrame(s *screen) {
+	t.mu.Lock()
+	t.frame = s
+	t.mu.Unlock()
 }
 
 func newTranscript(out io.Writer, top, bottom int) *transcript {
-	return &transcript{out: out, top: top, bottom: bottom, row: top}
+	return &transcript{out: out, top: top, bottom: bottom, row: top, width: 80}
 }
 
-// writer 包一层:记录写入的行,推进当前行。
+// writer 包一层:记录写入的块,推进当前行。
 func (t *transcript) writer() io.Writer { return transWriter{t} }
 
 type transWriter struct{ t *transcript }
@@ -39,7 +53,71 @@ func (w transWriter) Write(p []byte) (int, error) {
 	return written, err
 }
 
-// recordLocked 把一块输出拆行存起来,并按换行数推进 row。调用方持锁。
+// newBlockLocked 追加一个块并同步兼容镜像。调用方持锁。
+func (t *transcript) newBlockLocked(raw string) blockID {
+	id := t.nextID
+	t.nextID++
+	t.blocks = append(t.blocks, newBlock(id, raw))
+	t.lines = append(t.lines, raw)
+	return id
+}
+
+// insertBlockAtLocked 在 idx 处插入块(工具明细展开用)。调用方持锁。
+func (t *transcript) insertBlockAtLocked(idx int, raw string) blockID {
+	id := t.nextID
+	t.nextID++
+	if idx < 0 {
+		idx = 0
+	}
+	if idx > len(t.blocks) {
+		idx = len(t.blocks)
+	}
+	b := newBlock(id, raw)
+	t.blocks = append(t.blocks, nil)
+	copy(t.blocks[idx+1:], t.blocks[idx:])
+	t.blocks[idx] = b
+	t.lines = append(t.lines, "")
+	copy(t.lines[idx+1:], t.lines[idx:])
+	t.lines[idx] = raw
+	return id
+}
+
+// blockIndex 按 ID 找块下标;找不到返回 -1。调用方持锁。
+func (t *transcript) blockIndex(id blockID) int {
+	for i, b := range t.blocks {
+		if b.id == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// blockByID 按 ID 取块。调用方持锁。
+func (t *transcript) blockByID(id blockID) *tblock {
+	if i := t.blockIndex(id); i >= 0 {
+		return t.blocks[i]
+	}
+	return nil
+}
+
+// totalRowsLocked 当前宽度下所有块的视觉行总数。调用方持锁。
+func (t *transcript) totalRowsLocked() int {
+	n := 0
+	for _, b := range t.blocks {
+		n += len(b.rows(t.width))
+	}
+	return n
+}
+
+// moveRowLocked 以视觉行重算下一段输出位置并夹在区底。调用方持锁。
+func (t *transcript) moveRowLocked() {
+	t.row = t.top + t.totalRowsLocked()
+	if t.row > t.bottom {
+		t.row = t.bottom
+	}
+}
+
+// recordLocked 把一块输出拆行存成块,并按视觉行数推进 row。调用方持锁。
 func (t *transcript) recordLocked(s string) {
 	endsNL := strings.HasSuffix(s, "\n")
 	parts := strings.Split(s, "\n")
@@ -47,20 +125,16 @@ func (t *transcript) recordLocked(s string) {
 		parts = parts[:len(parts)-1] // 末尾 \n 的空段不是新行
 	}
 	for i, part := range parts {
-		if i == 0 && t.open && len(t.lines) > 0 {
-			t.lines[len(t.lines)-1] += part // 接到未换行的末行
+		if i == 0 && t.open && len(t.blocks) > 0 {
+			b := t.blocks[len(t.blocks)-1]
+			b.setRaw(b.raw + part)
+			t.lines[len(t.lines)-1] = b.raw
 		} else {
-			t.lines = append(t.lines, part)
+			t.newBlockLocked(part)
 		}
 	}
 	t.open = !endsNL && len(s) > 0
-	t.row = t.top + len(t.lines)
-	if t.open {
-		t.row-- // 光标还在未换行的末行上
-	}
-	if t.row > t.bottom {
-		t.row = t.bottom
-	}
+	t.moveRowLocked()
 }
 
 // writeLines 把整行写进 transcript(横幅/回显用),等价于 Fprintln 到 writer。
@@ -75,114 +149,130 @@ func (t *transcript) writeLines(lines []string) {
 func (t *transcript) gap() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if len(t.lines) == 0 || strings.TrimSpace(ansiStrip(t.lines[len(t.lines)-1])) == "" {
+	if len(t.blocks) == 0 || strings.TrimSpace(ansiStrip(t.blocks[len(t.blocks)-1].raw)) == "" {
 		return
 	}
 	fmt.Fprint(t.out, "\n")
 	t.recordLocked("\n")
 }
 
-// addLine 追加一整行并返回它在 lines 里的下标(v3 工具实时行:先落后改)。
-// width > 0 时按可见宽度截断,保证「一行 = 一物理行」——否则运行行折行
-// 后,完成时的原地改写只清得掉第一行。
-func (t *transcript) addLine(s string, width int) int {
+// addLine 追加一整块并返回块 ID(v3 工具实时行:先落后改)。
+// 不再按宽度截断——原文全存,渲染时才折行;回看看到的是同一份内容(#34)。
+func (t *transcript) addLine(s string, width int) blockID {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.open { // 末行是半截输出:先换行,别把工具行粘上去(否则 setLine 会吃掉正文)
+	if width > 0 {
+		t.width = width
+	}
+	if t.open { // 末行是半截输出:先换行,别把工具行粘上去
 		fmt.Fprint(t.out, "\n")
 		t.open = false
-		t.row++
-		if t.row > t.bottom {
-			t.row = t.bottom
-		}
-	}
-	if width > 0 {
-		s = fitHeadANSI(s, width)
 	}
 	fmt.Fprintln(t.out, s)
-	t.recordLocked(s + "\n")
-	if len(t.lines) == 0 {
-		return 0
-	}
-	return len(t.lines) - 1
+	id := t.newBlockLocked(s)
+	t.moveRowLocked()
+	return id
 }
 
-// setLine 改一行存量文本;屏上可见时同时重画该行,不可见就等回看。
-// 光标最终回到下一段输出的起点,不打断 agent 的连续输出。
-func (t *transcript) setLine(idx int, s string, width int) {
+// updateBlock 按块 ID 原地改写文本;屏上可见时重画该块的视觉行,不可见就等回看。
+// 工具行完成时调它。块变短/变长或宽度变化时行数会漂,后续块的视觉行要整体
+// 上移/下移——这种情况放弃局部改写,直接整区重画(#34 不残留旧行)。
+func (t *transcript) updateBlock(id blockID, s string, width int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if idx < 0 || idx >= len(t.lines) {
+	b := t.blockByID(id)
+	if b == nil {
 		return
 	}
-	t.lines[idx] = s
-	start, end := t.viewRangeLocked()
-	if idx < start || idx >= end || t.offset > 0 {
+	oldWidth, oldRows := t.width, len(b.rows(t.width))
+	if width > 0 {
+		t.width = width
+	}
+	b.setRaw(s)
+	if i := t.blockIndex(id); i >= 0 {
+		t.lines[i] = s
+	}
+	t.moveRowLocked()
+	if t.offset > 0 { // 回看中:只改账本,屏幕等回到实时再重画
 		return
 	}
-	fmt.Fprint(t.out, at(t.top+idx-start, 1)+"\x1b[2K"+fitHeadANSI(s, width))
+	if oldWidth != t.width || oldRows != len(b.rows(t.width)) {
+		t.repaintLocked(t.width)
+		return
+	}
+	start := t.blockStartRow(id)
+	if start < 0 || start >= t.visible() {
+		return
+	}
+	for i, r := range b.rows(t.width) {
+		rr := start + i
+		if rr >= t.visible() {
+			break
+		}
+		fmt.Fprint(t.out, clearRow(t.top+rr)+r)
+	}
 	fmt.Fprint(t.out, at(t.row, 1))
 }
 
-// viewRangeLocked 当前滚动区窗口在 lines 中的 [start,end)。调用方持锁。
-func (t *transcript) viewRangeLocked() (int, int) {
-	n := t.visible()
-	end := len(t.lines) - t.offset
-	if end > len(t.lines) {
-		end = len(t.lines)
+// blockStartRow 块的首个视觉行在「全部视觉行」中的下标;找不到返回 -1。调用方持锁。
+func (t *transcript) blockStartRow(id blockID) int {
+	idx := t.blockIndex(id)
+	if idx < 0 {
+		return -1
 	}
-	if end < 0 {
-		end = 0
+	n := 0
+	for i := 0; i < idx; i++ {
+		n += len(t.blocks[i].rows(t.width))
 	}
-	start := end - n
-	if start < 0 {
-		start = 0
-		end = start + n
-		if end > len(t.lines) {
-			end = len(t.lines)
+	return n
+}
+
+// insertBlocksAfter 在锚点块之后插入若干明细块,返回它们的 ID(工具 Ctrl-O 展开)。
+func (t *transcript) insertBlocksAfter(id blockID, texts []string) []blockID {
+	if len(texts) == 0 {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	idx := t.blockIndex(id)
+	if idx < 0 {
+		return nil
+	}
+	ids := make([]blockID, 0, len(texts))
+	for i, tx := range texts {
+		ids = append(ids, t.insertBlockAtLocked(idx+1+i, tx))
+	}
+	t.moveRowLocked()
+	return ids
+}
+
+// removeBlocks 按 ID 删除块(工具 Ctrl-O 收起、转轮收口)。自身加锁。
+// 删除会改变后续块的视觉行位置,只改账本会把旧内容留在屏上(#38 实测残行),
+// 所以删完在实时态下整区重画;回看中(offset>0)等回实时再画。
+func (t *transcript) removeBlocks(ids []blockID) {
+	if len(ids) == 0 {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	kill := make(map[blockID]bool, len(ids))
+	for _, id := range ids {
+		kill[id] = true
+	}
+	blocks := t.blocks[:0]
+	lines := t.lines[:0]
+	for i, b := range t.blocks {
+		if kill[b.id] {
+			continue
 		}
+		blocks = append(blocks, b)
+		lines = append(lines, t.lines[i])
 	}
-	return start, end
-}
-
-// insertLines 在 at 处插入若干行(工具展开)。
-func (t *transcript) insertLines(at int, lines []string) {
-	if len(lines) == 0 {
-		return
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if at < 0 {
-		at = 0
-	}
-	if at > len(t.lines) {
-		at = len(t.lines)
-	}
-	out := make([]string, 0, len(t.lines)+len(lines))
-	out = append(out, t.lines[:at]...)
-	out = append(out, lines...)
-	out = append(out, t.lines[at:]...)
-	t.lines = out
-	t.row += len(lines)
-	if t.row > t.bottom {
-		t.row = t.bottom
-	}
-}
-
-// removeLines 删掉 [at, at+n)(工具收起)。
-func (t *transcript) removeLines(at, n int) {
-	if at < 0 || n <= 0 || at >= len(t.lines) {
-		return
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if at+n > len(t.lines) {
-		n = len(t.lines) - at
-	}
-	t.lines = append(t.lines[:at], t.lines[at+n:]...)
-	t.row -= n
-	if t.row < t.top {
-		t.row = t.top
+	t.blocks, t.lines = blocks, lines
+	t.open = false // 末块可能被删:下一段输出从新块起,别粘到别的块尾
+	t.moveRowLocked()
+	if t.offset == 0 {
+		t.repaintLocked(t.width)
 	}
 }
 
@@ -190,6 +280,19 @@ func (t *transcript) removeLines(at, n int) {
 func (t *transcript) repaint(width int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.repaintLocked(width)
+}
+
+// repaintLocked 持锁版:清整个滚动区再画当前视图,顺带把光标归位到下一段
+// 输出行。锁序恒为 trans.mu → screen.mu(帧),与 writer 路径一致。
+func (t *transcript) repaintLocked(width int) {
+	if t.frame != nil {
+		t.frame.BeginFrame()
+		defer t.frame.EndFrame()
+	}
+	if width > 0 {
+		t.width = width
+	}
 	var sb strings.Builder
 	for i, r := range t.viewLocked(width) {
 		sb.WriteString(clearRow(t.top + i))
@@ -219,21 +322,79 @@ func (t *transcript) seek() string {
 func (t *transcript) reset() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.row, t.lines, t.open, t.offset = t.top, nil, false, 0
+	t.row, t.blocks, t.lines, t.open, t.offset = t.top, nil, nil, false, 0
+}
+
+// reflow 改窗后的重折(#35):换宽重折 + 换区几何一步到位。回看中
+// (offset>0)锚定「当前视图顶部所在的块 + 块内视觉行」——同一个 offset
+// 在新宽度下会指向不同内容(行数变了),按锚点重算 offset 才不跳位。
+func (t *transcript) reflow(width, top, bottom int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if top <= 0 || bottom < top {
+		return
+	}
+	// 1. 旧宽下定位当前视图顶行属于哪块(仅回看中需要锚;实时态贴底不动)。
+	anchorBlock, anchorRow, anchored := -1, 0, false
+	if t.offset > 0 && len(t.blocks) > 0 {
+		flat := t.flatRowsLocked(t.width)
+		topIdx := len(flat) - t.offset - t.visible()
+		if topIdx < 0 {
+			topIdx = 0
+		}
+		acc := 0
+		for i, b := range t.blocks {
+			n := len(b.rows(t.width))
+			if topIdx < acc+n {
+				anchorBlock, anchorRow, anchored = i, topIdx-acc, true
+				break
+			}
+			acc += n
+		}
+		if !anchored { // 顶行越界(内容刚好被删空):退回实时
+			t.offset = 0
+		}
+	}
+	// 2. 换宽换区。
+	if width > 0 {
+		t.width = width
+	}
+	t.top, t.bottom = top, bottom
+	// 3. 新宽下按锚重算 offset;实时态保持 0。
+	if anchored {
+		acc, start := 0, 0
+		for i, b := range t.blocks {
+			n := len(b.rows(t.width))
+			if i == anchorBlock {
+				start = acc + anchorRow
+				break
+			}
+			acc += n
+		}
+		flat := t.flatRowsLocked(t.width)
+		t.offset = len(flat) - start - t.visible()
+		if maxBack := len(flat) - t.visible(); t.offset > maxBack {
+			t.offset = maxBack
+		}
+		if t.offset < 0 {
+			t.offset = 0
+		}
+	}
+	t.moveRowLocked()
 }
 
 // visible 滚动区可见行数。
 func (t *transcript) visible() int { return t.bottom - t.top + 1 }
 
-// scrollBy 向上(delta<0)/向下(delta>0)翻页,夹在 [0, 可回看上限]。
+// scrollBy 向上(delta<0)/向下(delta>0)翻整屏,夹在 [0, 可回看上限]。
 func (t *transcript) scrollBy(delta int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	max := len(t.lines) - t.visible()
+	max := t.totalRowsLocked() - t.visible()
 	if max < 0 {
 		max = 0
 	}
-	t.offset += -delta * (t.visible() - 1) // 上翻一屏 = offset 增加
+	t.offset += -delta * (t.visible() - 1) // 上翻一屏 = offset 增加(视觉行)
 	if t.offset < 0 {
 		t.offset = 0
 	}
@@ -249,20 +410,45 @@ func (t *transcript) live() {
 	t.offset = 0
 }
 
-// view 当前应显示在滚动区的行(不足补空)。
+// view 当前应显示在滚动区的视觉行(不足补空)。
 func (t *transcript) view(width int) []string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.viewLocked(width)
 }
 
+// flatRowsLocked 当前宽度下把所有块折成的视觉行拉平。调用方持锁。
+func (t *transcript) flatRowsLocked(width int) []string {
+	if width > 0 {
+		t.width = width
+	}
+	var flat []string
+	for _, b := range t.blocks {
+		flat = append(flat, b.rows(t.width)...)
+	}
+	return flat
+}
+
 func (t *transcript) viewLocked(width int) []string {
 	n := t.visible()
-	start, end := t.viewRangeLocked()
-	rows := make([]string, 0, n)
-	for i := start; i < end; i++ {
-		rows = append(rows, fitHeadANSI(t.lines[i], width))
+	flat := t.flatRowsLocked(width)
+	end := len(flat) - t.offset
+	if end > len(flat) {
+		end = len(flat)
 	}
+	if end < 0 {
+		end = 0
+	}
+	start := end - n
+	if start < 0 {
+		start = 0
+		end = start + n
+		if end > len(flat) {
+			end = len(flat)
+		}
+	}
+	rows := make([]string, 0, n)
+	rows = append(rows, flat[start:end]...)
 	for len(rows) < n {
 		rows = append(rows, "")
 	}

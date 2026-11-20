@@ -1,0 +1,136 @@
+package main
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"github.com/rivo/uniseg"
+)
+
+// 一条 3 倍屏宽的行在 80 列下恰好占 3 个视觉行;回看视图里不再有省略号。
+func TestWrapThreeScreenWidthsNoTruncation(t *testing.T) {
+	line := strings.Repeat("a", 240)
+	rows := wrapDisplay(line, 80)
+	if len(rows) != 3 {
+		t.Fatalf("240 宽在 80 列应折成 3 行, got %d", len(rows))
+	}
+	for _, r := range rows {
+		if w := uniseg.StringWidth(ansiStrip(r)); w > 80 {
+			t.Fatalf("视觉行超宽 %d: %q", w, r)
+		}
+		if strings.Contains(r, "…") {
+			t.Fatalf("折行不该产生省略号: %q", r)
+		}
+	}
+	joined := ansiStrip(strings.Join(rows, ""))
+	if joined != line {
+		t.Fatalf("拼接视觉行应还原原文, got %d/%d", len(joined), len(line))
+	}
+}
+
+// 40 列混合中文/emoji/SGR:行数 = ceil(displayWidth/width),拼接可逐字还原。
+func TestWrapCJKEmojiSGRRestorable(t *testing.T) {
+	line := "\x1b[31m" + strings.Repeat("中🙂a", 40) // 中宽 2 + emoji 宽 2 + a 宽 1 = 5/组
+	plain := ansiStrip(line)
+	wantCells := uniseg.StringWidth(plain)
+	const width = 40
+	wantRows := (wantCells + width - 1) / width
+	rows := wrapDisplay(line, width)
+	if len(rows) != wantRows {
+		t.Fatalf("displayWidth=%d/40 应 %d 行, got %d", wantCells, wantRows, len(rows))
+	}
+	joined := ansiStrip(strings.Join(rows, ""))
+	if joined != plain {
+		t.Fatalf("去 SGR 后拼接应逐字还原原文: got %d runes, want %d", len([]rune(joined)), len([]rune(plain)))
+	}
+	for _, r := range rows {
+		if !strings.Contains(r, "\x1b[0m") {
+			t.Fatalf("每行结尾应复位样式: %q", r)
+		}
+	}
+}
+
+// grapheme 不被劈开:emoji ZWJ(👨‍👩‍👧)与组合重音(e\u0301)整体搬动。
+func TestWrapGraphemeIntact(t *testing.T) {
+	zwj := "👨‍👩‍👧"
+	comb := "e\u0301"
+	line := strings.Repeat(zwj+comb, 20)
+	for _, width := range []int{1, 2, 3, 7} {
+		joined := ansiStrip(strings.Join(wrapDisplay(line, width), ""))
+		if joined != line {
+			t.Fatalf("width=%d grapheme 被劈开: got %q", width, joined)
+		}
+	}
+}
+
+// 同一内容在 120 → 60 → 120 之间重排两次,视觉行序列一致(纯函数、幂等)。
+func TestWrapRelayoutIdempotent(t *testing.T) {
+	line := "\x1b[32m" + strings.Repeat("长行abcd🙂", 30)
+	b := newBlock(1, line)
+	a := append([]string(nil), b.rows(120)...)
+	b.rows(60)
+	c := append([]string(nil), b.rows(120)...)
+	if len(a) != len(c) {
+		t.Fatalf("重排后行数变: %d → %d", len(a), len(c))
+	}
+	for i := range a {
+		if a[i] != c[i] {
+			t.Fatalf("第 %d 行重排后不一致:\n%q\n%q", i, a[i], c[i])
+		}
+	}
+}
+
+// addLine 不截断;回看视图与实时看到的是同一份内容,且按视觉行翻页。
+func TestTranscriptWrappedViewAndScroll(t *testing.T) {
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 6)          // 可见 5 视觉行
+	tr.addLine(strings.Repeat("x", 240), 80) // 3 视觉行
+	if got := len(tr.view(80)[0]); got == 0 {
+		t.Fatal("视图不应为空")
+	}
+	view := ansiStripAll(strings.Join(tr.view(80), "\n"))
+	if strings.Contains(view, "…") || len(strings.TrimSpace(view)) == 0 {
+		t.Fatalf("回看不应截断: %q", view)
+	}
+	// 240 宽折 3 行 + 补 2 空行 = 5。
+	if rows := tr.view(80); len(rows) != 5 {
+		t.Fatalf("可见行应补齐到 5, got %d", len(rows))
+	}
+	// 追加更多块,PageUp 以整屏(visible-1)为单位移动,夹在上限不越界。
+	for i := 0; i < 10; i++ {
+		tr.addLine("line-"+string(rune('a'+i)), 80)
+	}
+	tr.scrollBy(-1)
+	if tr.offset != 4 {
+		t.Fatalf("上翻一屏应移动 visible-1=4 视觉行, got %d", tr.offset)
+	}
+	for i := 0; i < 100; i++ {
+		tr.scrollBy(-1)
+	}
+	if tr.offset != tr.totalRowsLocked()-tr.visible() {
+		t.Fatalf("回看应夹在上限, got %d", tr.offset)
+	}
+	tr.live()
+	if tr.offset != 0 {
+		t.Fatal("打字后应回底")
+	}
+}
+
+// 工具行折成多行后,updateBlock 只留最终内容,不残留旧行。
+func TestUpdateBlockAfterWrapLeavesNoStaleRows(t *testing.T) {
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 21)
+	id := tr.addLine(strings.Repeat("old", 40), 40) // 很长,折多行
+	tr.updateBlock(id, "final", 40)
+	if len(tr.blocks) != 1 || tr.blocks[0].raw != "final" {
+		t.Fatalf("应只剩最终内容, got %+v", tr.blocks)
+	}
+	joined := ansiStripAll(strings.Join(tr.view(40), "\n"))
+	if strings.Contains(joined, "old") {
+		t.Fatalf("不应残留旧行: %q", joined)
+	}
+	if !strings.Contains(joined, "final") {
+		t.Fatalf("最终内容应在视图里: %q", joined)
+	}
+}

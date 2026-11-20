@@ -34,57 +34,80 @@ type toolView struct {
 	cur *liveTool
 }
 
-// liveTool 是一次工具执行的展示态:index 指向 transcript 里的可寻址行。
+// liveTool 是一次工具执行的展示态:id 是块 ID(行号会随折行漂移,#34);
+// detailIDs 是 Ctrl-O 展开的明细块,收起时按 ID 删,不碰绝对行号。
 type liveTool struct {
-	idx      int
-	name     string
-	input    map[string]any
-	preview  string
-	output   string
-	isErr    bool
-	duration time.Duration // 0 = 运行中
-	expanded bool
-	detailN  int
-	oldText  string // write/edit:执行前快照,diff 的左侧
-	curText  string // write/edit:执行后内容,diff 的右侧
+	id        blockID
+	detailIDs []blockID
+	name      string
+	input     map[string]any
+	preview   string
+	output    string
+	isErr     bool
+	duration  time.Duration // 0 = 运行中
+	expanded  bool
+	oldText   string // write/edit:执行前快照,diff 的左侧
+	curText   string // write/edit:执行后内容,diff 的右侧
 }
 
 func newToolView(trans *transcript, width func() int, base string) *toolView {
 	return &toolView{trans: trans, width: width, base: base}
 }
 
-// enabled 报告是否该走实时行(alt-screen + 非 plain)。
+// SetTranscript 改窗时整体替换 transcript 快照(#35):nil = 退出固定布局,
+// 实时行停走;agent goroutine 的 Start/Finish 都在锁内读,无竞态。
+func (tv *toolView) SetTranscript(trans *transcript) {
+	if tv == nil {
+		return
+	}
+	tv.mu.Lock()
+	tv.trans = trans
+	tv.mu.Unlock()
+}
+
+// enabled 报告是否该走实时行(固定布局 + 非 plain)。自身加锁:改窗在主
+// goroutine 换 transcript,agent goroutine 的 Start/Finish 与它并发。
 func (tv *toolView) enabled() bool {
-	return tv != nil && tv.trans != nil && statusTheme.Name != "plain"
+	if tv == nil {
+		return false
+	}
+	tv.mu.Lock()
+	defer tv.mu.Unlock()
+	return tv.enabledLocked()
+}
+
+// enabledLocked 持锁版:调用方必须已持 tv.mu。
+func (tv *toolView) enabledLocked() bool {
+	return tv.trans != nil && statusTheme.Name != "plain"
 }
 
 // Start 工具开始:收起上一块展开、落一条运行行,缓存 write/edit 旧内容。
 // 返回是否真的落了行(false = 调用方走历史路径)。
 func (tv *toolView) Start(name string, input map[string]any) bool {
-	if !tv.enabled() {
-		return false
-	}
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
+	if !tv.enabledLocked() {
+		return false
+	}
 	tv.collapseLocked()
 	line := statusTheme.RenderToolRunning(name, input)
-	idx := tv.trans.addLine(line, tv.termWidth())
+	id := tv.trans.addLine(line, tv.termWidth())
 	old := ""
 	if name == "write_file" || name == "edit_file" {
 		old = tv.snapshot(input)
 	}
-	tv.cur = &liveTool{idx: idx, name: name, input: input, oldText: old}
+	tv.cur = &liveTool{id: id, name: name, input: input, oldText: old}
 	return true
 }
 
 // Output 完整工具输出(agent 在 ToolCalled 前喂进来):展开时用全文,
 // 不用 60 字预览。
 func (tv *toolView) Output(name string, output string) {
-	if !tv.enabled() {
-		return
-	}
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
+	if !tv.enabledLocked() {
+		return
+	}
 	if tv.cur != nil && tv.cur.name == name {
 		tv.cur.output = output
 	}
@@ -93,11 +116,11 @@ func (tv *toolView) Output(name string, output string) {
 // Finish 工具完成:原地改写运行行(成败字形 + 耗时 + 首行预览),并缓存
 // write/edit 的 diff。返回 false = 没有对应运行行,调用方补打历史行。
 func (tv *toolView) Finish(name string, input map[string]any, preview string, isErr bool, duration time.Duration) bool {
-	if !tv.enabled() {
-		return false
-	}
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
+	if !tv.enabledLocked() {
+		return false
+	}
 	if tv.cur == nil || tv.cur.name != name || tv.cur.duration != 0 {
 		return false
 	}
@@ -115,35 +138,35 @@ func (tv *toolView) Finish(name string, input map[string]any, preview string, is
 		tv.captureNewLocked(tv.cur)
 	}
 	line := tv.renderLocked(tv.cur)
-	tv.trans.setLine(tv.cur.idx, line, tv.termWidth())
+	tv.trans.updateBlock(tv.cur.id, line, tv.termWidth())
 	return true
 }
 
 // Toggle 展开/收起最近一次工具的输出(Ctrl-O)。
 func (tv *toolView) Toggle() {
-	if !tv.enabled() {
-		return
-	}
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
+	if !tv.enabledLocked() {
+		return
+	}
 	cur := tv.cur
 	if cur == nil || cur.duration == 0 { // 运行中/不存在:没东西可展开
 		return
 	}
 	width := tv.termWidth()
 	if cur.expanded {
-		tv.trans.removeLines(cur.idx+1, cur.detailN)
-		cur.expanded, cur.detailN = false, 0
+		tv.trans.removeBlocks(cur.detailIDs)
+		cur.expanded, cur.detailIDs = false, nil
 	} else {
 		lines := tv.detailsLocked(cur)
 		if len(lines) == 0 {
 			return
 		}
-		tv.trans.insertLines(cur.idx+1, lines)
-		cur.expanded, cur.detailN = true, len(lines)
+		cur.detailIDs = tv.trans.insertBlocksAfter(cur.id, lines)
+		cur.expanded = true
 	}
 	line := tv.renderLocked(cur)
-	tv.trans.setLine(cur.idx, line, width)
+	tv.trans.updateBlock(cur.id, line, width)
 	tv.trans.repaint(width)
 }
 
@@ -153,18 +176,17 @@ func (tv *toolView) collapseLocked() {
 	if cur == nil || !cur.expanded {
 		return
 	}
-	tv.trans.removeLines(cur.idx+1, cur.detailN)
-	cur.expanded, cur.detailN = false, 0
-	tv.trans.setLine(cur.idx, tv.renderLocked(cur), tv.termWidth())
+	tv.trans.removeBlocks(cur.detailIDs)
+	cur.expanded, cur.detailIDs = false, nil
+	tv.trans.updateBlock(cur.id, tv.renderLocked(cur), tv.termWidth())
 	tv.trans.repaint(tv.termWidth())
 }
 
-// renderLocked 工具行 = 主题完成行 + 可展开箭头。行太长时为箭头预留
-// 两列,否则 fitHeadANSI 会把 ▸ 一起截掉,用户就看不到「可展开」了。
+// renderLocked 工具行 = 主题完成行 + 可展开箭头。不再按宽度截断(#34):
+// 原文(连同 ▸/▾)整块存下,渲染时按显示宽度折行,超宽也能回看全量。
 func (tv *toolView) renderLocked(cur *liveTool) string {
 	line := statusTheme.RenderToolLine(cur.name, cur.input, cur.preview, cur.isErr, cur.duration)
 	if tv.hasDetailsLocked(cur) {
-		line = fitHeadANSI(line, tv.termWidth()-2)
 		line = statusTheme.DecorateToolRow(line, cur.expanded)
 	}
 	return line

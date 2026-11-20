@@ -1,0 +1,162 @@
+// transcript_block.go — transcript 的逻辑块与折行(#34)。
+//
+// 滚动区里「一条输出」不再等于「一物理行」:块持有未截断原文,渲染时才按
+// 显示宽度折成视觉行。这样长命令输出/CJK/emoji 在实时与 PageUp 回看里看到
+// 的是同一份内容,改窗后重折也不丢字(幂等)。
+//
+// 折行按 uniseg 的 grapheme cluster 走:一个 emoji ZWJ 序列、一个组合字、
+// 一个 CJK 宽字都整体搬动,绝不劈在两行中间;SGR 在续行开头重放、每行结尾
+// 复位,残色不会泄到下一行。块按宽度缓存视觉行,重排是查表而非重算。
+package main
+
+import (
+	"strings"
+
+	"github.com/rivo/uniseg"
+)
+
+// blockID 是逻辑块的稳定标识。工具行按 ID 原地改写,不再依赖绝对行号——
+// 一旦上一行物理折行,绝对行号就会漂移,完成行会盖错位置(#34)。
+type blockID int
+
+// tblock 是一条逻辑输出:原文 + 最近一次宽度的视觉行缓存。
+type tblock struct {
+	id        blockID
+	raw       string
+	cachedW   int      // cacheRows 对应的宽度;0 = 无缓存
+	cacheRows []string // 视觉行(含每行结尾的 SGR 复位)
+}
+
+func newBlock(id blockID, raw string) *tblock {
+	return &tblock{id: id, raw: raw}
+}
+
+// setRaw 换原文并作废折行缓存;原文未变时零成本(重画帧不会无谓重算)。
+func (b *tblock) setRaw(raw string) {
+	if b.raw == raw {
+		return
+	}
+	b.raw = raw
+	b.cachedW, b.cacheRows = 0, nil
+}
+
+// rows 返回该块在 width 下的视觉行。空块也占一行(回看里的空行是分块间距)。
+// 只保留最近一次宽度的缓存:反复拖窗不会按宽度无限累积。
+func (b *tblock) rows(width int) []string {
+	if b.cachedW == width && b.cacheRows != nil {
+		return b.cacheRows
+	}
+	r := wrapDisplay(b.raw, width)
+	b.cachedW, b.cacheRows = width, r
+	return r
+}
+
+// wrapDisplay 把带 SGR 的原文折成视觉行,按显示宽度计、grapheme 不劈开。
+// 每行结尾补 \x1b[0m;续行开头重放到目前为止的 SGR,保证颜色跨行延续。
+// 去掉所有 SGR 后把各行拼接,逐字等于原文去 SGR 的结果(可还原性 #34)。
+func wrapDisplay(s string, width int) []string {
+	if width < 1 {
+		width = 1
+	}
+	if s == "" {
+		return []string{""}
+	}
+	var rows []string
+	var cur strings.Builder
+	var sgr strings.Builder // 已生效的 SGR,续行重放
+	cells := 0
+	flush := func() {
+		rows = append(rows, cur.String()+"\x1b[0m")
+		cur.Reset()
+		cells = 0
+	}
+	for _, tok := range ansiTokens(s) {
+		if strings.HasPrefix(tok, "\x1b") {
+			cur.WriteString(tok)
+			if isSGR(tok) {
+				if tok == "\x1b[m" || tok == "\x1b[0m" {
+					sgr.Reset() // 复位:之后的续行不再继承旧色
+				} else {
+					sgr.WriteString(tok)
+				}
+			}
+			continue
+		}
+		g := uniseg.NewGraphemes(tok)
+		for g.Next() {
+			cluster := g.Str()
+			w := uniseg.StringWidth(cluster)
+			if w < 1 {
+				w = 1 // 零宽群集也占一格,防止无限折行
+			}
+			if cells > 0 && cells+w > width {
+				flush()
+				cur.WriteString(sgr.String()) // 换行后恢复颜色
+			}
+			cur.WriteString(cluster)
+			cells += w
+		}
+	}
+	flush()
+	return rows
+}
+
+// ansiTokens 把串切成「完整 ESC 序列」与「非 ESC 文本段」两类 token。
+// 先把转义序列摘出来再喂 grapheme,避免 uniseg 把 CSI 的数字/分号当成字。
+func ansiTokens(s string) []string {
+	var out []string
+	start := 0
+	for i := 0; i < len(s); {
+		if s[i] != 0x1b {
+			i++
+			continue
+		}
+		if i > start {
+			out = append(out, s[start:i])
+		}
+		j := i + 1
+		if j < len(s) {
+			switch s[j] {
+			case '[': // CSI:参数/中间字节 0x20-0x3f,终结字节 0x40-0x7e
+				j++
+				for j < len(s) && s[j] >= 0x20 && s[j] <= 0x3f {
+					j++
+				}
+				if j < len(s) && s[j] >= 0x40 && s[j] <= 0x7e {
+					j++
+				}
+			case ']': // OSC:到 BEL 或 ST(ESC \) 为止
+				j++
+				for j < len(s) {
+					if s[j] == 0x07 {
+						j++
+						break
+					}
+					if s[j] == 0x1b && j+1 < len(s) && s[j+1] == '\\' {
+						j += 2
+						break
+					}
+					j++
+				}
+			default: // ESC + 单字节(如 ESC c)
+				j++
+			}
+		}
+		if j > len(s) {
+			j = len(s)
+		}
+		out = append(out, s[i:j])
+		i = j
+		start = i
+	}
+	if start < len(s) {
+		out = append(out, s[start:])
+	}
+	return out
+}
+
+// isSGR 判断一个 ESC 序列是不是 SGR(CSI … m)。只有 SGR 需要跨行重放;
+// 光标移动一类序列不继承,否则续行会跳位。
+func isSGR(tok string) bool {
+	return len(tok) >= 3 && tok[0] == 0x1b && tok[1] == '[' && tok[len(tok)-1] == 'm'
+}
