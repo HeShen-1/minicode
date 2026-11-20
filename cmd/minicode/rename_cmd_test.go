@@ -18,7 +18,7 @@ func newRenameState(t *testing.T, out *bytes.Buffer) *slashState {
 	return &slashState{
 		messages: &msgs, rec: sessions.New(t.TempDir()), meta: &sessions.Meta{},
 		status: &statusState{Mode: permission.ModeDefault, MaxTurns: 20},
-		reads: tools.NewReadTracker(), quit: new(bool), out: out,
+		reads:  tools.NewReadTracker(), quit: new(bool), out: out,
 	}
 }
 

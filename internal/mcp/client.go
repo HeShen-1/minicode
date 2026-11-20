@@ -25,19 +25,85 @@ type ToolInfo struct {
 	InputSchema map[string]any `json:"inputSchema"`
 }
 
+// stderrTail 收 MCP server stderr 的有界尾部(#59 评审清账):连接失败/
+// 超时的错误信息附上最后几行,配置写错(node 找不到、参数非法)才有的排障;
+// 正常路径零展示。行数与单行长度都封顶,话痨 server 也占不住内存。
+type stderrTail struct {
+	mu    sync.Mutex
+	lines []string
+	max   int
+}
+
+func newStderrTail(maxLines int) *stderrTail { return &stderrTail{max: maxLines} }
+
+// Write 实现 io.Writer(exec.Cmd.Stderr 直挂);按行切段、空行跳过、超长截断。
+func (t *stderrTail) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, seg := range strings.Split(string(p), "\n") {
+		seg = strings.TrimRight(seg, "\r")
+		if seg == "" {
+			continue
+		}
+		if r := []rune(seg); len(r) > 200 {
+			seg = string(r[:200]) + "…"
+		}
+		t.lines = append(t.lines, seg)
+		if len(t.lines) > t.max {
+			t.lines = t.lines[len(t.lines)-t.max:]
+		}
+	}
+	return len(p), nil
+}
+
+func (t *stderrTail) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return strings.Join(t.lines, "\n")
+}
+
+// wrapTail 给连接期错误补 stderr 尾部(有内容才附),死因一眼可见。
+func wrapTail(err error, tail *stderrTail) error {
+	if tail == nil {
+		return err
+	}
+	if txt := tail.String(); txt != "" {
+		return fmt.Errorf("%w\nserver stderr 尾部:\n%s", err, txt)
+	}
+	return err
+}
+
 // process 是可替换的 server 进程出口(测试注入假 server)。
 type process struct {
 	stdin  io.WriteCloser
 	stdout io.Reader
+	stderr *stderrTail // 有界尾部,失败路径排障用(#59);测试假件可 nil
 	stop   func()
 }
 
-// spawnProcess 真身:command + args + env,stderr 丢弃(不污染 TUI 输出)。
-var spawnProcess = func(cfg config.MCPServer) (process, error) {
-	cmd := exec.Command(cfg.Command, cfg.Args...)
+// resolveEnv 合成子进程环境:系统环境 + env 字面值 + env_vars 间接引用
+// (spawn 期解析,未设置点名报错)。抽成纯函数便于单测(#59)。
+func resolveEnv(cfg config.MCPServer) ([]string, error) {
 	env := os.Environ()
 	for k, v := range cfg.Env {
 		env = append(env, k+"="+v)
+	}
+	for key, name := range cfg.EnvVars { // #59:间接引用——密钥只以变量名进配置
+		val := os.Getenv(name)
+		if val == "" {
+			return nil, fmt.Errorf("mcp.%s.env_vars: 环境变量 %s 未设置(KEY %s)", cfg.Name, name, key)
+		}
+		env = append(env, key+"="+val)
+	}
+	return env, nil
+}
+
+// spawnProcess 真身:command + args,stderr 收进有界尾部而不是丢弃(#59)。
+var spawnProcess = func(cfg config.MCPServer) (process, error) {
+	cmd := exec.Command(cfg.Command, cfg.Args...)
+	env, err := resolveEnv(cfg)
+	if err != nil {
+		return process{}, err
 	}
 	cmd.Env = env
 	stdin, err := cmd.StdinPipe()
@@ -49,13 +115,14 @@ var spawnProcess = func(cfg config.MCPServer) (process, error) {
 		stdin.Close()
 		return process{}, err
 	}
-	cmd.Stderr = io.Discard
+	tail := newStderrTail(8)
+	cmd.Stderr = tail
 	if err := cmd.Start(); err != nil {
 		stdin.Close()
 		return process{}, err
 	}
 	return process{
-		stdin: stdin, stdout: stdout,
+		stdin: stdin, stdout: stdout, stderr: tail,
 		stop: func() {
 			stdin.Close()
 			if cmd.Process != nil {
@@ -87,15 +154,15 @@ type Server struct {
 	name string
 	cfg  config.MCPServer
 
-	mu        sync.Mutex
-	callMu    sync.Mutex
-	proc      process
-	pending   map[int]chan rpcResponse
-	nextID    int
-	tools     []ToolInfo
-	state     string // stopped|ready|error
-	lastErr   error
-	gen       int // 进程代次:旧 readLoop 退出时不得清掉新进程
+	mu      sync.Mutex
+	callMu  sync.Mutex
+	proc    process
+	pending map[int]chan rpcResponse
+	nextID  int
+	tools   []ToolInfo
+	state   string // stopped|ready|error
+	lastErr error
+	gen     int // 进程代次:旧 readLoop 退出时不得清掉新进程
 }
 
 // Manager 管理全部 server(无配置时空表,零开销)。
@@ -296,6 +363,7 @@ func (s *Server) ensureLocked() error {
 		"capabilities":    map[string]any{},
 		"clientInfo":      map[string]any{"name": "minicode", "version": "0.1.0"},
 	}, &init); err != nil {
+		err = wrapTail(err, pr.stderr) // #59:附 stderr 尾部,配置错一眼可辨
 		s.stop()
 		s.mu.Lock()
 		s.lastErr = err
@@ -356,6 +424,7 @@ func (s *Server) callLocked(method string, params any, out any) error {
 	req, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
 	_, writeErr := fmt.Fprintf(s.proc.stdin, "%s\n", req)
 	stdin := s.proc.stdin
+	tail := s.proc.stderr // #59:超时路径 stop 后 proc 清零,先取尾部
 	s.mu.Unlock()
 	if writeErr != nil {
 		return fmt.Errorf("MCP %s: 写请求失败: %w", s.name, writeErr)
@@ -377,7 +446,7 @@ func (s *Server) callLocked(method string, params any, out any) error {
 		_ = stdin.Close()
 		s.mu.Lock()
 		s.stopLocked()
-		s.lastErr = fmt.Errorf("MCP %s: %s 超时(%s)", s.name, method, timeout)
+		s.lastErr = wrapTail(fmt.Errorf("MCP %s: %s 超时(%s)", s.name, method, timeout), tail)
 		err := s.lastErr
 		s.mu.Unlock()
 		return err
@@ -390,11 +459,16 @@ func (s *Server) readLoop(r io.Reader, gen int) {
 	for sc.Scan() {
 		var raw struct {
 			ID     *int            `json:"id"`
+			Method string          `json:"method"`
 			Result json.RawMessage `json:"result"`
 			Error  *rpcError       `json:"error"`
 		}
-		if json.Unmarshal(sc.Bytes(), &raw) != nil || raw.ID == nil {
-			continue // server 主动通知:忽略
+		// 带 method 的帧是 server 主动发起的请求/通知,不是对我们的响应——
+		// 纵深守卫(#59):若只看 id,一个 server 请求(id=1)会误配到并发等待
+		// 中 pending[1] 的调用,把请求体当响应误投。capabilities:{} 已让合规
+		// server 不发起调用,这里再兜一层。请求被忽略(不回包),对端自会超时。
+		if json.Unmarshal(sc.Bytes(), &raw) != nil || raw.ID == nil || raw.Method != "" {
+			continue
 		}
 		s.mu.Lock()
 		var ch chan rpcResponse
@@ -414,11 +488,14 @@ func (s *Server) readLoop(r io.Reader, gen int) {
 		}
 		ch <- resp
 	}
-	// 进程退出:唤醒本代等待者,清连接(旧代绝不动新代的 pending)
+	// 进程退出:唤醒本代等待者,清连接(旧代绝不动新代的 pending);
+	// 自然死亡时附 stderr 尾部——server 自己打印的死因最有排障价值(#59)。
 	s.mu.Lock()
 	if s.gen == gen {
+		msg := fmt.Errorf("MCP %s: server 已退出", s.name)
+		msg = wrapTail(msg, s.proc.stderr)
 		for id, ch := range s.pending {
-			ch <- rpcResponse{err: fmt.Errorf("MCP %s: server 已退出", s.name)}
+			ch <- rpcResponse{err: msg}
 			delete(s.pending, id)
 		}
 		s.proc = process{}

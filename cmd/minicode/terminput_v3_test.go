@@ -87,7 +87,7 @@ func TestParserKittyCSIuKeys(t *testing.T) {
 		{"\x1b[47;3u", evRedo},    // Alt+/
 		{"\x1b[9;2u", evShiftTab}, // Shift+Tab
 		// xterm modifyOtherKeys 全局模式的等价形式
-		{"\x1b[27;3;98~", evWordLeft},  // Alt+B
+		{"\x1b[27;3;98~", evWordLeft}, // Alt+B
 		{"\x1b[27;5;99~", evCtrlC},    // Ctrl+C
 		{"\x1b[27;3;127~", evWordBackspace},
 	}

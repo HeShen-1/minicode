@@ -35,6 +35,22 @@ TOKEN = "abc"
 	}
 }
 
+// #59:env_vars 间接引用解析(KEY → 环境变量名,值不落配置文件)。
+func TestLoadMCPEnvVars(t *testing.T) {
+	writeToml(t, `[mcp.x]
+command = "npx"
+[mcp.x.env_vars]
+API_KEY = "MY_SERVER_KEY"
+`)
+	cfg, err := LoadMCP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Servers["x"].EnvVars["API_KEY"] != "MY_SERVER_KEY" {
+		t.Fatalf("env_vars: %+v", cfg.Servers["x"])
+	}
+}
+
 func TestLoadMCPZeroAndErrors(t *testing.T) {
 	writeToml(t, "")
 	cfg, err := LoadMCP()
@@ -50,6 +66,11 @@ func TestLoadMCPZeroAndErrors(t *testing.T) {
 		{"bad-allow", "[mcp]\nallow = \"fs\"\n", "allow"},
 		// 评审 nit:非整浮点不静默截断成整数,点名报错。
 		{"fractional-timeout", "[mcp.x]\ncommand = \"c\"\ntimeout_ms = 1500.9\n", "timeout_ms"},
+		// #59:env_vars 与 env 同 KEY 重复 —— 以哪边为准无法判定,点名拒绝。
+		{"env-vars-clash", "[mcp.x]\ncommand = \"c\"\n[mcp.x.env]\nK = \"v\"\n[mcp.x.env_vars]\nK = \"VAR\"\n", "重复"},
+		// #59:env_vars 值是环境变量名,空串没有语义。
+		{"env-vars-empty", "[mcp.x]\ncommand = \"c\"\n[mcp.x.env_vars]\nK = \"\"\n", "env_vars.K"},
+		{"env-vars-not-table", "[mcp.x]\ncommand = \"c\"\nenv_vars = [\"a\"]\n", "env_vars"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writeToml(t, tc.toml)

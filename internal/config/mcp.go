@@ -10,10 +10,11 @@ import (
 
 // MCPServer 一个 stdio MCP server 的启动与调用参数。
 type MCPServer struct {
-	Name    string
-	Command string
-	Args    []string
-	Env     map[string]string
+	Name      string
+	Command   string
+	Args      []string
+	Env       map[string]string // 字面值(非密钥用途);密钥走 EnvVars 间接
+	EnvVars   map[string]string // KEY → 环境变量名,spawn 期解析(#59)
 	TimeoutMS int
 }
 
@@ -94,6 +95,24 @@ func LoadMCP() (MCPConfig, error) {
 					}
 					srv.Env[k] = s
 				}
+			case "env_vars":
+				// #59:间接引用——KEY → 环境变量名,值 spawn 期从环境读,密钥
+				// 永不落配置文件(与 provider 的 api_key_env 同一模式)。
+				m, ok := val.(map[string]any)
+				if !ok {
+					return MCPConfig{}, fmt.Errorf("[mcp.%s].env_vars 必须是表(KEY → 环境变量名)", name)
+				}
+				srv.EnvVars = map[string]string{}
+				for k, v := range m {
+					s, ok := v.(string)
+					if !ok || strings.TrimSpace(s) == "" {
+						return MCPConfig{}, fmt.Errorf("[mcp.%s].env_vars.%s 必须是非空字符串(环境变量名)", name, k)
+					}
+					if _, clash := srv.Env[k]; clash {
+						return MCPConfig{}, fmt.Errorf("[mcp.%s]: KEY %q 在 env 与 env_vars 里重复(以哪边为准无法判定)", name, k)
+					}
+					srv.EnvVars[k] = strings.TrimSpace(s)
+				}
 			case "timeout_ms":
 				n, ok := toInt(val)
 				if !ok || n < 1000 {
@@ -101,7 +120,7 @@ func LoadMCP() (MCPConfig, error) {
 				}
 				srv.TimeoutMS = n
 			default:
-				return MCPConfig{}, fmt.Errorf("[mcp.%s]: 未知字段 %q(合法: command|args|env|timeout_ms)", name, key)
+				return MCPConfig{}, fmt.Errorf("[mcp.%s]: 未知字段 %q(合法: command|args|env|env_vars|timeout_ms)", name, key)
 			}
 		}
 		if srv.Command == "" {

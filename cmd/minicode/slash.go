@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -12,11 +13,14 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/HeShen-1/minicode/internal/agent"
 	"github.com/HeShen-1/minicode/internal/config"
+	"github.com/HeShen-1/minicode/internal/history"
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/mcp"
 	"github.com/HeShen-1/minicode/internal/sessions"
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/todos"
 	"github.com/HeShen-1/minicode/internal/tools"
 )
 
@@ -25,40 +29,40 @@ import (
 // slashState 是 /new、/theme、/resume 要摸到的 REPL 会话状态:指针直通 repl
 // 的活局部量,/new 在提问入口就地复位,不需要发明第二份状态。
 type slashState struct {
-	messages   *[]llm.Message           // 跨轮对话历史(模型唯一的记忆;/resume 就地重建)
-	rec        *sessions.Recorder       // 会话事件流记录器
-	meta       *sessions.Meta           // 下一个会话文件的元信息(StartedAt 定文件名)
-	model      string                   // provider 实际模型 id(元信息必须同源)
-	modelMeta  *string                  // 同上,指针:/model 热切后 /new 取新值(#33)
-	status     *statusState             // 状态行数据(token/turn 计数在这里归零)
-	themes     map[string]theme.Theme   // 全部可用主题(/theme 清单与热切)
-	base       string                   // 沙箱根(/resume 的路径解析)
-	reads      *tools.ReadTracker       // 已读登记簿(/resume 继承 read-before-edit 状态)
-	quit       *bool                    // /exit|/quit 置位,REPL 主循环据此退场
-	out        io.Writer                // 本地回显(消息/清单/报错;状态行走 printStatus)
-	box        *inputBox                // TTY 输入框:/resume 候选子框挂它(#33);非 TTY nil
-	refresh    func()                   // 状态行快照刷新(#33 评审:/new、/theme 后立即生效)
-	banner     func()                   // TTY 重印横幅(#33:主题切换后顶部标识跟着换)
-	src        *lineSource              // 查看器要拿它切 overlay 路由(#33 /status)
-	scr        *screen                  // 唯一输出管线(#37):查看器也走它
-	layout     *replScreen              // 查看器退出后重画 REPL(#37:进出同一出口)
-	info       *theme.BannerInfo        // 状态页数据源(#33)
-	statusSt   *statusState             // 同上(别名避撞字段名 status)
-	setEffort  func(level string)       // /effort 热切(#33):改 agent opts + 底栏 + 快照
-	effort     *string                  // 当前档位(setEffort nil 时直写)
-	setModel   func(target string)      // /model 热切(#33):provider 名或裸模型 id
-	listModels func() ([]string, error) // /model 无参候选:当前后端的模型清单(#33)
-	doCompact  func()                   // /compact 手动压缩(#33)
-	clearQueue func()                   // #44C:/new 清空忙时消息队列
-	setTitle   func()                   // #46:/new、/resume 后刷新终端标题
-	tasks      *tools.BackgroundJobs    // #48:后台任务表(/tasks 面板、退出确认)
-	undo       func() string            // #51:撤销一问,返回提示文案
-	redo       func() string            // #51:重做一问
-	doContinue func() string            // #52:续最近会话
-	doFork     func() string            // #52:分叉当前历史
-	doInit     func() string            // #54:扫描项目生成 AGENTS.md 模板
-	pendingPrompt string                // #55:项目命令展开后的提示词,由 repl 送进正常对话流
-	mcp           *mcp.Manager          // #57:MCP server 面板/预热/停止
+	messages      *[]llm.Message           // 跨轮对话历史(模型唯一的记忆;/resume 就地重建)
+	rec           *sessions.Recorder       // 会话事件流记录器
+	meta          *sessions.Meta           // 下一个会话文件的元信息(StartedAt 定文件名)
+	model         string                   // provider 实际模型 id(元信息必须同源)
+	modelMeta     *string                  // 同上,指针:/model 热切后 /new 取新值(#33)
+	status        *statusState             // 状态行数据(token/turn 计数在这里归零)
+	themes        map[string]theme.Theme   // 全部可用主题(/theme 清单与热切)
+	base          string                   // 沙箱根(/resume 的路径解析)
+	reads         *tools.ReadTracker       // 已读登记簿(/resume 继承 read-before-edit 状态)
+	quit          *bool                    // /exit|/quit 置位,REPL 主循环据此退场
+	out           io.Writer                // 本地回显(消息/清单/报错;状态行走 printStatus)
+	box           *inputBox                // TTY 输入框:/resume 候选子框挂它(#33);非 TTY nil
+	refresh       func()                   // 状态行快照刷新(#33 评审:/new、/theme 后立即生效)
+	banner        func()                   // TTY 重印横幅(#33:主题切换后顶部标识跟着换)
+	src           *lineSource              // 查看器要拿它切 overlay 路由(#33 /status)
+	scr           *screen                  // 唯一输出管线(#37):查看器也走它
+	layout        *replScreen              // 查看器退出后重画 REPL(#37:进出同一出口)
+	info          *theme.BannerInfo        // 状态页数据源(#33)
+	statusSt      *statusState             // 同上(别名避撞字段名 status)
+	setEffort     func(level string)       // /effort 热切(#33):改 agent opts + 底栏 + 快照
+	effort        *string                  // 当前档位(setEffort nil 时直写)
+	setModel      func(target string)      // /model 热切(#33):provider 名或裸模型 id
+	listModels    func() ([]string, error) // /model 无参候选:当前后端的模型清单(#33)
+	doCompact     func()                   // /compact 手动压缩(#33)
+	clearQueue    func()                   // #44C:/new 清空忙时消息队列
+	setTitle      func()                   // #46:/new、/resume 后刷新终端标题
+	tasks         *tools.BackgroundJobs    // #48:后台任务表(/tasks 面板、退出确认)
+	undo          func() string            // #51:撤销一问,返回提示文案
+	redo          func() string            // #51:重做一问
+	doContinue    func() string            // #52:续最近会话
+	doFork        func() string            // #52:分叉当前历史
+	doInit        func() string            // #54:扫描项目生成 AGENTS.md 模板
+	pendingPrompt string                   // #55:项目命令展开后的提示词,由 repl 送进正常对话流
+	mcp           *mcp.Manager             // #57:MCP server 面板/预热/停止
 }
 
 // resumeInto 就地重建历史会话(--resume 与 /resume 共用一条语义):只重建
@@ -465,4 +469,152 @@ func sortedThemeNames(themes map[string]theme.Theme) []string {
 	}
 	slices.Sort(names)
 	return names
+}
+
+// ===== 会话级命令挂载(#59 拆自 repl.go)=====
+
+// mountSessionCmds 挂会话级命令:undo/redo(#51/#53 B)、/init(#54)、
+// /continue 与 /fork(#52/#53 A)。undo 不碰文件系统、不收回权限授权;
+// /init 取 ag.Model 而非启动值——/model 热切后 /init 跟随当前后端。
+func mountSessionCmds(st *slashState, ag *agent.Agent, todoStore *todos.Store) *rewindCtl {
+	rwc := newRewindCtl(st.rec, st.messages, st.reads, st.status, st.refresh)
+	st.undo, st.redo = rwc.undo, rwc.redo
+	st.doInit = func() string { return runInit(ag.Model, st.base) }
+	st.doContinue = func() string {
+		id := sessions.Latest(sessions.Dir(), st.base)
+		if id == "" {
+			return "没有可续的会话。"
+		}
+		if err := resumeInto(st.scr.writer(), st.messages, st.reads, st.base, id); err != nil {
+			return "续聊失败: " + err.Error()
+		}
+		rwc.reset()
+		// #53 A:续写原会话文件(与 --resume 同一语义);失败降级新文件并点名。
+		if adoptErr, _ := adoptSession(st.rec, todoStore, st.base, id); adoptErr != nil {
+			return "已重建历史,但接管会话文件失败(将另开新文件): " + adoptErr.Error()
+		}
+		return fmt.Sprintf("已续最近会话 %s(重建 %d 条历史,续写同一文件)。", id, len(*st.messages))
+	}
+	st.doFork = func() string {
+		id, err := st.rec.Fork()
+		if err != nil {
+			return "分叉失败: " + err.Error()
+		}
+		return fmt.Sprintf("已分叉为新会话 %s(完整复制事件流,原会话不变);用 minicode --resume %s 继续。", id, id)
+	}
+	return rwc
+}
+
+// slashDeps 是 newSessionSlashState 的全部依赖(#59 拆自 repl.go):闭包要摸
+// 的活状态以指针进来,拆分零语义变化——字段名与 repl 侧局部量同名同义。
+type slashDeps struct {
+	messages  *[]llm.Message
+	rec       *sessions.Recorder
+	meta      *sessions.Meta
+	metaPtr   *sessions.Meta   // 已开会话的 meta(热切同步用)
+	modelMeta *string          // 主模型名懒取(/model 与 task 同源)
+	model     string           // 启动模型 id(仅作初值展示)
+	status    *statusState
+	themes    map[string]theme.Theme
+	base      string
+	reads     *tools.ReadTracker
+	quit      *bool
+	out       io.Writer
+	box       *inputBox
+	refresh   func()
+	effortPtr *string
+	ag        *agent.Agent
+	sel       config.Selection // 当前 selection 的初值(裸 id 热切落它,评审 #1)
+	ctxConf   int              // [ui].context_window(模型热切后重算 ctx 用)
+	src       *lineSource
+	scr       *screen
+	layout    *replScreen
+	info      *theme.BannerInfo
+	nt        *notifier
+	tasks     *tools.BackgroundJobs
+	mcp       *mcp.Manager
+}
+
+// newSessionSlashState 构建 slashState 并挂全部热切闭包(effort/model/compact/
+// banner/title/queue)。curSel 是闭包私账:裸模型 id 落「当前」selection,
+// 不回写启动值。
+func newSessionSlashState(d slashDeps) *slashState {
+	curSel := d.sel
+	return &slashState{
+		messages:  d.messages,
+		rec:       d.rec,
+		meta:      d.meta,
+		model:     d.model,
+		modelMeta: d.modelMeta,
+		status:    d.status,
+		themes:    d.themes,
+		base:      d.base,
+		reads:     d.reads,
+		quit:      d.quit,
+		out:       d.out, // 输出后下一次框落位随文流(#33)
+		box:       d.box,
+		refresh:   d.refresh,
+		setEffort: func(level string) { // /effort 热切(#33):agent opts 即时生效
+			*d.effortPtr = level
+			d.ag.Opts = config.EffortOptsFor(level)
+			d.status.Effort = level
+			d.refresh()
+		},
+		setModel: func(target string) { // /model 热切(#33):provider 名或裸 id
+			// 先按名字匹配 provider(评审:此前把 LoadProvider 的一切错误
+			// 都当"裸 id"回退到启动 provider,热切后会静默打错后端)
+			isProvider := false
+			for _, pe := range config.ListProviders() {
+				if pe.Name == target {
+					isProvider = true
+					break
+				}
+			}
+			if isProvider {
+				if p, err := config.LoadProvider(target); err == nil {
+					curSel = p
+				} else {
+					fmt.Fprintf(d.out, "provider %s 配置错误: %v\n", target, err)
+					return
+				}
+			} else {
+				// 裸模型 id:落在「当前」selection 上,不是启动值(评审 #1)
+				cs := curSel
+				cs.Model = target
+				curSel = cs
+			}
+			nm, err := llm.NewProvider(curSel.Protocol, curSel.Model, curSel.BaseURL, curSel.APIKeyEnv)
+			if err != nil {
+				fmt.Fprintf(d.out, "模型切换失败: %v\n", err)
+				return
+			}
+			d.ag.Model = nm
+			d.status.Model = curSel.Model
+			d.status.CtxWindow = contextWindowFor(d.status.Model, d.ctxConf) // 上下文随模型走,与 effort 无关
+			*d.modelMeta = curSel.Model
+			d.metaPtr.Model = curSel.Model  // 已开/将开会话的 meta 同步(评审 #3)
+			d.info.Model = curSel.Model     // 横幅/状态页同源(评审 minor)
+			d.info.Provider = curSel.Name
+			fmt.Fprintf(d.out, "模型已切换: %s(provider=%s)\n", curSel.Model, curSel.Name)
+			d.nt.SetTitle(curSel.Model, displayCwd(d.base)) // #46:热切刷新标题
+			d.refresh()
+		},
+		listModels: func() ([]string, error) { // /model 无参候选(#33 反馈轮 11)
+			return llm.FetchModelIDs(curSel.Protocol, curSel.BaseURL, curSel.APIKeyEnv)
+		},
+		doCompact: func() { // /compact(#33):模型摘要替换旧历史
+			history.CompactNow(context.Background(), d.ag.Model, d.messages, d.out, d.rec)
+		},
+		effort:     &d.status.Effort,
+		src:        d.src,
+		scr:        d.scr,
+		layout:     d.layout, // 查看器返回后重画 REPL(#37:viewer 进出与 REPL 同一出口)
+		info:       d.info,
+		statusSt:   d.status,
+		banner:     func() { d.layout.reprintTheme(*d.info) },
+		clearQueue: func() { d.src.ClearQueue() },                          // #44C
+		setTitle:   func() { d.nt.SetTitle(d.info.Model, d.info.DirShort) }, // #46
+		tasks:      d.tasks,                                                // #48
+		mcp:        d.mcp,                                                  // #57
+	}
 }

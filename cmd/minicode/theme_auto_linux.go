@@ -63,11 +63,22 @@ func parseOSC11(s string) (light, ok bool) {
 	}
 	var sum int64
 	for _, p := range parts {
-		if len(p) < 2 {
+		// 分量 1~4 位十六进制,取**前**两位(高端字节)为 8-bit 语义值:#59
+		// 评审修正——按规范缩放的终端发 v*0x0101(50% 灰 = 8080),前后两位等价;
+		// 但直接发 16-bit 原值的终端(50% 灰 = 8000)取末两位会误判成全黑,
+		// 高端字节才是真正的亮度所在。
+		var hex string
+		switch len(p) {
+		case 1:
+			hex = strings.Repeat(p, 2) // "f" → "ff"
+		case 2:
+			hex = p
+		case 4:
+			hex = p[:2]
+		default:
 			return false, false
 		}
-		// 取最后 2 位( Terminal 可能给 4 位 16-bit 分量)。
-		v, err := strconv.ParseUint(p[len(p)-2:], 16, 8)
+		v, err := strconv.ParseUint(hex, 16, 8)
 		if err != nil {
 			return false, false
 		}

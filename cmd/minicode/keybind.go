@@ -13,27 +13,57 @@ import (
 type keyBehavior func(*inputParser) *inputEvent
 
 var actionBehaviors = map[string]keyBehavior{
-	"help":            func(p *inputParser) *inputEvent { return &inputEvent{Kind: evHelp} },
-	"mode":            func(p *inputParser) *inputEvent { return &inputEvent{Kind: evShiftTab} },
-	"redraw":          func(p *inputParser) *inputEvent { return &inputEvent{Kind: evCtrlL} },
-	"newline":         func(p *inputParser) *inputEvent { return p.newline() },
-	"undo":            func(p *inputParser) *inputEvent { return &inputEvent{Kind: evUndo} },
-	"editor":          func(p *inputParser) *inputEvent { return &inputEvent{Kind: evEditor} },
-	"search":          func(p *inputParser) *inputEvent { if p.rich { return &inputEvent{Kind: evCtrlR} }; return nil },
-	"tool_view":       func(p *inputParser) *inputEvent { return &inputEvent{Kind: evCtrlO} },
-	"todo":            func(p *inputParser) *inputEvent { return &inputEvent{Kind: evTodo} },
-	"complete":        func(p *inputParser) *inputEvent { return &inputEvent{Kind: evTab} },
-	"word_left":       func(p *inputParser) *inputEvent { return &inputEvent{Kind: evWordLeft} },
-	"word_right":      func(p *inputParser) *inputEvent { return &inputEvent{Kind: evWordRight} },
-	"word_delete":     func(p *inputParser) *inputEvent { return &inputEvent{Kind: evWordDelete} },
-	"word_backspace":  func(p *inputParser) *inputEvent { return &inputEvent{Kind: evWordBackspace} },
-	"kill_word":       func(p *inputParser) *inputEvent { if p.rich && p.buf.KillWord() { return &inputEvent{Kind: evChanged} }; return nil },
-	"kill_to_start":   func(p *inputParser) *inputEvent { if p.rich && p.buf.KillToStart() { return &inputEvent{Kind: evChanged} }; return nil },
-	"kill_to_end":     func(p *inputParser) *inputEvent { if p.rich && p.buf.KillToEnd() { return &inputEvent{Kind: evChanged} }; return nil },
-	"home":            func(p *inputParser) *inputEvent { if p.rich && p.buf.MoveHome() { return &inputEvent{Kind: evMove} }; return nil },
-	"end":             func(p *inputParser) *inputEvent { if p.rich && p.buf.MoveEnd() { return &inputEvent{Kind: evMove} }; return nil },
-	"page_up":         func(p *inputParser) *inputEvent { return &inputEvent{Kind: evPageUp} },
-	"page_down":       func(p *inputParser) *inputEvent { return &inputEvent{Kind: evPageDown} },
+	"help":    func(p *inputParser) *inputEvent { return &inputEvent{Kind: evHelp} },
+	"mode":    func(p *inputParser) *inputEvent { return &inputEvent{Kind: evShiftTab} },
+	"redraw":  func(p *inputParser) *inputEvent { return &inputEvent{Kind: evCtrlL} },
+	"newline": func(p *inputParser) *inputEvent { return p.newline() },
+	"undo":    func(p *inputParser) *inputEvent { return &inputEvent{Kind: evUndo} },
+	"editor":  func(p *inputParser) *inputEvent { return &inputEvent{Kind: evEditor} },
+	"search": func(p *inputParser) *inputEvent {
+		if p.rich {
+			return &inputEvent{Kind: evCtrlR}
+		}
+		return nil
+	},
+	"tool_view":      func(p *inputParser) *inputEvent { return &inputEvent{Kind: evCtrlO} },
+	"todo":           func(p *inputParser) *inputEvent { return &inputEvent{Kind: evTodo} },
+	"complete":       func(p *inputParser) *inputEvent { return &inputEvent{Kind: evTab} },
+	"word_left":      func(p *inputParser) *inputEvent { return &inputEvent{Kind: evWordLeft} },
+	"word_right":     func(p *inputParser) *inputEvent { return &inputEvent{Kind: evWordRight} },
+	"word_delete":    func(p *inputParser) *inputEvent { return &inputEvent{Kind: evWordDelete} },
+	"word_backspace": func(p *inputParser) *inputEvent { return &inputEvent{Kind: evWordBackspace} },
+	"kill_word": func(p *inputParser) *inputEvent {
+		if p.rich && p.buf.KillWord() {
+			return &inputEvent{Kind: evChanged}
+		}
+		return nil
+	},
+	"kill_to_start": func(p *inputParser) *inputEvent {
+		if p.rich && p.buf.KillToStart() {
+			return &inputEvent{Kind: evChanged}
+		}
+		return nil
+	},
+	"kill_to_end": func(p *inputParser) *inputEvent {
+		if p.rich && p.buf.KillToEnd() {
+			return &inputEvent{Kind: evChanged}
+		}
+		return nil
+	},
+	"home": func(p *inputParser) *inputEvent {
+		if p.rich && p.buf.MoveHome() {
+			return &inputEvent{Kind: evMove}
+		}
+		return nil
+	},
+	"end": func(p *inputParser) *inputEvent {
+		if p.rich && p.buf.MoveEnd() {
+			return &inputEvent{Kind: evMove}
+		}
+		return nil
+	},
+	"page_up":   func(p *inputParser) *inputEvent { return &inputEvent{Kind: evPageUp} },
+	"page_down": func(p *inputParser) *inputEvent { return &inputEvent{Kind: evPageDown} },
 }
 
 // keyLabelSwap 一条 [keys] 改动的显示替换(默认标签 → 配置后标签)。

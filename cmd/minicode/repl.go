@@ -7,10 +7,8 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
-	"os/signal"
+
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/HeShen-1/minicode/internal/agent"
@@ -31,101 +29,17 @@ import (
 // 主题(themeFlag --theme > toml > plain)在 provider 之后装载:主题错误
 // 与配置错误同待遇——启动即报错点名,绝不静默回落。
 func repl(mode permission.Mode, resumeID, themeFlag string) error {
-	config.LoadSecretEnv() // 必须在 Load 之前(secret.env 兜底终端缺的 env)
-	base := config.BaseDir()
-	sel, err := config.Load()
+	// 前端装配(#59 拆到 repl_setup.go):终端侧一次装好,失败即返回;
+	// close 按拆分前 defer 的 LIFO 顺序还原终端状态。
+	fe, err := setupReplFrontend(themeFlag)
 	if err != nil {
-		return fmt.Errorf("provider 配置: %w", err)
+		return err
 	}
-	cur, themes, err := config.LoadTheme(themeFlag)
-	ttyDefaultTheme := themeFlag == "" && config.ThemeKey() == "" // 未显式选择:TTY 默认进设计世界
-	if err != nil {
-		return fmt.Errorf("主题配置: %w", err)
-	}
-	SetStatusTheme(cur)
-	model, err := llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL, sel.APIKeyEnv)
-	if err != nil {
-		return fmt.Errorf("provider 构造: %w", err)
-	}
-
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt)
-	// 单一输出管线(#37):整个 TUI 只构造一个 Screen,颜色档位探测一次,
-	// 所有写出口(行源/输入框/transcript/状态行/agent/task/spinner)经它。
-	scr := newScreen(os.Stdout)
-	// 行源(#24):TTY 进 cbreak——Shift+Tab 换档、bracketed paste 多行输入、
-	// 自己回显才有这些键;非 TTY(管道/评测/测试)退回逐行 Scanner,
-	// 非交互路径零 TTY 假设。退出前必须还原终端:cbreak 不还原,
-	// 等于把无回显的终端留给用户 shell。
-	src := newLineSource(os.Stdin, scr.writer())
-	defer src.Restore()
-	// #56:[keys] 键位配置启动期校验并装进 parser(非法配置点名报错)。
-	keyActions, err := loadKeyActions()
-	if err != nil {
-		return fmt.Errorf("键位配置: %w", err)
-	}
-	src.parser.SetKeyActions(keyActions)
-	scr.proto = src.proto // #36:统一 teardown 关闭 paste/键盘协议
-	if src.IsTTY() {
-		defer scr.Teardown() // 正常/Ctrl-C/错误统一收尾(#37);含 resize 后进出 alt
-	}
-	// SIGWINCH 只在 TTY 注册(#35):非 TTY 连信号都不听,行为零变化。
-	// 静默期取 [ui].resize_debounce_ms(0 = 默认 50ms,配置即产品),
-	// 所以 [ui] 段在装配期先解一次。
-	uiCfg, uierr := config.LoadUI()
-	if uierr != nil {
-		return fmt.Errorf("ui 配置: %w", uierr)
-	}
-	src.SetExitGuard(time.Duration(uiCfg.ExitGuardMs) * time.Millisecond) // #41:两段式 Ctrl-C 窗口
-	src.SetPasteFoldMin(uiCfg.PasteFoldMin)                               // #40:粘贴折叠阈值(0 = 关闭)
-	keyHintsEnabled = uiCfg.ShowKeyHints                                  // #42:框底键位行开关
-	src.SetEscEscUndo(uiCfg.EscEscUndo)                                    // #58:双 Esc 撤销开关
-	nt := newNotifier(scr.writer(), src.IsTTY())                          // #46
-	nt.titleOn, nt.bell = uiCfg.SetTitle, uiCfg.Bell
-	setLinkContext(base, src.IsTTY() && uiCfg.Hyperlinks) // #46:OSC 8
-	src.notify = nt
-	if src.IsTTY() {
-		defer nt.RestoreTitle() // 退出恢复启动标题快照(无快照设空)
-	}
-	var rz *resizer
-	var resized <-chan struct{}
-	if src.IsTTY() {
-		rz = newResizer(time.Duration(uiCfg.ResizeDebounce)*time.Millisecond, syscall.SIGWINCH)
-		resized = rz.Events()
-		defer rz.Close()
-	}
-	// 边框输入框(#31):真终端 + 主题带框才装配;管道/评测/测试路径
-	// box 恒为 nil,回显逐字节保持历史行为。
-	if ttyDefaultTheme && src.IsTTY() { // TTY 默认主题;管道/评测仍 plain
-		want := "spectrum" // #56:探测失败/关闭 → 维持现状
-		if uiCfg.ThemeAuto && detectBackgroundLight(src.in, scr.writer(), 150*time.Millisecond) {
-			want = "paperwhite" // 亮色终端 → 纸白
-		}
-		if t, ok := themes[want]; ok {
-			cur = t
-			SetStatusTheme(t)
-		}
-	}
-	var bx *inputBox
-	if src.IsTTY() && (statusTheme.InputFrame == "round" || statusTheme.InputFrame == "double") {
-		bx = newInputBox(scr.writer(), src.Width)
-		bx.vis = src.Height() // 菜单/子框窗口行数预算(#33):全屏给全高
-		bx.frame = scr
-		bx.SetFiles(scanFileIndex(base, 4000)) // #44A:@ 补全文件索引,启动扫一次
-		src.EnableBox(bx)
-	}
-	// 固定布局装配(#35/#37/#38)收在 replScreen:alt 进出、transcript 视图、
-	// 「当前出口」的并发安全快照都在它身上;main.go 只在启动/改窗/查看器
-	// 返回三个时机调它。start() 推迟到 bannerInfo 就绪后(header 同源)。
-	rs := newReplScreen(scr, src)
-	rs.bx = bx
-	statusTTY = src.IsTTY()
-	if src.IsTTY() {
-		SetStatusOut(scr.writer())
-	}
-	lines, modeKeys := src.Lines(), src.ModeKeys()
-	picks := src.Picks()
-	go src.run() // 独立 goroutine 读行,主循环才能同时 select 信号
+	defer fe.close()
+	// 装配产物的局部别名:主循环与后续装配沿用原变量名,拆分零语义变化。
+	base, sel, model, themes := fe.base, fe.sel, fe.model, fe.themes
+	uiCfg, scr, src, rs, bx, nt := fe.uiCfg, fe.scr, fe.src, fe.rs, fe.bx, fe.nt
+	lines, modeKeys, picks, sig, resized := fe.lines, fe.modeKeys, fe.picks, fe.sig, fe.resized
 
 	// 权限门(#17):档位来自 --mode,规则来自 [permissions] 配置段,
 	// 问询端读同一 stdin(REPL 与工具共享行源);命令 always-allow
@@ -363,86 +277,36 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		}
 	}
 
-	curSel := sel // 当前 selection:裸 id 回退落这里,不落启动值(评审 #1)
 	// 内置斜杠命令(#25):指针直通 repl 的活局部量,/new 在提问入口就地复位。
 	cmdOut := io.Writer(scr.writer()) // 斜杠命令输出并入单一管线(#37)
-	slash := &slashState{
+	// slashState 构造与热切闭包(#59 拆到 slash.go:newSessionSlashState)。
+	slash := newSessionSlashState(slashDeps{
 		messages:  &messages,
 		rec:       rec,
 		meta:      &meta,
-		model:     sel.Model,
+		metaPtr:   metaPtr,
 		modelMeta: modelPtrMeta,
+		model:     sel.Model,
 		status:    &status,
 		themes:    themes,
 		base:      base,
 		reads:     reads,
 		quit:      &quit,
-		out:       cmdOut, // 输出后下一次框落位随文流(#33)
+		out:       cmdOut,
 		box:       bx,
 		refresh:   refreshBoxStatus,
-		setEffort: func(level string) { // /effort 热切(#33):agent opts 即时生效
-			*effortPtr = level
-			ag.Opts = config.EffortOptsFor(level)
-			status.Effort = level
-			refreshBoxStatus()
-		},
-		setModel: func(target string) { // /model 热切(#33):provider 名或裸 id
-			// 先按名字匹配 provider(评审:此前把 LoadProvider 的一切错误
-			// 都当"裸 id"回退到启动 provider,热切后会静默打错后端)
-			isProvider := false
-			for _, pe := range config.ListProviders() {
-				if pe.Name == target {
-					isProvider = true
-					break
-				}
-			}
-			if isProvider {
-				if p, err := config.LoadProvider(target); err == nil {
-					curSel = p
-				} else {
-					fmt.Fprintf(cmdOut, "provider %s 配置错误: %v\n", target, err)
-					return
-				}
-			} else {
-				// 裸模型 id:落在「当前」selection 上,不是启动值(评审 #1)
-				cs := curSel
-				cs.Model = target
-				curSel = cs
-			}
-			nm, err := llm.NewProvider(curSel.Protocol, curSel.Model, curSel.BaseURL, curSel.APIKeyEnv)
-			if err != nil {
-				fmt.Fprintf(cmdOut, "模型切换失败: %v\n", err)
-				return
-			}
-			ag.Model = nm
-			status.Model = curSel.Model
-			status.CtxWindow = contextWindowFor(status.Model, ctxConfigured) // 上下文随模型走,与 effort 无关
-			*modelPtrMeta = curSel.Model
-			metaPtr.Model = curSel.Model    // 已开/将开会话的 meta 同步(评审 #3)
-			bannerInfo.Model = curSel.Model // 横幅/状态页同源(评审 minor)
-			bannerInfo.Provider = curSel.Name
-			fmt.Fprintf(cmdOut, "模型已切换: %s(provider=%s)\n", curSel.Model, curSel.Name)
-			nt.SetTitle(curSel.Model, displayCwd(base)) // #46:热切刷新标题
-			refreshBoxStatus()
-		},
-		listModels: func() ([]string, error) { // /model 无参候选(#33 反馈轮 11)
-			return llm.FetchModelIDs(curSel.Protocol, curSel.BaseURL, curSel.APIKeyEnv)
-		},
-		doCompact: func() { // /compact(#33):模型摘要替换旧历史
-			history.CompactNow(context.Background(), ag.Model, &messages, cmdOut, rec)
-		},
-		effort:     &status.Effort,
-		src:        src,
-		scr:        scr,
-		layout:     rs, // 查看器返回后重画 REPL(#37:viewer 进出与 REPL 同一出口)
-		info:       &bannerInfo,
-		statusSt:   &status,
-		banner:     func() { rs.reprintTheme(bannerInfo) },
-		clearQueue: func() { src.ClearQueue() },                                   // #44C
-		setTitle:   func() { nt.SetTitle(bannerInfo.Model, bannerInfo.DirShort) }, // #46
-		tasks:      cmdRunner.Background(),                                        // #48
-		mcp:        mcpMgr, // #57
-	}
+		effortPtr: effortPtr,
+		ag:        ag,
+		sel:       sel,
+		ctxConf:   ctxConfigured,
+		src:       src,
+		scr:       scr,
+		layout:    rs,
+		info:      &bannerInfo,
+		nt:        nt,
+		tasks:     cmdRunner.Background(),
+		mcp:       mcpMgr,
+	})
 
 	// #55:项目命令启动期先校验一次(非法配置点名报错,绝不静默);之后每问 lazy 重读。
 	if err := reloadCustomCommands(base); err != nil {
@@ -450,36 +314,8 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	}
 	customCmdWarned := false
 
-	// #51/#53 B:undo/redo 控制面(栈深 10;restore 事件整段直存,跨压缩
-	// 的多级 undo 重放与内存态逐消息相等)。undo 不碰文件系统、不收回权限授权。
-	rwc := newRewindCtl(rec, &messages, reads, &status, refreshBoxStatus)
-	slash.undo, slash.redo = rwc.undo, rwc.redo
-	// #54:/init 扫描项目生成 AGENTS.md 模板(一次模型调用,不污染会话事件流)。
-	// 取 ag.Model 而非启动 model:/model 热切后 /init 跟随当前后端。
-	slash.doInit = func() string { return runInit(ag.Model, base) }
-	// #52:续最近会话 / 分叉当前历史。
-	slash.doContinue = func() string {
-		id := sessions.Latest(sessions.Dir(), base)
-		if id == "" {
-			return "没有可续的会话。"
-		}
-		if err := resumeInto(scr.writer(), &messages, reads, base, id); err != nil {
-			return "续聊失败: " + err.Error()
-		}
-		rwc.reset()
-		// #53 A:续写原会话文件(与 --resume 同一语义);失败降级新文件并点名。
-		if adoptErr, _ := adoptSession(rec, todoStore, base, id); adoptErr != nil {
-			return "已重建历史,但接管会话文件失败(将另开新文件): " + adoptErr.Error()
-		}
-		return fmt.Sprintf("已续最近会话 %s(重建 %d 条历史,续写同一文件)。", id, len(messages))
-	}
-	slash.doFork = func() string {
-		id, err := rec.Fork()
-		if err != nil {
-			return "分叉失败: " + err.Error()
-		}
-		return fmt.Sprintf("已分叉为新会话 %s(完整复制事件流,原会话不变);用 minicode --resume %s 继续。", id, id)
-	}
+	// 会话级命令挂载(#59 拆到 slash.go:mountSessionCmds)。
+	rwc := mountSessionCmds(slash, ag, todoStore)
 
 	// #48:退出前若有活后台任务,确认杀掉还是孤儿化。所有退出出口统一走这里。
 	exitWithTasks := func() {

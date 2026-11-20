@@ -9,12 +9,12 @@ import (
 
 // agentSpec 是 [agent] 段的解码目标。键用指针以区分「缺省」与「显式 0」。
 type agentSpec struct {
-	CommandTimeoutMS   *int     `toml:"command_timeout_ms"`       // #48:run_command 超时毫秒;缺省 60000,下限 5000
-	TodoTool           *bool    `toml:"todo_tool"`                // #47:todo 工具开关;缺省 true
-	InteractiveExtra   []string `toml:"interactive_extra_commands"` // 评审 #17:追加的交互命令黑名单;内置表不可移除
-	InstructionsBudget *int     `toml:"instructions_budget"`      // #54:项目指令注入预算;缺省 8000,下限 100
-	ProjectInstructions *bool  `toml:"project_instructions"`      // #54:项目指令注入总开关;缺省 true
-	CustomCommands      *bool  `toml:"custom_commands"`           // #55:项目自定义斜杠命令开关;缺省 true
+	CommandTimeoutMS    *int     `toml:"command_timeout_ms"`         // #48:run_command 超时毫秒;缺省 60000,下限 5000
+	TodoTool            *bool    `toml:"todo_tool"`                  // #47:todo 工具开关;缺省 true
+	InteractiveExtra    []string `toml:"interactive_extra_commands"` // 评审 #17:追加的交互命令黑名单;内置表不可移除
+	InstructionsBudget  *int     `toml:"instructions_budget"`        // #54:项目指令注入预算;缺省 8000,下限 100
+	ProjectInstructions *bool    `toml:"project_instructions"`       // #54:项目指令注入总开关;缺省 true
+	CustomCommands      *bool    `toml:"custom_commands"`            // #55:项目自定义斜杠命令开关;缺省 true
 }
 
 const (

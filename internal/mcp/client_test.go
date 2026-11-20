@@ -71,7 +71,7 @@ func fakeServer(t *testing.T) {
 						"name": "echo", "description": "回显文本",
 						"inputSchema": map[string]any{"type": "object",
 							"properties": map[string]any{"text": map[string]any{"type": "string"}},
-							"required": []any{"text"}},
+							"required":   []any{"text"}},
 					}}}
 				case "tools/call":
 					name, _ := req.Params["name"].(string)

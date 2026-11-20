@@ -457,4 +457,3 @@ func answerPrefix(line string) string {
 	}
 	return "\n" + statusTheme.RenderAnswer()
 }
-

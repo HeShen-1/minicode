@@ -35,8 +35,8 @@ func reloadCustomCommands(base string) error {
 	cmds := make([]slashCmd, 0, len(defs))
 	for _, d := range defs {
 		cmds = append(cmds, slashCmd{
-			Name: "/" + d.Name,
-			Desc: "[项目] " + d.Desc,
+			Name:  "/" + d.Name,
+			Desc:  "[项目] " + d.Desc,
 			Short: d.Desc,
 		})
 	}

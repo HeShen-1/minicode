@@ -80,7 +80,7 @@ accent  = "#FF60FF"
 
 ## MCP(#57,作品集压轴)
 
-`.minicode.toml` 配 `[mcp.<名>]`(`command`/`args`/`env`/`timeout_ms`)即可接入 stdio MCP server;无配置时不启动任何进程。工具以 `mcp_<server>_<tool>` 进注册表,描述与输入 schema 进 system prompt 的工具清单;真正的连接惰性到首次调用(`/mcp` 面板可预热/停止)。`/mcp` 看各 server 状态与工具清单,状态也进 `/status` 总览一行。
+`.minicode.toml` 配 `[mcp.<名>]`(`command`/`args`/`env`/`env_vars`/`timeout_ms`)即可接入 stdio MCP server;无配置时不启动任何进程。工具以 `mcp_<server>_<tool>` 进注册表,描述与输入 schema 进 system prompt 的工具清单;真正的连接惰性到首次调用(`/mcp` 面板可预热/停止)。`/mcp` 看各 server 状态与工具清单,状态也进 `/status` 总览一行。`env` 是字面值——**别把密钥写进去**(会随配置文件落盘);密钥用 `env_vars = { "API_KEY": "MY_SERVER_API_KEY" }` 间接引用,值在 spawn 期从环境变量解析,未设置启动即点名报错(与 provider 的 `api_key_env` 同一模式)。server 的 stderr 保留末尾数行,连接失败/超时的错误信息会附上,配置写错一眼可辨。
 
 **安全边界**:MCP server 是任意代码执行,配置即信任——所以 MCP 工具默认档一律 Ask(它不在沙箱根圈内、能力未知),这不是不便而是设计。`[mcp] allow = ["<server>"]` 可整 server 放行(白名单即信任),决策照常落会话审计事件。
 

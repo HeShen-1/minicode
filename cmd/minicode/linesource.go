@@ -29,25 +29,25 @@ type lineSource struct {
 	out         io.Writer
 	lines       chan string
 	modeKeys    chan struct{}
-	picks       chan string       // 候选子框的选中值(/resume,#33)
-	overlay     chan inputEvent   // 全屏查看器事件通道(#33);nil=关闭,非 nil 时 dispatch 全量转发
-	interrupts  chan struct{}     // 干活中 Esc 打断(v3);容量 1,合并
-	exits       chan struct{}     // #41:两段式 Ctrl-C 二次确认退出;容量 1
-	redraws     chan struct{}     // #41:Ctrl-L 整屏重画;容量 1,合并
-	helps       chan struct{}     // #42:? 快捷键面板(仅空缓冲);容量 1
-	viewers     chan struct{}     // #43:空闲 Ctrl-O 全场 transcript 查看器;容量 1
-	scrollbacks chan struct{}     // #43:[ 灌回 scrollback 后会话转 line-mode;容量 1
-	editors     chan struct{}     // #45:Ctrl-G 外部编辑器改写缓冲;容量 1
-	todos       chan struct{}     // #47:Ctrl-T todo 全屏面板;容量 1
-	undos       chan struct{}     // #58:空闲空缓冲双 Esc 撤销;容量 1
-	diffViewReq chan permission.Request // #50:权限模态「查看完整 diff」请求(agent goroutine 消费)
+	picks       chan string              // 候选子框的选中值(/resume,#33)
+	overlay     chan inputEvent          // 全屏查看器事件通道(#33);nil=关闭,非 nil 时 dispatch 全量转发
+	interrupts  chan struct{}            // 干活中 Esc 打断(v3);容量 1,合并
+	exits       chan struct{}            // #41:两段式 Ctrl-C 二次确认退出;容量 1
+	redraws     chan struct{}            // #41:Ctrl-L 整屏重画;容量 1,合并
+	helps       chan struct{}            // #42:? 快捷键面板(仅空缓冲);容量 1
+	viewers     chan struct{}            // #43:空闲 Ctrl-O 全场 transcript 查看器;容量 1
+	scrollbacks chan struct{}            // #43:[ 灌回 scrollback 后会话转 line-mode;容量 1
+	editors     chan struct{}            // #45:Ctrl-G 外部编辑器改写缓冲;容量 1
+	todos       chan struct{}            // #47:Ctrl-T todo 全屏面板;容量 1
+	undos       chan struct{}            // #58:空闲空缓冲双 Esc 撤销;容量 1
+	diffViewReq chan permission.Request  // #50:权限模态「查看完整 diff」请求(agent goroutine 消费)
 	diffViewer  func(permission.Request) // #50:全屏 diff 查看器回调(由 repl 注入,持有 screen)
-	pickerType  func(string)      // #52:子框内打字即时过滤(/resume),由 repl 注入
-	restore     func()            // TTY 时还原 termios;非 TTY(或 cbreak 失败)为 nil → Scanner 路径
-	proto       *terminalProtocol // TTY 时开启/关闭 bracketed paste 与增强键盘协议(#36)
-	gate        *readerGate       // 读循环让位闸(#45/#43 评审 P1):$EDITOR 独占 stdin 期间不再抢键
-	box         *inputBox         // TTY 且主题带框时的输入框渲染器(#31);nil = 传统行回显
-	notify      *notifier         // #46:权限等待 BEL(TTY 专属,非 TTY nil)
+	pickerType  func(string)             // #52:子框内打字即时过滤(/resume),由 repl 注入
+	restore     func()                   // TTY 时还原 termios;非 TTY(或 cbreak 失败)为 nil → Scanner 路径
+	proto       *terminalProtocol        // TTY 时开启/关闭 bracketed paste 与增强键盘协议(#36)
+	gate        *readerGate              // 读循环让位闸(#45/#43 评审 P1):$EDITOR 独占 stdin 期间不再抢键
+	box         *inputBox                // TTY 且主题带框时的输入框渲染器(#31);nil = 传统行回显
+	notify      *notifier                // #46:权限等待 BEL(TTY 专属,非 TTY nil)
 
 	permBellKey   string      // #46:本次权限等待的去重 key
 	permBellTimer *time.Timer // #46:等待超 2s 才响,落槌即取消
@@ -66,8 +66,8 @@ type lineSource struct {
 
 	toolToggle func() // Ctrl-O 展开/收起最近工具输出(v3)
 
-	mu       sync.Mutex   // 保护 parser:读循环与 Current() 并发访问
-	outMu    sync.Mutex   // 权限文本三段式的写串行(问询端 vs 读循环,#38)
+	mu         sync.Mutex   // 保护 parser:读循环与 Current() 并发访问
+	outMu      sync.Mutex   // 权限文本三段式的写串行(问询端 vs 读循环,#38)
 	escTimer   *time.Timer  // 孤立 ESC 判定器(30ms;fd deadline 对 TTY 不可靠)
 	escUndoAt  time.Time    // #58:上一次孤立 Esc 的时刻,用于 500ms 双 Esc 判定
 	escEscUndo bool         // #58:[ui].esc_esc_undo;false 关闭双 Esc 撤销
