@@ -17,6 +17,7 @@ type uiSpec struct {
 	SetTitle       *bool  `toml:"set_title"`            // #46:OSC 0 终端标题;nil/true=开
 	Bell           string `toml:"bell"`                 // #46:always|never;空=always
 	Hyperlinks     *bool  `toml:"hyperlinks"`           // #46:OSC 8 文件链接;nil/true=开
+	TaskProgress   *bool  `toml:"task_progress"`        // #49:子代理实时进度块;nil/true=开
 }
 
 // DefaultPasteFoldMin 粘贴折叠默认行数(#40):配置缺省时的阈值。
@@ -72,6 +73,10 @@ func LoadUI() (UISpec, error) {
 	if fc.UI.Hyperlinks != nil {
 		hyperlinks = *fc.UI.Hyperlinks
 	}
+	taskProgress := true
+	if fc.UI.TaskProgress != nil {
+		taskProgress = *fc.UI.TaskProgress
+	}
 	return UISpec{
 		ContextWindow:  fc.UI.ContextWindow,
 		ResizeDebounce: fc.UI.ResizeDebounce,
@@ -83,6 +88,7 @@ func LoadUI() (UISpec, error) {
 		SetTitle:       setTitle,
 		Bell:           bell,
 		Hyperlinks:     hyperlinks,
+		TaskProgress:   taskProgress,
 	}, nil
 }
 
@@ -98,6 +104,7 @@ type UISpec struct {
 	SetTitle       bool
 	Bell           string
 	Hyperlinks     bool
+	TaskProgress   bool
 }
 
 // DefaultAtAttachMaxBytes 单附件默认上限(#44A)。

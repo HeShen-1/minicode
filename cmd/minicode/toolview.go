@@ -30,8 +30,9 @@ type toolView struct {
 	width func() int
 	base  string
 
-	mu  sync.Mutex
-	cur *liveTool
+	mu    sync.Mutex
+	cur   *liveTool
+	tasks *taskProgressView // #49:子代理嵌套进度块(与工具行共用 tv.mu)
 }
 
 // liveTool 是一次工具执行的展示态:id 是块 ID(行号会随折行漂移,#34);
@@ -51,7 +52,73 @@ type liveTool struct {
 }
 
 func newToolView(trans *transcript, width func() int, base string) *toolView {
-	return &toolView{trans: trans, width: width, base: base}
+	return &toolView{trans: trans, width: width, base: base, tasks: newTaskProgressView(true)}
+}
+
+// SetTaskProgress 设置 [ui].task_progress(#49):false → 不写实时明细。
+func (tv *toolView) SetTaskProgress(on bool) {
+	if tv == nil || tv.tasks == nil {
+		return
+	}
+	tv.mu.Lock()
+	tv.tasks.detail = on
+	tv.mu.Unlock()
+}
+
+// #49:子代理过程上报入口,全部经 tv.mu 串行后转 taskProgressView。
+func (tv *toolView) TaskStart(id int, prompt string) {
+	if tv == nil {
+		return
+	}
+	tv.mu.Lock()
+	defer tv.mu.Unlock()
+	if tv.enabledLocked() && tv.tasks != nil {
+		tv.tasks.startLocked(tv, id, prompt)
+	}
+}
+
+func (tv *toolView) TaskTurn(id, turn int) {
+	if tv == nil {
+		return
+	}
+	tv.mu.Lock()
+	defer tv.mu.Unlock()
+	if tv.enabledLocked() && tv.tasks != nil {
+		tv.tasks.turnLocked(tv, id, turn)
+	}
+}
+
+func (tv *toolView) TaskTool(id int, name string, input map[string]any) {
+	if tv == nil {
+		return
+	}
+	tv.mu.Lock()
+	defer tv.mu.Unlock()
+	if tv.enabledLocked() && tv.tasks != nil {
+		tv.tasks.toolLocked(tv, id, name, input)
+	}
+}
+
+func (tv *toolView) TaskDone(id int, report string, isErr, truncated bool) {
+	if tv == nil {
+		return
+	}
+	tv.mu.Lock()
+	defer tv.mu.Unlock()
+	if tv.enabledLocked() && tv.tasks != nil {
+		tv.tasks.doneLocked(tv, id, report, isErr, truncated)
+	}
+}
+
+func (tv *toolView) TaskCancel(id int) {
+	if tv == nil {
+		return
+	}
+	tv.mu.Lock()
+	defer tv.mu.Unlock()
+	if tv.enabledLocked() && tv.tasks != nil {
+		tv.tasks.cancelLocked(tv, id)
+	}
 }
 
 // toolBlockInfo 给全场查看器用的工具块快照(#43):行号会漂,块 ID 不会。
@@ -74,6 +141,9 @@ func (tv *toolView) ToolBlocks() []toolBlockInfo {
 	// 收起,这里只对 cur 给出可展开明细(与 Ctrl-O 的历史语义一致)。
 	if tv.cur != nil && tv.cur.duration != 0 {
 		out = append(out, toolBlockInfo{ID: tv.cur.id, Name: tv.cur.name, Details: tv.detailsLocked(tv.cur)})
+	}
+	if tv.tasks != nil { // #49:子代理进度块也能在 Ctrl+O 查看器里展开
+		out = append(out, tv.tasks.blocksLocked()...)
 	}
 	return out
 }

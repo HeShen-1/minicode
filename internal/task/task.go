@@ -54,6 +54,11 @@ func TruncateReport(report string) string {
 	return string(r[:MaxReportRunes]) + truncationNote
 }
 
+// TruncatedReport 报告是否被截断(#49):进度块收口时如实标注。
+func TruncatedReport(report string) bool {
+	return utf8.RuneCountInString(report) > MaxReportRunes
+}
+
 // SessionID 从会话文件路径取 id(文件名 stem);空路径 → 空串。
 // REPL 以 rec.Path() 传入父会话 id,子会话 meta 记血缘。
 func SessionID(path string) string {
@@ -80,6 +85,17 @@ type Deps struct {
 	SessionsRoot     string        // 子会话 JSONL root;空 = 子会话不落盘
 	ParentID         func() string // 主会话 id(血缘);nil/空 = 无血缘列
 	Out              io.Writer     // 子代理进度输出([task] 前缀);nil = 静默
+	Progress         Progress      // #49:过程上报(嵌套进度块);nil = 旧行为
+}
+
+// Progress 子代理过程上报口(#49):主 REPL 实现它,把每个子代理的轮次/工具
+// 节点做成嵌套进度块并写主会话事件流。nil = 旧行为(只有最终报告)。
+type Progress interface {
+	Started(id int, prompt string)
+	Turn(id, turn int)
+	Tool(id int, name string, input map[string]any)
+	Done(id int, report string, isErr, truncated bool)
+	Cancelled(id int)
 }
 
 // ToolsetFunc 子代理工具工厂:给一扇新的权限门,产出与主会话同款的工具集。
@@ -93,6 +109,7 @@ type tool struct {
 	mu     sync.Mutex
 	models map[string]llm.LanguageModel
 	names  map[string]string
+	nextID int // #49:子代理编号(每个 task 工具实例内唯一)
 }
 
 // NewTool 构造 task 工具:并发闸、具名 provider 缓存随实例存活,
@@ -131,6 +148,22 @@ func (t *tool) run(ctx context.Context, input map[string]any) (string, bool) {
 		return "错误: 缺少 prompt 参数——prompt 是子代理的全部上下文,必须自包含任务说明", true
 	}
 	modelName, _ := input["model"].(string)
+
+	// #49:分配子代理编号并通知主会话开一个嵌套进度块组。
+	t.mu.Lock()
+	t.nextID++
+	id := t.nextID
+	t.mu.Unlock()
+	progress := t.deps.Progress
+	if progress != nil {
+		progress.Started(id, prompt)
+	}
+	finalized := false // #49:任何早退都要让进度块收口,不能留下永远「运行中」的块
+	defer func() {
+		if progress != nil && !finalized {
+			progress.Cancelled(id)
+		}
+	}()
 
 	childModel, childModelName, err := t.modelFor(modelName)
 	if err != nil {
@@ -191,13 +224,49 @@ func (t *tool) run(ctx context.Context, input map[string]any) (string, bool) {
 		MaxTurns: ChildMaxTurns,
 		Out:      t.childOut(),
 		Events:   events,
+		Progress: &childProgress{outer: progress, id: id},
 	}
 	res := child.Run(ctx, &msgs)
 
-	if res.Failed || res.Interrupted {
-		return fmt.Sprintf("错误: 子代理失败: %s", TruncateReport(res.Answer)), true
+	report := TruncateReport(res.Answer)
+	truncated := TruncatedReport(res.Answer)
+	if res.Interrupted {
+		finalized = true
+		if progress != nil {
+			progress.Cancelled(id)
+		}
+		return fmt.Sprintf("错误: 子代理失败: %s", report), true
 	}
-	return TruncateReport(res.Answer), false
+	if res.Failed {
+		finalized = true
+		if progress != nil {
+			progress.Done(id, report, true, truncated)
+		}
+		return fmt.Sprintf("错误: 子代理失败: %s", report), true
+	}
+	finalized = true
+	if progress != nil {
+		progress.Done(id, report, false, truncated)
+	}
+	return report, false
+}
+
+// childProgress 把 agent 的轮次/工具节点转成带子代理编号的上报(#49)。
+type childProgress struct {
+	outer Progress
+	id    int
+}
+
+func (p *childProgress) TurnStart(turn int) {
+	if p.outer != nil {
+		p.outer.Turn(p.id, turn)
+	}
+}
+
+func (p *childProgress) ToolCalled(name string, input map[string]any) {
+	if p.outer != nil {
+		p.outer.Tool(p.id, name, input)
+	}
 }
 
 // modelFor 路由子模型:空名 = 主模型;具名 = config.LoadProvider + NewProvider。

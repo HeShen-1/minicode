@@ -48,6 +48,9 @@ type event struct {
 	Replaced        *span         `json:"replaced,omitempty"`
 	Messages        []llm.Message `json:"messages,omitempty"`
 	TodoItems       []todos.Item  `json:"todo_items,omitempty"` // #47:todo 事件载荷(jq 可读)
+	TaskID          int           `json:"task_id,omitempty"`    // #49:task_progress 摘要事件
+	TaskTurn        int           `json:"task_turn,omitempty"`
+	TaskSummary     string        `json:"task_summary,omitempty"`
 	// permission_decision 拍平列(仅该事件填写;Asked 用指针——false 也是数据)
 	AuditTool     string `json:"tool,omitempty"`
 	AuditAction   string `json:"action,omitempty"`
@@ -250,6 +253,15 @@ func (r *Recorder) Compact(from, to int, replacement []llm.Message) {
 		TS:       time.Now(),
 		Replaced: &span{From: from, To: to},
 		Messages: replacement,
+	})
+}
+
+// TaskProgress 记录一条子代理进度摘要(#49):节流由调用方负责(≥2s 一条),
+// 子会话自己的 JSONL 不变——这里只往主会话事件流加摘要。
+func (r *Recorder) TaskProgress(id, turn int, summary string) {
+	r.emit(event{
+		Type: "task_progress", TS: time.Now(),
+		TaskID: id, TaskTurn: turn, TaskSummary: summary,
 	})
 }
 

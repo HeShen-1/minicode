@@ -682,6 +682,20 @@ func TestLoadAgentCommandTimeout(t *testing.T) {
 	}
 }
 
+// #49:子代理实时进度缺省开,可显式关闭(关则只显示标题/收口)。
+func TestLoadUITaskProgress(t *testing.T) {
+	writeToml(t, "[ui]\n")
+	spec, err := LoadUI()
+	if err != nil || !spec.TaskProgress {
+		t.Fatalf("缺省应开, got %+v err=%v", spec, err)
+	}
+	writeToml(t, "[ui]\ntask_progress = false\n")
+	spec, err = LoadUI()
+	if err != nil || spec.TaskProgress {
+		t.Fatalf("显式关闭, got %+v err=%v", spec, err)
+	}
+}
+
 // #47:todo 工具缺省开,可显式关闭(关则不注册工具)。
 func TestLoadAgentTodoTool(t *testing.T) {
 	writeToml(t, "[agent]\n")

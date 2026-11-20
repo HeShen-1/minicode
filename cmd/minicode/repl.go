@@ -22,8 +22,8 @@ import (
 	"github.com/HeShen-1/minicode/internal/sessions"
 	"github.com/HeShen-1/minicode/internal/task"
 	"github.com/HeShen-1/minicode/internal/theme"
-	"github.com/HeShen-1/minicode/internal/tools"
 	"github.com/HeShen-1/minicode/internal/todos"
+	"github.com/HeShen-1/minicode/internal/tools"
 )
 
 // repl 与 eval 走同一条配置路径:LoadSecretEnv(兜底 env)→ config.Load(选 provider)
@@ -152,6 +152,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	// toolView/chrome 也提前到此处:newCommandHooks 必须在 toolset 之前绑到它,
 	// 否则 Started 回调拿不到刚落下的运行行。
 	toolView := newToolView(nil, src.Width, base)
+	toolView.SetTaskProgress(uiCfg.TaskProgress) // #49:[ui].task_progress
 	chrome := &replChrome{w: dynamicWriter{get: rs.out}, tool: toolView}
 	flow := &turnFlow{}
 	chrome.flow = flow
@@ -215,7 +216,8 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		MainModelNameGet: func() string { return *modelPtrMeta },
 		SessionsRoot:     sessions.Dir(),
 		ParentID:         func() string { return task.SessionID(rec.Path()) },
-		Out:              dynamicWriter{get: rs.out}, // #38:子代理进度行落 transcript 块,不旁路 stdout
+		Out:              dynamicWriter{get: rs.out},           // #38:子代理进度行落 transcript 块,不旁路 stdout
+		Progress:         newTaskProgressBridge(toolView, rec), // #49:嵌套进度块 + 主会话节流事件
 	}))
 	reg := tools.NewRegistry(parentTools...)
 	meta := sessions.CollectMeta()

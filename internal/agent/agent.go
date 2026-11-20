@@ -82,6 +82,14 @@ const (
 	PlanApproveExecute                       // 批准并执行:由 hook 切回用户原档
 )
 
+// ProgressSink 子代理过程上报口(#49):task 子代理把每轮/每工具的关键节点
+// 推给主会话做嵌套进度块。nil = 旧行为(只有最终报告),评测字节不变。
+// 接口长在消费方(agent),实现在 task 包。
+type ProgressSink interface {
+	TurnStart(turn int)
+	ToolCalled(name string, input map[string]any)
+}
+
 // PlanHook 在 plan 档下模型首次写 todo 时暂停,交用户三选审批(#47)。
 // 接口长在消费方(agent),实现在 REPL;nil = 不暂停(旧行为字节不变)。
 type PlanHook interface {
@@ -98,6 +106,7 @@ type Agent struct {
 	Opts     map[string]any // Generate 逃生舱参数(#18);nil = 全默认
 	Chrome   Chrome         // 进度行渲染器(主题);nil = 历史纯文本
 	PlanHook PlanHook       // plan 档 todo 审批暂停(#47);nil = 旧行为
+	Progress ProgressSink   // 子代理过程上报(#49);nil = 只有最终报告
 }
 
 // Run 处理一轮用户输入(非流式):就地扩展 messages(历史跨轮保留,模型唯一的记忆)。
@@ -132,6 +141,9 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 		res.Turns = turn
 		if a.Events != nil {
 			a.Events.TurnStart(turn)
+		}
+		if a.Progress != nil {
+			a.Progress.TurnStart(turn) // #49:子代理轮次进度
 		}
 		var gen llm.Result
 		var err error
@@ -199,6 +211,9 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 			// 历史纯文本格式逐字节不变(评测口径)。
 			if starter, ok := a.Chrome.(ToolStarter); ok {
 				starter.ToolStarted(tc.Name, tc.Input)
+			}
+			if a.Progress != nil {
+				a.Progress.ToolCalled(tc.Name, tc.Input) // #49:子代理工具摘要
 			}
 			start := time.Now()
 			decision := PlanNone
