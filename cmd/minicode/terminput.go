@@ -68,8 +68,9 @@ const (
 )
 
 // maxPasteRunes 单次粘贴的字数上限:终端漏发结束标记时兜底,
-// 不让一次故障把之后所有输入都吞进粘贴。
-const maxPasteRunes = 100_000
+// 不让一次故障把之后所有输入都吞进粘贴。至少 1M rune(远超 100KB),
+// 正常长粘贴不会因这个保险丝被截断(#36)。
+const maxPasteRunes = 1_000_000
 
 // maxEscLen 单个转义序列的最长字节数:垃圾字节流不会把解析器挂在 esc 态。
 const maxEscLen = 32
@@ -374,6 +375,9 @@ func (p *inputParser) stepPaste() (int, *inputEvent) {
 func (p *inputParser) addPaste(content []byte) *inputEvent {
 	s := bytes.ReplaceAll(content, []byte("\r\n"), []byte("\n"))
 	s = bytes.ReplaceAll(s, []byte("\r"), []byte("\n"))
+	// 粘贴内容里混入的开始标记不是文本:剥掉,免得裸 ESC 序列污染缓冲/回显。
+	// 结束标记由 stepPaste 当作分隔符消费,不会走到这里(#36)。
+	s = bytes.ReplaceAll(s, []byte(pasteStart), nil)
 	if len(s) == 0 {
 		return nil
 	}

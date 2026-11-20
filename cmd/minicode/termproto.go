@@ -1,0 +1,66 @@
+// termproto.go — TTY 终端协议协商(#36)。
+//
+// terminput.go 已经能解析 bracketed paste 与 kitty/modifyOtherKeys 的
+// Shift+Enter,但此前从没开启过——真机上多行粘贴被逐行当 Enter 提交,
+// Shift+Enter 也只有 Alt+Enter 兜底。这里补最小的开启/关闭序列:
+// TTY cbreak 成功后开,退出/信号/错误经 lineSource.Restore 关,且幂等。
+// 不支持的终端按约定忽略未知序列,不报错、不阻塞。
+package main
+
+import (
+	"io"
+	"sync"
+)
+
+const (
+	pasteEnable  = "\x1b[?2004h"
+	pasteDisable = "\x1b[?2004l"
+
+	// kitty keyboard protocol:push 一个增强标志位,退出弹栈。
+	kittyEnable  = "\x1b[>1u"
+	kittyDisable = "\x1b[<u"
+
+	// xterm modifyOtherKeys:2 = 修饰键编码开,0 = 恢复。
+	modifyEnable  = "\x1b[>4;2m"
+	modifyDisable = "\x1b[>4;0m"
+)
+
+// terminalProtocol 持有开启状态,保证「只开一次、只关一次」。
+// 重复 Restore(REPL defer + 读循环 defer 都会调)只发一次关闭序列。
+type terminalProtocol struct {
+	mu  sync.Mutex
+	out io.Writer
+	on  bool
+}
+
+func newTerminalProtocol(out io.Writer) *terminalProtocol {
+	return &terminalProtocol{out: out}
+}
+
+// Enable 向 stdout 写开启序列。非 TTY 不构造本对象,零输出。
+func (p *terminalProtocol) Enable() {
+	if p == nil || p.out == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.on {
+		return
+	}
+	p.on = true
+	_, _ = io.WriteString(p.out, pasteEnable+kittyEnable+modifyEnable)
+}
+
+// Disable 关闭协议并弹栈:先键盘协议后 paste,退出后终端回到默认输入模式。
+func (p *terminalProtocol) Disable() {
+	if p == nil || p.out == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.on {
+		return
+	}
+	p.on = false
+	_, _ = io.WriteString(p.out, modifyDisable+kittyDisable+pasteDisable)
+}
