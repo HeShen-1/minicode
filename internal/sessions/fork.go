@@ -1,0 +1,166 @@
+package sessions
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/HeShen-1/minicode/internal/llm"
+)
+
+// sessionIDFromPath 文件名 stem 即会话 id(--resume 用)。
+func sessionIDFromPath(path string) string {
+	return strings.TrimSuffix(filepath.Base(path), ".jsonl")
+}
+
+// Fork 把当前事件流整份复制到一个新会话文件,并把记录器切到新文件(#52)。
+// 当前会话至此为止;后续事件全部写进分叉,两份文件都可由 --resume 完整重放。
+func (r *Recorder) Fork() (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.f == nil || r.path == "" {
+		return "", errors.New("会话尚未打开,没有可分叉的历史")
+	}
+	if err := r.f.Sync(); err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(r.path)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Dir(r.path)
+	stem := sessionIDFromPath(r.path)
+	newBase := fmt.Sprintf("%s-fork-%s.jsonl", stem, time.Now().Format("150405"))
+	nf, newPath, err := r.openExclusive(dir, newBase)
+	if err != nil {
+		return "", err
+	}
+	if _, err := nf.Write(data); err != nil {
+		nf.Close()
+		return "", err
+	}
+	if err := nf.Sync(); err != nil {
+		nf.Close()
+		return "", err
+	}
+	old := r.f
+	r.f, r.path = nf, newPath
+	if old != nil {
+		old.Close()
+	}
+	return sessionIDFromPath(newPath), nil
+}
+
+// Latest 返回本项目最近开始的会话 id(#52 --continue);无会话返回空串。
+func Latest(root, cwd string) string {
+	rows, err := List(root, cwd)
+	if err != nil || len(rows) == 0 {
+		return ""
+	}
+	return rows[0].ID // List 已按 StartedAt 新→旧排序
+}
+
+// Filter 按前缀 + 子序列(fuzzy)过滤会话列表(#52 /resume 子框内即时过滤)。
+// 空 query 返回原列表;匹配 ID 或摘要(大小写不敏感)。
+func Filter(rows []SessionInfo, query string) []SessionInfo {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return rows
+	}
+	var out []SessionInfo
+	for _, r := range rows {
+		id, summary := strings.ToLower(r.ID), strings.ToLower(r.Summary)
+		if strings.HasPrefix(id, q) || strings.HasPrefix(summary, q) ||
+			fuzzySubsequence(id, q) || fuzzySubsequence(summary, q) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func fuzzySubsequence(s, q string) bool {
+	i := 0
+	for _, r := range s {
+		if i < len(q) && r == rune(q[i]) {
+			i++
+		}
+		if i == len(q) {
+			return true
+		}
+	}
+	return i == len(q)
+}
+
+// Preview 返回 3 行摘要(#52 /resume 选中项底部预览):首问 / 最近一问一答 / 轮数与时间/模型。
+func Preview(root, cwd, id string) []string {
+	path, err := ResolvePath(root, cwd, id)
+	if err != nil {
+		return nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	var first, lastUser, lastAnswer, model string
+	var started time.Time
+	var turns int
+	for sc.Scan() {
+		var ev event
+		if json.Unmarshal(sc.Bytes(), &ev) != nil {
+			continue
+		}
+		switch {
+		case ev.Type == "session_meta":
+			model, started = ev.Model, zeroIfNil(ev.StartedAt)
+		case ev.Type == "turn_end":
+			turns++
+		case ev.Type == "message" && ev.Message != nil && ev.Message.Role == "user":
+			if text := firstBlockText(*ev.Message); text != "" {
+				if first == "" {
+					first = text
+				}
+				lastUser = text
+			}
+		case ev.Type == "message" && ev.Message != nil && ev.Message.Role == "assistant":
+			if text := firstBlockText(*ev.Message); text != "" {
+				lastAnswer = text
+			}
+		}
+	}
+	clip := func(s string) string {
+		r := []rune(s)
+		if len(r) > 60 {
+			return string(r[:60]) + "…"
+		}
+		return s
+	}
+	return []string{
+		"首问: " + clip(first),
+		"近问: " + clip(lastUser) + " → " + clip(lastAnswer),
+		fmt.Sprintf("轮数 %d · %s · %s", turns, started.Format("01-02 15:04"), model),
+	}
+}
+
+func zeroIfNil(t *time.Time) time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return *t
+}
+
+func firstBlockText(m llm.Message) string {
+	for _, b := range m.Blocks {
+		if b.Type == llm.BlockText && strings.TrimSpace(b.Text) != "" {
+			return strings.TrimSpace(b.Text)
+		}
+	}
+	return ""
+}

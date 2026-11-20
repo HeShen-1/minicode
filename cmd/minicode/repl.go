@@ -159,6 +159,16 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	rs.tool = toolView
 	src.SetToolToggle(toolView.Toggle)
 	src.diffViewer = func(text string) { runDiffViewerText(scr, src, text) } // #50:权限模态看全文
+	if bx != nil {
+		bx.SetPickerPreview(sessionPickerPreview) // #52:/resume 选中项 3 行预览
+	}
+	src.pickerType = func(text string) { // #52:子框内打字即时过滤(只针对 /resume)
+		if bx == nil || bx.PickerPrefix() != "/resume " {
+			return
+		}
+		resumeFilter += text
+		bx.OpenPicker(sessionPickerRows(), sessionPickerIDs(), "/resume ")
+	}
 	agentCfg, err := config.LoadAgent()
 	if err != nil {
 		return fmt.Errorf("agent 配置: %w", err)
@@ -477,6 +487,33 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		return fmt.Sprintf("已重做一问,历史恢复到 %d 条消息(turn %d)。", len(messages), status.Turn)
 	}
 	slash.undo, slash.redo = doUndo, doRedo
+	// #52:续最近会话 / 分叉当前历史。
+	slash.doContinue = func() string {
+		id := sessions.Latest(sessions.Dir(), base)
+		if id == "" {
+			return "没有可续的会话。"
+		}
+		if err := resumeInto(scr.writer(), &messages, reads, base, id); err != nil {
+			return "续聊失败: " + err.Error()
+		}
+		undoStack, redoStack = rewindStack{}, rewindStack{}
+		if path, e := sessions.ResolvePath(sessions.Dir(), base, id); e == nil {
+			if f, e := os.Open(path); e == nil {
+				if items, e := sessions.TodoState(f); e == nil {
+					todoStore.Load(items)
+				}
+				f.Close()
+			}
+		}
+		return fmt.Sprintf("已续最近会话 %s(重建 %d 条历史)。", id, len(messages))
+	}
+	slash.doFork = func() string {
+		id, err := rec.Fork()
+		if err != nil {
+			return "分叉失败: " + err.Error()
+		}
+		return fmt.Sprintf("已分叉为新会话 %s(完整复制事件流,原会话不变);用 minicode --resume %s 继续。", id, id)
+	}
 
 	// #48:退出前若有活后台任务,确认杀掉还是孤儿化。所有退出出口统一走这里。
 	exitWithTasks := func() {

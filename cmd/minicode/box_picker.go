@@ -4,9 +4,10 @@ package main
 
 // pickerState 候选子框状态:传给 renderBoxRows(纯渲染)。
 type pickerState struct {
-	open  bool
-	sel   int
-	items []string
+	open    bool
+	sel     int
+	items   []string
+	preview []string // #52:选中项底部 3 行摘要
 }
 
 // gaugeState 横版数轴状态:传给 renderBoxRows(纯渲染)。
@@ -51,6 +52,13 @@ func (b *inputBox) PickerMove(d int) {
 	b.pickerSel = ((b.pickerSel+d)%n + n) % n // 回绕(#33 反馈)
 }
 
+// PickerPrefix 当前子框的命令前缀(#52:只对 /resume 子框开打字过滤)。
+func (b *inputBox) PickerPrefix() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.pickerPrefix
+}
+
 // PickerPick 取选中值并收框;子框没开 ok=false。
 func (b *inputBox) PickerPick() (string, bool) {
 	b.mu.Lock()
@@ -71,7 +79,18 @@ func (b *inputBox) pickerStateOf() pickerState {
 	if b.pickerSel >= len(b.pickerItems) {
 		b.pickerSel = len(b.pickerItems) - 1
 	}
-	return pickerState{open: true, sel: b.pickerSel, items: b.pickerItems}
+	ps := pickerState{open: true, sel: b.pickerSel, items: b.pickerItems}
+	if b.pickerPreview != nil {
+		ps.preview = b.pickerPreview(b.pickerSel)
+	}
+	return ps
+}
+
+// SetPickerPreview 注入选中项预览回调(#52:/resume 的 3 行摘要)。
+func (b *inputBox) SetPickerPreview(fn func(int) []string) {
+	b.mu.Lock()
+	b.pickerPreview = fn
+	b.mu.Unlock()
 }
 
 // CycleSel Tab cycles through candidates(#33): selection wraps and returns the selected full name.

@@ -36,12 +36,20 @@ func main() {
 				return err
 			}
 			resumeID, _ := cmd.Flags().GetString("resume")
+			continueFlag, _ := cmd.Flags().GetBool("continue")
+			if continueFlag && resumeID == "" { // #52:-c 续本项目最近会话
+				resumeID = sessions.Latest(sessions.Dir(), config.BaseDir())
+				if resumeID == "" {
+					fmt.Fprintln(os.Stderr, "没有可续的会话,开新会话。")
+				}
+			}
 			themeFlag, _ := cmd.Flags().GetString("theme")
 			return repl(mode, resumeID, themeFlag)
 		},
 	}
 	root.Flags().String("mode", "default", "权限档位: default|work|plan|yolo")
 	root.Flags().StringP("resume", "r", "", "恢复历史会话(id 见 minicode sessions,可用唯一前缀)")
+	root.Flags().BoolP("continue", "c", false, "续本项目最近会话(同 REPL /continue)")
 	root.Flags().String("theme", "", "主题: plain|phosphor|paperwhite|spectrum|自定义名(覆盖 .minicode.toml 的 theme 键)")
 	root.AddCommand(&cobra.Command{
 		Use:   "eval",
@@ -254,28 +262,42 @@ func contextWindowFor(model string, configured int) int {
 
 // listSessions 会话列表:sessions 子命令的输出。一行 = 时间 + id + 首问摘要,
 // 时间与摘要取自文件内 session_meta / 首条 user 消息(真值),不信任文件名。
-// sessionPickerRows /resume 子框候选行(#33):时间 + 摘要一行。
-func sessionPickerRows() []string {
-	rows, _ := sessions.List(sessions.Dir(), config.BaseDir())
-	out := make([]string, 0, len(rows))
-	for _, r := range rows {
+// resumeFilter #52:/resume 子框内输入的过滤词(前缀 + fuzzy)。
+var resumeFilter string
+
+// sessionPicker /resume 候选行 + 同序 ID + 每项 3 行预览(#52):一次解析避免错位。
+func sessionPicker() (rows, ids []string, previews [][]string) {
+	all, _ := sessions.List(sessions.Dir(), config.BaseDir())
+	filtered := sessions.Filter(all, resumeFilter)
+	rows, ids, previews = make([]string, 0, len(filtered)), make([]string, 0, len(filtered)), make([][]string, 0, len(filtered))
+	for _, r := range filtered {
 		ts := r.StartedAt.Format("01-02 15:04")
 		if r.StartedAt.IsZero() {
 			ts = "-----"
 		}
-		out = append(out, ts+"  "+displaySummary(r.Summary))
+		rows = append(rows, ts+"  "+displaySummary(r.Summary))
+		ids = append(ids, r.ID)
+		previews = append(previews, sessions.Preview(sessions.Dir(), config.BaseDir(), r.ID))
 	}
-	return out
+	return
 }
 
-// sessionPickerIDs 与候选行同序的会话 ID(PickerPick 的返回值)。
+func sessionPickerRows() []string {
+	rows, _, _ := sessionPicker()
+	return rows
+}
+
 func sessionPickerIDs() []string {
-	rows, _ := sessions.List(sessions.Dir(), config.BaseDir())
-	ids := make([]string, 0, len(rows))
-	for _, r := range rows {
-		ids = append(ids, r.ID)
-	}
+	_, ids, _ := sessionPicker()
 	return ids
+}
+
+func sessionPickerPreview(sel int) []string {
+	_, _, previews := sessionPicker()
+	if sel >= 0 && sel < len(previews) {
+		return previews[sel]
+	}
+	return nil
 }
 
 // exportMarkdown 会话导出为 markdown 文件(/export,#33):角色分节,
@@ -438,6 +460,8 @@ type slashState struct {
 	tasks      *tools.BackgroundJobs    // #48:后台任务表(/tasks 面板、退出确认)
 	undo       func() string            // #51:撤销一问,返回提示文案
 	redo       func() string            // #51:重做一问
+	doContinue func() string            // #52:续最近会话
+	doFork     func() string            // #52:分叉当前历史
 }
 
 // resumeInto 就地重建历史会话(--resume 与 /resume 共用一条语义):只重建
@@ -564,6 +588,7 @@ func runSlash(q string, st *slashState) bool {
 		return true
 	case "/sessions":
 		// 子框选择(#33):选中即续聊,同 /resume 语义
+		resumeFilter = "" // #52:每次打开重置过滤词
 		if st.box != nil {
 			if rows := sessionPickerRows(); len(rows) > 0 {
 				st.box.OpenPicker(rows, sessionPickerIDs(), "/resume ")
@@ -608,6 +633,17 @@ func runSlash(q string, st *slashState) bool {
 			fmt.Fprintf(st.out, "统计读取失败: %v\n", err)
 		}
 		return true
+	case "/continue", "/fork":
+		msg := ""
+		if q == "/continue" && st.doContinue != nil {
+			msg = st.doContinue()
+		} else if q == "/fork" && st.doFork != nil {
+			msg = st.doFork()
+		}
+		if msg != "" {
+			fmt.Fprintln(st.out, msg)
+		}
+		return true
 	case "/undo", "/redo":
 		msg := ""
 		if q == "/undo" && st.undo != nil {
@@ -635,6 +671,7 @@ func runSlash(q string, st *slashState) bool {
 	case "/resume":
 		// 子框选择(#33):只挂 box 即开——提交路径已收框,loop-top 的
 		// DrawPromptBox 会带着子框重新画;Esc 取消,Enter 取 ID。
+		resumeFilter = "" // #52:每次打开重置过滤词
 		if st.box != nil {
 			if rows := sessionPickerRows(); len(rows) > 0 {
 				st.box.OpenPicker(rows, sessionPickerIDs(), "/resume ")

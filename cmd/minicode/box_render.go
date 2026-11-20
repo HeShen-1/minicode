@@ -244,6 +244,11 @@ func renderBox(th theme.Theme, width int, in boxInput) boxView {
 		}
 	}
 
+	// #52:选中项预览(最多 3 行):/resume 的首问/近问/轮数时间模型。
+	for _, l := range in.picker.preview {
+		rows = append(rows, border.Render(cs.v)+" "+dim(th).Render(fitTail(l, inner))+" "+border.Render(cs.v))
+	}
+
 	// 框底上下文键位行(#42):内容从键位表派生,空缓冲显示「? 快捷键」。
 	if in.keyHint != "" {
 		rows = append(rows, border.Render(cs.v)+" "+fitTail(in.keyHint, inner)+" "+border.Render(cs.v))

@@ -29,29 +29,30 @@ func (b *inputBox) SetLayout(alt *altLayout, trans *transcript, vis int) {
 
 // inputBox 有状态壳:记住屏上物理行数,串行化读/主两个 goroutine 的画框动作。
 type inputBox struct {
-	mu           sync.Mutex
-	out          io.Writer
-	width        func() int  // 终端宽探测(测试注入假实现)
-	vis          int         // 可视行数预算(菜单/子框窗口高度,#33);0=未探测
-	statusText   string      // 状态行快照(#33):主 goroutine 算好文本存这,读 goroutine 只读(闭包直读 statusState 有数据竞争)
-	hint         string      // 一次性提示(#41):两段式 Ctrl-C 的「再按退出」,随框重画,超时清空
-	statusSnap   statusState // 渲染 statusText 时的状态快照(effort 动效 ticker 复算用,#33)
-	snapW        int
-	th           theme.Theme
-	height       int
-	active       bool
-	prevUp       int  // cursor rest rows above last row (redraw pre-move math)
-	menuSel      int  // slash menu selection (#33)
-	menuClosed   bool // menu collapsed by Esc (#33)
-	pickerOpen   bool
-	pickerSel    int
-	pickerItems  []string // 候选行(展示用)
-	pickerVals   []string // 与候选行同序的取值
-	pickerPrefix string   // 选中后拼命令的前缀(/theme | /resume )
-	gaugeOpen    bool     // effort 横版数轴(#33)
-	gaugeSel     int
-	gaugeItems   []string
-	gaugePrefix  string
+	mu            sync.Mutex
+	out           io.Writer
+	width         func() int  // 终端宽探测(测试注入假实现)
+	vis           int         // 可视行数预算(菜单/子框窗口高度,#33);0=未探测
+	statusText    string      // 状态行快照(#33):主 goroutine 算好文本存这,读 goroutine 只读(闭包直读 statusState 有数据竞争)
+	hint          string      // 一次性提示(#41):两段式 Ctrl-C 的「再按退出」,随框重画,超时清空
+	statusSnap    statusState // 渲染 statusText 时的状态快照(effort 动效 ticker 复算用,#33)
+	snapW         int
+	th            theme.Theme
+	height        int
+	active        bool
+	prevUp        int  // cursor rest rows above last row (redraw pre-move math)
+	menuSel       int  // slash menu selection (#33)
+	menuClosed    bool // menu collapsed by Esc (#33)
+	pickerOpen    bool
+	pickerSel     int
+	pickerItems   []string           // 候选行(展示用)
+	pickerVals    []string           // 与候选行同序的取值
+	pickerPreview func(int) []string // #52:/resume 选中项 3 行预览回调
+	pickerPrefix  string             // 选中后拼命令的前缀(/theme | /resume )
+	gaugeOpen     bool               // effort 横版数轴(#33)
+	gaugeSel      int
+	gaugeItems    []string
+	gaugePrefix   string
 	// alt-screen 固定布局(用户 2026-11-19 选 C):非 nil 时输入框绝对定位在
 	// 底部保留区,输出走滚动区;nil = 老 line-mode 相对光标序列。
 	alt     *altLayout

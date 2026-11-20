@@ -39,6 +39,7 @@ type lineSource struct {
 	todos       chan struct{}     // #47:Ctrl-T todo 全屏面板;容量 1
 	diffViewReq chan string       // #50:权限模态「查看完整 diff」请求(agent goroutine 消费)
 	diffViewer  func(string)      // #50:全屏 diff 查看器回调(由 repl 注入,持有 screen)
+	pickerType  func(string)      // #52:子框内打字即时过滤(/resume),由 repl 注入
 	restore     func()            // TTY 时还原 termios;非 TTY(或 cbreak 失败)为 nil → Scanner 路径
 	proto       *terminalProtocol // TTY 时开启/关闭 bracketed paste 与增强键盘协议(#36)
 	gate        *readerGate       // 读循环让位闸(#45/#43 评审 P1):$EDITOR 独占 stdin 期间不再抢键
@@ -401,6 +402,11 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 		switch e.Kind {
 		case evEcho, evErase:
 			s.disarmExit() // #41:一打字就撤销退出守卫,提示随之消失
+			if s.box != nil && s.box.IsActive() && s.box.PickerActive() &&
+				s.pickerType != nil && e.Kind == evEcho && len(e.Text) == 1 {
+				s.pickerType(e.Text) // #52:子框内输入即过滤,字符不进缓冲
+				continue
+			}
 			if s.box != nil && s.box.IsActive() {
 				s.mu.Lock()
 				buf, cur := s.parser.View()
