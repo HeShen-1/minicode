@@ -67,6 +67,12 @@ func decideExecute(mode Mode, rules Rules, req Request) (Decision, string) {
 	}
 }
 
+// DenyMatch 报告命令是否命中 deny_commands 规则(词边界前缀)。供用户主动
+// 发起的 ! shell 模式做纵深防御:不问权限,但 deny 规则照拒。
+func DenyMatch(rules Rules, command string) (string, bool) {
+	return matchCommandRule(rules.DenyCommands, command)
+}
+
 // matchCommandRule 前缀规则匹配(词边界):命令(段)等于规则,或以规则+空白开头。
 // 词边界防 "ls" 规则误中 "lsblk";返回命中的规则便于报错定位。
 func matchCommandRule(ruleList []string, text string) (string, bool) {

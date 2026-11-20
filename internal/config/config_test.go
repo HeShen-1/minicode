@@ -574,3 +574,92 @@ func TestLoadUIResizeDebounce(t *testing.T) {
 		t.Fatalf("负值应点名报错, got %v", err)
 	}
 }
+
+// #46:标题/链接缺省开、bell 缺省 always;可显式关,非法 bell 点名报错。
+func TestLoadUINotifications(t *testing.T) {
+	writeToml(t, "[ui]\n")
+	spec, err := LoadUI()
+	if err != nil || !spec.SetTitle || !spec.Hyperlinks || spec.Bell != "always" {
+		t.Fatalf("缺省, got %+v err=%v", spec, err)
+	}
+	writeToml(t, "[ui]\nset_title = false\nhyperlinks = false\nbell = \"never\"\n")
+	spec, err = LoadUI()
+	if err != nil || spec.SetTitle || spec.Hyperlinks || spec.Bell != "never" {
+		t.Fatalf("显式关闭, got %+v err=%v", spec, err)
+	}
+	writeToml(t, "[ui]\nbell = \"loud\"\n")
+	if _, err := LoadUI(); err == nil || !strings.Contains(err.Error(), "bell") {
+		t.Fatalf("非法 bell 应点名报错, got %v", err)
+	}
+}
+
+// #44A/#44B:附件上限缺省 32768,! shell 缺省开、可显式关。
+func TestLoadUIAtAndBang(t *testing.T) {
+	writeToml(t, "[ui]\n")
+	spec, err := LoadUI()
+	if err != nil || spec.AtAttachMax != DefaultAtAttachMaxBytes || !spec.BangShell {
+		t.Fatalf("缺省, got at=%d bang=%v err=%v", spec.AtAttachMax, spec.BangShell, err)
+	}
+	writeToml(t, "[ui]\nat_attach_max_bytes = 1024\nbang_shell = false\n")
+	spec, err = LoadUI()
+	if err != nil || spec.AtAttachMax != 1024 || spec.BangShell {
+		t.Fatalf("显式配置, got at=%d bang=%v err=%v", spec.AtAttachMax, spec.BangShell, err)
+	}
+}
+
+// [ui].show_key_hints(#42):缺省 true,显式 false 关闭框底键位行。
+func TestLoadUIShowKeyHints(t *testing.T) {
+	writeToml(t, "[ui]\n")
+	spec, err := LoadUI()
+	if err != nil || !spec.ShowKeyHints {
+		t.Fatalf("缺省应 true, got %v err=%v", spec.ShowKeyHints, err)
+	}
+	writeToml(t, "[ui]\nshow_key_hints = false\n")
+	spec, err = LoadUI()
+	if err != nil || spec.ShowKeyHints {
+		t.Fatalf("显式 false 应关闭, got %v err=%v", spec.ShowKeyHints, err)
+	}
+}
+
+// [ui].paste_fold_min_lines(#40):缺省=5,显式 0=关闭,负值点名报错。
+func TestLoadUIPasteFoldMin(t *testing.T) {
+	writeToml(t, "[ui]\n")
+	spec, err := LoadUI()
+	if err != nil || spec.PasteFoldMin != DefaultPasteFoldMin {
+		t.Fatalf("缺省应为 5, got %d err=%v", spec.PasteFoldMin, err)
+	}
+
+	writeToml(t, "[ui]\npaste_fold_min_lines = 0\n")
+	spec, err = LoadUI()
+	if err != nil || spec.PasteFoldMin != 0 {
+		t.Fatalf("显式 0 应关闭, got %d err=%v", spec.PasteFoldMin, err)
+	}
+
+	writeToml(t, "[ui]\npaste_fold_min_lines = 12\n")
+	spec, err = LoadUI()
+	if err != nil || spec.PasteFoldMin != 12 {
+		t.Fatalf("want 12, got %d err=%v", spec.PasteFoldMin, err)
+	}
+
+	writeToml(t, "[ui]\npaste_fold_min_lines = -1\n")
+	if _, err := LoadUI(); err == nil || !strings.Contains(err.Error(), "paste_fold_min_lines") {
+		t.Fatalf("负值应点名报错, got %v", err)
+	}
+}
+
+// [ui].exit_guard_ms(#41):两段式 Ctrl-C 窗口可配,负值点名报错。
+func TestLoadUIExitGuardMs(t *testing.T) {
+	writeToml(t, "[ui]\nexit_guard_ms = 1500\n")
+	spec, err := LoadUI()
+	if err != nil {
+		t.Fatalf("合法配置不该报错: %v", err)
+	}
+	if spec.ExitGuardMs != 1500 {
+		t.Fatalf("want 1500, got %d", spec.ExitGuardMs)
+	}
+
+	writeToml(t, "[ui]\nexit_guard_ms = -1\n")
+	if _, err := LoadUI(); err == nil || !strings.Contains(err.Error(), "exit_guard_ms") {
+		t.Fatalf("负值应点名报错, got %v", err)
+	}
+}

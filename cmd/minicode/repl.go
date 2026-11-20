@@ -69,6 +69,16 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	if uierr != nil {
 		return fmt.Errorf("ui 配置: %w", uierr)
 	}
+	src.SetExitGuard(time.Duration(uiCfg.ExitGuardMs) * time.Millisecond) // #41:两段式 Ctrl-C 窗口
+	src.SetPasteFoldMin(uiCfg.PasteFoldMin)                               // #40:粘贴折叠阈值(0 = 关闭)
+	keyHintsEnabled = uiCfg.ShowKeyHints                                  // #42:框底键位行开关
+	nt := newNotifier(scr.writer(), src.IsTTY())                          // #46
+	nt.titleOn, nt.bell = uiCfg.SetTitle, uiCfg.Bell
+	setLinkContext(base, src.IsTTY() && uiCfg.Hyperlinks) // #46:OSC 8
+	src.notify = nt
+	if src.IsTTY() {
+		defer nt.RestoreTitle() // 退出恢复启动标题快照(无快照设空)
+	}
 	var rz *resizer
 	var resized <-chan struct{}
 	if src.IsTTY() {
@@ -89,6 +99,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		bx = newInputBox(scr.writer(), src.Width)
 		bx.vis = src.Height() // 菜单/子框窗口行数预算(#33):全屏给全高
 		bx.frame = scr
+		bx.SetFiles(scanFileIndex(base, 4000)) // #44A:@ 补全文件索引,启动扫一次
 		src.EnableBox(bx)
 	}
 	// 固定布局装配(#35/#37/#38)收在 replScreen:alt 进出、transcript 视图、
@@ -218,6 +229,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	// 闭包读 bannerInfo,不再各记一份)。line-mode 也建 transcript——矮屏期间
 	// 的输出同样记块,窗口长高后 repaint 完整重放,不丢字(#35)。
 	rs.header = func() string { return altLayout{}.headerText(bannerInfo.Model, bannerInfo.DirShort) }
+	nt.SetTitle(bannerInfo.Model, bannerInfo.DirShort) // #46:启动设标题
 	rs.start()
 	if rs.trans != nil {
 		rs.trans.writeLines(statusTheme.BannerLines(bannerInfo))
@@ -287,7 +299,8 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		}()
 		defer close(stopTick)
 	}
-	messages := []llm.Message{} // 跨轮历史:模型唯一的记忆
+	messages := []llm.Message{}                   // 跨轮历史:模型唯一的记忆
+	shell := shellState{enabled: uiCfg.BangShell} // #44B
 	quit := false
 	if resumeID != "" {
 		// --resume(#19):只重建对话,不重跑工具副作用(与 /resume 同一条语义)。
@@ -355,6 +368,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			bannerInfo.Model = curSel.Model // 横幅/状态页同源(评审 minor)
 			bannerInfo.Provider = curSel.Name
 			fmt.Fprintf(cmdOut, "模型已切换: %s(provider=%s)\n", curSel.Model, curSel.Name)
+			nt.SetTitle(curSel.Model, displayCwd(base)) // #46:热切刷新标题
 			refreshBoxStatus()
 		},
 		listModels: func() ([]string, error) { // /model 无参候选(#33 反馈轮 11)
@@ -363,56 +377,91 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		doCompact: func() { // /compact(#33):模型摘要替换旧历史
 			history.CompactNow(context.Background(), ag.Model, &messages, cmdOut, rec)
 		},
-		effort:   &status.Effort,
-		src:      src,
-		scr:      scr,
-		layout:   rs, // 查看器返回后重画 REPL(#37:viewer 进出与 REPL 同一出口)
-		info:     &bannerInfo,
-		statusSt: &status,
-		banner:   func() { rs.reprintTheme(bannerInfo) },
+		effort:     &status.Effort,
+		src:        src,
+		scr:        scr,
+		layout:     rs, // 查看器返回后重画 REPL(#37:viewer 进出与 REPL 同一出口)
+		info:       &bannerInfo,
+		statusSt:   &status,
+		banner:     func() { rs.reprintTheme(bannerInfo) },
+		clearQueue: func() { src.ClearQueue() },                                   // #44C
+		setTitle:   func() { nt.SetTitle(bannerInfo.Model, bannerInfo.DirShort) }, // #46
 	}
 
+	pending := ""
 	for {
-		// 回到等输入态只从这一个出口重绘(Review #12/#13)。框形态(#31)
-		// 走 DrawPromptBox(自带主题快照与光标控制,写经单一 Screen,#37);
-		// 行形态的主题化提示词也经 Screen:非 TTY 剥色,
-		// plain 本就无色、逐字节不变。
-		if src.UseBox() {
-			// Fresh placement \n handled inside DrawPrompt (only when box not on screen):
-			// 新落位的换行收进 DrawPrompt(仅框不在屏时);shift+tab 回环是纯重画,
-			// 在这里补换行会每按一次把整框下推一行、顶边框叠一层(实机截图 9)
-			src.DrawPromptBox()
-		} else {
-			fmt.Fprint(scr.writer(), replPrompt(src))
-		}
 		var line string
-		select {
-		case l, ok := <-lines:
-			if !ok {
-				fmt.Fprintln(scr.writer(), "\n"+statusTheme.RenderExit())
-				return nil
+		if pending != "" { // #44C:回合结束自动取队头作为下一问,跳过等输入
+			line, pending = pending, ""
+		} else {
+			// 回到等输入态只从这一个出口重绘(Review #12/#13)。框形态(#31)
+			// 走 DrawPromptBox(自带主题快照与光标控制,写经单一 Screen,#37);
+			// 行形态的主题化提示词也经 Screen:非 TTY 剥色,
+			// plain 本就无色、逐字节不变。
+			if src.UseBox() {
+				// Fresh placement \n handled inside DrawPrompt (only when box not on screen):
+				// 新落位的换行收进 DrawPrompt(仅框不在屏时);shift+tab 回环是纯重画,
+				// 在这里补换行会每按一次把整框下推一行、顶边框叠一层(实机截图 9)
+				src.DrawPromptBox()
+			} else {
+				fmt.Fprint(scr.writer(), replPrompt(src))
 			}
-			line = l
-		case <-modeKeys: // Shift+Tab(#24):default → work → plan → yolo 循环,即时生效
-			status.Mode = permission.NextMode(gate.Mode())
-			gate.SetMode(status.Mode)
-			refreshBoxStatus()
-			continue
-		case cmd := <-picks: // 子框选中(#33 /resume、/theme):取到的已是完整命令
-			if cmd != "" {
-				runSlash(cmd, slash)
-				if quit {
+			select {
+			case l, ok := <-lines:
+				if !ok {
+					fmt.Fprintln(scr.writer(), "\n"+statusTheme.RenderExit())
 					return nil
 				}
+				line = l
+			case <-modeKeys: // Shift+Tab(#24):default → work → plan → yolo 循环,即时生效
+				status.Mode = permission.NextMode(gate.Mode())
+				gate.SetMode(status.Mode)
+				refreshBoxStatus()
+				continue
+			case cmd := <-picks: // 子框选中(#33 /resume、/theme):取到的已是完整命令
+				if cmd != "" {
+					runSlash(cmd, slash)
+					if quit {
+						return nil
+					}
+				}
+				continue
+			case <-sig:
+				src.ClearBox() // 等待输入时 Ctrl-C:框退场不留残影
+				fmt.Fprintln(scr.writer(), "\n(已中断退出)")
+				return nil
+			case <-resized: // 改窗:重算几何/滚动区/折行/输入框(#35)
+				rs.resize()
+				continue
+			case <-src.Exits(): // #41:两段式 Ctrl-C 二次确认;统一收尾走 defer scr.Teardown
+				src.ClearBox()
+				fmt.Fprintln(scr.writer(), "\n(已退出)")
+				return nil
+			case <-src.Redraws(): // #41:Ctrl-L 整屏重画(不丢历史/草稿/回看位置)
+				rs.redraw()
+				continue
+			case <-src.Helps(): // #42:? 快捷键面板(overlay,复用查看器机制)
+				runKeyPanel(scr, src)
+				rs.resumeViewer()
+				continue
+			case <-src.Viewers(): // #43:空闲 Ctrl-O 全场 transcript 查看器
+				if rs.inAlt() {
+					runTranscriptViewer(scr, src, rs.trans, rs.tool)
+					rs.resumeViewer()
+				}
+				continue
+			case <-src.Scrollbacks(): // #43:[ 之后会话转 line-mode
+				rs.leaveAlt()
+				continue
+			case <-src.Editors(): // #45:Ctrl-G 外部编辑器改写缓冲
+				src.ClearBox() // 让编辑器独占终端
+				src.SuspendReader()
+				if text, ok := openInputEditor(src.Current(), scr.writer()); ok {
+					src.SetBufferText(text) // 整块替换,记为一步撤销
+				}
+				src.ResumeReader()
+				continue // 回到循环顶重画框
 			}
-			continue
-		case <-sig:
-			src.ClearBox() // 等待输入时 Ctrl-C:框退场不留残影
-			fmt.Fprintln(scr.writer(), "\n(已中断退出)")
-			return nil
-		case <-resized: // 改窗:重算几何/滚动区/折行/输入框(#35)
-			rs.resize()
-			continue
 		}
 		q := strings.TrimSpace(line)
 		if q == "" {
@@ -428,10 +477,40 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			}
 			continue
 		}
-		rec.Open(meta, q) // 首问定文件名并写 session_meta;后续调用是 no-op
+		// #44B:! shell 模式(空缓冲行首 !):不问权限直接跑,deny 规则照拒,审计照发。
+		// 仅 TTY:非 TTY 管道逐行照读、行为不变是硬验收项,管道里的 !cmd
+		// 只是一段给模型的文本,绝不能在本机执行(评审 P0)。
+		if shell.enabled && src.IsTTY() {
+			if cmd, isShell, repeat := parseShellLine(q, shell.last); isShell {
+				if repeat && cmd == "" {
+					fmt.Fprintln(scr.writer(), "(还没有可重复的 shell 命令)")
+					continue
+				}
+				res := runShellCommand(cmd, base, rules)
+				rec.PermissionDecision(sessions.PermissionDecision{
+					Tool: "bang_shell", Action: "execute", Mode: string(gate.Mode()),
+					Decision: map[bool]string{true: "deny", false: "allow"}[res.Denied != ""],
+					Asked:    false, Answer: "user", Reason: "! shell 用户主动发起", Detail: cmd,
+				})
+				src.AddHistory(q)
+				if !repeat {
+					shell.last = cmd
+				}
+				shown := formatShellResult(res)
+				if rs.inAlt() && rs.trans != nil {
+					rs.trans.addLine(shown, src.Width())
+				} else {
+					fmt.Fprintln(scr.writer(), shown)
+				}
+				continue
+			}
+		}
+		// #44A:@ 引用展开(TTY/管道同一语义):附件正文进消息与事件流,模型收全文。
+		userText, _ := expandAtMessage(q, base, uiCfg.AtAttachMax)
+		rec.Open(meta, userText) // 首问定文件名并写 session_meta;后续调用是 no-op
 		userMsg := llm.Message{
 			Role:   "user",
-			Blocks: []llm.Block{{Type: llm.BlockText, Text: q}},
+			Blocks: []llm.Block{{Type: llm.BlockText, Text: userText}},
 		}
 		messages = append(messages, userMsg)
 		rec.Message(userMsg) // IR 消息原样内嵌进事件行
@@ -473,6 +552,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		src.ResetPermissionAbort() // 新一轮解封权限问询(上轮 Esc 取消过也恢复)
 		src.SetRunning(true)       // 此刻起 Esc = 打断本回合
 		done := make(chan agent.RunResult, 1)
+		nt.ClearBell("turn") // #46:新一轮允许完成铃
 		go func() { done <- ag.RunStream(runCtx, &messages, printer) }()
 		var res agent.RunResult
 		interrupted := false
@@ -504,6 +584,8 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				printStatus(status)
 			case <-resized: // agent 干活时改窗也即时重排(#35)
 				rs.resize()
+			case <-src.Redraws(): // #41:agent 干活时 Ctrl-L 也重画(草稿/转轮不丢)
+				rs.redraw()
 			}
 		}
 		src.SetRunning(false) // 本轮收口:Esc 回到普通编辑语义
@@ -539,5 +621,10 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		foldRun(&status, res)
 		refreshBoxStatus()
 		printStatus(status)
+		nt.Bell("turn") // #46:回合完成响一次(key 去重,下一轮 ClearBell)
+		// #44C:回合结束自动消费队头(按序),队列本身不落盘。
+		if next, ok := src.DrainQueue(); ok {
+			pending = next
+		}
 	}
 }

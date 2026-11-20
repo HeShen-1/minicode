@@ -63,6 +63,7 @@ func TestAltComposerDrawAndCollapse(t *testing.T) {
 	if !strings.Contains(got, at(28, 1)) || !strings.Contains(got, at(30, 1)) {
 		t.Fatalf("输入框应底对齐在 28..30 行: %q", got)
 	}
+	// plain 无键位行(字节契约):3 行框,内容行仍在 29,与历史输出一致。
 	if !strings.Contains(got, at(29, cursorCol(theme.Plain(), "hi", 76)+1)) {
 		t.Fatalf("光标应落在内容行打字点: %q", got)
 	}

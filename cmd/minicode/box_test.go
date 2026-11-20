@@ -18,7 +18,8 @@ func TestInputBoxFirstDrawPinsToBottom(t *testing.T) {
 	b := newInputBox(&out, func() int { return 80 })
 	b.vis = 24
 	b.DrawPrompt(theme.Plain(), "")
-	// 空缓冲普通框 = 顶边+内容+底边 3 行 → 下移 vis-1=23,上移 2。
+	// 空缓冲普通框 = 顶边+内容+底边 3 行(键位行是富主题专属,plain 不加,
+	// 历史字节契约)→ 下移 vis-1=23,上移 2。
 	if got := out.String(); !strings.HasPrefix(got, "\x1b[23B\x1b[2A") {
 		t.Fatalf("首落位应贴底, got %q", got)
 	}

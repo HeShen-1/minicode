@@ -81,7 +81,7 @@ func renderViewer(tabs []viewTab, active, offset, width, height int) string {
 	}
 	rows := []string{strings.Join(bar, sep), ""}
 	for _, l := range body[offset:end] {
-		rows = append(rows, fitHead(l, width))
+		rows = append(rows, fitHeadANSI(l, width)) // SGR 不占宽(#42 主题令牌行)
 	}
 	for len(rows) < vis+2 {
 		rows = append(rows, "")
@@ -154,7 +154,18 @@ func runViewer(s *screen, src *lineSource, tabs []viewTab, initial int) {
 		case evDown:
 			offsets[active]++
 			draw()
-		case evEsc, evEOF:
+		case evPageUp, evPageDown: // #42:整页滚动(PgUp/PgDn)
+			page := max(1, src.Height()-4)
+			if ev.Kind == evPageUp {
+				offsets[active] -= page
+				if offsets[active] < 0 {
+					offsets[active] = 0
+				}
+			} else {
+				offsets[active] += page
+			}
+			draw()
+		case evEsc, evEOF, evCtrlC: // #41:Ctrl-C 在查看器里 = 取消当前层(退出查看器)
 			return
 		case evLine:
 			return // ⏎ = 退出
@@ -164,6 +175,12 @@ func runViewer(s *screen, src *lineSource, tabs []viewTab, initial int) {
 			}
 		}
 	}
+}
+
+// runKeyPanel ? 快捷键面板(#42):复用 runViewer 的 overlay 路由与全屏进出,
+// 内容是键位表按 Kind 分组的单页视图;Esc/q/⏎ 退出后由调用方 resumeViewer 重画。
+func runKeyPanel(s *screen, src *lineSource) {
+	runViewer(s, src, []viewTab{{Name: "快捷键", Lines: keyPanelLines()}}, 0)
 }
 
 // ===== 数据页组装(#33:/status 图 21、/usage 图 22、overview 图 23、models 图 24)=====

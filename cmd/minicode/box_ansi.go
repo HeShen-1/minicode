@@ -91,7 +91,10 @@ func clearSeq(prevH, prevUp int) string {
 	return b.String()
 }
 
-// ansiStrip 剥掉 SGR 等 CSI 序列,取纯文本(宽度计算用)。
+// ansiStrip 剥掉 SGR 等 CSI 与 OSC 序列(含 OSC 8 超链接包裹),取纯文本
+// (宽度计算用)。OSC 必须一并剥:#46 之后工具行普遍带链接包裹,一是宽度
+// 计算会把 URL 字节当可见宽度,二是查看器 / [ 灌回 scrollback 时会把裸
+// ESC]8;;… 泄给终端(评审 P1)。OSC 8 的可见文本在两段包裹之间,保留。
 func ansiStrip(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); {
@@ -104,6 +107,25 @@ func ansiStrip(s string) string {
 				i = j + 1
 				continue
 			}
+		}
+		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == ']' {
+			// OSC 以 BEL 或 ST(ESC \) 结界;找不到终界则整段丢弃,
+			// 不把半截序列当正文漏出去。
+			j, done := i+2, false
+			for ; j < len(s); j++ {
+				if s[j] == 0x07 {
+					i, done = j+1, true
+					break
+				}
+				if s[j] == 0x1b && j+1 < len(s) && s[j+1] == '\\' {
+					i, done = j+2, true
+					break
+				}
+			}
+			if done {
+				continue
+			}
+			return b.String()
 		}
 		b.WriteByte(s[i])
 		i++

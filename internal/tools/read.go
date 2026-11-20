@@ -117,12 +117,14 @@ func NewReadFileTracked(base string, gate *permission.Gate, reads *ReadTracker) 
 const readMaxLines = 45
 
 // ResolveIn 是 resolveIn 的导出面:read-before-edit 的 resume 重建(#20)
-// 需要把事件流里的原始 path 归一成与活会话相同的绝对路径身份。
+// 需要把事件流里的原始 path 归一成与活会话相同的绝对路径身份;
+// cmd 层的 @ 附件(#44A)也走它,沙箱判界全仓只有这一个实现。
 func ResolveIn(base, path string) (string, error) {
 	return resolveIn(base, path)
 }
 
-// resolveIn 把 path 解析进 base 圈内;越界返回错误。
+// resolveIn 把 path 解析进 base 圈内;越界返回错误(EvalSymlinks 跟随
+// 符号链接后再判界,防"圈内链接指向圈外")。
 func resolveIn(base, path string) (string, error) {
 	abs := path
 	if !filepath.IsAbs(abs) {

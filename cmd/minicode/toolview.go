@@ -54,6 +54,30 @@ func newToolView(trans *transcript, width func() int, base string) *toolView {
 	return &toolView{trans: trans, width: width, base: base}
 }
 
+// toolBlockInfo 给全场查看器用的工具块快照(#43):行号会漂,块 ID 不会。
+type toolBlockInfo struct {
+	ID      blockID
+	Name    string
+	Details []string // 展开明细(已截断);空 = 无明细
+}
+
+// ToolBlocks 返回当前所有完成工具行的快照(#43):viewer 按 ID 找到工具块,
+// 默认收起、Enter/Space 展开。持 tv.mu 取,不暴露内部指针。
+func (tv *toolView) ToolBlocks() []toolBlockInfo {
+	if tv == nil {
+		return nil
+	}
+	tv.mu.Lock()
+	defer tv.mu.Unlock()
+	var out []toolBlockInfo
+	// cur 之外还有旧工具行也留在 transcript 里;它们的明细已随 collapseLocked
+	// 收起,这里只对 cur 给出可展开明细(与 Ctrl-O 的历史语义一致)。
+	if tv.cur != nil && tv.cur.duration != 0 {
+		out = append(out, toolBlockInfo{ID: tv.cur.id, Name: tv.cur.name, Details: tv.detailsLocked(tv.cur)})
+	}
+	return out
+}
+
 // SetTranscript 改窗时整体替换 transcript 快照(#35):nil = 退出固定布局,
 // 实时行停走;agent goroutine 的 Start/Finish 都在锁内读,无竞态。
 func (tv *toolView) SetTranscript(trans *transcript) {
@@ -185,7 +209,7 @@ func (tv *toolView) collapseLocked() {
 // renderLocked 工具行 = 主题完成行 + 可展开箭头。不再按宽度截断(#34):
 // 原文(连同 ▸/▾)整块存下,渲染时按显示宽度折行,超宽也能回看全量。
 func (tv *toolView) renderLocked(cur *liveTool) string {
-	line := statusTheme.RenderToolLine(cur.name, cur.input, cur.preview, cur.isErr, cur.duration)
+	line := statusTheme.RenderToolLine(cur.name, linkToolInput(cur.input), linkifyPaths(cur.preview), cur.isErr, cur.duration) // #46
 	if tv.hasDetailsLocked(cur) {
 		line = statusTheme.DecorateToolRow(line, cur.expanded)
 	}

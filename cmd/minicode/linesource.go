@@ -14,41 +14,36 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/charmbracelet/x/term"
-
-	"github.com/HeShen-1/minicode/internal/permission"
 )
-
-// permDecision 是权限模态的一次落槌。
-type permDecision struct {
-	allow  bool
-	always bool
-}
-
-// permWait 是一次挂起的权限问询:问询端阻塞等 ch,读循环收到按键后落槌。
-type permWait struct {
-	req    permission.Request
-	reason string
-	ch     chan permDecision
-}
 
 // lineSource 是 REPL 的行源。lines 语义同旧 Scanner 行通道(权限问询的
 // y/a/N 也走它);modeKeys 是 Shift+Tab 信号(容量 1,忙时合并不阻塞解析)。
 type lineSource struct {
-	in         *os.File
-	out        io.Writer
-	lines      chan string
-	modeKeys   chan struct{}
-	picks      chan string       // 候选子框的选中值(/resume,#33)
-	overlay    chan inputEvent   // 全屏查看器事件通道(#33);nil=关闭,非 nil 时 dispatch 全量转发
-	interrupts chan struct{}     // 干活中 Esc 打断(v3);容量 1,合并
-	restore    func()            // TTY 时还原 termios;非 TTY(或 cbreak 失败)为 nil → Scanner 路径
-	proto      *terminalProtocol // TTY 时开启/关闭 bracketed paste 与增强键盘协议(#36)
-	box        *inputBox         // TTY 且主题带框时的输入框渲染器(#31);nil = 传统行回显
+	in          *os.File
+	out         io.Writer
+	lines       chan string
+	modeKeys    chan struct{}
+	picks       chan string       // 候选子框的选中值(/resume,#33)
+	overlay     chan inputEvent   // 全屏查看器事件通道(#33);nil=关闭,非 nil 时 dispatch 全量转发
+	interrupts  chan struct{}     // 干活中 Esc 打断(v3);容量 1,合并
+	exits       chan struct{}     // #41:两段式 Ctrl-C 二次确认退出;容量 1
+	redraws     chan struct{}     // #41:Ctrl-L 整屏重画;容量 1,合并
+	helps       chan struct{}     // #42:? 快捷键面板(仅空缓冲);容量 1
+	viewers     chan struct{}     // #43:空闲 Ctrl-O 全场 transcript 查看器;容量 1
+	scrollbacks chan struct{}     // #43:[ 灌回 scrollback 后会话转 line-mode;容量 1
+	editors     chan struct{}     // #45:Ctrl-G 外部编辑器改写缓冲;容量 1
+	restore     func()            // TTY 时还原 termios;非 TTY(或 cbreak 失败)为 nil → Scanner 路径
+	proto       *terminalProtocol // TTY 时开启/关闭 bracketed paste 与增强键盘协议(#36)
+	gate        *readerGate       // 读循环让位闸(#45/#43 评审 P1):$EDITOR 独占 stdin 期间不再抢键
+	box         *inputBox         // TTY 且主题带框时的输入框渲染器(#31);nil = 传统行回显
+	notify      *notifier         // #46:权限等待 BEL(TTY 专属,非 TTY nil)
+
+	permBellKey   string      // #46:本次权限等待的去重 key
+	permBellTimer *time.Timer // #46:等待超 2s 才响,落槌即取消
 
 	history   *promptHistory // 提示历史(v3);非 TTY 也保留内存态
 	histIdx   int            // 历史浏览位置:len = 草稿
@@ -68,22 +63,36 @@ type lineSource struct {
 	outMu    sync.Mutex   // 权限文本三段式的写串行(问询端 vs 读循环,#38)
 	escTimer *time.Timer  // 孤立 ESC 判定器(30ms;fd deadline 对 TTY 不可靠)
 	parser   *inputParser // TTY 路径的字节→事件状态机(含编辑缓冲)
+
+	queue messageQueue // #44C:忙时消息队列(mu 保护,不落盘)
+
+	// #41 两段式 Ctrl-C 状态(读循环单线程持有,计时器回调经 mu 复核)。
+	exitGuard exitGuard     // 二次确认计时状态
+	guardMs   time.Duration // [ui].exit_guard_ms,0 = 默认 2000
+	hintTimer *time.Timer   // 提示消失定时器(与守卫窗口同长)
 }
 
 // newLineSource 造行源并探测终端:termios 可读可写才进 cbreak。
 func newLineSource(in *os.File, out io.Writer) *lineSource {
 	src := &lineSource{
-		in:         in,
-		out:        out,
-		lines:      make(chan string),
-		modeKeys:   make(chan struct{}, 1),
-		picks:      make(chan string, 1),
-		interrupts: make(chan struct{}, 1),
-		history:    newPromptHistory(),
-		parser:     newInputParser(),
+		in:          in,
+		out:         out,
+		lines:       make(chan string),
+		modeKeys:    make(chan struct{}, 1),
+		picks:       make(chan string, 1),
+		interrupts:  make(chan struct{}, 1),
+		exits:       make(chan struct{}, 1),
+		redraws:     make(chan struct{}, 1),
+		helps:       make(chan struct{}, 1),
+		viewers:     make(chan struct{}, 1),
+		scrollbacks: make(chan struct{}, 1),
+		editors:     make(chan struct{}, 1),
+		history:     newPromptHistory(),
+		parser:      newInputParser(),
 	}
 	src.restore = enableCbreak(in.Fd()) // nil = 非 TTY 或 ioctl 失败 → Scanner 路径
 	if src.restore != nil {             // 历史只服务交互路径:评测/管道不碰用户 home
+		src.gate = newReaderGate() // TTY 才需要让位闸(评审 P1)
 		src.proto = newTerminalProtocol(out)
 		src.proto.Enable() // 开启 paste/键盘协议;非 TTY 一行序列都不写(#36)
 		src.history.load()
@@ -97,6 +106,44 @@ func (s *lineSource) Lines() <-chan string { return s.lines }
 
 // Interrupts 干活中 Esc 打断通道(v3);主循环在 agent 运行 select 里消费。
 func (s *lineSource) Interrupts() <-chan struct{} { return s.interrupts }
+
+// Exits #41:两段式 Ctrl-C 二次确认后的退出通道。主循环消费;非 TTY 永不投递。
+func (s *lineSource) Exits() <-chan struct{} { return s.exits }
+
+// Redraws #41:Ctrl-L 整屏重画通道。容量 1 合并,主循环消费。
+func (s *lineSource) Redraws() <-chan struct{} { return s.redraws }
+
+// Helps #42:? 快捷键面板通道。容量 1 合并,主循环消费。
+func (s *lineSource) Helps() <-chan struct{} { return s.helps }
+
+// Viewers #43:空闲 Ctrl-O 全场查看器通道;非 TTY 永不投递。
+func (s *lineSource) Viewers() <-chan struct{} { return s.viewers }
+
+// Scrollbacks #43:[ 灌回 scrollback 后请求会话转 line-mode。
+func (s *lineSource) Scrollbacks() <-chan struct{} { return s.scrollbacks }
+
+// Editors #45:Ctrl-G 外部编辑器通道,主循环消费(它有 screen 与终端控制权)。
+func (s *lineSource) Editors() <-chan struct{} { return s.editors }
+
+// SetBufferText #45:外部编辑器成功后整块替换缓冲(SetText 自带一步撤销),
+// 并整框重画;多行内容按现有软换行布局落框。
+func (s *lineSource) SetBufferText(text string) {
+	s.mu.Lock()
+	s.parser.SetText(text, -1)
+	buf, cur := s.parser.View()
+	s.mu.Unlock()
+	if s.box != nil && s.box.IsActive() {
+		s.box.Redraw(buf, cur)
+	}
+}
+
+// SetPasteFoldMin #40:[ui].paste_fold_min_lines 注入(0 = 关闭折叠)。
+// 启动装配期调用,读循环尚未启动。
+func (s *lineSource) SetPasteFoldMin(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.parser.SetPasteFoldMin(n)
+}
 
 // IsRunning 报告 agent 是否正在干活(#38):预打字据此走输入框草稿区而非 transcript。
 func (s *lineSource) IsRunning() bool {
@@ -115,6 +162,9 @@ func (s *lineSource) SetRunning(v bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.running = v
+	if s.box != nil {
+		s.box.SetBusy(v) // #42:框底键位行切到打断键
+	}
 	if v {
 		select {
 		case <-s.interrupts:
@@ -144,7 +194,7 @@ func (s *lineSource) UseBox() bool { return s.box != nil }
 // 框不在场 no-op。
 func (s *lineSource) ReDrawCurrent() {
 	s.mu.Lock()
-	buf, cur := s.parser.Text(), s.parser.Cursor()
+	buf, cur := s.parser.View()
 	s.mu.Unlock()
 	if s.box != nil {
 		s.box.Redraw(buf, cur)
@@ -181,7 +231,7 @@ func (s *lineSource) DrawPromptBox() {
 		return
 	}
 	s.mu.Lock()
-	buf, cur := s.parser.Text(), s.parser.Cursor()
+	buf, cur := s.parser.View()
 	s.mu.Unlock()
 	s.box.DrawPrompt(statusTheme, buf, cur)
 }
@@ -268,11 +318,18 @@ func (s *lineSource) runScanner() {
 
 // runTTY TTY 路径:逐块读字节 → 解析 → 派发。EOF/错误关通道退出;
 // 卡在 lines 发送上的预打字输入,与旧实现一样等主循环来收(背压不变)。
+// 读经 readerGate(#45/#43 评审 P1):$EDITOR 期间让位,不抢子进程的键。
 func (s *lineSource) runTTY() {
 	defer s.Restore()
 	buf := make([]byte, 256)
 	for {
-		n, err := s.in.Read(buf)
+		var n int
+		var err error
+		if s.gate != nil {
+			n, err = s.gate.read(s.in, buf)
+		} else {
+			n, err = s.in.Read(buf)
+		}
 		if n > 0 {
 			evs := s.feedBytes(buf[:n]) // 加锁喂入,孤立 ESC 起 30ms 判定
 			if s.dispatch(evs) {
@@ -285,12 +342,27 @@ func (s *lineSource) runTTY() {
 	}
 }
 
-// Current 当前编辑缓冲:Shift+Tab 重绘提示行时不丢用户已敲的字(含粘贴的多行)。
-// 与解析互斥——parser 归读循环写,REPL 主循环跨 goroutine 读。
+// SuspendReader/ResumeReader 让位/收回 stdin(#45 Ctrl-G、#43 v 的
+// $EDITOR 要独占终端输入;读循环阻塞在 read() 会抢走编辑器的键)。
+func (s *lineSource) SuspendReader() {
+	if s.gate != nil {
+		s.gate.suspend()
+	}
+}
+
+func (s *lineSource) ResumeReader() {
+	if s.gate != nil {
+		s.gate.resume()
+	}
+}
+
+// Current 当前编辑缓冲的展示形态:Shift+Tab 重绘提示行时不丢用户已敲的字,
+// 大段粘贴显示为 chip(#40)。与解析互斥——parser 归读循环写,主循环跨 goroutine 读。
 func (s *lineSource) Current() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.parser.Text()
+	view, _ := s.parser.View()
+	return view
 }
 
 // CurrentCursor 当前光标(rune 下标);与 Current 同锁。
@@ -298,72 +370,6 @@ func (s *lineSource) CurrentCursor() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.parser.Cursor()
-}
-
-// AskPermission 在 alt-screen 里弹权限模态并阻塞等落槌(v3)。
-// 由 agent/task goroutine 调用;按键由读循环 dispatch 直接喂给模态,
-// 不经过主循环(主循环此时正等 Run 完成)。
-func (s *lineSource) AskPermission(req permission.Request, reason string) (bool, bool) {
-	s.mu.Lock()
-	if s.permAbort { // 本轮已打断:不再弹第二次
-		s.mu.Unlock()
-		return false, false
-	}
-	ch := make(chan permDecision, 1)
-	s.perm = &permWait{req: req, reason: reason, ch: ch}
-	s.parser.SetModal(true)
-	modal := false
-	if s.box != nil {
-		modal = s.box.OpenPermission(req, reason)
-	}
-	s.mu.Unlock()
-	if !modal {
-		// 行模式(paperwhite/无框):退回文本三段式,按键仍由读循环
-		// 的 modal 路由收,不抢 stdin。非 TTY 不会走到这里(main 仍走行通道)。
-		target := req.Command
-		if target == "" {
-			target = req.RelPath
-		}
-		fmt.Fprintf(s.outLock(), "  [确认] 要执行: %s\n         原因: %s\n         允许吗? [y=一次/a=总是允许/N=拒绝] ", target, reason)
-	}
-	d := <-ch
-	return d.allow, d.always
-}
-
-// CancelPermission 取消挂起的权限模态(默认拒绝)并封住本轮后续问询。
-// 主循环收到 Ctrl-C/Esc 打断时调用:agent 阻塞在 AskPermission 上,
-// 不取消就会让 <-done 永远等不到。
-func (s *lineSource) CancelPermission() {
-	s.mu.Lock()
-	s.permAbort = true
-	pw := s.perm
-	s.perm = nil
-	s.parser.SetModal(false)
-	modal := s.box != nil && s.box.PermissionActive()
-	if s.box != nil {
-		s.box.ClosePermission()
-	}
-	s.mu.Unlock()
-	if !modal && pw != nil {
-		fmt.Fprintln(s.outLock()) // 文本三段式没有用户回显,补行分隔
-	}
-	if pw != nil {
-		pw.ch <- permDecision{}
-	}
-}
-
-// ResetPermissionAbort 新一轮开始前解封权限问询。
-func (s *lineSource) ResetPermissionAbort() {
-	s.mu.Lock()
-	s.permAbort = false
-	s.mu.Unlock()
-}
-
-// permissionPending 报告是否有挂起的权限模态。
-func (s *lineSource) permissionPending() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.perm != nil
 }
 
 // dispatch 派发解析事件:框在场时 echo/erase 走整框重画、提交先收框再进行
@@ -386,9 +392,10 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 		}
 		switch e.Kind {
 		case evEcho, evErase:
+			s.disarmExit() // #41:一打字就撤销退出守卫,提示随之消失
 			if s.box != nil && s.box.IsActive() {
 				s.mu.Lock()
-				buf, cur := s.parser.Text(), s.parser.Cursor()
+				buf, cur := s.parser.View()
 				s.mu.Unlock()
 				s.box.CloseGauge()   // 开始打字即收数轴(#33)
 				s.box.ClosePicker()  // 开始打字即收子框(#33)
@@ -398,7 +405,7 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 			} else if s.IsRunning() && s.box != nil {
 				// agent 干活期间的预打字(#38):显示在输入框草稿区,不进 transcript。
 				s.mu.Lock()
-				buf, cur := s.parser.Text(), s.parser.Cursor()
+				buf, cur := s.parser.View()
 				s.mu.Unlock()
 				if !s.box.Draft(buf, cur) {
 					fmt.Fprint(s.out, e.Text) // 矮屏 line-mode:Draft 没画,退回逐字回显
@@ -407,6 +414,7 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 				fmt.Fprint(s.out, e.Text)
 			}
 		case evLine:
+			s.disarmExit()                                               // #41:提交即撤销守卫
 			if s.box != nil && s.box.IsActive() && s.box.GaugeActive() { // 数轴优先(#33)
 				if v, ok := s.box.GaugePick(); ok {
 					s.mu.Lock()
@@ -428,21 +436,31 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 				}
 			}
 			text := e.Text
+			display := e.Display
+			if display == "" {
+				display = text
+			}
 			if s.box != nil && s.box.IsActive() {
 				if name, ok := s.box.TakeSelected(e.Text); ok {
-					text = name
+					text, display = name, name
 				}
-				s.box.Collapse(text)
+				s.box.Collapse(display) // 回显折叠为 chip(#40);落盘/模型仍拿完整原文
 			}
 			s.history.add(text)
 			s.histIdx = s.history.len()
 			s.histDraft = ""
+			if s.EnqueueIfRunning(text) { // #44C:忙时 Enter = 入队(不 steering),输入行清空
+				if s.box != nil {
+					s.box.ClearDraft()
+				}
+				continue
+			}
 			s.lines <- text
 		case evPageUp, evPageDown:
 			// 对话回看:PageUp 上翻 / PageDown 下翻;无框(非 TTY/矮屏)忽略。
 			if s.box != nil && s.box.IsActive() {
 				s.mu.Lock()
-				buf, cur := s.parser.Text(), s.parser.Cursor()
+				buf, cur := s.parser.View()
 				s.mu.Unlock()
 				delta := 1
 				if e.Kind == evPageUp {
@@ -459,10 +477,14 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 		case evEnd:
 			s.dispatchHomeEnd(false)
 		case evDelete:
+			if s.IsRunning() && s.QueueLen() > 0 { // #44C:Del 删除队列选中项
+				s.QueueDelete()
+				continue
+			}
 			if s.box != nil && s.box.IsActive() {
 				s.mu.Lock()
 				changed := s.parser.buf.Delete()
-				buf, cur := s.parser.Text(), s.parser.Cursor()
+				buf, cur := s.parser.View()
 				s.mu.Unlock()
 				if changed {
 					s.box.Redraw(buf, cur)
@@ -472,25 +494,32 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 		case evChanged, evMove:
 			if s.box != nil && s.box.IsActive() {
 				s.mu.Lock()
-				buf, cur := s.parser.Text(), s.parser.Cursor()
+				buf, cur := s.parser.View()
 				s.mu.Unlock()
 				s.box.Redraw(buf, cur)
 			} else if s.IsRunning() && s.box != nil {
 				s.mu.Lock()
-				buf, cur := s.parser.Text(), s.parser.Cursor()
+				buf, cur := s.parser.View()
 				s.mu.Unlock()
 				s.box.Draft(buf, cur)
 			}
-		case evCtrlO:
-			if s.toolToggle != nil {
-				s.toolToggle()
-				// 展开/收起会重画 transcript 并把光标留在滚动区;输入框在场时
-				// 要把光标还给打字点,否则接着敲字看不见光标。
-				if s.box != nil && s.box.IsActive() {
-					s.mu.Lock()
-					buf, cur := s.parser.Text(), s.parser.Cursor()
-					s.mu.Unlock()
-					s.box.Redraw(buf, cur)
+		case evCtrlO: // #43:忙=展开最近工具(旧语义);空闲=全场查看器
+			if s.IsRunning() {
+				if s.toolToggle != nil {
+					s.toolToggle()
+					// 展开/收起会重画 transcript 并把光标留在滚动区;输入框在场时
+					// 要把光标还给打字点,否则接着敲字看不见光标。
+					if s.box != nil && s.box.IsActive() {
+						s.mu.Lock()
+						buf, cur := s.parser.View()
+						s.mu.Unlock()
+						s.box.Redraw(buf, cur)
+					}
+				}
+			} else {
+				select {
+				case s.viewers <- struct{}{}:
+				default:
 				}
 			}
 		case evCtrlR:
@@ -507,22 +536,44 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 			s.finishSearch(true)
 		case evEsc: // 数轴取消 > 子框取消 > 收起菜单 > 清草稿 > 打断(v3)
 			s.dispatchEsc()
+		case evCtrlC: // #41:分级(取消层/打断/清空/两段式退出)
+			s.dispatchCtrlC()
+		case evCtrlL: // #41:整屏重画信号,交给主循环(它有 screen/布局)
+			select {
+			case s.redraws <- struct{}{}:
+			default:
+			}
+		case evHelp: // #42:空缓冲 ? 开快捷键面板,走主循环(它有 screen)
+			select {
+			case s.helps <- struct{}{}:
+			default:
+			}
+		case evWordLeft, evWordRight, evWordDelete, evWordBackspace, evUndo, evRedo: // #45
+			s.dispatchEditorKey(e.Kind)
+		case evEditor: // #45:Ctrl-G 外部编辑器,走主循环
+			select {
+			case s.editors <- struct{}{}:
+			default:
+			}
 		case evTab: // 斜杠补全(#31 实机反馈):就地改缓冲并整框重画;
 			// 不在命令上下文时是 no-op——制表符永远不进缓冲。
 			// 公共前缀=已敲内容时,继续 Tab 在候选间循环到全名(#33 实机反馈)。
 			if s.box != nil && s.box.IsActive() {
 				s.mu.Lock()
-				buf := s.parser.Text()
-				if comp, ok := completeSlash(buf); ok {
+				buf, cur := s.parser.View()
+				if comp, ok := completeAt(buf, cur, s.box.Files()); ok { // #44A:@ 补全优先
 					s.parser.SetText(comp, -1)
 					buf = comp
-				} else if s.box.MenuOpen(buf) {
-					if name, ok := s.box.CycleSel(buf); ok {
+				} else if comp, ok := completeSlash(buf); ok {
+					s.parser.SetText(comp, -1)
+					buf = comp
+				} else if s.box.MenuOpen(buf, cur) {
+					if name, ok := s.box.CycleSel(buf, cur); ok {
 						s.parser.SetText(name, -1)
 						buf = name
 					}
 				}
-				cur := s.parser.Cursor()
+				cur = s.parser.Cursor()
 				s.mu.Unlock()
 				s.box.Redraw(buf, cur)
 			}
@@ -552,272 +603,102 @@ func (s *lineSource) pickMode() {
 	}
 }
 
-// dispatchArrow 方向键优先级:数轴 > 子框 > 菜单 > 多行光标 > 历史。
-func (s *lineSource) dispatchArrow(k evKind) {
-	if s.box == nil || !s.box.IsActive() {
-		return
-	}
+// dispatchEditorKey #45:词移动/删词/撤销/重做后整框重画(框不在场时草稿同步)。
+func (s *lineSource) dispatchEditorKey(k evKind) {
 	s.mu.Lock()
-	searching := s.parser.Searching()
-	buf, cur := s.parser.Text(), s.parser.Cursor()
+	var changed bool
+	switch k {
+	case evWordLeft:
+		changed = s.parser.WordLeft()
+	case evWordRight:
+		changed = s.parser.WordRight()
+	case evWordDelete:
+		changed = s.parser.DeleteWordRight()
+	case evWordBackspace:
+		changed = s.parser.DeleteWordLeft()
+	case evUndo:
+		changed = s.parser.Undo()
+	case evRedo:
+		changed = s.parser.Redo()
+	}
+	buf, cur := s.parser.View()
 	s.mu.Unlock()
-	if searching {
-		return // 搜索态方向键不翻历史/不动缓冲,搜索词由 parser 独占
-	}
-	d := 1
-	if k == evUp || k == evLeft {
-		d = -1
-	}
-	if s.box.GaugeActive() {
-		s.box.GaugeMove(d)
-		s.box.Redraw(buf, cur)
+	if !changed {
 		return
 	}
-	if k == evLeft || k == evRight {
-		s.mu.Lock()
-		var moved bool
-		if s.parser.rich { // 富编辑:←→ 移动光标;行模式只给数轴
-			if k == evLeft {
-				moved = s.parser.buf.MoveLeft()
-			} else {
-				moved = s.parser.buf.MoveRight()
-			}
-			buf, cur = s.parser.Text(), s.parser.Cursor()
-		}
-		s.mu.Unlock()
-		if moved {
-			s.box.Redraw(buf, cur)
-		}
-		return
-	}
-	switch {
-	case s.box.PickerActive():
-		s.box.PickerMove(d)
-		s.box.Redraw(buf, cur)
-	case s.box.MenuOpen(buf) && !s.box.MenuClosed():
-		s.box.MoveSel(buf, d)
-		s.box.Redraw(buf, cur)
-	default:
-		// 多行缓冲:↑↓ 先在逻辑行间移动;单行再翻历史(v3)。
-		s.mu.Lock()
-		moved := s.parser.buf.MoveVert(d)
-		buf, cur = s.parser.Text(), s.parser.Cursor()
-		s.mu.Unlock()
-		if moved {
-			s.box.Redraw(buf, cur)
-			return
-		}
-		s.historyMove(d)
-	}
-}
-
-// dispatchHomeEnd Home/End(富编辑):行首/行尾。
-func (s *lineSource) dispatchHomeEnd(home bool) {
-	if s.box == nil || !s.box.IsActive() {
-		return
-	}
-	s.mu.Lock()
-	var moved bool
-	if home {
-		moved = s.parser.buf.MoveHome()
-	} else {
-		moved = s.parser.buf.MoveEnd()
-	}
-	buf, cur := s.parser.Text(), s.parser.Cursor()
-	s.mu.Unlock()
-	if moved {
-		s.box.Redraw(buf, cur)
-	}
-}
-
-// dispatchEsc Esc 两义(v3 规格):有模态/菜单/子框/数轴 → 关闭;输入框有
-// 草稿 → 清空;agent 干活中 → 打断本回合。
-func (s *lineSource) dispatchEsc() {
 	if s.box != nil && s.box.IsActive() {
-		s.mu.Lock()
-		buf, cur := s.parser.Text(), s.parser.Cursor()
-		s.mu.Unlock()
-		switch {
-		case s.box.GaugeActive():
-			s.box.CloseGauge()
-			s.box.Redraw(buf, cur)
-		case s.box.PickerActive():
-			s.box.ClosePicker()
-			s.box.Redraw(buf, cur)
-		case s.box.MenuOpen(buf) && !s.box.MenuClosed():
-			s.box.CloseMenu()
-			s.box.Redraw(buf, cur)
-		case buf != "":
-			s.mu.Lock()
-			s.parser.ClearBuffer()
-			s.mu.Unlock()
-			s.box.Redraw("", 0)
-		}
-		return
+		s.box.Redraw(buf, cur)
+	} else if s.IsRunning() && s.box != nil {
+		s.box.Draft(buf, cur)
 	}
-	// 框不在场:只有 agent 真在干活时 Esc 才打断本回合;空闲等待输入时
-	// Esc 不产生任何副作用(防止陈旧信号打断下一轮)。
+}
+
+// activeLayer 报告当前是否有「层」开着(#41):数轴/子框/菜单。权限模态与
+// 搜索由 inputParser 路由(evEsc/evSearchCancel),查看器由 overlay 路由,
+// 都不会走到 dispatchCtrlC,故这里只看输入框的层。
+func (s *lineSource) activeLayer() bool {
+	if s.box == nil || !s.box.IsActive() {
+		return false
+	}
+	buf, cur := s.parserText()
+	return s.box.GaugeActive() || s.box.PickerActive() ||
+		(s.box.MenuOpen(buf, cur) && !s.box.MenuClosed())
+}
+
+// parserText 取缓冲+光标快照(锁内);dispatch 各分支共用。
+func (s *lineSource) parserText() (string, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.parser.View()
+}
+
+// dispatchCtrlC 两段式 Ctrl-C(#41):分级判定收在 decideCtrlC 纯函数里,
+// 这里只负责按动作取状态、执行副作用。所有状态在 mu 内取齐后释放再动作。
+func (s *lineSource) dispatchCtrlC() {
+	layerOpen := s.activeLayer()
 	s.mu.Lock()
 	running := s.running
-	if running {
+	empty := s.parser.buf.Len() == 0
+	action := decideCtrlC(ctrlCState{LayerOpen: layerOpen, Running: running, BufferEmpty: empty})
+	s.mu.Unlock()
+
+	switch action {
+	case ctrlCCancelLayer:
+		s.cancelActiveLayer()
+	case ctrlCInterrupt:
 		select {
 		case s.interrupts <- struct{}{}:
 		default:
 		}
-	}
-	s.mu.Unlock()
-}
-
-// historyMove 翻提示历史(d<0 更旧 / >0 更新);草稿在进入历史时保存,
-// 越过最新一条恢复草稿。
-func (s *lineSource) historyMove(d int) {
-	if d < 0 {
-		if s.histIdx == 0 {
-			return
-		}
-		if s.histIdx == s.history.len() {
-			s.mu.Lock()
-			s.histDraft = s.parser.Text()
-			s.mu.Unlock()
-		}
-		s.histIdx--
-		s.setBuffer(s.history.at(s.histIdx))
-		return
-	}
-	if s.histIdx >= s.history.len() {
-		return
-	}
-	s.histIdx++
-	text := s.histDraft
-	if s.histIdx < s.history.len() {
-		text = s.history.at(s.histIdx)
-	}
-	s.setBuffer(text)
-}
-
-// setBuffer 整块换缓冲并重画(历史/搜索共用)。
-func (s *lineSource) setBuffer(text string) {
-	s.mu.Lock()
-	s.parser.SetText(text, -1)
-	buf, cur := s.parser.Text(), s.parser.Cursor()
-	s.mu.Unlock()
-	if s.box != nil {
-		s.box.Redraw(buf, cur)
-	}
-}
-
-// startSearch 进入 Ctrl-R 反向搜索:保存原草稿,空查询先显示原草稿。
-func (s *lineSource) startSearch() {
-	s.mu.Lock()
-	if s.parser.Searching() {
+	case ctrlCClearBuffer:
+		s.mu.Lock()
+		s.parser.ClearBuffer()
 		s.mu.Unlock()
+		if s.box != nil && s.box.IsActive() {
+			s.box.Redraw("", 0)
+		}
+		s.armExit("已清空 · 再按退出")
+	case ctrlCExitGuard:
+		s.armExit("再按一次退出")
+	}
+}
+
+// cancelActiveLayer 取消当前层(与 Esc 的层取消分支同义,#41)。
+func (s *lineSource) cancelActiveLayer() {
+	if s.box == nil || !s.box.IsActive() {
 		return
 	}
-	s.searchOrig = s.parser.Text()
-	s.searchPos = s.history.len()
-	s.parser.StartSearch()
-	s.mu.Unlock()
-	s.searchRefresh("", false)
-}
-
-// currentQuery 当前搜索词(读循环单线程,不需要锁)。
-func (s *lineSource) currentQuery() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.parser.SearchQuery()
-}
-
-// searchRefresh 按查询词刷新匹配:next=true 从当前匹配向更旧找,
-// 否则从最新一条重新找。无匹配时保留原草稿,搜索行显示提示。
-func (s *lineSource) searchRefresh(query string, next bool) {
-	s.mu.Lock()
-	if !s.parser.Searching() {
-		s.mu.Unlock()
-		return
-	}
-	from := s.history.len()
-	if next {
-		from = s.searchPos
-	}
-	match, idx, ok := s.history.find(query, from)
-	if ok {
-		s.searchPos = idx
-		s.parser.SetText(match, -1)
-	} else {
-		s.parser.SetText(s.searchOrig, -1)
-	}
-	buf, cur := s.parser.Text(), s.parser.Cursor()
-	s.mu.Unlock()
-	if s.box != nil {
-		s.box.SetSearch(true, query, ok)
+	buf, cur := s.parserText()
+	switch {
+	case s.box.GaugeActive():
+		s.box.CloseGauge()
 		s.box.Redraw(buf, cur)
-	}
-}
-
-// finishSearch 退出搜索:restore=true 还原原草稿(取消),否则保留匹配(采用)。
-func (s *lineSource) finishSearch(restore bool) {
-	s.mu.Lock()
-	s.parser.StopSearch()
-	if restore {
-		s.parser.SetText(s.searchOrig, -1)
-	}
-	buf, cur := s.parser.Text(), s.parser.Cursor()
-	s.mu.Unlock()
-	if s.box != nil {
-		s.box.SetSearch(false, "", false)
+	case s.box.PickerActive():
+		s.box.ClosePicker()
 		s.box.Redraw(buf, cur)
-	}
-}
-
-// dispatchPermission 权限模态按键:↑↓ 选择、⏎ 确认、y/a/n 直按、Esc 拒绝。
-func (s *lineSource) dispatchPermission(e inputEvent) {
-	switch e.Kind {
-	case evKey:
-		switch strings.ToLower(e.Text) {
-		case "y":
-			s.finishPermission(true, false)
-		case "a":
-			s.finishPermission(true, true)
-		case "n":
-			s.finishPermission(false, false)
-		}
-	case evLine:
-		if s.box != nil && s.box.PermissionActive() {
-			if allow, always, ok := s.box.PermissionPick(); ok {
-				s.finishPermission(allow, always)
-			}
-			return
-		}
-		s.finishPermission(true, false) // 文本模式:⏎ = 允许一次
-	case evEsc:
-		s.finishPermission(false, false)
-	case evUp, evLeft:
-		if s.box != nil {
-			s.box.PermissionMove(-1)
-		}
-	case evDown, evRight:
-		if s.box != nil {
-			s.box.PermissionMove(1)
-		}
-	}
-}
-
-// finishPermission 落槌并唤醒阻塞的问询端。
-func (s *lineSource) finishPermission(allow, always bool) {
-	s.mu.Lock()
-	pw := s.perm
-	s.perm = nil
-	s.parser.SetModal(false)
-	modal := s.box != nil && s.box.PermissionActive()
-	if s.box != nil {
-		s.box.ClosePermission()
-	}
-	s.mu.Unlock()
-	if !modal {
-		fmt.Fprintln(s.outLock()) // 文本三段式:用户按键不回显,补行分隔
-	}
-	if pw != nil {
-		pw.ch <- permDecision{allow: allow, always: always}
+	case s.box.MenuOpen(buf, cur) && !s.box.MenuClosed():
+		s.box.CloseMenu()
+		s.box.Redraw(buf, cur)
 	}
 }
 

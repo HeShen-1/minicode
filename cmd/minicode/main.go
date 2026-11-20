@@ -202,6 +202,7 @@ func (c replChrome) out() io.Writer {
 // ToolStarted 工具开始执行(v3):alt-screen 非 plain 主题先落运行行。
 // 只有运行行真的落屏才提前收转轮;line-mode/plain 保持「完成时才收」的历史节奏。
 func (c replChrome) ToolStarted(name string, input map[string]any) {
+	input = linkToolInput(input) // #46:工具行路径包 OSC 8
 	if c.tool != nil && c.tool.Start(name, input) {
 		if c.flow != nil {
 			c.flow.toolSinceText = true
@@ -229,7 +230,8 @@ func (c replChrome) ToolCalled(name string, input map[string]any, preview string
 		}
 		return // 实时行已原地收口,不再补打一行
 	}
-	fmt.Fprintln(c.out(), statusTheme.RenderToolLine(name, input, preview, isErr, duration))
+	line := statusTheme.RenderToolLine(name, linkToolInput(input), linkifyPaths(preview), isErr, duration) // #46
+	fmt.Fprintln(c.out(), line)
 }
 
 // TurnStats 回合统计。富主题(alt-screen + 非 plain)不在每个模型轮次里插一行,
@@ -388,7 +390,7 @@ func feedReads(reads *tools.ReadTracker, base, resumeID string) {
 // 预打的字不再从画面上消失但留在缓冲里(Review #13)。非交互路径缓冲恒空,
 // 输出与历史提示逐字节一致。
 func replPrompt(src *lineSource) string {
-	return "\n" + statusTheme.RenderPrompt() + src.Current()
+	return "\n" + statusTheme.RenderPrompt() + styleChipLabels(src.Current(), statusTheme)
 }
 
 // answerPrefix 回答开始前的 "agent> " 前缀(#25):TTY 的 Enter 不回显换行,
@@ -431,6 +433,8 @@ type slashState struct {
 	setModel   func(target string)      // /model 热切(#33):provider 名或裸模型 id
 	listModels func() ([]string, error) // /model 无参候选:当前后端的模型清单(#33)
 	doCompact  func()                   // /compact 手动压缩(#33)
+	clearQueue func()                   // #44C:/new 清空忙时消息队列
+	setTitle   func()                   // #46:/new、/resume 后刷新终端标题
 }
 
 // resumeInto 就地重建历史会话(--resume 与 /resume 共用一条语义):只重建
@@ -462,6 +466,13 @@ func runSlash(q string, st *slashState) bool {
 			st.meta.Model = st.model
 		}
 		resetSessionCounters(st.status)
+		if st.clearQueue != nil { // #44C:/new 清空队列(队列不落盘,新会话从头来)
+			st.clearQueue()
+			fmt.Fprintln(st.out, "消息队列已清空。")
+		}
+		if st.setTitle != nil { // #46:会话切换刷新标题
+			st.setTitle()
+		}
 		if st.banner != nil {
 			st.banner() // #33 反馈:/new = 真正的新开:清屏重印横幅,旧内容进 scrollback
 			if st.refresh != nil {
@@ -542,6 +553,11 @@ func runSlash(q string, st *slashState) bool {
 			fmt.Fprintf(st.out, "  %-11s %s\n", c.Name, c.Desc)
 		}
 		fmt.Fprintln(st.out, "  退出也可:exit / quit,或等待输入时按 Ctrl-C")
+		fmt.Fprintln(st.out, "")
+		fmt.Fprintln(st.out, "键位(? 面板与框底键位行同源,TTY 下 ? 打开完整面板):")
+		for _, l := range helpKeyLines() {
+			fmt.Fprintln(st.out, l)
+		}
 		return true
 	case "/sessions":
 		// 子框选择(#33):选中即续聊,同 /resume 语义
@@ -714,6 +730,9 @@ func runSlash(q string, st *slashState) bool {
 			}
 			// 计数口径:重建的是历史,不是本场的用量——token/turn 保持现状,
 			// 下一个问题的回合从当前计数继续累加(与 /new 的显式归零相区分)。
+			if st.setTitle != nil { // #46:会话切换刷新标题
+				st.setTitle()
+			}
 			printStatus(*st.status)
 			return true
 		}

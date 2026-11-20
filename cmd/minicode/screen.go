@@ -181,6 +181,15 @@ func (s *screen) EndFullscreen() {
 	s.fsWasAlt = false
 }
 
+// ForceExitAlt #43:[ 灌回 scrollback 时已经直接写了 ?1049l,这里只同步内存
+// 状态(不再写字节),避免 Teardown 重复退 alt 或后续 EnterAlt 误判已在 alt。
+func (s *screen) ForceExitAlt() {
+	s.mu.Lock()
+	s.alt = false
+	s.fsWasAlt = false
+	s.mu.Unlock()
+}
+
 // Teardown 退出时的统一收尾(正常退出 / Ctrl-C / 错误返回都走它)。
 // 顺序固定:关帧 → 显光标 → 复位滚动区 → 退 alt-screen → 关键盘协议。
 // 幂等:重复调用不写任何字节。

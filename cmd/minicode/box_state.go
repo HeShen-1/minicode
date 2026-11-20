@@ -34,6 +34,7 @@ type inputBox struct {
 	width        func() int  // 终端宽探测(测试注入假实现)
 	vis          int         // 可视行数预算(菜单/子框窗口高度,#33);0=未探测
 	statusText   string      // 状态行快照(#33):主 goroutine 算好文本存这,读 goroutine 只读(闭包直读 statusState 有数据竞争)
+	hint         string      // 一次性提示(#41):两段式 Ctrl-C 的「再按退出」,随框重画,超时清空
 	statusSnap   statusState // 渲染 statusText 时的状态快照(effort 动效 ticker 复算用,#33)
 	snapW        int
 	th           theme.Theme
@@ -58,6 +59,12 @@ type inputBox struct {
 	trans   *transcript // 下一段输出该落的行(alt 模式)
 	frame   *screen     // 单一输出管线的帧同步(#37);回看整屏重绘时加帧
 	draftOn bool        // 底部是否已有预打字草稿行(#38)
+	busy    bool        // agent 忙(#42):框底键位行切到打断键
+	queueOn bool        // 底部是否已有队列预览行(#44C)
+
+	// #44A @ 文件补全:files 是启动扫好的沙箱文件索引(逐键只做内存 fuzzy)。
+	files []string
+	atSel int
 
 	// v3 输入编辑器:最近一次渲染的缓冲/光标(权限模态关闭后恢复输入框)。
 	lastBuffer string
@@ -125,6 +132,7 @@ func (b *inputBox) Collapse(text string) {
 	}
 	var rows []string
 	for i, ln := range strings.Split(text, "\n") {
+		ln = styleChipLabels(ln, b.th) // #40:提交回显里的 chip 同样 faint
 		if i == 0 {
 			rows = append(rows, glyph+ln)
 			continue
@@ -227,6 +235,8 @@ func (b *inputBox) draw(buffer string, cursor int) {
 		picker:  b.pickerStateOf(),
 		gauge:   b.gaugeStateOf(),
 		search:  searchState{open: b.searchOpen, query: b.searchQuery, found: b.searchFound},
+		keyHint: b.contextHint(buffer),
+		atMenu:  b.atStateOfLocked(buffer, cursor),
 	}
 	view := renderBox(b.th, usable, in)
 	// alt-screen:底部保留区只有 9 行。内容(软换行/多行)超预算时围绕
@@ -234,10 +244,7 @@ func (b *inputBox) draw(buffer string, cursor int) {
 	if b.alt != nil {
 		budget := b.alt.height - b.alt.regionBottom()
 		overhead := len(view.rows) - view.contentRows
-		max := budget - overhead
-		if b.statusText != "" {
-			max--
-		}
+		max := budget - overhead - b.footerExtra()
 		if max < 1 {
 			max = 1
 		}
@@ -249,6 +256,9 @@ func (b *inputBox) draw(buffer string, cursor int) {
 	rows := view.rows
 	if b.statusText != "" { // 状态行钉在框底边之下(随框起落,#33 反馈)
 		rows = append(rows, b.statusText)
+	}
+	if b.hint != "" { // 一次性提示(#41):状态行之下,超时消失
+		rows = append(rows, b.hintRow())
 	}
 	b.lastBuffer, b.lastCursor = buffer, cursor
 	if b.alt != nil {
@@ -326,15 +336,14 @@ func (b *inputBox) paintScrollLocked(buffer string, cursor int) {
 		picker:  b.pickerStateOf(),
 		gauge:   b.gaugeStateOf(),
 		search:  searchState{open: b.searchOpen, query: b.searchQuery, found: b.searchFound},
+		keyHint: b.contextHint(buffer),
+		atMenu:  b.atStateOfLocked(buffer, cursor),
 	}
 	view := renderBox(b.th, usable, in)
 	if b.alt != nil {
 		budget := b.alt.height - b.alt.regionBottom()
 		overhead := len(view.rows) - view.contentRows
-		max := budget - overhead
-		if b.statusText != "" {
-			max--
-		}
+		max := budget - overhead - b.footerExtra()
 		if max < 1 {
 			max = 1
 		}
@@ -346,6 +355,9 @@ func (b *inputBox) paintScrollLocked(buffer string, cursor int) {
 	rows := view.rows
 	if b.statusText != "" {
 		rows = append(rows, b.statusText)
+	}
+	if b.hint != "" {
+		rows = append(rows, b.hintRow())
 	}
 	b.lastBuffer, b.lastCursor = buffer, cursor
 	b.drawAlt(rows, view.curRow, view.curCol)
@@ -385,13 +397,6 @@ func (b *inputBox) drawAlt(rows []string, curRow, curCol int) {
 	b.height, b.topRow = len(rows), top
 }
 
-// pickerState 候选子框状态:传给 renderBoxRows(纯渲染)。
-type pickerState struct {
-	open  bool
-	sel   int
-	items []string
-}
-
 // menuWindow 滚动窗口(菜单与子框共用,#33):选中行尽量居中,按总数与
 // 可视行数夹取,返回 [start, end)。
 func menuWindow(sel, total, vis int) (int, int) {
@@ -411,22 +416,28 @@ func menuWindow(sel, total, vis int) (int, int) {
 	return start, start + vis
 }
 
-// gaugeState 横版数轴状态:传给 renderBoxRows(纯渲染)。
-type gaugeState struct {
-	open  bool
-	sel   int
-	items []string
-}
-
 // menuState 菜单状态:传给 renderBoxRows。
 type menuState struct {
 	sel    int
 	closed bool
 }
 
-// MenuOpen 报告缓冲处于斜杠菜单上下文(纯函数,不加锁)。
-func (b *inputBox) MenuOpen(buffer string) bool {
-	return len(slashMenuEntries(buffer)) > 0
+// atMenuState @ 文件补全菜单(#44A):与 slash 菜单共用 ↑↓/Tab/Enter/Esc。
+type atMenuState struct {
+	open  bool
+	sel   int
+	items []string // 相对路径(不含 @)
+}
+
+// MenuOpen 报告缓冲处于斜杠菜单或 @ 补全菜单上下文(#44A)。
+func (b *inputBox) MenuOpen(buffer string, cursor ...int) bool {
+	cur := len([]rune(buffer))
+	if len(cursor) > 0 {
+		cur = cursor[0]
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(slashMenuEntries(buffer)) > 0 || b.atStateOfLocked(buffer, cur).open
 }
 
 // MenuClosed 报告菜单是否被 Esc 收起:收起后 ↑↓/Esc 不应再操作隐藏菜单,
@@ -437,10 +448,18 @@ func (b *inputBox) MenuClosed() bool {
 	return b.menuClosed
 }
 
-// MoveSel 移动菜单选中(↑↓),按过滤结果夹取。
-func (b *inputBox) MoveSel(buffer string, d int) {
+// MoveSel 移动菜单选中(↑↓),按过滤结果夹取(#44A:@ 菜单优先)。
+func (b *inputBox) MoveSel(buffer string, d int, cursor ...int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	cur := len([]rune(buffer))
+	if len(cursor) > 0 {
+		cur = cursor[0]
+	}
+	if at := b.atStateOfLocked(buffer, cur); at.open {
+		b.atSel = ((at.sel+d)%len(at.items) + len(at.items)) % len(at.items)
+		return
+	}
 	entries := slashMenuEntries(buffer)
 	if len(entries) == 0 {
 		b.menuSel = 0
@@ -449,10 +468,19 @@ func (b *inputBox) MoveSel(buffer string, d int) {
 	b.menuSel = ((b.menuSel+d)%len(entries) + len(entries)) % len(entries) // 回绕(#33 反馈:首尾相接)
 }
 
-// TakeSelected 取选中命令名并复位;菜单收起或无上下文 ok=false。
-func (b *inputBox) TakeSelected(buffer string) (string, bool) {
+// TakeSelected 取选中项并复位(#44A:@ 菜单返回补全后的 "@path ")。
+func (b *inputBox) TakeSelected(buffer string, cursor ...int) (string, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	cur := len([]rune(buffer))
+	if len(cursor) > 0 {
+		cur = cursor[0]
+	}
+	if at := b.atStateOfLocked(buffer, cur); at.open && !b.menuClosed {
+		v := "@" + at.items[at.sel] + " "
+		b.atSel = 0
+		return v, true
+	}
 	entries := slashMenuEntries(buffer)
 	if b.menuClosed || len(entries) == 0 || b.menuSel >= len(entries) {
 		b.menuSel = 0
@@ -469,6 +497,7 @@ func (b *inputBox) CloseMenu() {
 	defer b.mu.Unlock()
 	b.menuClosed = true
 	b.menuSel = 0
+	b.atSel = 0
 }
 
 // ReopenMenu 输入变化后重开菜单。
@@ -520,70 +549,31 @@ func (b *inputBox) SetStatusText(text string) {
 	b.statusText = text
 }
 
-// OpenPicker 打开候选子框(#33 /resume、/theme):Enter 取 prefix+val 成完整命令。
-func (b *inputBox) OpenPicker(items, vals []string, prefix string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if len(items) == 0 || len(items) != len(vals) {
-		return // 校验失败不动旧子框(评审:防新 prefix 配旧候选拼错命令)
+// SetHint 换入一次性提示(#41)并整框重画。读 goroutine(计时器/dispatch)
+// 调用,用最近渲染的缓冲/光标重画,不打断编辑。
+func (b *inputBox) footerExtra() int {
+	n := 0
+	if b.statusText != "" {
+		n++
 	}
-	b.pickerPrefix = prefix // 锁内写、校验后写(评审两轮意见)
-	b.pickerOpen, b.pickerSel, b.pickerItems, b.pickerVals = true, 0, items, vals
-}
-
-// ClosePicker 收掉子框(Esc 取消/开始打字)。
-func (b *inputBox) ClosePicker() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.pickerOpen = false
-}
-
-// PickerActive 报告子框是否开着。
-func (b *inputBox) PickerActive() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.pickerOpen
-}
-
-// PickerMove 子框选中移动(↑↓),按候选数夹取。
-func (b *inputBox) PickerMove(d int) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	n := len(b.pickerItems)
-	if n == 0 {
-		return
+	if b.hint != "" {
+		n++
 	}
-	b.pickerSel = ((b.pickerSel+d)%n + n) % n // 回绕(#33 反馈)
+	return n
 }
 
-// PickerPick 取选中值并收框;子框没开 ok=false。
-func (b *inputBox) PickerPick() (string, bool) {
+// SetFiles #44A:注入沙箱文件索引(启动扫一次,逐键 fuzzy 不碰磁盘)。
+func (b *inputBox) CycleSel(buffer string, cursor ...int) (string, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.pickerOpen || len(b.pickerItems) == 0 {
-		return "", false
+	cur := len([]rune(buffer))
+	if len(cursor) > 0 {
+		cur = cursor[0]
 	}
-	v := b.pickerPrefix + b.pickerVals[b.pickerSel]
-	b.pickerOpen = false
-	return v, true
-}
-
-// pickerStateOf 汇总子框状态(draw 锁内专用)。
-func (b *inputBox) pickerStateOf() pickerState {
-	if !b.pickerOpen || len(b.pickerItems) == 0 {
-		return pickerState{}
+	if at := b.atStateOfLocked(buffer, cur); at.open {
+		b.atSel = (at.sel + 1) % len(at.items)
+		return "@" + at.items[b.atSel] + " ", true
 	}
-	if b.pickerSel >= len(b.pickerItems) {
-		b.pickerSel = len(b.pickerItems) - 1
-	}
-	return pickerState{open: true, sel: b.pickerSel, items: b.pickerItems}
-}
-
-// CycleSel Tab cycles through candidates(#33): selection wraps and returns the selected full name.
-// When the common prefix already equals the buffer, continuing to Tab no longer "looks unresponsive".
-func (b *inputBox) CycleSel(buffer string) (string, bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	entries := slashMenuEntries(buffer)
 	if len(entries) == 0 {
 		return "", false
@@ -593,68 +583,6 @@ func (b *inputBox) CycleSel(buffer string) (string, bool) {
 }
 
 // OpenGauge 打开横版数轴(#33 /effort):items 即档位序列,⏎ 取 prefix+item。
-func (b *inputBox) OpenGauge(items []string, prefix string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if len(items) == 0 {
-		return
-	}
-	b.gaugePrefix = prefix
-	b.gaugeOpen, b.gaugeSel, b.gaugeItems = true, 0, items
-}
-
-// GaugeActive 报告数轴是否开着。
-func (b *inputBox) GaugeActive() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.gaugeOpen
-}
-
-// GaugeMove 数轴移动(←→/↑↓):两端夹取——数轴是刻度,不回绕(#33)。
-func (b *inputBox) GaugeMove(d int) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	n := len(b.gaugeItems)
-	if n == 0 {
-		return
-	}
-	b.gaugeSel += d
-	if b.gaugeSel < 0 {
-		b.gaugeSel = 0
-	}
-	if b.gaugeSel >= n {
-		b.gaugeSel = n - 1
-	}
-}
-
-// GaugePick 取当前档位拼命令并收轴;没开 ok=false。
-func (b *inputBox) GaugePick() (string, bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !b.gaugeOpen || len(b.gaugeItems) == 0 {
-		return "", false
-	}
-	v := b.gaugePrefix + b.gaugeItems[b.gaugeSel]
-	b.gaugeOpen = false
-	return v, true
-}
-
-// CloseGauge 收掉数轴(Esc 取消/开始打字)。
-func (b *inputBox) CloseGauge() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.gaugeOpen = false
-}
-
-// gaugeStateOf 汇总数轴状态(draw 锁内专用)。
-func (b *inputBox) gaugeStateOf() gaugeState {
-	if !b.gaugeOpen || len(b.gaugeItems) == 0 {
-		return gaugeState{}
-	}
-	return gaugeState{open: true, sel: b.gaugeSel, items: b.gaugeItems}
-}
-
-// SetSearch 更新 Ctrl-R 搜索展示态(v3);Redraw 紧随其后。
 func (b *inputBox) SetSearch(open bool, query string, found bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -664,110 +592,3 @@ func (b *inputBox) SetSearch(open bool, query string, found bool) {
 // OpenPermission 在底部保留区弹出权限模态(v3)。agent 干活时框本来
 // 不在场;子代理在主输入态问询时先记下 active,关闭后恢复。
 // 返回是否真的画成了模态(false = 无 alt-screen,调用方退回文本提示)。
-func (b *inputBox) OpenPermission(req permission.Request, reason string) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.alt == nil {
-		return false // line-mode 走文本三段式,不弹模态
-	}
-	b.permOpen = true
-	b.permSel = 0
-	b.permReq = req
-	b.permReason = reason
-	b.permWasActive = b.active
-	b.drawPermissionLocked()
-	return true
-}
-
-// PermissionMove 模态选中移动(两端夹取,不回转)。
-func (b *inputBox) PermissionMove(d int) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !b.permOpen {
-		return
-	}
-	b.permSel += d
-	if b.permSel < 0 {
-		b.permSel = 0
-	}
-	if b.permSel > 2 {
-		b.permSel = 2
-	}
-	b.drawPermissionLocked()
-}
-
-// PermissionActive 报告模态是否真的画在屏上(无 alt-screen 时 OpenPermission
-// 直接 no-op,按键走文本模式)。
-func (b *inputBox) PermissionActive() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.permOpen
-}
-
-// PermissionPick 取当前选中项:0 允许一次 / 1 总是允许 / 2 拒绝。
-func (b *inputBox) PermissionPick() (allow, always, ok bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !b.permOpen {
-		return false, false, false
-	}
-	switch b.permSel {
-	case 0:
-		return true, false, true
-	case 1:
-		return true, true, true
-	default:
-		return false, false, true
-	}
-}
-
-// ClosePermission 收模态:原来输入框在场就重画输入框,否则清掉保留区。
-func (b *inputBox) ClosePermission() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !b.permOpen {
-		return
-	}
-	b.permOpen = false
-	if b.alt == nil {
-		return
-	}
-	fmt.Fprint(b.out, "\x1b[?25h") // 模态结束恢复光标
-	if b.permWasActive && b.active {
-		b.draw(b.lastBuffer, b.lastCursor)
-		b.permWasActive = false
-		return
-	}
-	b.permWasActive = false
-	fmt.Fprint(b.out, b.clearFooter())
-	b.height, b.active = 0, false
-}
-
-// drawPermissionLocked 渲染并画模态(调用方持锁)。
-func (b *inputBox) drawPermissionLocked() {
-	if !b.permOpen || b.alt == nil {
-		return
-	}
-	rows := renderPermission(b.th, b.termWidth()-1, b.permReq, b.permReason, b.permSel)
-	b.drawFooterRows(rows)
-}
-
-// drawFooterRows 清空底部保留区并把 rows 底对齐画进去(模态用;光标隐藏)。
-func (b *inputBox) drawFooterRows(rows []string) {
-	footer := b.alt.height - b.alt.regionBottom()
-	if len(rows) > footer {
-		rows = rows[len(rows)-footer:]
-	}
-	top := b.alt.height - len(rows) + 1
-	var sb strings.Builder
-	sb.WriteString("\x1b[?25l") // 模态期间隐藏光标,避免停在选项行尾
-	for r := b.alt.regionBottom() + 1; r <= b.alt.height; r++ {
-		sb.WriteString(clearRow(r))
-	}
-	for i, r := range rows {
-		sb.WriteString(at(top+i, 1))
-		sb.WriteString(r)
-	}
-	fmt.Fprint(b.out, sb.String())
-	b.height, b.topRow = len(rows), top
-}

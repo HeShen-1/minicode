@@ -41,7 +41,9 @@ type boxInput struct {
 	picker     pickerState
 	gauge      gaugeState
 	search     searchState
-	maxContent int // >0:内容行上限(围绕光标开窗);0 = 不限制
+	keyHint    string      // 框底上下文键位行(#42);空 = 不渲染
+	atMenu     atMenuState // #44A:@ 文件补全菜单
+	maxContent int         // >0:内容行上限(围绕光标开窗);0 = 不限制
 }
 
 // boxView 是渲染结果 + 光标在内容区里的位置。
@@ -127,7 +129,7 @@ func renderBox(th theme.Theme, width int, in boxInput) boxView {
 		} else {
 			content = row.text
 		}
-		rows = append(rows, border.Render(cs.v)+" "+fitTail(content, inner)+" "+border.Render(cs.v))
+		rows = append(rows, border.Render(cs.v)+" "+fitTail(styleChipLabels(content, th), inner)+" "+border.Render(cs.v))
 		contentRows++
 	}
 
@@ -157,6 +159,29 @@ func renderBox(th theme.Theme, width int, in boxInput) boxView {
 			row = faint.Render(c.Name) + " " + dim(th).Render(c.Short)
 		}
 		rows = append(rows, border.Render(cs.v)+" "+fitTail(row, inner)+" "+border.Render(cs.v))
+	}
+
+	// @ 文件补全菜单(#44A):与 slash 菜单同款滚动窗口,选中行反色 + ⏎。
+	if in.atMenu.open && len(in.atMenu.items) > 0 && !in.picker.open && !in.gauge.open && !in.search.open {
+		ms, me := menuWindow(in.atMenu.sel, len(in.atMenu.items), in.menuVis)
+		for i := ms; i < me; i++ {
+			text := "@" + in.atMenu.items[i]
+			var row string
+			if i == in.atMenu.sel {
+				row = reverseStyle(th).Render(text)
+				if th.MenuKeycapColor != "" {
+					pad := inner - uniseg.StringWidth(text) - 1
+					if pad < 1 {
+						pad = 1
+					}
+					key := lipgloss.NewStyle().Foreground(lipgloss.Color(th.MenuKeycapColor)).Render("⏎")
+					row += strings.Repeat(" ", pad) + key
+				}
+			} else {
+				row = dim(th).Render(text)
+			}
+			rows = append(rows, border.Render(cs.v)+" "+fitTail(row, inner)+" "+border.Render(cs.v))
+		}
 	}
 
 	// Ctrl-R 搜索行(v3):查询词 Accent,提示 Dim。
@@ -217,6 +242,11 @@ func renderBox(th theme.Theme, width int, in boxInput) boxView {
 			}
 			rows = append(rows, border.Render(cs.v)+" "+fitTail(row, inner)+" "+border.Render(cs.v))
 		}
+	}
+
+	// 框底上下文键位行(#42):内容从键位表派生,空缓冲显示「? 快捷键」。
+	if in.keyHint != "" {
+		rows = append(rows, border.Render(cs.v)+" "+fitTail(in.keyHint, inner)+" "+border.Render(cs.v))
 	}
 
 	botExtra := ""

@@ -9,7 +9,8 @@
 //   - Enter:      \r 或 \n(\r 后紧跟的 \n 吞掉,防把 Enter 发成 \r\n 的终端双提交);
 //   - 方向键 / Home / End / Delete / PageUp / PageDown;
 //   - Shift/Alt+Enter:ESC CR、CSI 27;2;13~ / CSI 27;3;13~、CSI 13;2u / 13;3u;
-//   - Ctrl-A/E/W/U/K(行编辑)、Ctrl-R(反向搜索)、Ctrl-O(展开工具输出)。
+//   - Ctrl-A/E/W/U/K(行编辑)、Ctrl-R(反向搜索)、Ctrl-O(展开工具输出)、
+//     Ctrl-C(#41 分级)、Ctrl-L(整屏重画)。
 //
 // 本类型是纯状态机:feed 进字节,出事件,回显由事件携带、调用方决定往哪写——
 // 测试不需要真终端。rich=false 时保持历史「只在末尾追加」语义,行模式字节不变;
@@ -28,37 +29,48 @@ import (
 type evKind int
 
 const (
-	evEcho         evKind = iota // Text:已进缓冲的可见文本(含粘贴块),调用方负责回显
-	evErase                      // Text:退格的回显抹除序列(按被删 rune 的显示宽度构造;rich 模式空)
-	evLine                       // Text:提交的一行(含粘贴进来的内嵌换行)
-	evShiftTab                   // Shift+Tab:权限档位循环(#24)
-	evTab                        // Tab:斜杠命令补全(#31 实机反馈);绝不进缓冲
-	evEOF                        // 空行上的 Ctrl-D:输入流结束(同非 TTY 路径的 EOF)
-	evUp                         // ↑:菜单导航 / 历史 / 多行上移
-	evDown                       // ↓:同上
-	evLeft                       // ←:查看器切页 / 数轴 / 光标左移
-	evRight                      // →:同上
-	evHome                       // Home / Ctrl-A
-	evEnd                        // End / Ctrl-E
-	evDelete                     // Delete 键 / Ctrl-D 非空
-	evChanged                    // 缓冲内容已改(删除/剪切),rich 模式整框重画
-	evMove                       // 光标已动,rich 模式整框重画
-	evCtrlO                      // Ctrl-O:展开/收起最近一次工具输出
-	evCtrlR                      // Ctrl-R:进入/继续反向搜索
-	evSearchQuery                // Text:搜索词已变
-	evSearchNext                 // Ctrl-R:向更旧一条跳
-	evSearchAccept               // ⏎:采用当前匹配
-	evSearchCancel               // Esc:还原搜索前草稿
-	evKey                        // 权限模态:可打印键(Text),不进缓冲
-	evPageUp                     // PageUp:对话回看(alt-screen 固定布局)
-	evPageDown                   // PageDown:回到实时
-	evEsc                        // 孤立 Esc(30ms 判定):收起菜单/取消搜索/拒绝/打断
+	evEcho          evKind = iota // Text:已进缓冲的可见文本(含粘贴块),调用方负责回显
+	evErase                       // Text:退格的回显抹除序列(按被删 rune 的显示宽度构造;rich 模式空)
+	evLine                        // Text:提交的一行(含粘贴进来的内嵌换行)
+	evShiftTab                    // Shift+Tab:权限档位循环(#24)
+	evTab                         // Tab:斜杠命令补全(#31 实机反馈);绝不进缓冲
+	evEOF                         // 空行上的 Ctrl-D:输入流结束(同非 TTY 路径的 EOF)
+	evUp                          // ↑:菜单导航 / 历史 / 多行上移
+	evDown                        // ↓:同上
+	evLeft                        // ←:查看器切页 / 数轴 / 光标左移
+	evRight                       // →:同上
+	evHome                        // Home / Ctrl-A
+	evEnd                         // End / Ctrl-E
+	evDelete                      // Delete 键 / Ctrl-D 非空
+	evChanged                     // 缓冲内容已改(删除/剪切),rich 模式整框重画
+	evMove                        // 光标已动,rich 模式整框重画
+	evCtrlO                       // Ctrl-O:展开/收起最近一次工具输出
+	evCtrlR                       // Ctrl-R:进入/继续反向搜索
+	evSearchQuery                 // Text:搜索词已变
+	evSearchNext                  // Ctrl-R:向更旧一条跳
+	evSearchAccept                // ⏎:采用当前匹配
+	evSearchCancel                // Esc:还原搜索前草稿
+	evKey                         // 权限模态:可打印键(Text),不进缓冲
+	evPageUp                      // PageUp:对话回看(alt-screen 固定布局)
+	evPageDown                    // PageDown:回到实时
+	evEsc                         // 孤立 Esc(30ms 判定):收起菜单/取消搜索/拒绝/打断
+	evCtrlC                       // Ctrl-C:#41 分级(取消层/打断/清空/两段式退出),非 ISIG 信号
+	evCtrlL                       // Ctrl-L:#41 整屏重画(header/滚动区/输入框/状态行)
+	evHelp                        // ?(#42):空缓冲时打开快捷键面板;非空时 ? 是普通字符
+	evWordLeft                    // Alt+B:光标左移一词(#45)
+	evWordRight                   // Alt+F:光标右移一词(#45)
+	evWordDelete                  // Alt+D:删右侧一词(#45)
+	evWordBackspace               // Alt+Backspace:删左侧一词(#45)
+	evUndo                        // Ctrl-/ (Ctrl-_):撤销(#45)
+	evRedo                        // Alt+/:重做(#45)
+	evEditor                      // Ctrl+G:外部编辑器改写缓冲(#45)
 )
 
 // inputEvent 是解析器的一个输出事件。Kind 判别,Text 只在部分事件有值。
 type inputEvent struct {
-	Kind evKind
-	Text string
+	Kind    evKind
+	Text    string // 事件主文本(evLine 为完整原文)
+	Display string // evLine 的折叠展示(chip 标签);空 = 同 Text
 }
 
 // pasteStart/pasteEnd 是 bracketed paste 的起止标记(xterm 约定)。
@@ -90,19 +102,43 @@ type inputParser struct {
 	rich    bool       // alt-screen 输入框:开放光标移动/软换行
 	modal   bool       // 权限模态:可打印键走 evKey,不进缓冲
 	search  *searchInput
+	foldMin int // #40:粘贴折叠阈值(<=0 关闭);0 值由 parser 默认补齐为 5
 }
 
-// newInputParser 造一个空解析器。
-func newInputParser() *inputParser { return &inputParser{} }
+// defaultPasteFoldMin 粘贴折叠默认阈值(#40);配置 [ui].paste_fold_min_lines
+// 显式写 0 才关闭(newInputParser 造出来时按默认值,配置注入 0 走 SetPasteFoldMin)。
+const defaultPasteFoldMin = 5
 
-// Text 当前缓冲全文。
+// newInputParser 造一个空解析器。
+func newInputParser() *inputParser { return &inputParser{foldMin: defaultPasteFoldMin} }
+
+// SetPasteFoldMin #40:注入折叠阈值;负数夹到 0(关闭)。
+func (p *inputParser) SetPasteFoldMin(n int) {
+	if n < 0 {
+		n = 0
+	}
+	p.foldMin = n
+}
+
+// Text 当前缓冲全文(原文展开;粘贴 chip 还原为完整内容)。
 func (p *inputParser) Text() string { return p.buf.Text() }
+
+// View 当前缓冲的展示形态与展示光标(chip 折叠成标签,#40)。
+func (p *inputParser) View() (string, int) { return p.buf.View() }
 
 // Cursor 当前光标(rune 下标)。
 func (p *inputParser) Cursor() int { return p.buf.Cursor() }
 
 // SetText 整块换缓冲(历史导航/搜索采用);cur < 0 = 末尾。
 func (p *inputParser) SetText(s string, cur int) { p.buf.SetText(s, cur) }
+
+// #45 词移动与撤销(编辑器事件经 parser 落到 editBuffer)。
+func (p *inputParser) WordLeft() bool        { return p.buf.WordLeft() }
+func (p *inputParser) WordRight() bool       { return p.buf.WordRight() }
+func (p *inputParser) DeleteWordRight() bool { return p.buf.DeleteWordRight() }
+func (p *inputParser) DeleteWordLeft() bool  { return p.buf.DeleteWordLeft() }
+func (p *inputParser) Undo() bool            { return p.buf.Undo() }
+func (p *inputParser) Redo() bool            { return p.buf.Redo() }
 
 // ClearBuffer 清空编辑缓冲。
 func (p *inputParser) ClearBuffer() { p.buf.Clear() }
@@ -168,15 +204,10 @@ func (p *inputParser) step() (int, *inputEvent) {
 	switch {
 	case b == 0x1b:
 		return p.stepEscape()
-	case b == '\r': // Enter:提交一行
-		text := p.buf.Text()
-		p.buf.Clear()
-		p.skipNL = true
-		return 1, &inputEvent{Kind: evLine, Text: text}
-	case b == '\n': // 独立的 \n 也是 Enter
-		text := p.buf.Text()
-		p.buf.Clear()
-		return 1, &inputEvent{Kind: evLine, Text: text}
+	case b == '\r': // Enter(#40):行尾 \ 续行,否则提交一行
+		return 1, p.enter()
+	case b == '\n': // Ctrl-J(#40):与 Shift/Alt+Enter 同一换行路径,不是 Enter
+		return 1, p.newline()
 	case b == 0x7f || b == 0x08: // 退格
 		return 1, p.erase()
 	case b == 0x04: // Ctrl-D:空行 = EOF,非空 = 删字(readline 语义)
@@ -190,9 +221,14 @@ func (p *inputParser) step() (int, *inputEvent) {
 			return 1, nil
 		}
 		return 1, p.erase()
-	case b == 0x03: // Ctrl-D 语义兜底:ISIG 开着时 Ctrl-C 走信号,到不了这里
-		p.buf.Clear()
-		return 1, &inputEvent{Kind: evEOF}
+	case b == 0x03: // Ctrl-C(#41):ISIG 已关,作为分级事件交给 dispatch
+		return 1, &inputEvent{Kind: evCtrlC}
+	case b == 0x0c: // Ctrl-L(#41):整屏重画信号,不进缓冲
+		return 1, &inputEvent{Kind: evCtrlL}
+	case b == 0x1f: // Ctrl-/(Ctrl-_)(#45):撤销
+		return 1, &inputEvent{Kind: evUndo}
+	case b == 0x07: // Ctrl-G(#45):外部编辑器改写缓冲
+		return 1, &inputEvent{Kind: evEditor}
 	case b == '\t': // Tab:补全事件,不进缓冲(制表符混进缓冲会炸框排版)
 		return 1, &inputEvent{Kind: evTab}
 	case b == 0x01: // Ctrl-A
@@ -238,6 +274,9 @@ func (p *inputParser) step() (int, *inputEvent) {
 			// 非法字节(0xC0/0xC1/0xF5-0xFF 或续字节已坏):丢一个字节重同步。
 			// 单个坏字节绝不永久挂起解析器(Review #4)。
 			return 1, nil
+		}
+		if r == '?' && p.buf.Len() == 0 && p.rich { // #42:空缓冲 ? = 快捷键面板
+			return size, &inputEvent{Kind: evHelp}
 		}
 		p.buf.Insert(string(r))
 		return size, &inputEvent{Kind: evEcho, Text: string(r)}
@@ -382,6 +421,10 @@ func (p *inputParser) addPaste(content []byte) *inputEvent {
 		return nil
 	}
 	text := string(s)
+	if shouldFoldPaste(text, p.foldMin) {
+		chip := p.buf.addChip(text)
+		return &inputEvent{Kind: evEcho, Text: chip.label()}
+	}
 	p.buf.Insert(text)
 	return &inputEvent{Kind: evEcho, Text: text}
 }
@@ -461,12 +504,58 @@ func (p *inputParser) stepEscape() (int, *inputEvent) {
 			return 3, &inputEvent{Kind: evEnd}
 		}
 		return 3, nil
-	default: // ESC + 单字节(Alt 键一类):吞掉
+	default: // ESC + 单字节(Alt 键一类)
+		switch p.pend[1] {
+		case 'b': // Alt+B
+			return 2, &inputEvent{Kind: evWordLeft}
+		case 'f': // Alt+F
+			return 2, &inputEvent{Kind: evWordRight}
+		case 'd': // Alt+D
+			return 2, &inputEvent{Kind: evWordDelete}
+		case 0x7f, 0x08: // Alt+Backspace
+			return 2, &inputEvent{Kind: evWordBackspace}
+		case 0x1f, '/': // Alt+/ (重做)
+			return 2, &inputEvent{Kind: evRedo}
+		}
 		return 2, nil
 	}
 }
 
-// newline 在富编辑模式插入换行;行模式没有多行渲染,吞掉不误提交。
+// enter 处理 Enter(#40):行尾 \ 吃掉后续行,否则提交。提交事件携带完整原文
+// (Text)与折叠展示(Display)两份,回显可折叠而落盘/模型拿全文。
+func (p *inputParser) enter() *inputEvent {
+	p.skipNL = true
+	if p.consumeContinuation() {
+		if p.rich {
+			return &inputEvent{Kind: evEcho, Text: "\n"}
+		}
+		return &inputEvent{Kind: evEcho, Text: "\b \b\n"} // 行模式:抹掉 \ 再换行
+	}
+	text := p.buf.Text()
+	display, _ := p.buf.View()
+	p.buf.Clear()
+	return &inputEvent{Kind: evLine, Text: text, Display: display}
+}
+
+// consumeContinuation 吃掉行尾续行符 \(#40):仅当光标前一个 rune 是 \ 且
+// 光标在逻辑行尾(后接 \n 或缓冲末)才生效。行中间的 \ 是普通字符。
+func (p *inputParser) consumeContinuation() bool {
+	b := &p.buf
+	if b.cur == 0 || b.runes[b.cur-1] != '\\' {
+		return false
+	}
+	if b.cur < len(b.runes) && b.runes[b.cur] != '\n' {
+		return false
+	}
+	if !b.Backspace() {
+		return false
+	}
+	b.Insert("\n")
+	return true
+}
+
+// newline 在富编辑模式插入换行(Ctrl-J / Shift+Enter / Alt+Enter 同一路径,#40);
+// 行模式没有多行渲染,吞掉不误提交。
 func (p *inputParser) newline() *inputEvent {
 	if !p.rich {
 		return nil

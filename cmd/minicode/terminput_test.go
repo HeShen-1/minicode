@@ -27,7 +27,8 @@ func lines(evs []inputEvent) []string {
 	return out
 }
 
-// 普通打字:可见字符逐个回显,\r 与 \n 都提交一行;\r\n 只提交一次不双发。
+// 普通打字:可见字符逐个回显;\r 提交一行;\n 是 Ctrl-J(换行,#40),行模式
+// 吞掉不提交;\r\n 只提交一次不双发。
 func TestParserTypesAndSubmits(t *testing.T) {
 	p := newInputParser()
 	evs := feedAll(t, p, "hi\r", "yo\n", "ok\r\n")
@@ -41,8 +42,21 @@ func TestParserTypesAndSubmits(t *testing.T) {
 	if echoed != "hiyook" {
 		t.Fatalf("可见字符应逐个回显, got %q", echoed)
 	}
-	if got := lines(evs); !reflect.DeepEqual(got, []string{"hi", "yo", "ok"}) {
-		t.Fatalf("\\r 与 \\n 都提交且 \\r\\n 不双发, got %v", got)
+	if got := lines(evs); !reflect.DeepEqual(got, []string{"hi", "yook"}) {
+		t.Fatalf("\\r 提交、\\n 不提交、\\r\\n 不双发, got %v", got)
+	}
+}
+
+// Ctrl-J(0x0a)与 Shift/Alt+Enter 走同一换行路径(#40):富编辑插 \n,行模式吞掉。
+func TestParserCtrlJNewline(t *testing.T) {
+	p := newInputParser()
+	p.SetRich(true)
+	feedAll(t, p, "a\nb")
+	if p.Text() != "a\nb" {
+		t.Fatalf("Ctrl-J 应插入换行, got %q", p.Text())
+	}
+	if got := lines(feedAll(t, newInputParser(), "a\nb\r")); !reflect.DeepEqual(got, []string{"ab"}) {
+		t.Fatalf("行模式 Ctrl-J 应吞掉不提交, got %v", got)
 	}
 }
 

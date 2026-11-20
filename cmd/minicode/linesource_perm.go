@@ -1,0 +1,182 @@
+// linesource_perm.go — lineSource 的权限模态流:问询挂起/落槌类型
+// (permDecision/permWait/permSeq)、问询入口(AskPermission)、按键派发与
+// 落槌(dispatchPermission/finishPermission)、打断封印(CancelPermission/
+// ResetPermissionAbort/permissionPending)与等待铃去重(stopPermBell)。
+// 代码自 linesource.go 原样搬来,零逻辑改动。
+// (评审 P1 拆分:AGENTS.md >800 行不再加新功能)
+package main
+
+import (
+	"fmt"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/HeShen-1/minicode/internal/permission"
+)
+
+// permDecision 是权限模态的一次落槌。
+type permDecision struct {
+	allow  bool
+	always bool
+}
+
+var permSeq atomic.Uint64
+
+func nextPermSeq() uint64 { return permSeq.Add(1) }
+
+// permWait 是一次挂起的权限问询:问询端阻塞等 ch,读循环收到按键后落槌。
+type permWait struct {
+	req    permission.Request
+	reason string
+	ch     chan permDecision
+}
+
+// AskPermission 在 alt-screen 里弹权限模态并阻塞等落槌(v3)。
+// 由 agent/task goroutine 调用;按键由读循环 dispatch 直接喂给模态,
+// 不经过主循环(主循环此时正等 Run 完成)。
+func (s *lineSource) AskPermission(req permission.Request, reason string) (bool, bool) {
+	s.mu.Lock()
+	if s.permAbort { // 本轮已打断:不再弹第二次
+		s.mu.Unlock()
+		return false, false
+	}
+	ch := make(chan permDecision, 1)
+	s.perm = &permWait{req: req, reason: reason, ch: ch}
+	// #46:权限等待超 2s 响一次铃(同一等待去重);落槌/打断即取消。
+	// key 拷贝进闭包:AfterFunc 在自己的 goroutine 里跑,读 s.permBellKey
+	// 会与 stopPermBell 的清零构成数据竞争(评审 P0);铃的标识在挂起
+	// 那一刻就定死,不需要回读字段。
+	if s.notify != nil {
+		key := fmt.Sprintf("perm:%d", nextPermSeq())
+		s.notify.ClearBell(key)
+		s.permBellKey = key
+		s.permBellTimer = time.AfterFunc(2*time.Second, func() {
+			s.notify.Bell(key)
+		})
+	}
+	s.parser.SetModal(true)
+	modal := false
+	if s.box != nil {
+		modal = s.box.OpenPermission(req, reason)
+	}
+	s.mu.Unlock()
+	if !modal {
+		// 行模式(paperwhite/无框):退回文本三段式,按键仍由读循环
+		// 的 modal 路由收,不抢 stdin。非 TTY 不会走到这里(main 仍走行通道)。
+		target := req.Command
+		if target == "" {
+			target = req.RelPath
+		}
+		fmt.Fprintf(s.outLock(), "  [确认] 要执行: %s\n         原因: %s\n         允许吗? [y=一次/a=总是允许/N=拒绝] ", target, reason)
+	}
+	d := <-ch
+	return d.allow, d.always
+}
+
+// stopPermBell #46:落槌/打断即取消挂起的权限等待铃,允许下次再响。
+// 字段与 AskPermission 同锁:CancelPermission(finishPermission)在别的
+// goroutine 里跑,裸读写 permBellKey/Timer 是数据竞争(评审 P0)。
+// 两个调用方都在自身不持 mu 时进来,这里上锁不会自锁。
+func (s *lineSource) stopPermBell() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.permBellTimer != nil {
+		s.permBellTimer.Stop()
+		s.permBellTimer = nil
+	}
+	if s.notify != nil && s.permBellKey != "" {
+		s.notify.ClearBell(s.permBellKey)
+		s.permBellKey = ""
+	}
+}
+
+// CancelPermission 取消挂起的权限模态(默认拒绝)并封住本轮后续问询。
+// 主循环收到 Ctrl-C/Esc 打断时调用:agent 阻塞在 AskPermission 上,
+// 不取消就会让 <-done 永远等不到。
+func (s *lineSource) CancelPermission() {
+	s.stopPermBell() // #46
+	s.mu.Lock()
+	s.permAbort = true
+	pw := s.perm
+	s.perm = nil
+	s.parser.SetModal(false)
+	modal := s.box != nil && s.box.PermissionActive()
+	if s.box != nil {
+		s.box.ClosePermission()
+	}
+	s.mu.Unlock()
+	if !modal && pw != nil {
+		fmt.Fprintln(s.outLock()) // 文本三段式没有用户回显,补行分隔
+	}
+	if pw != nil {
+		pw.ch <- permDecision{}
+	}
+}
+
+// ResetPermissionAbort 新一轮开始前解封权限问询。
+func (s *lineSource) ResetPermissionAbort() {
+	s.mu.Lock()
+	s.permAbort = false
+	s.mu.Unlock()
+}
+
+// permissionPending 报告是否有挂起的权限模态。
+func (s *lineSource) permissionPending() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.perm != nil
+}
+
+// dispatchPermission 权限模态按键:↑↓ 选择、⏎ 确认、y/a/n 直按、Esc 拒绝。
+func (s *lineSource) dispatchPermission(e inputEvent) {
+	switch e.Kind {
+	case evKey:
+		switch strings.ToLower(e.Text) {
+		case "y":
+			s.finishPermission(true, false)
+		case "a":
+			s.finishPermission(true, true)
+		case "n":
+			s.finishPermission(false, false)
+		}
+	case evLine:
+		if s.box != nil && s.box.PermissionActive() {
+			if allow, always, ok := s.box.PermissionPick(); ok {
+				s.finishPermission(allow, always)
+			}
+			return
+		}
+		s.finishPermission(true, false) // 文本模式:⏎ = 允许一次
+	case evEsc:
+		s.finishPermission(false, false)
+	case evUp, evLeft:
+		if s.box != nil {
+			s.box.PermissionMove(-1)
+		}
+	case evDown, evRight:
+		if s.box != nil {
+			s.box.PermissionMove(1)
+		}
+	}
+}
+
+// finishPermission 落槌并唤醒阻塞的问询端。
+func (s *lineSource) finishPermission(allow, always bool) {
+	s.stopPermBell() // #46
+	s.mu.Lock()
+	pw := s.perm
+	s.perm = nil
+	s.parser.SetModal(false)
+	modal := s.box != nil && s.box.PermissionActive()
+	if s.box != nil {
+		s.box.ClosePermission()
+	}
+	s.mu.Unlock()
+	if !modal {
+		fmt.Fprintln(s.outLock()) // 文本三段式:用户按键不回显,补行分隔
+	}
+	if pw != nil {
+		pw.ch <- permDecision{allow: allow, always: always}
+	}
+}

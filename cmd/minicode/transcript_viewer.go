@@ -1,0 +1,435 @@
+// transcript_viewer.go — Ctrl-O 全场 transcript 查看器(#43,#34/#37 之上)。
+//
+// alt-screen 下终端原生 scrollback 与 Cmd+F 都不可用。这个查看器把 transcript
+// 的全部逻辑块铺成可滚动视图:工具块默认收起、Enter/Space 展开,`/` 搜索,
+// `[` 退出 alt-screen 把剥 SGR 的全文灌回原生 scrollback,`v` 导出到临时 md
+// 交给 $EDITOR。进出全屏走 screen.BeginFullscreen/EndFullscreen(#37 同一出口)。
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+
+	"charm.land/lipgloss/v2"
+
+	"github.com/HeShen-1/minicode/internal/theme"
+)
+
+// transcriptRow 查看器里的一行:文本已剥 SGR,block 指明它属于哪个逻辑块
+// (Enter/Space 展开时按块找明细)。
+type transcriptRow struct {
+	text  string
+	block blockID
+}
+
+// buildTranscriptRows 把 transcript 的逻辑块铺成查看器行(#43):工具块默认
+// 收起成一行(▸),展开后插入明细;普通块按当前宽度折行。SGR 全部剥掉。
+func buildTranscriptRows(trans *transcript, tools []toolBlockInfo, expanded map[blockID]bool, width int) []transcriptRow {
+	if width < 20 {
+		width = 20
+	}
+	details := make(map[blockID][]string, len(tools))
+	for _, t := range tools {
+		details[t.ID] = t.Details
+	}
+	trans.mu.Lock()
+	blocks := make([]*tblock, len(trans.blocks))
+	copy(blocks, trans.blocks)
+	trans.mu.Unlock()
+
+	var rows []transcriptRow
+	for _, b := range blocks {
+		if d, ok := details[b.id]; ok {
+			mark := "▸"
+			if expanded[b.id] {
+				mark = "▾"
+			}
+			rows = append(rows, transcriptRow{mark + " " + ansiStrip(b.raw), b.id})
+			if expanded[b.id] {
+				for _, line := range d {
+					rows = append(rows, transcriptRow{"    " + ansiStrip(line), b.id})
+				}
+			}
+			continue
+		}
+		for _, ln := range wrapDisplay(b.raw, width) {
+			rows = append(rows, transcriptRow{ansiStrip(ln), b.id})
+		}
+	}
+	return rows
+}
+
+// searchTranscriptRows 大小写不敏感子串匹配(中文可用):返回命中行下标。
+func searchTranscriptRows(rows []transcriptRow, q string) []int {
+	if q == "" {
+		return nil
+	}
+	needle := strings.ToLower(q)
+	var hits []int
+	for i, r := range rows {
+		if strings.Contains(strings.ToLower(r.text), needle) {
+			hits = append(hits, i)
+		}
+	}
+	return hits
+}
+
+// highlightMatch 把行内命中子串用 Accent 高亮(纯函数,rune 安全)。
+func highlightMatch(text, q string, th theme.Theme) string {
+	if q == "" {
+		return text
+	}
+	lower := []rune(strings.ToLower(text))
+	needle := []rune(strings.ToLower(q))
+	if len(needle) == 0 {
+		return text
+	}
+	st := lipgloss.NewStyle()
+	if th.Colors.Accent != "" {
+		st = st.Foreground(lipgloss.Color(th.Colors.Accent))
+	} else {
+		st = st.Reverse(true) // plain 无色:反色高亮
+	}
+	runes := []rune(text)
+	var b strings.Builder
+	i := 0
+	for i+len(needle) <= len(lower) {
+		j := 0
+		for j < len(needle) && lower[i+j] == needle[j] {
+			j++
+		}
+		if j == len(needle) {
+			b.WriteString(st.Render(string(runes[i : i+len(needle)])))
+			i += len(needle)
+			continue
+		}
+		b.WriteRune(runes[i])
+		i++
+	}
+	b.WriteString(string(runes[i:]))
+	return b.String()
+}
+
+// transcriptViewState 查看器的交互态(纯数据,事件循环改它,渲染函数只读)。
+type transcriptViewState struct {
+	rows      []transcriptRow
+	offset    int
+	query     string
+	hits      []int
+	hitIdx    int
+	searching bool
+	expanded  map[blockID]bool
+	cursor    blockID // 当前选中的块(Enter/Space 展开)
+}
+
+// renderTranscriptView 渲染一屏:顶部警示行 + 可选搜索行 + 内容窗口 + 底部键位行。
+func renderTranscriptView(st *transcriptViewState, width, height int, th theme.Theme, tip string) string {
+	if width < 20 {
+		width = 20
+	}
+	if height < 6 {
+		height = 6
+	}
+	dim := lipgloss.NewStyle()
+	if th.Colors.Dim != "" {
+		dim = dim.Foreground(lipgloss.Color(th.Colors.Dim))
+	} else if th.FaintAttr {
+		dim = dim.Faint(true)
+	}
+	cap := keycapStyle(th)
+
+	var top []string
+	if tip != "" {
+		top = append(top, dim.Render("  "+tip))
+	}
+	if st.searching || st.query != "" {
+		searchLine := "  /" + st.query
+		if len(st.hits) > 0 {
+			searchLine += fmt.Sprintf("  (%d/%d)", st.hitIdx+1, len(st.hits))
+		} else if st.query != "" {
+			searchLine += "  (无匹配)"
+		}
+		top = append(top, cap.Render("/ ")+dim.Render(strings.TrimPrefix(searchLine, "  /")))
+	}
+	legend := cap.Render("↑↓/PgUp/PgDn/Home/End") + dim.Render(" 滚动 · ") +
+		cap.Render("Enter/Space") + dim.Render(" 展开 · ") +
+		cap.Render("/ n/N") + dim.Render(" 搜索 · ") +
+		cap.Render("[") + dim.Render(" 灌回 scrollback · ") +
+		cap.Render("v") + dim.Render(" 编辑 · ") +
+		cap.Render("q/Esc") + dim.Render(" 退出")
+
+	vis := height - len(top) - 1 // 顶部行 + 底部键位行
+	if vis < 1 {
+		vis = 1
+	}
+	max := len(st.rows) - vis
+	if max < 0 {
+		max = 0
+	}
+	if st.offset < 0 {
+		st.offset = 0
+	}
+	if st.offset > max {
+		st.offset = max
+	}
+	lines := append([]string{}, top...)
+	end := st.offset + vis
+	if end > len(st.rows) {
+		end = len(st.rows)
+	}
+	for i := st.offset; i < end; i++ {
+		r := st.rows[i]
+		text := highlightMatch(r.text, st.query, th)
+		if len(st.hits) > 0 && st.hits[st.hitIdx] == i {
+			text = "▸ " + text
+		}
+		lines = append(lines, fitHeadANSI(text, width))
+	}
+	for len(lines) < height-1 {
+		lines = append(lines, "")
+	}
+	lines = append(lines, legend)
+	return strings.Join(lines, "\n")
+}
+
+// scrollbackDumpSeq 把剥 SGR 的全文灌回原生 scrollback(#43)。
+// 前提:调用方已经 ExitAlt 写出 ?1049l —— 内容必须打印在回主屏之后,
+// 才会落进原生缓冲区并滚进 scrollback;若还留在 alt-screen 就打印,
+// 内容进 alt 缓冲,?1049l 切回主屏时整体作废(顺序就是语义)。
+// 这里只补滚动区复位(清掉 REPL 时代的 DECSTBM)+ 全文。
+func scrollbackDumpSeq(rows []transcriptRow) string {
+	var b strings.Builder
+	b.WriteString("\x1b[r")
+	for _, r := range rows {
+		b.WriteString(r.text)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// transcriptMarkdown 查看器内容的只读 md 导出(v):纯文本,不回灌。
+func transcriptMarkdown(rows []transcriptRow) string {
+	var b strings.Builder
+	b.WriteString("# minicode transcript\n\n")
+	for _, r := range rows {
+		b.WriteString(r.text)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// openTranscriptEditor 写临时 md 并 spawn $EDITOR(#43);缺 $EDITOR 时只打印路径。
+// 返回临时文件路径(供测试/提示)。
+func openTranscriptEditor(rows []transcriptRow, s *screen, out string) string {
+	f, err := os.CreateTemp(os.TempDir(), "minicode-transcript-*.md")
+	if err != nil {
+		fmt.Fprintf(s.writer(), "导出失败: %v\n", err)
+		return ""
+	}
+	_, _ = f.WriteString(transcriptMarkdown(rows))
+	_ = f.Close()
+	ed := strings.TrimSpace(os.Getenv("EDITOR"))
+	if ed == "" {
+		fmt.Fprintf(s.writer(), "未设 $EDITOR,transcript 已导出到: %s\n", f.Name())
+		return f.Name()
+	}
+	// 退出全屏让编辑器独占终端,退出后查看器由调用方重画。
+	s.EndFullscreen()
+	cmd := exec.Command(ed, f.Name())
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		fmt.Fprintf(s.writer(), "编辑器 %s 退出异常: %v(导出仍在 %s)\n", ed, err, f.Name())
+	}
+	s.BeginFullscreen()
+	if out != "" {
+		fmt.Fprint(s.writer(), out)
+	}
+	return f.Name()
+}
+
+// runTranscriptViewer 全场查看器主循环(#43):overlay 路由 + 全屏进出复用查看器机制。
+func runTranscriptViewer(s *screen, src *lineSource, trans *transcript, tool *toolView) {
+	events := src.BeginOverlay()
+	defer src.EndOverlay()
+	s.BeginFullscreen()
+	skipEnd := false // [ 路径自己收全屏(顺序敏感),跳过 defer 的重复收尾
+	defer func() {
+		if !skipEnd {
+			s.EndFullscreen()
+		}
+	}()
+
+	w, h := src.Width(), src.Height()
+	st := &transcriptViewState{
+		expanded: make(map[blockID]bool),
+		cursor:   -1,
+	}
+	rebuild := func() {
+		rows := buildTranscriptRows(trans, tool.ToolBlocks(), st.expanded, w-2)
+		st.rows = rows
+		if len(rows) > 0 && (st.cursor < 0 || st.cursor > blockID(len(rows)-1)) {
+			st.cursor = rows[0].block
+		}
+	}
+	rebuild()
+	draw := func() {
+		s.BeginFrame()
+		defer s.EndFrame()
+		fmt.Fprint(s.writer(), viewerFrame(renderTranscriptView(st, w, h, statusTheme,
+			"[ 键会把全文灌回终端 scrollback 并退出 alt-screen,之后以行模式继续]")))
+	}
+	draw()
+
+	search := func(q string) {
+		st.query = q
+		st.hits = searchTranscriptRows(st.rows, q)
+		st.hitIdx = 0
+		if len(st.hits) > 0 {
+			st.offset = st.hits[0]
+		}
+	}
+	jump := func(d int) {
+		if len(st.hits) == 0 {
+			return
+		}
+		st.hitIdx = (st.hitIdx + d + len(st.hits)) % len(st.hits)
+		st.offset = st.hits[st.hitIdx]
+	}
+	toggle := func() {
+		for _, r := range st.rows {
+			if r.block == st.cursor {
+				st.expanded[st.cursor] = !st.expanded[st.cursor]
+				rebuild()
+				return
+			}
+		}
+	}
+
+	for ev := range events {
+		if st.searching {
+			switch ev.Kind {
+			case evEcho:
+				search(st.query + ev.Text)
+				draw()
+			case evErase:
+				if st.query != "" {
+					q := []rune(st.query) // rune 删除:按字节切会劈开中文搜索词(评审 P1)
+					search(string(q[:len(q)-1]))
+				}
+				draw()
+			case evLine: // ⏎ 采用搜索词,留在结果态
+				st.searching = false
+				draw()
+			case evEsc, evCtrlC:
+				st.searching = false
+				search("")
+				draw()
+			}
+			continue
+		}
+		switch ev.Kind {
+		case evEsc, evEOF, evCtrlC, evLine:
+			if ev.Kind == evLine && st.cursor >= 0 { // ⏎ 展开/收起选中块
+				toggle()
+				draw()
+				continue
+			}
+			return
+		case evEcho:
+			switch ev.Text {
+			case "q", "Q":
+				return
+			case " ": // 空格 = 展开/收起
+				toggle()
+				draw()
+			case "/":
+				st.searching = true
+				st.query = ""
+				st.hits = nil
+				draw()
+			case "n":
+				jump(1)
+				draw()
+			case "N":
+				jump(-1)
+				draw()
+			case "[": // #43:退出 alt-screen,全文灌回原生 scrollback
+				s.EndFullscreen() // 先收查看器全屏(回到 REPL alt、复位滚动区)
+				s.ExitAlt()       // 再退出 alt-screen:?1049l 必须先于内容,
+				// 否则内容打印进 alt 缓冲,切回主屏时整体作废(真机上
+				// 「先打印再 ?1049l」恰恰什么都灌不进去)。
+				fmt.Fprint(s.writer(), scrollbackDumpSeq(st.rows))
+				skipEnd = true
+				select {
+				case src.scrollbacks <- struct{}{}:
+				default:
+				}
+				return
+			case "v": // #43:导出临时 md + $EDITOR
+				src.SuspendReader() // 编辑器独占 stdin(评审 P1),退出后收回
+				openTranscriptEditor(st.rows, s, renderTranscriptView(st, w, h, statusTheme, ""))
+				src.ResumeReader()
+				draw()
+			}
+		case evErase:
+			if st.query != "" {
+				q := []rune(st.query) // 同上:rune 删除,不劈中文
+				search(string(q[:len(q)-1]))
+				draw()
+			}
+		case evUp:
+			st.cursor = prevBlock(st.rows, st.cursor)
+			st.offset = rowOfBlock(st.rows, st.cursor)
+			draw()
+		case evDown:
+			st.cursor = nextBlock(st.rows, st.cursor)
+			st.offset = rowOfBlock(st.rows, st.cursor)
+			draw()
+		case evPageUp:
+			st.offset -= max(1, h-4)
+			if st.offset < 0 {
+				st.offset = 0
+			}
+			draw()
+		case evPageDown:
+			st.offset += max(1, h-4)
+			draw()
+		case evHome:
+			st.offset = 0
+			draw()
+		case evEnd:
+			st.offset = len(st.rows)
+			draw()
+		}
+	}
+}
+
+// prevBlock / nextBlock / rowOfBlock 在查看器行里按块移动选中(#43)。
+func prevBlock(rows []transcriptRow, cur blockID) blockID {
+	for i := len(rows) - 1; i >= 0; i-- {
+		if rows[i].block < cur || cur < 0 {
+			return rows[i].block
+		}
+	}
+	return cur
+}
+
+func nextBlock(rows []transcriptRow, cur blockID) blockID {
+	for _, r := range rows {
+		if r.block > cur {
+			return r.block
+		}
+	}
+	return cur
+}
+
+func rowOfBlock(rows []transcriptRow, id blockID) int {
+	for i, r := range rows {
+		if r.block == id {
+			return i
+		}
+	}
+	return 0
+}

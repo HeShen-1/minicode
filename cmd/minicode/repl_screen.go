@@ -192,6 +192,43 @@ func (r *replScreen) resumeViewer() {
 	r.src.ReDrawCurrent()
 }
 
+// leaveAlt #43:[ 把全文灌回原生 scrollback 后,会话转 line-mode 继续。
+// ?1049l 已由查看器写出,这里只同步状态并把输出出口切回屏幕(fallback)。
+func (r *replScreen) leaveAlt() {
+	if !r.src.IsTTY() {
+		return
+	}
+	r.scr.ForceExitAlt()
+	r.alt = nil
+	r.trans = nil
+	if r.tool != nil {
+		r.tool.SetTranscript(nil)
+	}
+	r.state.set(nil)
+	r.publish()
+}
+
+// redraw #41 Ctrl-L:整屏重画但不丢状态——header、滚动区当前视图(保留回看
+// 锚点)、输入框(缓冲/光标/草稿)、状态行全部从真值重绘。与 resize 的区别是
+// 几何不变,所以只重画不重排;回看中 repaint 保留 offset,不会跳回底部。
+func (r *replScreen) redraw() {
+	if !r.src.IsTTY() {
+		return
+	}
+	r.scr.BeginFrame()
+	defer r.scr.EndFrame()
+	if r.alt != nil && r.trans != nil {
+		// 清屏归位并重置滚动区(header/footer 不随输出滚),随后按当前视图重画。
+		fmt.Fprint(r.scr.writer(), r.alt.setup()+at(r.alt.regionTop(), 1))
+		r.drawHeader()
+		r.trans.repaint(r.src.Width())
+	} else {
+		// line-mode 没有固定滚动区:整屏清空后把输入提示接回来(transcript 数据仍在)。
+		fmt.Fprint(r.scr.writer(), "\x1b[2J\x1b[H")
+	}
+	r.src.ReDrawCurrent()
+}
+
 // reprintTheme 主题热切后清屏重印横幅(#33 反馈):alt 下只清滚动区并重建
 // header/滚动区,line-mode 清整屏。
 func (r *replScreen) reprintTheme(info theme.BannerInfo) {

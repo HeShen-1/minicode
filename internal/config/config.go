@@ -360,7 +360,7 @@ func loadFile() (fileConfig, error) {
 			keys = append(keys, k.String())
 		}
 		return fileConfig{}, fmt.Errorf(
-			"%s: 未知配置字段: %s(合法字段: default_provider / provider.<name>.protocol|base_url_env|api_key_env|model / permissions.allow_commands|deny_commands|protect_paths / theme / themes.<name> 的 base|light|colors.*|banner|banner_gradient|prompt|answer|exit_line|input_frame|placeholder|input_label|tool_line|turn_line|status_segments|status_sep|status_label_color|status_value_color)",
+			"%s: 未知配置字段: %s(合法字段: default_provider / provider.<name>.protocol|base_url_env|api_key_env|model / permissions.allow_commands|deny_commands|protect_paths / theme / themes.<name> 的 base|light|colors.*|banner|banner_gradient|prompt|answer|exit_line|input_frame|placeholder|input_label|tool_line|turn_line|status_segments|status_sep|status_label_color|status_value_color / ui.context_window|resize_debounce_ms|exit_guard_ms|paste_fold_min_lines|show_key_hints|at_attach_max_bytes|bang_shell|set_title|bell|hyperlinks)",
 			ConfigPath(), strings.Join(keys, ", "))
 	}
 	return fc, nil
@@ -667,31 +667,6 @@ func resolveNamedChecks(name string, spec providerSpec) (Selection, error) {
 	}
 	return sel, nil
 }
-
-// uiSpec 是 [ui] 段(#33):终端外观杂项的配置口(配置即产品)。
-type uiSpec struct {
-	ContextWindow  int `toml:"context_window"`     // 近似 ctx 窗口 tokens;0=未知,底栏不显示计量
-	ResizeDebounce int `toml:"resize_debounce_ms"` // 改窗重排的静默期毫秒;0=默认 50
-}
-
-// LoadUI 解析 [ui] 段(#33):无 toml/无段 → 零值(context_window=0 → 不显示);
-// 负数显式报错,绝不静默吞。
-func LoadUI() (UISpec, error) {
-	fc, err := loadFile()
-	if err != nil {
-		return UISpec{}, err
-	}
-	if fc.UI.ContextWindow < 0 {
-		return UISpec{}, fmt.Errorf("ui.context_window 不能为负( got %d)", fc.UI.ContextWindow)
-	}
-	if fc.UI.ResizeDebounce < 0 {
-		return UISpec{}, fmt.Errorf("ui.resize_debounce_ms 不能为负( got %d)", fc.UI.ResizeDebounce)
-	}
-	return UISpec{ContextWindow: fc.UI.ContextWindow, ResizeDebounce: fc.UI.ResizeDebounce}, nil
-}
-
-// UISpec 是 LoadUI 的导出形态。
-type UISpec = uiSpec
 
 // ContextWindowFor 按模型 id 返回已知的最大上下文 tokens;0 = 未知(底栏 ctx 段
 // 退回 in/out 文本)。只登记实机口径清楚的 GLM 中转:1M;不猜别的模型。

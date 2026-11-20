@@ -1,0 +1,119 @@
+// box_perm.go — 权限模态的状态面(inputBox 有状态壳;评审 P1 拆分:
+// AGENTS.md >800 行的文件不再加新功能,box_state.go 拆出)。
+// 问询弹层 / 上下移动 / 落槌 / 收层;渲染走 renderPermission 纯函数。
+package main
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/HeShen-1/minicode/internal/permission"
+)
+
+func (b *inputBox) OpenPermission(req permission.Request, reason string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.alt == nil {
+		return false // line-mode 走文本三段式,不弹模态
+	}
+	b.permOpen = true
+	b.permSel = 0
+	b.permReq = req
+	b.permReason = reason
+	b.permWasActive = b.active
+	b.drawPermissionLocked()
+	return true
+}
+
+// PermissionMove 模态选中移动(两端夹取,不回转)。
+func (b *inputBox) PermissionMove(d int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.permOpen {
+		return
+	}
+	b.permSel += d
+	if b.permSel < 0 {
+		b.permSel = 0
+	}
+	if b.permSel > 2 {
+		b.permSel = 2
+	}
+	b.drawPermissionLocked()
+}
+
+// PermissionActive 报告模态是否真的画在屏上(无 alt-screen 时 OpenPermission
+// 直接 no-op,按键走文本模式)。
+func (b *inputBox) PermissionActive() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.permOpen
+}
+
+// PermissionPick 取当前选中项:0 允许一次 / 1 总是允许 / 2 拒绝。
+func (b *inputBox) PermissionPick() (allow, always, ok bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.permOpen {
+		return false, false, false
+	}
+	switch b.permSel {
+	case 0:
+		return true, false, true
+	case 1:
+		return true, true, true
+	default:
+		return false, false, true
+	}
+}
+
+// ClosePermission 收模态:原来输入框在场就重画输入框,否则清掉保留区。
+func (b *inputBox) ClosePermission() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.permOpen {
+		return
+	}
+	b.permOpen = false
+	if b.alt == nil {
+		return
+	}
+	fmt.Fprint(b.out, "\x1b[?25h") // 模态结束恢复光标
+	if b.permWasActive && b.active {
+		b.draw(b.lastBuffer, b.lastCursor)
+		b.permWasActive = false
+		return
+	}
+	b.permWasActive = false
+	fmt.Fprint(b.out, b.clearFooter())
+	b.height, b.active = 0, false
+}
+
+// drawPermissionLocked 渲染并画模态(调用方持锁)。
+func (b *inputBox) drawPermissionLocked() {
+	if !b.permOpen || b.alt == nil {
+		return
+	}
+	rows := renderPermission(b.th, b.termWidth()-1, b.permReq, b.permReason, b.permSel)
+	b.drawFooterRows(rows)
+}
+
+// drawFooterRows 清空底部保留区并把 rows 底对齐画进去(模态用;光标隐藏)。
+func (b *inputBox) drawFooterRows(rows []string) {
+	footer := b.alt.height - b.alt.regionBottom()
+	if len(rows) > footer {
+		rows = rows[len(rows)-footer:]
+	}
+	top := b.alt.height - len(rows) + 1
+	var sb strings.Builder
+	sb.WriteString("\x1b[?25l") // 模态期间隐藏光标,避免停在选项行尾
+	for r := b.alt.regionBottom() + 1; r <= b.alt.height; r++ {
+		sb.WriteString(clearRow(r))
+	}
+	for i, r := range rows {
+		sb.WriteString(at(top+i, 1))
+		sb.WriteString(r)
+	}
+	fmt.Fprint(b.out, sb.String())
+	b.height, b.topRow = len(rows), top
+}
