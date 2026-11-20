@@ -74,7 +74,7 @@ accent  = "#FF60FF"
 
 新增配置口(2026-11-20,#47–#50):`[agent].command_timeout_ms`(命令超时,默认 60000、下限 5000)、`[agent].todo_tool`(todo 工具开关,默认开)、`[ui].task_progress`(子代理实时进度块,默认开)、`[themes.*]` 的 `diff_add` / `diff_del` / `diff_context` / `diff_hunk` / `diff_lineno`(diff 令牌色;`diff_linenoe` 为兼容别名)。全部遵守未知字段/非法值点名报错。
 
-会话存储在 `~/.minicode/sessions/`(旧 `~/.mini-agent/` 首次运行自动迁移)。`-c/--continue` 续最近会话,`/fork` 深拷贝当前历史,`/undo`/`/redo` 用 append-only rewind 检查点回退一问(文件系统改动不回滚)。
+会话存储在 `~/.minicode/sessions/`(旧 `~/.mini-agent/` 首次运行自动迁移)。`-c/--continue` 续最近会话(新对话续写同一 JSONL,不分裂文件),`/fork` 深拷贝当前历史,`/undo`/`/redo` 用 append-only restore 事件(恢复态整段直存,跨压缩也逐消息可重放)回退/重做一问(文件系统改动不回滚)。
 
 ## 安全边界
 

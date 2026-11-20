@@ -105,6 +105,11 @@ func collectFile(path string) (SessionStat, error) {
 			rec.Output = ev.RewindOut
 			rec.CacheRead = ev.RewindCacheRead
 			rec.CacheCreation = ev.RewindCacheCreation
+		case ev.Type == "restore": // #53 B:恢复态的绝对口径,与 rewind 标记同款消费
+			rec.Input = ev.RewindIn
+			rec.Output = ev.RewindOut
+			rec.CacheRead = ev.RewindCacheRead
+			rec.CacheCreation = ev.RewindCacheCreation
 		case ev.Type == "turn_end" && ev.Usage != nil:
 			rec.Input += ev.Usage.Input
 			rec.Output += ev.Usage.Output

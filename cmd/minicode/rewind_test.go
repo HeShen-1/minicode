@@ -76,10 +76,11 @@ func TestRewindStackDepth(t *testing.T) {
 	}
 }
 
-// 评审 #14:压缩把历史改写成 [摘要, 确认, 本问] 后,栈顶快照必须重新对齐
-// (去掉本问 user 消息的压缩后视图);否则 undo 的 keep 在 --resume 重放里
-// 越过 splice 后长度,被撤销的一问复活。
-func TestRewindRealignAfterCompact(t *testing.T) {
+// #53 B:压缩把历史改写成 [摘要, 确认, 本问] 后,栈顶快照不再 realign——
+// undo/redo 落 restore 事件(整段直存),条数跨压缩的错位根源已除;快照保持
+// 「提问前」原貌,undo 连同本问触发的压缩一起回到提问前(压缩是有损的,
+// 撤销一问却留下有损结果才是怪语义)。
+func TestRewindUndoAfterCompactRestoresPreCompactView(t *testing.T) {
 	reads := tools.NewReadTracker()
 	status := statusState{Turn: 4, TokensIn: 100, TokensOut: 20}
 	preQuestion := []llm.Message{msg("q1"), msg("a1"), msg("q2"), msg("a2")}
@@ -92,7 +93,7 @@ func TestRewindRealignAfterCompact(t *testing.T) {
 		{Role: "assistant", Blocks: []llm.Block{{Type: llm.BlockText, Text: "收到,我在这个基础上继续。"}}},
 		msg("q5"),
 	}
-	undo.realignTop(compacted[:len(compacted)-1], reads, status)
+	_ = compacted // 压缩改写发生在快照之后;快照不跟着换视图(#53 B)
 
 	snap, ok := undo.pop()
 	if !ok {
@@ -100,10 +101,12 @@ func TestRewindRealignAfterCompact(t *testing.T) {
 	}
 	var restored []llm.Message
 	restoreRewind(&restored, reads, &status, snap)
-	if len(restored) != 2 || !strings.HasPrefix(restored[0].Blocks[0].Text, "[之前对话的摘要]") {
-		t.Fatalf("undo 应回到压缩后视图(2 条), got %d 条", len(restored))
+	if len(restored) != 4 || restored[0].Blocks[0].Text != "q1" || restored[3].Blocks[0].Text != "a2" {
+		t.Fatalf("undo 应回到提问前(压缩前 4 条原文), got %d 条", len(restored))
 	}
-	if restored[len(restored)-1].Blocks[0].Text == "q5" {
-		t.Fatal("本问的 user 消息不该在恢复结果里")
+	for _, m := range restored {
+		if strings.HasPrefix(m.Blocks[0].Text, "[之前对话的摘要]") {
+			t.Fatal("压缩产物不该出现在恢复结果里——undo 连压缩一起撤销")
+		}
 	}
 }

@@ -40,6 +40,14 @@ func Replay(r io.Reader) ([]llm.Message, error) {
 			msgs = spliced
 		case "rewind": // #51:回退只声明有效前缀,历史行照旧保留在文件里
 			keep = ev.RewindKeep
+		case "restore": // #53 B:undo/redo 恢复态整段直存——此后以它为真值,
+			// 更早 rewind 标记的 keep 不再权威(否则进程崩溃在 restore 与下一
+			// 条检查点之间时,会按旧条数把恢复态误截)。
+			if ev.Messages == nil {
+				return nil, fmt.Errorf("第 %d 行 restore 事件缺载荷", line)
+			}
+			msgs = append(msgs[:0], ev.Messages...)
+			keep = -1
 		}
 	}
 	if err := sc.Err(); err != nil {

@@ -273,6 +273,67 @@ func (r *Recorder) Checkpoint(keepMsgs, turns, in, out, cacheRead, cacheCreate i
 	})
 }
 
+// Restore 记录一次 undo/redo 的恢复态(#53 B):消息数组整段直存为 ground truth。
+// rewind_keep 是消息条数,而 compact 会 splice 改写数组——条数只在检查点时刻
+// 的视图上有效,跨压缩的多级 undo 用条数标记必然错位(内存态恢复、文件重放
+// 复活被撤销的一问)。整段直存让文件重放与内存态逐消息相等;append-only
+// 不破坏:被回退的段照旧留在文件里,restore 之后的重放以它为真值。
+// 计数列与 rewind 标记同款(绝对口径,stats/预览共用一套消费)。
+func (r *Recorder) Restore(restored []llm.Message, turns, in, out, cacheRead, cacheCreate int) {
+	r.emit(event{
+		Type: "restore", TS: time.Now(),
+		Messages:          restored,
+		RewindTurns:       turns,
+		RewindIn:          in,
+		RewindOut:         out,
+		RewindCacheRead:   cacheRead,
+		RewindCacheCreation: cacheCreate,
+	})
+}
+
+// Adopt 接管一个既有会话文件续写(#53 A):--resume / /continue 之后,新事件
+// 追加进原文件,而不是首问另开新文件——「一会话一文件」的真相不分裂,任一
+// 单独 --resume 都能重放出模型实见历史。换柄语义与 Fork 同款:当前已打开的
+// 文件被关闭(其自身历史仍完整保留)。兼容无尾换行的合法文件(Scanner 能
+// 解析,但 O_APPEND 直接续写会粘行):先补一个换行再续。
+func (r *Recorder) Adopt(path string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.root == "" || r.failed {
+		return errors.New("会话记录已停用,无法续写")
+	}
+	if r.path == path {
+		return nil // 已在续写同一文件
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	// 尾字节不是换行:补上,避免续写事件粘进上一行(该行仍完整合法)。
+	// 写句柄上不能 ReadAt(EBADF),尾字节用独立只读句柄探。
+	if st, err := f.Stat(); err == nil && st.Size() > 0 {
+		var last [1]byte
+		needPad := false
+		if rf, err := os.Open(path); err == nil {
+			_, rerr := rf.ReadAt(last[:], st.Size()-1)
+			rf.Close()
+			needPad = rerr == nil && last[0] != '\n'
+		}
+		if needPad {
+			if _, err := f.Write([]byte{'\n'}); err != nil {
+				f.Close()
+				return err
+			}
+		}
+	}
+	old := r.f
+	r.f, r.path = f, path
+	if old != nil {
+		old.Close()
+	}
+	return nil
+}
+
 // TaskProgress 记录一条子代理进度摘要(#49):节流由调用方负责(≥2s 一条),
 // 子会话自己的 JSONL 不变——这里只往主会话事件流加摘要。
 func (r *Recorder) TaskProgress(id, turn int, summary string) {

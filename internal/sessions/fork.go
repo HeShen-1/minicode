@@ -136,6 +136,12 @@ func Preview(root, cwd, id string) []string {
 				msgs = msgs[:ev.RewindKeep]
 			}
 			turns = ev.RewindTurns
+		case ev.Type == "restore": // #53 B:undo/redo 恢复态整段直存,与 Replay 同语义
+			msgs = msgs[:0]
+			for _, m := range ev.Messages {
+				msgs = append(msgs, pvMsg{m.Role, firstBlockText(m)})
+			}
+			turns = ev.RewindTurns
 		}
 	}
 	var first, lastUser, lastAnswer string

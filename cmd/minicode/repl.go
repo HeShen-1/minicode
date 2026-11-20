@@ -375,6 +375,10 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		}
 		// #47:resume 重放恢复 todo 面板状态(静默 Load,不重写事件流)。
 		if path, err := sessions.ResolvePath(sessions.Dir(), base, resumeID); err == nil {
+			// #53 A:续写原会话文件——新事件追加进去,真相不分裂成两个 JSONL。
+			if err := rec.Adopt(path); err != nil {
+				fmt.Fprintf(scr.writer(), "警告: 接管会话文件失败(%v),新对话将另开新文件\n", err)
+			}
 			if f, err := os.Open(path); err == nil {
 				if items, e := sessions.TodoState(f); e == nil {
 					todoStore.Load(items)
@@ -480,7 +484,11 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		}
 		redoStack.push(snapshotRewind(messages, reads, status))
 		restoreRewind(&messages, reads, &status, snap)
-		checkpoint()
+		// #53 B:undo/redo 落 restore 事件(恢复态整段直存),不再用条数检查点——
+		// compact 会 splice 改写历史,条数跨压缩必错位;直存让 --resume 重放
+		// 与内存态逐消息相等。
+		rec.Restore(messages, status.Turn, status.TokensIn, status.TokensOut,
+			status.CacheRead, status.CacheCreation)
 		refreshBoxStatus()
 		return fmt.Sprintf("已撤销最近一问,历史回到 %d 条消息(turn %d)。文件系统改动不回滚,请配合 git 检查点;会话内 always-allow 授权保留。",
 			len(messages), status.Turn)
@@ -492,7 +500,8 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		}
 		undoStack.push(snapshotRewind(messages, reads, status))
 		restoreRewind(&messages, reads, &status, snap)
-		checkpoint()
+		rec.Restore(messages, status.Turn, status.TokensIn, status.TokensOut, // #53 B:同 undo
+			status.CacheRead, status.CacheCreation)
 		refreshBoxStatus()
 		return fmt.Sprintf("已重做一问,历史恢复到 %d 条消息(turn %d)。", len(messages), status.Turn)
 	}
@@ -508,6 +517,10 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		}
 		undoStack, redoStack = rewindStack{}, rewindStack{}
 		if path, e := sessions.ResolvePath(sessions.Dir(), base, id); e == nil {
+			// #53 A:续写原会话文件(与 --resume 同一语义);失败降级新文件并点名。
+			if e := rec.Adopt(path); e != nil {
+				return "已重建历史,但接管会话文件失败(将另开新文件): " + e.Error()
+			}
 			if f, e := os.Open(path); e == nil {
 				if items, e := sessions.TodoState(f); e == nil {
 					todoStore.Load(items)
@@ -515,7 +528,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				f.Close()
 			}
 		}
-		return fmt.Sprintf("已续最近会话 %s(重建 %d 条历史)。", id, len(messages))
+		return fmt.Sprintf("已续最近会话 %s(重建 %d 条历史,续写同一文件)。", id, len(messages))
 	}
 	slash.doFork = func() string {
 		id, err := rec.Fork()
@@ -690,14 +703,10 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		rec.Message(userMsg) // IR 消息原样内嵌进事件行
 
 		// 对话边界压缩:动手前先瘦身(切点安全,见 history.MaybeCompact)
-		preCompact := len(messages)
 		history.MaybeCompact(context.Background(), ag.Model, &messages, scr.writer(), rec) // /model 热切跟随(评审 #2)
-		if len(messages) != preCompact {
-			// 评审 #14:压缩把历史改写成 [摘要, 确认, 本问],栈顶快照必须跟着
-			// 换到压缩后视图(去掉本问 user 消息),否则 undo 的 keep 在
-			// --resume 重放里错位、被撤销的一问复活。
-			undoStack.realignTop(messages[:len(messages)-1], reads, status)
-		}
+		// #53 B:压缩后不再 realign 栈顶快照——undo/redo 落 restore 事件(整段
+		// 直存),条数跨压缩的错位根源已除;快照保持「提问前」原貌,undo 连同
+		// 本问触发的压缩一起回到提问前,语义更真。
 
 		// 每轮动手前按当前档位重建 system prompt(#24):Shift+Tab 换档对模型
 		// 同样即时生效。只在 Run 间隙的主 goroutine 写,不与 agent goroutine 竞态。

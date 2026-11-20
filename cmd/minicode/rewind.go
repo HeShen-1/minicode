@@ -34,15 +34,9 @@ func (s *rewindStack) pop() (rewindSnapshot, bool) {
 	return v, true
 }
 
-// realignTop 在压缩改写历史后重新对齐栈顶快照(评审 #14):undo 的 keep 必须
-// 指向事件流 splice 视图上的同一逻辑位置——快照若还停在压缩前的长度,
-// --resume 重放时 keep 越过 splice 后长度,被撤销的一问原样复活。
-func (s *rewindStack) realignTop(messages []llm.Message, reads *tools.ReadTracker, status statusState) {
-	if len(s.items) == 0 {
-		return
-	}
-	s.items[len(s.items)-1] = snapshotRewind(messages, reads, status)
-}
+// snapshotRewind 把当前历史/登记簿/状态行冻成快照(#51)。快照永远是「提问前」
+// 原貌——#53 B 起 undo/redo 落 restore 事件(恢复态整段直存),压缩 splice
+// 不再需要对齐条数,快照无需随压缩改写:undo 连同本问触发的压缩一起回到提问前。
 
 func snapshotRewind(messages []llm.Message, reads *tools.ReadTracker, status statusState) rewindSnapshot {
 	return rewindSnapshot{
