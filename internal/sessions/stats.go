@@ -21,17 +21,24 @@ import (
 // SessionStat 一场会话的统计载荷:重放一个会话文件得到的最小真值集合。
 // 既是 CollectUsage 的产出,也是聚合结果里 Top 会话的行数据。
 type SessionStat struct {
-	ID        string // 会话 id(文件名 stem),与 sessions.List 同口径
-	StartedAt time.Time
-	Summary   string
-	Model     string // session_meta 的模型真值(#33 /usage models 页按模型聚合)
-	Input     int
-	Output    int
+	ID            string // 会话 id(文件名 stem),与 sessions.List 同口径
+	StartedAt     time.Time
+	Summary       string
+	Model         string // session_meta 的模型真值(#33 /usage models 页按模型聚合)
+	Input         int    // 总 prompt tokens(含 cache,口径由 llm.Usage.Input 定)
+	Output        int
+	CacheRead     int // 缓存命中(#39);只展示,不参与 Input/Output 求和
+	CacheCreation int // 缓存写入(#39);同上
 }
 
 // CollectUsage 扫 cwd 对应项目的会话目录,逐文件重放出统计载荷,新 → 旧。
 // 汇报是旁路:坏文件(读不开/含非法行)整文件跳过并记一条警告,绝不 error、
 // 绝不 panic;本项目还没有会话目录时返回空集,不是错误——与 List 同口径。
+//
+// Input 口径(#39):新会话 = 总 prompt tokens(anthropic 含 cache 三项之和,
+// openai-compat = prompt_tokens);旧会话(#39 之前)的 anthropic 行只记了
+// input_tokens、不含 cache——旧数据没落盘就无法回填,跨口径聚合时旧会话
+// 的 Input 系统性偏低,这是数据边界,不是聚合 bug。
 func CollectUsage(root, cwd string) ([]SessionStat, []string, error) {
 	if root == "" {
 		return nil, nil, nil // 与写路径同款:根目录不可用 = 整个禁用,不扫相对路径
@@ -96,6 +103,8 @@ func collectFile(path string) (SessionStat, error) {
 		case ev.Type == "turn_end" && ev.Usage != nil:
 			rec.Input += ev.Usage.Input
 			rec.Output += ev.Usage.Output
+			rec.CacheRead += ev.Usage.CacheRead
+			rec.CacheCreation += ev.Usage.CacheCreation
 		case !gotSummary && ev.Type == "message" && ev.Message != nil && ev.Message.Role == "user":
 			// 首条带文本的 user 消息 = 首问真值(与 List 的 readHead 同款判定:
 			// tool_result 虽住 user 角色,但那是 BlockToolResult 不是 BlockText)。
@@ -137,6 +146,8 @@ func Aggregate(records []SessionStat, now time.Time, days int) Stats {
 		st.Sessions++
 		st.Input += r.Input
 		st.Output += r.Output
+		st.CacheRead += r.CacheRead
+		st.CacheCreation += r.CacheCreation
 		if st.Earliest.IsZero() || r.StartedAt.Before(st.Earliest) {
 			st.Earliest = r.StartedAt
 		}
@@ -152,6 +163,8 @@ func Aggregate(records []SessionStat, now time.Time, days int) Stats {
 		day.Sessions++
 		day.Input += r.Input
 		day.Output += r.Output
+		day.CacheRead += r.CacheRead
+		day.CacheCreation += r.CacheCreation
 		top = append(top, r)
 	}
 	for _, d := range byDay {
@@ -182,19 +195,23 @@ func midnightOfDay(t time.Time) time.Time {
 
 // Stats stats 子命令的报表数据(纯数据,渲染在 cmd 层)。
 type Stats struct {
-	Sessions int
-	Input    int
-	Output   int
-	Earliest time.Time
-	Latest   time.Time
-	Days     []DayStat
-	Top      []SessionStat
+	Sessions      int
+	Input         int
+	Output        int
+	CacheRead     int
+	CacheCreation int
+	Earliest      time.Time
+	Latest        time.Time
+	Days          []DayStat
+	Top           []SessionStat
 }
 
 // DayStat 按天表的一行:日期 + 当天会话数与 token 求和。
 type DayStat struct {
-	Date     time.Time
-	Sessions int
-	Input    int
-	Output   int
+	Date          time.Time
+	Sessions      int
+	Input         int
+	Output        int
+	CacheRead     int
+	CacheCreation int
 }

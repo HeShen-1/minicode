@@ -55,8 +55,18 @@ func statsReport(out, errOut io.Writer, root, cwd string, now time.Time, days in
 	body = append(body, accent.Render(fmt.Sprintf("minicode 用量 · 近 %d 天", days)))
 	body = append(body, label("会话", comma(st.Sessions)+" 场"),
 		label("输入", comma(st.Input)+" tokens"),
-		label("输出", comma(st.Output)+" tokens"),
-		label("范围", st.Earliest.Format("2006-01-02 15:04")+" → "+st.Latest.Format("01-02 15:04")))
+		label("输出", comma(st.Output)+" tokens"))
+	// 缓存行(#39):与 /usage 查看器同口径(read/write/命中率),两者都无则
+	// 整行省略——纯文本报表不出现空标签。命中率分母是 Input,为 0 记 0%。
+	if st.CacheRead > 0 || st.CacheCreation > 0 {
+		rate := 0
+		if st.Input > 0 {
+			rate = st.CacheRead * 100 / st.Input
+		}
+		body = append(body, label("缓存", fmt.Sprintf("read %s · write %s · 命中 %d%%",
+			comma(st.CacheRead), comma(st.CacheCreation), rate)))
+	}
+	body = append(body, label("范围", st.Earliest.Format("2006-01-02 15:04")+" → "+st.Latest.Format("01-02 15:04")))
 	body = append(body, "", faint.Render("按天(新 → 旧)"))
 	maxIn := 0
 	for _, d := range st.Days {

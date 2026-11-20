@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/HeShen-1/minicode/internal/agent"
+	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/theme"
 )
@@ -20,11 +21,12 @@ func TestRenderStatusLineContent(t *testing.T) {
 		Mode:      permission.ModeWork,
 		TokensIn:  120,
 		TokensOut: 45,
+		CtxUsed:   120, // #39:ctx 只看最近一轮 prompt
 		Turn:      3,
 		MaxTurns:  20,
 	}
 	plain := ansi.Strip(renderStatusLine(st))
-	want := "glm-5.3-flash | ctx 120/45"
+	want := "glm-5.3-flash | ctx 120"
 	if plain != want {
 		t.Fatalf("状态行五项:\n got %q\nwant %q", plain, want)
 	}
@@ -35,10 +37,10 @@ func TestRenderStatusLineAtStartup(t *testing.T) {
 	st := statusState{Model: "glm-5.3-flash", Profile: "default",
 		Mode: permission.ModeDefault, MaxTurns: 20}
 	plain := ansi.Strip(renderStatusLine(st))
-	if !strings.Contains(plain, "ctx 0/0") && strings.HasSuffix(plain, "turn 0/20") {
+	if !strings.Contains(plain, "ctx 0") && strings.HasSuffix(plain, "turn 0/20") {
 		t.Fatalf("启动态状态行: got %q", plain)
 	}
-	if plain != "glm-5.3-flash | ctx 0/0" {
+	if plain != "glm-5.3-flash | ctx 0" {
 		t.Fatalf("启动态完整行: got %q", plain)
 	}
 }
@@ -49,9 +51,10 @@ func TestRenderStatusLineAtStartup(t *testing.T) {
 func TestFoldRunUnifiesTurnSemantics(t *testing.T) {
 	st := statusState{Model: "m", Profile: "p", Mode: permission.ModeDefault, MaxTurns: 20}
 	foldRun(&st, agent.RunResult{Turns: 3, TokensIn: 100, TokensOut: 40})
-	foldRun(&st, agent.RunResult{Turns: 2, TokensIn: 50, TokensOut: 30})
+	foldRun(&st, agent.RunResult{Turns: 2, TokensIn: 50, TokensOut: 30,
+		LastUsage: llm.Usage{Input: 50, Output: 30}}) // 最近一轮 prompt = 50
 	plain := ansi.Strip(renderStatusLine(st))
-	if !strings.Contains(plain, "ctx 150/70") && strings.HasSuffix(plain, "turn 2/20") {
+	if !strings.Contains(plain, "ctx 50") && strings.HasSuffix(plain, "turn 2/20") {
 		t.Fatalf("token 会话累计、turn 取当前/上一问的 loop 轮次:\n got %q", plain)
 	}
 	if strings.Contains(plain, "turn 5/") {
@@ -65,7 +68,7 @@ func TestFoldRunResetOnNewSession(t *testing.T) {
 	foldRun(&st, agent.RunResult{Turns: 7, TokensIn: 500, TokensOut: 200})
 	resetSessionCounters(&st)
 	plain := ansi.Strip(renderStatusLine(st))
-	if !strings.Contains(plain, "ctx 0/0") && strings.HasSuffix(plain, "turn 0/20") {
+	if !strings.Contains(plain, "ctx 0") && strings.HasSuffix(plain, "turn 0/20") {
 		t.Fatalf("/new 后状态行必须归零: %q", plain)
 	}
 }

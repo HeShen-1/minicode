@@ -32,9 +32,16 @@ type Message struct {
 }
 
 // Usage 带 JSON 标签:session 事件流(#16)直接内嵌它,jq 可读。
+//
+// Input 是「总 prompt tokens」口径(#39):Anthropic = input_tokens +
+// cache_read_input_tokens + cache_creation_input_tokens;OpenAI-compat =
+// prompt_tokens(cached 是它的子集,只填 CacheRead,不重复加)。缓存字段
+// omitempty:旧 JSONL 无这两列时正常读出零值。
 type Usage struct {
-	Input  int `json:"input"`
-	Output int `json:"output"`
+	Input         int `json:"input"`
+	Output        int `json:"output"`
+	CacheRead     int `json:"cache_read,omitempty"`
+	CacheCreation int `json:"cache_creation,omitempty"`
 }
 
 type ToolCall struct {

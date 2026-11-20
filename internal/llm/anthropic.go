@@ -66,8 +66,11 @@ func (m *AnthropicModel) Generate(ctx context.Context, system string, tis []Tool
 	}
 
 	var res Result
-	res.Usage.Input = int(resp.Usage.InputTokens)
-	res.Usage.Output = int(resp.Usage.OutputTokens)
+	u := resp.Usage
+	res.Usage.CacheRead = int(u.CacheReadInputTokens)
+	res.Usage.CacheCreation = int(u.CacheCreationInputTokens)
+	res.Usage.Input = int(u.InputTokens) + res.Usage.CacheRead + res.Usage.CacheCreation
+	res.Usage.Output = int(u.OutputTokens)
 	var texts []string
 	for _, block := range resp.Content {
 		switch v := block.AsAny().(type) {
@@ -159,6 +162,7 @@ type anthropicToolAcc struct {
 type anthropicStreamAcc struct {
 	tools        map[int64]*anthropicToolAcc
 	usage        Usage
+	baseInput    int // message_start/delta 的 input_tokens(不含 cache),与 cache 字段合成 Usage.Input
 	usageSeen    bool
 	usageEmitted bool
 	stop         string
@@ -168,8 +172,12 @@ type anthropicStreamAcc struct {
 func (a *anthropicStreamAcc) consume(ev anthropic.MessageStreamEventUnion) []StreamEvent {
 	switch v := ev.AsAny().(type) {
 	case anthropic.MessageStartEvent:
-		if in := int(v.Message.Usage.InputTokens); in > 0 {
-			a.usage.Input = in
+		u := v.Message.Usage
+		in, cr, cc := int(u.InputTokens), int(u.CacheReadInputTokens), int(u.CacheCreationInputTokens)
+		if in > 0 || cr > 0 || cc > 0 {
+			a.baseInput = in
+			a.usage.CacheRead, a.usage.CacheCreation = cr, cc
+			a.usage.Input = in + cr + cc // 总 prompt 口径(#39)
 			a.usageSeen = true
 		}
 	case anthropic.ContentBlockStartEvent:
@@ -205,12 +213,27 @@ func (a *anthropicStreamAcc) consume(ev anthropic.MessageStreamEventUnion) []Str
 		// 非零字段按"最后一条为准"(官方 output_tokens 是累计口径);数值有更新
 		// 时重发 Usage,消费端取最后一条即得最终计数。
 		in, out := int(v.Usage.InputTokens), int(v.Usage.OutputTokens)
-		changed := (in > 0 && in != a.usage.Input) || (out > 0 && out != a.usage.Output)
-		if in > 0 {
-			a.usage.Input = in
+		cr, cc := int(v.Usage.CacheReadInputTokens), int(v.Usage.CacheCreationInputTokens)
+		changed := false
+		// 非零才更新,最后一条为准;Input 始终由 base + cache 合成,不丢缓存口径。
+		if in > 0 && in != a.baseInput {
+			a.baseInput = in
+			changed = true
 		}
-		if out > 0 {
+		if cr > 0 && cr != a.usage.CacheRead {
+			a.usage.CacheRead = cr
+			changed = true
+		}
+		if cc > 0 && cc != a.usage.CacheCreation {
+			a.usage.CacheCreation = cc
+			changed = true
+		}
+		if changed {
+			a.usage.Input = a.baseInput + a.usage.CacheRead + a.usage.CacheCreation
+		}
+		if out > 0 && out != a.usage.Output {
 			a.usage.Output = out
+			changed = true
 		}
 		a.usageSeen = true
 		a.stop = string(v.Delta.StopReason)

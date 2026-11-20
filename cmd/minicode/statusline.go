@@ -50,19 +50,22 @@ func SetStatusTheme(t theme.Theme) { statusTheme = t }
 
 // statusState 是状态行的全部输入(纯数据)。
 type statusState struct {
-	Model     string          // provider 选出的模型 id
-	Profile   string          // 当前 prompt profile(config)
-	Mode      permission.Mode // 当前权限档位(Shift+Tab 热切)
-	TokensIn  int             // 会话累计输入 tokens(input 口径,#4)
-	TokensOut int             // 会话累计输出 tokens(output 口径)
-	Turn      int             // 当前/上一问的 loop 轮次(与回合日志同口径,#25)
-	MaxTurns  int
-	CtxWindow int    // 近似 ctx 窗口 tokens;0=未知,ctx 段退回 in/out 文本(#33)
-	Effort    string // 模型思考档位 off|low|medium|high(/effort,#33);空/off 不显示
-	User      string // 底栏 host 段的用户名(#31)
-	Host      string // 底栏 host 段的主机名(#31)
-	Cwd       string // 底栏 cwd 段(显示用短形,#31)
-	GitBranch string // 底栏 git 段;空(非 git 项目)整段隐去(#31)
+	Model         string          // provider 选出的模型 id
+	Profile       string          // 当前 prompt profile(config)
+	Mode          permission.Mode // 当前权限档位(Shift+Tab 热切)
+	TokensIn      int             // 会话累计输入 tokens(input 口径,#4)
+	TokensOut     int             // 会话累计输出 tokens(output 口径)
+	Turn          int             // 当前/上一问的 loop 轮次(与回合日志同口径,#25)
+	MaxTurns      int
+	CtxWindow     int    // 近似 ctx 窗口 tokens;0=未知,ctx 段退回最近 prompt 的 k 记法(#39)
+	CtxUsed       int    // 最近一次模型调用的 prompt tokens(#39):ctx 条的真值,不累积
+	CacheRead     int    // 最近一轮缓存命中(展示用,#39)
+	CacheCreation int    // 最近一轮缓存写入(展示用,#39)
+	Effort        string // 模型思考档位 off|low|medium|high(/effort,#33);空/off 不显示
+	User          string // 底栏 host 段的用户名(#31)
+	Host          string // 底栏 host 段的主机名(#31)
+	Cwd           string // 底栏 cwd 段(显示用短形,#31)
+	GitBranch     string // 底栏 git 段;空(非 git 项目)整段隐去(#31)
 }
 
 // foldRun 把一轮结果折进状态行(#25):token 是会话累计(input+output 口径,#4),
@@ -72,12 +75,22 @@ func foldRun(s *statusState, res agent.RunResult) {
 	s.TokensIn += res.TokensIn
 	s.TokensOut += res.TokensOut
 	s.Turn = res.Turns
+	// ctx 只看最近一次调用的 prompt(#39):三问 10k/15k/20k 显示 20%,不是 45%。
+	// 失败/首轮即被打断时没有拿到 usage(全零):沿用上一次的真值——会话上下文
+	// 并没有归零,状态行从 62% 跳回 0% 是在撒谎。
+	if res.LastUsage.Input > 0 || res.LastUsage.Output > 0 ||
+		res.LastUsage.CacheRead > 0 || res.LastUsage.CacheCreation > 0 {
+		s.CtxUsed = res.LastUsage.Input
+		s.CacheRead = res.LastUsage.CacheRead
+		s.CacheCreation = res.LastUsage.CacheCreation
+	}
 }
 
 // resetSessionCounters /new 的计数归零(#25):token 与 turn 一起回 0,
 // 状态行立即体现新会话的起点。
 func resetSessionCounters(s *statusState) {
 	s.TokensIn, s.TokensOut, s.Turn = 0, 0, 0
+	s.CtxUsed, s.CacheRead, s.CacheCreation = 0, 0, 0
 }
 
 // probeStatusWidth 底栏宽度探测钩子:REPL 接 src.Width(真终端宽);
@@ -88,6 +101,32 @@ var probeStatusWidth = func() int { return 0 }
 // 段序与颜色取自 statusTheme;标签/值两级 = 主题的 label/value 色。
 func renderStatusLine(s statusState) string {
 	return renderStatusLineW(s, 0)
+}
+
+// ctxPercent 是 ctx 条的百分比(#39):只用最近一轮 prompt(CtxUsed)/窗口,
+// 夹在 100;窗口未知返回 0(调用方据此走 k 记法,不显示百分比)。
+func ctxPercent(s statusState) int {
+	if s.CtxWindow <= 0 {
+		return 0
+	}
+	pct := s.CtxUsed * 100 / s.CtxWindow
+	if pct > 100 {
+		pct = 100
+	}
+	return pct
+}
+
+// ctxBars 五格近似条,与百分比同源。
+func ctxBars(pct int) string {
+	var b strings.Builder
+	for i := 0; i < 5; i++ {
+		if i < pct*5/100 {
+			b.WriteString("▰")
+		} else {
+			b.WriteString("▱")
+		}
+	}
+	return b.String()
 }
 
 // renderStatusLineW 带宽度预算的渲染(w ≤ 0 = 不限宽):
@@ -137,21 +176,10 @@ func renderStatusLineW(s statusState, w int) string {
 			return val(s.Profile)
 		case "ctx":
 			if s.CtxWindow > 0 {
-				pct := (s.TokensIn + s.TokensOut) * 100 / s.CtxWindow
-				if pct > 100 {
-					pct = 100
-				}
-				bars := ""
-				for i := 0; i < 5; i++ {
-					if i < pct*5/100 {
-						bars += "▰"
-					} else {
-						bars += "▱"
-					}
-				}
-				return dim("ctx ") + val(fmt.Sprintf("%d%% %s", pct, bars))
+				pct := ctxPercent(s)
+				return dim("ctx ") + val(fmt.Sprintf("%d%% %s", pct, ctxBars(pct)))
 			}
-			return dim("ctx ") + val(kfmt(s.TokensIn)) + val("/") + val(kfmt(s.TokensOut))
+			return dim("ctx ") + val(kfmt(s.CtxUsed)) // 窗口未知:最近 prompt 的 k 记法
 		case "effort":
 			return renderEffortSeg(s.Effort, effortTick) // 彩色+旋转帧(#33)
 		case "mode":
@@ -261,6 +289,10 @@ func fitHeadANSI(s string, w int) string {
 // 按终端能力自动降级)。测试缝:REPL 内部状态变化(如 /new 归零,#25)要
 // "立即体现",测试据此把它换成一个可观察的 buffer。
 var statusOut io.Writer = lipgloss.Writer
+
+// SetStatusOut 把状态行接进 REPL 的单一输出管线(#37);非 TTY 路径不调用,
+// 保持 lipgloss.Writer 的历史逐字节口径。
+func SetStatusOut(w io.Writer) { statusOut = w }
 
 // printStatus 把状态行写到 statusOut(默认经 lipgloss.Writer 自动按终端能力降级)。
 // 宽度探测生效时按终端宽截断,绝不折行。
@@ -374,21 +406,10 @@ func rawSeg(name string, s statusState) string {
 		return s.Profile
 	case "ctx":
 		if s.CtxWindow > 0 {
-			pct := (s.TokensIn + s.TokensOut) * 100 / s.CtxWindow
-			if pct > 100 {
-				pct = 100
-			}
-			bars := ""
-			for i := 0; i < 5; i++ {
-				if i < pct*5/100 {
-					bars += "▰"
-				} else {
-					bars += "▱"
-				}
-			}
-			return fmt.Sprintf("ctx %d%% %s", pct, bars)
+			pct := ctxPercent(s)
+			return fmt.Sprintf("ctx %d%% %s", pct, ctxBars(pct))
 		}
-		return "ctx " + kfmt(s.TokensIn) + "/" + kfmt(s.TokensOut)
+		return "ctx " + kfmt(s.CtxUsed)
 	case "effort":
 		return ansiStrip(renderEffortSeg(s.Effort, effortTick))
 	case "mode":
@@ -396,19 +417,8 @@ func rawSeg(name string, s statusState) string {
 	case "tokens":
 		base := "in " + strconv.Itoa(s.TokensIn) + " out " + strconv.Itoa(s.TokensOut)
 		if s.CtxWindow > 0 {
-			pct := (s.TokensIn + s.TokensOut) * 100 / s.CtxWindow
-			if pct > 100 {
-				pct = 100
-			}
-			bars := ""
-			for i := 0; i < 5; i++ {
-				if i < pct*5/100 {
-					bars += "▰"
-				} else {
-					bars += "▱"
-				}
-			}
-			base += " " + bars + " " + strconv.Itoa(pct) + "%"
+			pct := ctxPercent(s) // 条与 ctx 段同源,不拿会话累计冒充当前占用
+			base += " " + ctxBars(pct) + " " + strconv.Itoa(pct) + "%"
 		}
 		return base
 	default:

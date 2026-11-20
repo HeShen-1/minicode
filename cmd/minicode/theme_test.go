@@ -25,8 +25,8 @@ func withTheme(t *testing.T, th theme.Theme) {
 // plain 主题下,状态行与历史形态逐字节一致:整线 SGR2 faint 包裹、值 256 色 243。
 func TestPlainChromeUnchanged(t *testing.T) {
 	withTheme(t, theme.Plain())
-	line := renderStatusLine(statusState{Model: "m", Profile: "p", Mode: permission.ModeDefault, TokensIn: 1, TokensOut: 2, Turn: 3, MaxTurns: 20})
-	if plain := ansi.Strip(line); plain != "m | ctx 1/2" {
+	line := renderStatusLine(statusState{Model: "m", Profile: "p", Mode: permission.ModeDefault, TokensIn: 1, TokensOut: 2, CtxUsed: 1, Turn: 3, MaxTurns: 20})
+	if plain := ansi.Strip(line); plain != "m | ctx 1" {
 		t.Fatalf("剥色后文本形态, got %q", plain)
 	}
 	if !strings.Contains(line, "\x1b[2m") || !strings.Contains(line, "\x1b[38;5;243m") {
@@ -37,8 +37,8 @@ func TestPlainChromeUnchanged(t *testing.T) {
 // 换主题后:状态行分隔符/颜色变、提示词变、回答前缀变——热切对渲染即时生效。
 func TestThemedChromeRendersThemeTokens(t *testing.T) {
 	withTheme(t, theme.Phosphor())
-	line := renderStatusLine(statusState{Model: "glm", Profile: "default", Mode: permission.ModeYolo, TokensIn: 7, TokensOut: 8, Turn: 1, MaxTurns: 20})
-	if plain := ansi.Strip(line); !strings.Contains(plain, "glm │ ctx 7/8") {
+	line := renderStatusLine(statusState{Model: "glm", Profile: "default", Mode: permission.ModeYolo, TokensIn: 7, TokensOut: 8, CtxUsed: 7, Turn: 1, MaxTurns: 20})
+	if plain := ansi.Strip(line); !strings.Contains(plain, "glm │ ctx 7") {
 		t.Fatalf("phosphor 状态行用 │ 分隔, got %q", plain)
 	}
 	if !strings.Contains(line, "\x1b[38;2;") {
@@ -134,17 +134,17 @@ func TestReplChromeTurnStatsQuietInRich(t *testing.T) {
 // 非空时按段序渲染,分隔符不悬挂。
 func TestStatusLineNewSegments(t *testing.T) {
 	withTheme(t, theme.Plain())
-	s := statusState{Model: "glm", Profile: "p", Mode: permission.ModeYolo, TokensIn: 1, TokensOut: 2, Turn: 3, MaxTurns: 20}
-	if got := ansi.Strip(renderStatusLine(s)); got != "glm | ctx 1/2" {
+	s := statusState{Model: "glm", Profile: "p", Mode: permission.ModeYolo, TokensIn: 1, TokensOut: 2, CtxUsed: 1, Turn: 3, MaxTurns: 20}
+	if got := ansi.Strip(renderStatusLine(s)); got != "glm | ctx 1" {
 		t.Fatalf("空环境字段必须退回旧五段, got %q", got)
 	}
 	s.User, s.Host, s.Cwd, s.GitBranch = "river", "box", "~/w/P/minicode", "main"
-	if got := ansi.Strip(renderStatusLine(s)); got != "river@box | ~/w/P/minicode | git main | glm | ctx 1/2" {
+	if got := ansi.Strip(renderStatusLine(s)); got != "river@box | ~/w/P/minicode | git main | glm | ctx 1" {
 		t.Fatalf("满配底栏形态, got %q", got)
 	}
 	// 半配:只有 host 没有 git → 两个段都干干净净地消失
 	s.GitBranch = ""
-	if got := ansi.Strip(renderStatusLine(s)); got != "river@box | ~/w/P/minicode | glm | ctx 1/2" {
+	if got := ansi.Strip(renderStatusLine(s)); got != "river@box | ~/w/P/minicode | glm | ctx 1" {
 		t.Fatalf("空 git 段应隐去, got %q", got)
 	}
 }
@@ -195,10 +195,10 @@ func TestDisplayCwd(t *testing.T) {
 func TestStatusLineWidthBudget(t *testing.T) {
 	withTheme(t, theme.Plain())
 	s := statusState{Model: "glm-5.3-flash", Profile: "default", Mode: permission.ModeDefault,
-		TokensIn: 1, TokensOut: 2, Turn: 3, MaxTurns: 20,
+		TokensIn: 1, TokensOut: 2, CtxUsed: 1, Turn: 3, MaxTurns: 20,
 		User: "river", Host: "box", Cwd: "~/w/P/minicode", GitBranch: "main"}
 	full := ansi.Strip(renderStatusLineW(s, 0))
-	if !strings.Contains(full, "ctx 1/2") { // 默认六段(#33):turn/mode 需自定义加回
+	if !strings.Contains(full, "ctx 1") { // 默认六段(#33):turn/mode 需自定义加回
 		t.Fatalf("零宽不截断, got %q", full)
 	}
 	// 卡在满行中部:丢掉右侧段落,保留左侧,无折行

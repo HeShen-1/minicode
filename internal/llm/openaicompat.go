@@ -124,6 +124,10 @@ type chatResponse struct {
 	Usage struct {
 		PromptTokens     int `json:"prompt_tokens"`
 		CompletionTokens int `json:"completion_tokens"`
+		// cached_tokens 是 prompt_tokens 的子集:只填 CacheRead,不重复加进 Input(#39)
+		PromptTokensDetails *struct {
+			CachedTokens int `json:"cached_tokens"`
+		} `json:"prompt_tokens_details"`
 	} `json:"usage"`
 }
 
@@ -131,6 +135,7 @@ func (r chatResponse) toResult() (Result, error) {
 	var res Result
 	res.Usage.Input = r.Usage.PromptTokens
 	res.Usage.Output = r.Usage.CompletionTokens
+	res.Usage.CacheRead = cachedPromptTokens(r.Usage.PromptTokensDetails)
 	if len(r.Choices) == 0 {
 		return Result{}, fmt.Errorf("openai-compat: 响应没有 choices(usage in=%d out=%d)",
 			r.Usage.PromptTokens, r.Usage.CompletionTokens)
@@ -147,6 +152,17 @@ func (r chatResponse) toResult() (Result, error) {
 		res.ToolCalls = append(res.ToolCalls, ToolCall{ID: tc.ID, Name: tc.Function.Name, Input: input})
 	}
 	return res, nil
+}
+
+// cachedPromptTokens 从 OpenAI 的 prompt_tokens_details.cached_tokens 取缓存命中数。
+// 字段可能整个缺席(老后端/中转),零值即「没有缓存数据」。
+func cachedPromptTokens(d *struct {
+	CachedTokens int `json:"cached_tokens"`
+}) int {
+	if d == nil {
+		return 0
+	}
+	return d.CachedTokens
 }
 
 // extractChatText 处理 content 的两种形状:标准字符串,以及中转偶尔吐出的
@@ -336,8 +352,11 @@ type chatStreamChunk struct {
 		FinishReason any `json:"finish_reason"` // null 或 string
 	} `json:"choices"`
 	Usage *struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
+		PromptTokens        int `json:"prompt_tokens"`
+		CompletionTokens    int `json:"completion_tokens"`
+		PromptTokensDetails *struct {
+			CachedTokens int `json:"cached_tokens"`
+		} `json:"prompt_tokens_details"`
 	} `json:"usage"`
 }
 
@@ -376,7 +395,11 @@ func newChatStreamAcc() *chatStreamAcc {
 func (a *chatStreamAcc) consume(c chatStreamChunk) []StreamEvent {
 	var out []StreamEvent
 	if c.Usage != nil {
-		a.usage = Usage{Input: c.Usage.PromptTokens, Output: c.Usage.CompletionTokens}
+		a.usage = Usage{
+			Input:     c.Usage.PromptTokens,
+			Output:    c.Usage.CompletionTokens,
+			CacheRead: cachedPromptTokens(c.Usage.PromptTokensDetails),
+		}
 		a.usageSeen = true
 		out = append(out, StreamEvent{Kind: EventUsage, Usage: a.usage})
 	}

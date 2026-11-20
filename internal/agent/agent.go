@@ -25,8 +25,9 @@ import (
 type RunResult struct {
 	Answer      string
 	Turns       int
-	TokensIn    int
-	TokensOut   int
+	TokensIn    int       // 本问各模型轮次求和(会话累计口径不变)
+	TokensOut   int       // 同上
+	LastUsage   llm.Usage // 最近一次模型调用的 usage(#39):状态行 ctx 用它,不累积
 	Interrupted bool
 	Failed      bool
 	Streamed    bool
@@ -135,6 +136,7 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 		}
 		res.TokensIn += gen.Usage.Input
 		res.TokensOut += gen.Usage.Output
+		res.LastUsage = gen.Usage // 最近一轮(#39);下面的轮次会覆盖,最终是最后一轮
 		// 打字机:正文已流完,进度行另起一行(否则黏在正文尾巴上)
 		if sink != nil && gen.Text != "" {
 			fmt.Fprintln(a.Out)
