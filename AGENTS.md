@@ -26,7 +26,7 @@ minicode:个人 CLI code agent(单用户,GLM 中转)。Go 单模块:`cmd/` + `in
 - 配置即产品:新功能必须带配置口;能进 `.minicode.toml` 的不硬编码;未知字段/非法值点名报错,绝不静默吞。见 [PRODUCT.md](PRODUCT.md) Product Principles。
 - 非交互确定性:管道/评测/测试输出逐字节稳定;TTY 专属样式必须经降级出口,plain 主题 = 历史输出。
 - `internal/agent` 是心脏:改 loop 行为必须带 eval 回归与测试,不顺手重构。
-- 模块规模:单文件目标 <500 行;超过 800 行的文件不再加新功能——先拆新模块再继续(config.go 已 618 行,新配置优先进 `internal/config/` 新文件而非继续长)。
+- 模块规模:单文件目标 <500 行;超过 800 行的文件不再加新功能——先拆新模块再继续(新配置进 `internal/config/` 主题新文件,如 ui.go;TUI 状态面按 `box_state/linesource_perm/exitguard` 的拆法)。
 
 ## 可验证性
 
