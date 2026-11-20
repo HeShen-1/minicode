@@ -37,6 +37,20 @@ func TestLoadCustomCommandsAndExpand(t *testing.T) {
 	}
 }
 
+// 评审 #55 修复回归:模板没有 {{arg}} 占位符时,参数接在模板尾而不是静默丢弃。
+func TestExpandCommandAppendsArgWithoutPlaceholder(t *testing.T) {
+	got := ExpandCommand("帮我跑全部测试,有失败就修。", "--short -count=1")
+	if !strings.HasSuffix(got, "--short -count=1") || !strings.Contains(got, "帮我跑全部测试") {
+		t.Fatalf("无占位符的模板应把参数接在模板尾: %q", got)
+	}
+	if got := ExpandCommand("固定提示词。", ""); got != "固定提示词。" {
+		t.Fatalf("空参数不应拼接: %q", got)
+	}
+	if got := ExpandCommand("参数在内:{{arg}}。", "x"); got != "参数在内:x。" {
+		t.Fatalf("有占位符时参数不应重复拼接: %q", got)
+	}
+}
+
 func TestLoadCustomCommandsFrontMatter(t *testing.T) {
 	base := writeToml(t, "")
 	writeCommand(t, base, "fm.md", "---\ndescription: 前端描述\n---\n正文 {{arg}}\n")

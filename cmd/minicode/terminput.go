@@ -626,6 +626,11 @@ func (p *inputParser) stepEscape() (int, *inputEvent) {
 		if len(p.pend) < 3 {
 			return 0, nil
 		}
+		// #56 评审补:SS3(应用键盘模式)与 CSI 走同一配置出口——改了键位后
+		// SS3 终端的方向/Home/End 不能还按死表分发,配置了却部分失效。
+		if ev := p.configured(csiSpec(p.pend[2], "")); ev != nil {
+			return 3, ev
+		}
 		switch p.pend[2] {
 		case 'A':
 			return 3, &inputEvent{Kind: evUp}

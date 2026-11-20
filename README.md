@@ -72,7 +72,7 @@ menu_keycap_color = "#5CE0FF"# v2 菜单选中行 ⏎ 提示
 accent  = "#FF60FF"
 ```
 
-项目定制与外观口(2026-11-20,#54–#58):`[agent].instructions_budget`(项目指令注入预算,默认 8000、下限 100)、`[agent].project_instructions`(默认开)、`[agent].custom_commands`(默认开)、`[ui].esc_esc_undo`(默认开)、`[ui].theme_auto`(默认开)、`[keys]` 段(`action = "ctrl+j"`,未知 action/非法键/同键两用点名报错)。启动顺序:项目根 `AGENTS.md` > `CLAUDE.md` > `MINICODE.md` 首个命中注入 system prompt 尾部,每问重读;`.minicode/commands/*.md` 一文件一命令(`{{arg}}` / `{{selection}}` 占位,未知占位加载即报错),菜单/补全/`/help` 同源。`/init` 扫描项目生成 AGENTS.md(已存在拒绝覆盖),`/rename <名>` 重命名会话。模态内固定键(权限 `y/a/N`、菜单 ↑↓、取消 Esc)不参与 `[keys]` 配置。
+项目定制与外观口(2026-11-20,#54–#58):`[agent].instructions_budget`(项目指令注入预算,默认 8000、下限 100)、`[agent].project_instructions`(默认开)、`[agent].custom_commands`(默认开)、`[ui].esc_esc_undo`(默认开)、`[ui].theme_auto`(默认开)、`[keys]` 段(`action = "ctrl+j"`,未知 action/非法键/同键两用点名报错)。启动顺序:项目根 `AGENTS.md` > `CLAUDE.md` > `MINICODE.md` 首个命中注入 system prompt 尾部,每问重读;`.minicode/commands/*.md` 一文件一命令(`{{arg}}` / `{{selection}}` 占位,未知占位加载即报错;模板无 `{{arg}}` 时参数接在模板尾),菜单/补全/`/help` 同源。`/init` 扫描项目生成 AGENTS.md(已存在拒绝覆盖),`/rename <名>` 重命名会话。不参与 `[keys]` 配置的键,启动时点名报错:模态内固定键(权限 `y/a/N`、菜单 ↑↓、取消 Esc)与原生行键(Enter 提交、Tab 补全、Backspace 删除、F 功能键);「修饰键+具名键」只有 `shift+tab` / `alt+backspace` 可达。
 
 **安全警示**:注入的项目指令、自定义命令模板都会进模型上下文与会话事件流(进而进缓存)——别把密钥写进 `AGENTS.md` 或命令模板;MCP server 是任意代码执行,配置即信任。
 

@@ -74,7 +74,9 @@ func HasAction(name string) bool {
 }
 
 // Parse 规范化并校验键序列,失败时返回点名错误。
-// 支持 ctrl+x / alt+x / shift+tab / shift+enter 与具名键(enter、home、f1…)。
+// 支持 ctrl+x / alt+x、单字符键与具名键(home、pageup…);「修饰键+具名键」
+// 只有 shift+tab 与 alt+backspace 可达;Enter/Tab/Backspace 与 F 功能键是
+// 原生路径,不参与配置(可达性校验见 checkReachable,评审 #56 修复)。
 func Parse(spec string) (string, error) {
 	s := strings.ToLower(strings.TrimSpace(spec))
 	if s == "" {
@@ -96,9 +98,52 @@ func Parse(spec string) (string, error) {
 		}
 	}
 	if !validKey(key) {
-		return "", fmt.Errorf("键序列 %q 的键 %q 非法(合法: a-z / 0-9 / / / enter|tab|esc|backspace|delete|home|end|pageup|pagedown|up|down|left|right|f1-f12)", spec, key)
+		return "", fmt.Errorf("键序列 %q 的键 %q 非法(合法: a-z / 0-9 / ? / [] - \\ ` / enter|tab|esc|backspace|delete|home|end|pageup|pagedown|up|down|left|right)", spec, key)
 	}
-	return strings.Join(append(mods, key), "+"), nil
+	canonical := strings.Join(append(mods, key), "+")
+	if err := checkReachable(canonical, key, len(mods)); err != nil {
+		return "", err
+	}
+	return canonical, nil
+}
+
+// checkReachable 拒绝输入层产不出的键序列(评审 #56 修复):接受一个永不
+// 触发的绑定等于静默吞配置。三类不可达,各自点名:
+//  1. 修饰键+具名键:终端 CSI/ESC 前缀实际产出的只有 shift+tab(CSI Z)与
+//     alt+backspace(ESC DEL),shift+up、ctrl+home 等没有输入路径;
+//  2. F1-F12:F 键序列不进键位分发(legacy CSI~/SS3 路径无 spec);
+//  3. 原生行键及其字节别名:Enter(\r,字节别名 ctrl+m)、Tab(\t,别名
+//     ctrl+i)、Backspace 在 parser 的 step() 走原生分支,不经过 configured()。
+//
+// ctrl+j(\n)刻意放行:它是 newline 的默认键位,裸字节路径有硬编码兜底、
+// kitty CSI u 路径会命中 configured——两条路行为一致,不存在静默失效。
+func checkReachable(spec, key string, modCount int) error {
+	switch spec {
+	case "ctrl+m":
+		return fmt.Errorf("键序列 %q:ctrl+m 与 Enter 同字节,行提交是原生键,不参与配置", spec)
+	case "ctrl+i":
+		return fmt.Errorf("键序列 %q:ctrl+i 与 Tab 同字节,补全是原生键,不参与配置", spec)
+	}
+	if len(key) <= 1 {
+		return nil // 单字符键:ctrl/alt 组合与裸键都有输入路径
+	}
+	switch spec {
+	case "shift+tab", "alt+backspace": // 仅有的两个可达「修饰+具名键」
+		return nil
+	}
+	if modCount > 0 {
+		return fmt.Errorf("键序列 %q:修饰键+具名键只有 shift+tab / alt+backspace 可达(终端实际只发这两种组合)", spec)
+	}
+	if key[0] == 'f' && key[1] >= '1' && key[1] <= '9' {
+		return fmt.Errorf("键序列 %q:F 功能键没有进键位分发的输入路径(不支持,不假装可配)", spec)
+	}
+	switch key {
+	case "enter":
+		return fmt.Errorf("键序列 %q:Enter 是原生行提交键,不参与配置", spec)
+	case "backspace":
+		return fmt.Errorf("键序列 %q:Backspace 是原生删除键,不参与配置", spec)
+	}
+	return nil
 }
 
 func validKey(k string) bool {
@@ -111,6 +156,8 @@ func validKey(k string) bool {
 		"pageup", "pagedown", "up", "down", "left", "right":
 		return true
 	}
+	// F 键语法上合法,可达性校验(checkReachable)会点名拒绝——报错信息
+	// 说清"为什么"而不是含糊的"键非法"。
 	if len(k) == 2 && k[0] == 'f' && k[1] >= '1' && k[1] <= '9' {
 		return true
 	}

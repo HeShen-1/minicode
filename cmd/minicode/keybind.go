@@ -125,11 +125,10 @@ func csiSpec(final byte, params string) string {
 	return ""
 }
 
-// runeSpec 可打印 rune → 规范键序列(单一字符或具名键)。
+// runeSpec 可打印 rune → 规范键序列(单一小写形态)。键序列语言全小写
+// (Parse 规范化),'A' 与 'a' 同为 "a":裸字母绑定本就占掉打字键,不再
+// 区分 shift(评审 nit:原先两分支同体,是死代码)。
 func runeSpec(r rune) string {
-	if r >= 'A' && r <= 'Z' {
-		return strings.ToLower(string(r))
-	}
 	return strings.ToLower(string(r))
 }
 

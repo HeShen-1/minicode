@@ -3,14 +3,17 @@ package keybind
 import "testing"
 
 func TestParseSpec(t *testing.T) {
-	for _, s := range []string{"ctrl+j", " CTRL+J ", "alt+b", "shift+tab", "enter", "f12", "?"} {
+	for _, s := range []string{"ctrl+j", " CTRL+J ", "alt+b", "shift+tab", "alt+backspace", "?", "home", "pageup"} {
 		if _, err := Parse(s); err != nil {
 			t.Fatalf("Parse(%q) 应合法: %v", s, err)
 		}
 	}
-	for _, s := range []string{"", "ctrl+", "meta+x", "ctrl+ctrl+a", "ctrl+世界"} {
+	// 评审 #56 修复:不可达键序列一律点名拒绝,绝不静默收下永不触发的绑定。
+	for _, s := range []string{"", "ctrl+", "meta+x", "ctrl+ctrl+a", "ctrl+世界",
+		"shift+up", "ctrl+home", "alt+pageup", "shift+enter",
+		"f1", "f10", "f12", "enter", "backspace", "ctrl+m", "ctrl+i"} {
 		if _, err := Parse(s); err == nil {
-			t.Fatalf("Parse(%q) 应点名报错", s)
+			t.Fatalf("Parse(%q) 应点名报错(不可达/原生键)", s)
 		}
 	}
 	if got, _ := Parse(" CTRL+J "); got != "ctrl+j" {

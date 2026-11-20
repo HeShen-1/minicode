@@ -132,8 +132,13 @@ func checkPlaceholders(body, file string) error {
 }
 
 // ExpandCommand 展开模板:{{arg}} = 整段参数,{{selection}} = 预留位(当前为空)。
+// 模板没有 {{arg}} 时参数不丢弃——接在模板尾(#55 验收:「/custom <参数>
+// 参数接在模板后」;评审修复:原先静默吞掉,用户无感知)。
 func ExpandCommand(template, arg string) string {
 	s := strings.ReplaceAll(template, "{{arg}}", arg)
 	s = strings.ReplaceAll(s, "{{selection}}", "")
+	if arg != "" && !strings.Contains(template, "{{arg}}") {
+		s = s + "\n" + arg
+	}
 	return strings.TrimSpace(s)
 }
