@@ -67,8 +67,8 @@ func codeTokens(line, lang string) []Token {
 }
 
 // commentCut 找字符串定界之外第一个行注释标记在原行中的下标;没有返回 -1。
-// 定界内的标记不算——先越过 '"'/'\'' 再比对。标记与定界都是 ASCII,逐字节
-// 扫描不会劈开多字节 UTF-8(续字节的最高位恒为 1,不与 ASCII 撞)。
+// 定界内的标记不算——先越过成对的字符串定界(双引号或单引号)再比对。
+// 标记与定界都是 ASCII,逐字节扫描不会劈开多字节 UTF-8(续字节最高位恒 1)。
 func commentCut(line string, markers []string) int {
 	best := -1
 	inStr := false

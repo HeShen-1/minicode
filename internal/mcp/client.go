@@ -128,24 +128,34 @@ func (m *Manager) Names() []string {
 
 // Discover 启动时抓每个 server 的工具清单(用于 system prompt 的工具描述/schema),
 // 抓完即停进程——真正调用时才 spawn(惰性)。失败只标记该 server,不影响会话。
+// 各 server 并行发现(评审 #57 修复):串行时 N 个慢/挂的 server 把启动卡成
+// N×timeout 的台阶;并行后阻塞上界收敛到单个 server 的 timeout_ms——嫌慢
+// 调小该 server 的 timeout_ms 即可(配置即产品,不加第二颗旋钮)。单个
+// server 内部仍经 ensure() 的 callMu 串行,与 /mcp 预热、agent 调用互斥。
 func (m *Manager) Discover() {
+	var wg sync.WaitGroup
 	for _, name := range m.Names() {
 		s := m.servers[name]
-		// initialize 与 notifications/initialized 都在 ensure 里成对发出
-		// (#57 评审修复:通知跟连接走,不跟调用方走)。
-		if err := s.ensure(); err != nil {
-			continue
-		}
-		var list struct {
-			Tools []ToolInfo `json:"tools"`
-		}
-		if err := s.callLocked("tools/list", map[string]any{}, &list); err == nil {
-			s.mu.Lock()
-			s.tools = list.Tools
-			s.mu.Unlock()
-		}
-		s.stop()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// initialize 与 notifications/initialized 都在 ensure 里成对发出
+			// (#57 评审修复:通知跟连接走,不跟调用方走)。
+			if err := s.ensure(); err != nil {
+				return
+			}
+			var list struct {
+				Tools []ToolInfo `json:"tools"`
+			}
+			if err := s.callLocked("tools/list", map[string]any{}, &list); err == nil {
+				s.mu.Lock()
+				s.tools = list.Tools
+				s.mu.Unlock()
+			}
+			s.stop()
+		}()
 	}
+	wg.Wait()
 }
 
 // Tools 返回已发现工具(供 ToolDefs 用),拷贝防外部改动。

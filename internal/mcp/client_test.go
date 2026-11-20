@@ -187,3 +187,27 @@ func TestConcurrentPreheatAndCallSingleSpawn(t *testing.T) {
 		t.Fatalf("并发预热+调用只允许 spawn 一次, got %d", n)
 	}
 }
+
+// Discover 并行化的回归(评审 #57 修复):多 server 并行发现,工具清单各自
+// 落位、互不串扰(-race 下验证并发安全);发现完即停进程的语义不变。
+func TestDiscoverParallelServers(t *testing.T) {
+	fakeServer(t)
+	mgr := NewManager(config.MCPConfig{Servers: map[string]config.MCPServer{
+		"a": {Name: "a", Command: "noop", TimeoutMS: 3000},
+		"b": {Name: "b", Command: "noop", TimeoutMS: 3000},
+		"c": {Name: "c", Command: "noop", TimeoutMS: 3000},
+	}})
+	mgr.Discover()
+	st := mgr.Status()
+	if len(st) != 3 {
+		t.Fatalf("want 3 servers, got %d", len(st))
+	}
+	for _, s := range st {
+		if len(s.Tools) != 1 || s.Tools[0].Name != "echo" {
+			t.Fatalf("%s 清单串扰: %+v", s.Name, s.Tools)
+		}
+		if s.State != "stopped" { // Discover 抓完清单即停进程(惰性调用)
+			t.Fatalf("%s 发现后应停进程: state=%s", s.Name, s.State)
+		}
+	}
+}
