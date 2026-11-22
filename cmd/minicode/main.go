@@ -52,7 +52,7 @@ func main() {
 	root.Flags().String("theme", "", "主题: plain|phosphor|paperwhite|spectrum|自定义名(覆盖 .minicode.toml 的 theme 键)")
 	root.AddCommand(&cobra.Command{
 		Use:   "eval",
-		Short: "跑 10 任务评测集(改完 prompt/代码后回归)",
+		Short: "跑 25 任务评测集(改完 prompt/代码后回归)",
 		RunE: func(*cobra.Command, []string) error {
 			return eval.Run(os.Stdout)
 		},

@@ -7,7 +7,7 @@ minicode:个人 CLI code agent(单用户,GLM 中转)。Go 单模块:`cmd/` + `in
 ## 命令纪律
 
 - 构建/测试:`go build ./... && go test ./...`(等价 `make build` / `make test`);可以不经请示直接跑。
-- 改了 prompt、agent loop 或任何评测可见行为 → 必跑 `make eval`(10 任务回归,10/10 才算过)。见 [README.md](README.md)。
+- 改了 prompt、agent loop 或任何评测可见行为 → 必跑 `make eval`(25 任务回归,25/25 才算过)。见 [README.md](README.md)。
 - 交付时 build / vet / test 全绿;不带着红走。
 
 ## 环境事实

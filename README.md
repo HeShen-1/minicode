@@ -21,7 +21,13 @@ minicode                      # 在任意项目目录启动;工具读写圈死�
 - 会话 JSONL 事件流(逐事件 fsync):`minicode sessions` 列表、`--resume <id>` 续聊、`minicode stats` 用量统计
 - task 子代理(隔离、报告回传、禁嵌套);单输出截断 + 对话边界摘要压缩
 - 内置斜杠命令全家桶(`/new` `/resume` `/sessions` `/stats` `/theme` `/help` `/exit`),未知 `/xxx` 本地消化不发给模型
-- 评测集 `minicode eval`:10 任务回归,改 prompt/代码后必跑
+- 评测集 `minicode eval`:25 任务回归,改 prompt/代码后必跑
+
+## 评测
+
+`make eval` 运行固定 25 项,全部通过才返回成功。原 10 项覆盖文件、命令拒绝、分页与编辑;新增任务覆盖会话重放、项目指令、后台任务、MCP 权限和审计、todo、多文件重构、目录越界,以及 `/new`、编辑保护、搜索、子代理隔离和 `@` 附件。后五项是结合现有 issue 选择的候选,仓库没有使用频次数据,不能宣称它们是最高频场景。
+
+每项使用独立合成夹具与临时目录;`/new` 和 `@` 使用本机模拟模型端点验证非 TTY CLI 接线,其余模型任务调用已配置的 provider,会发送评测提示、工具结果以及原有 `internal/agent/agent.go` 代码夹具。原 10 项顺序执行作为同次耗时基线,其余任务最多四项并发。终端按固定顺序输出结果;`test/results/latest.json` 记录每项耗时和 token、场景执行总耗时及基线耗时(不含进程启动与结果写盘);总时长超过同次基线 2.5 倍也视为失败。临时目录自动清理,结果文件会被覆盖。
 
 ## 主题(配置即产品的第一块)
 
@@ -35,9 +41,9 @@ REPL 内 `/theme` 看清单、`/theme <名>` 热切。自定义主题:在 `.mini
 
 TTY 默认进入固定布局 alt-screen:顶部 header 常驻身份,中间输出区滚动,底部输入框钉底(矮屏 / 非 TTY 退回行式)。`PageUp` / `PageDown` 在对话区回看历史(alt-screen 下终端原生 scrollback 不可用);一打字或按 `PageDown` 回到底部。提交后先显示「思考中」转轮,工具行可读化为 `✔ bash git log … → exit 0`。`effort` 只选择思考程度(浅/中/深/更深/最深),不是 token 预算——不改 `max_tokens`;上下文窗口恒为模型支持的最大值(GLM = 1M),需覆盖时在 `.minicode.toml` 写 `[ui] context_window = <n>`。改窗重排的防抖静默期默认 50ms,可用 `[ui] resize_debounce_ms = <n>` 调整(0 = 默认)。
 
-v2 精致行式(v0.1.0):工具行支持状态灯与耗时(可选占位符 `{status}` `{duration}` + `tool_glyph_ok/err/run`、`tool_duration_color`),状态行支持 `status_git_glyph` / `status_mode_pill`,输入框菜单支持 `menu_keycap_color`。这些令牌只对非 plain 主题生效——**plain 与历史输出逐字节一致**,`make eval` 10/10 不变。外观真值见 [.claude/tui-preview.html](.claude/tui-preview.html) 的「v2 精致行式规范」一节;before/after 对照可用 `MINICODE_CAPTURE=before|after go test -run TestCaptureSnapshots ./cmd/minicode` 抓取(产物在 `test/results/`,经 `.claude/capture/ansi2html.py` 转 HTML)。
+v2 精致行式(v0.1.0):工具行支持状态灯与耗时(可选占位符 `{status}` `{duration}` + `tool_glyph_ok/err/run`、`tool_duration_color`),状态行支持 `status_git_glyph` / `status_mode_pill`,输入框菜单支持 `menu_keycap_color`。这些令牌只对非 plain 主题生效——**plain 与历史输出逐字节一致**,当时 `make eval` 为 10/10。外观真值见 [.claude/tui-preview.html](.claude/tui-preview.html) 的「v2 精致行式规范」一节;before/after 对照可用 `MINICODE_CAPTURE=before|after go test -run TestCaptureSnapshots ./cmd/minicode` 抓取(产物在 `test/results/`,经 `.claude/capture/ansi2html.py` 转 HTML)。
 
-v3 编辑器与实时行(2026-11-19):输入框升级为真行编辑器(光标移动、`Home`/`End`/`Delete`、`Ctrl-A/E/W/U/K`、软换行、`↑↓` 提示历史、`Ctrl-R` 反向搜索,历史落在 `~/.minicode/history.jsonl`);`Shift/Alt+Enter` 插入换行,不支持的终端退回多行粘贴。工具开始执行即落运行行,完成时原地收口,`Ctrl-O` 展开/收起最近一次输出(write/edit 显示统一 diff)。权限确认进入 alt-screen 底部模态(`↑↓` + `⏎`,也认 `y/a/N`,`Esc` = 拒绝);`Esc` 在 agent 干活时打断本回合。line-mode、plain 与非 TTY 全部走旧路径,逐字节契约与 `make eval` 10/10 不变。
+v3 编辑器与实时行(2026-11-19):输入框升级为真行编辑器(光标移动、`Home`/`End`/`Delete`、`Ctrl-A/E/W/U/K`、软换行、`↑↓` 提示历史、`Ctrl-R` 反向搜索,历史落在 `~/.minicode/history.jsonl`);`Shift/Alt+Enter` 插入换行,不支持的终端退回多行粘贴。工具开始执行即落运行行,完成时原地收口,`Ctrl-O` 展开/收起最近一次输出(write/edit 显示统一 diff)。权限确认进入 alt-screen 底部模态(`↑↓` + `⏎`,也认 `y/a/N`,`Esc` = 拒绝);`Esc` 在 agent 干活时打断本回合。line-mode、plain 与非 TTY 全部走旧路径,逐字节契约与 当时 `make eval` 为 10/10。
 
 v3.1 滚动区排版(2026-11-19):富主题按回合分块——提问前留空行、提示词字形用 Accent、思考行改为 `✦ 思考中…`、工具批次与正文之间留白;每个模型轮次后的 `turn` 统计改为整问结束只落一条收据,光谱主题的工具耗时降到 Faint。plain / 非 TTY 不参与这些排版分支;纸白没有 alt-screen,只同步思考行文案与两行回合脚注(原实现把 `\n` 按字面量打出的缺陷一并修复)。
 
@@ -110,4 +116,4 @@ accent  = "#FF60FF"
 | 上下文管理:单输出截断 + 对话边界摘要压缩 | `internal/history` |
 | 会话 JSONL 事件流、resume、统计 | `internal/sessions` |
 | task 子代理(隔离/报告回传) | `internal/task` |
-| 评测集:10 任务 + 三条判分哲学 | `internal/eval` |
+| 评测集:25 任务 + 三条判分哲学 | `internal/eval` |

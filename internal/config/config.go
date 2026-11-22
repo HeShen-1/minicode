@@ -164,10 +164,15 @@ func GenerateOpts() map[string]any {
 // SystemPrompt 五段骨架:身份 / 环境事实 / 工具策略 / 输出风格 / 约束。
 // 想改 agent 行为,第一杠杆是这里,不是改代码。
 func SystemPrompt(profile string) string {
+	return SystemPromptAt(profile, BaseDir())
+}
+
+// SystemPromptAt 为隔离工作目录生成与正常路径同口径的提示词。
+func SystemPromptAt(profile, dir string) string {
 	identity := "你是 minicode,运行在用户终端里的编程助手。"
 	environment := fmt.Sprintf(
 		"工作目录: %s(读写只限此目录)\n操作系统: Linux;Python 命令是 python3(本机没有 python)\n今天: %s",
-		BaseDir(), time.Now().Format("2006-01-02"))
+		dir, time.Now().Format("2006-01-02"))
 	toolPolicy := "工具使用策略:\n" +
 		"- 先读再改:修改任何文件前,先 read_file 确认现状;write_file 是整文件覆盖,写入前想清楚完整内容\n" +
 		"- run_command 每条都需要用户按 y 确认,可能被拒\n" +

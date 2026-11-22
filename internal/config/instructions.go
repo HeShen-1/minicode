@@ -27,8 +27,16 @@ func LoadInstructions(base string) (text, source string, truncated bool, err err
 	if err != nil {
 		return "", "", false, err
 	}
+	return LoadInstructionsWithSpec(base, spec)
+}
+
+// LoadInstructionsWithSpec 显式提供项目配置,供隔离工作目录的评测复用同一条注入路径。
+func LoadInstructionsWithSpec(base string, spec AgentSpec) (text, source string, truncated bool, err error) {
 	if !spec.ProjectInstructions {
 		return "", "", false, nil
+	}
+	if spec.InstructionsBudget < MinInstructionsBudget {
+		return "", "", false, fmt.Errorf("agent.instructions_budget 不能小于 %d( got %d)", MinInstructionsBudget, spec.InstructionsBudget)
 	}
 	for _, name := range instructionFiles {
 		path := filepath.Join(base, name)
@@ -61,6 +69,16 @@ func LoadInstructions(base string) (text, source string, truncated bool, err err
 // 非法配置在启动的 LoadAgent 处已点名报错,这里只负责拼接。
 func AppendProjectInstructions(prompt, base string) string {
 	text, source, truncated, err := LoadInstructions(base)
+	return appendInstructions(prompt, text, source, truncated, err)
+}
+
+// AppendProjectInstructionsWithSpec 与正常路径共用拼接逻辑,避免隔离评测读取宿主配置。
+func AppendProjectInstructionsWithSpec(prompt, base string, spec AgentSpec) string {
+	text, source, truncated, err := LoadInstructionsWithSpec(base, spec)
+	return appendInstructions(prompt, text, source, truncated, err)
+}
+
+func appendInstructions(prompt, text, source string, truncated bool, err error) string {
 	if err != nil || text == "" {
 		return prompt
 	}

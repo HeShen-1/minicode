@@ -29,7 +29,7 @@ agent 该有的内容做全做稳**;作品集含金量与日常好用随之自�
 - 交互形态:cbreak 行式 REPL(Shift+Tab 换权限档、/ 内置命令、bracketed paste);
   非交互路径(管道 / 评测 / 测试)输出逐字节稳定,无 TTY 假设。
 - 会话 = append-only JSONL 事件流,逐事件 fsync;resume 重建对话,不重跑工具副作用。
-- 评测:eval 10 任务回归集,改 prompt / 代码后必跑;默认档文案变更需保持口径。
+- 评测:eval 25 任务回归集,改 prompt / 代码后必跑;默认档文案变更需保持口径。
 
 ## Capabilities and Constraints
 
@@ -57,5 +57,5 @@ agent 该有的内容做全做稳**;作品集含金量与日常好用随之自�
 ## Evidence on Hand
 
 - README.md(代码导读)、AGENTS.md(agent 协作约定)、docs/agents/(issue / label / domain 约定)。
-- eval 10 任务集(internal/eval)与真实会话 JSONL 数据。
+- eval 25 任务集(internal/eval)与真实会话 JSONL 数据。
 - TUI 三主题全量设计规格:`.claude/tui-preview.html`(2026-11-17:色板 / 字符 / 动效 / 落地要点)。
