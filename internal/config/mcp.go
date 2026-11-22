@@ -108,9 +108,6 @@ func LoadMCP() (MCPConfig, error) {
 					if !ok || strings.TrimSpace(s) == "" {
 						return MCPConfig{}, fmt.Errorf("[mcp.%s].env_vars.%s 必须是非空字符串(环境变量名)", name, k)
 					}
-					if _, clash := srv.Env[k]; clash {
-						return MCPConfig{}, fmt.Errorf("[mcp.%s]: KEY %q 在 env 与 env_vars 里重复(以哪边为准无法判定)", name, k)
-					}
 					srv.EnvVars[k] = strings.TrimSpace(s)
 				}
 			case "timeout_ms":
@@ -121,6 +118,12 @@ func LoadMCP() (MCPConfig, error) {
 				srv.TimeoutMS = n
 			default:
 				return MCPConfig{}, fmt.Errorf("[mcp.%s]: 未知字段 %q(合法: command|args|env|env_vars|timeout_ms)", name, key)
+			}
+		}
+		// 两张表都解析完成后再比较,避免依赖配置 map 的遍历顺序。
+		for k := range srv.EnvVars {
+			if _, clash := srv.Env[k]; clash {
+				return MCPConfig{}, fmt.Errorf("[mcp.%s]: KEY %q 在 env 与 env_vars 里重复(以哪边为准无法判定)", name, k)
 			}
 		}
 		if srv.Command == "" {

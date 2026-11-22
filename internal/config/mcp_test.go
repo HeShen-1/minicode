@@ -41,6 +41,8 @@ func TestLoadMCPEnvVars(t *testing.T) {
 command = "npx"
 [mcp.x.env_vars]
 API_KEY = "MY_SERVER_KEY"
+[mcp.x.env]
+MODE = "local"
 `)
 	cfg, err := LoadMCP()
 	if err != nil {
@@ -48,6 +50,27 @@ API_KEY = "MY_SERVER_KEY"
 	}
 	if cfg.Servers["x"].EnvVars["API_KEY"] != "MY_SERVER_KEY" {
 		t.Fatalf("env_vars: %+v", cfg.Servers["x"])
+	}
+	if cfg.Servers["x"].Env["MODE"] != "local" {
+		t.Fatalf("env: %+v", cfg.Servers["x"])
+	}
+}
+
+func TestLoadMCPEnvVarsClashRegardlessOfOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name, tables string
+	}{
+		{"env-first", "[mcp.x.env]\nK = \"v\"\n[mcp.x.env_vars]\nK = \"VAR\"\n"},
+		{"env-vars-first", "[mcp.x.env_vars]\nK = \"VAR\"\n[mcp.x.env]\nK = \"v\"\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeToml(t, "[mcp.x]\ncommand = \"c\"\n"+tc.tables)
+			for i := 0; i < 100; i++ {
+				if _, err := LoadMCP(); err == nil || !strings.Contains(err.Error(), "重复") {
+					t.Fatalf("第 %d 次加载应拒绝重复键, got %v", i+1, err)
+				}
+			}
+		})
 	}
 }
 
