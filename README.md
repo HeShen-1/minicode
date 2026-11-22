@@ -12,6 +12,7 @@ minicode                      # 在任意项目目录启动;工具读写圈死�
 - 终端缺 `ANTHROPIC_*` 时,把密钥写进项目根的 `secret.env`(已 gitignore;真实环境变量优先,密钥永不进 git)
 - `MINI_AGENT_MODEL` / `MINI_AGENT_PROFILE`(default/careful/bold)可切
 - 开发期:`make build` / `make install` / `make test` / `make eval`
+- GitHub Actions 在推送 `main` 或提交、更新 PR 时运行 `make build`、`make vet`、`make test`。真实模型评测通过 `make eval` 手动运行。
 
 ## 能力一览
 
