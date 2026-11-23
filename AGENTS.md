@@ -1,6 +1,6 @@
 # AGENTS.md
 
-minicode:个人 CLI code agent(单用户,GLM 中转)。Go 单模块:`cmd/` + `internal/`。代码导读见 [README.md](README.md);产品档案与原则见 [PRODUCT.md](PRODUCT.md)。
+minicode:个人 CLI code agent。Go 单模块:`cmd/` + `internal/`。代码导读见 [README.md](README.md);产品档案与原则见 [PRODUCT.md](PRODUCT.md)。
 
 本文件是 standing orders:每条 1–3 行,细节归归属文档,不在本文件展开。
 
