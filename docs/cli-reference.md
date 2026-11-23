@@ -191,6 +191,8 @@ timeout_ms = 30000
 
 在 minicode 源码仓库根目录运行 `make eval`。评测会读取 `internal/agent/agent.go` 作为分页阅读任务的夹具，并为每项任务创建独立临时目录。模型任务会把评测提示和相应的工具结果（含读到的源码片段）发送给已配置的模型服务，可能产生费用。`/new` 和 `@` 的非交互 CLI 场景使用本机模拟模型端点。
 
+评测不直接使用默认模型，而是改用同厂商的 flash 系列：启动时读取模型服务的模型清单，选择同厂商、以 `-flash` 结尾且版本最高的型号，不写死具体型号。原因是主力模型在高峰期容易过载并返回 HTTP 529。设置环境变量 `MINI_EVAL_MODEL` 可以显式指定评测模型。评测开场会打印实际使用的模型和选型原因。 [选型规则](../internal/eval/model.go)
+
 25 项任务覆盖文件读取和编辑、命令拒绝、目录边界、搜索、多文件修改、项目指令、会话回放、后台任务、MCP 权限审计、待办及子代理隔离等行为。前 10 项顺序执行，作为同次耗时基线。其余任务最多同时运行 4 项，结果按固定顺序输出。
 
-通过条件是 **25 项全部通过**，且场景执行总耗时不超过同次基线的 **2.5 倍**。结果覆盖写入 `test/results/latest.json`，包含每项耗时、token 用量、总耗时和基线耗时。GitHub CI 自动执行 `make build`、`make vet`、`make test`，真实模型评测由开发者手动运行。 [评测入口](../internal/eval/runner.go) · [CI 工作流](../.github/workflows/ci.yml)
+通过条件是 **25 项全部通过**，且场景执行总耗时不超过同次基线的 **2.5 倍**。结果覆盖写入 `test/results/latest.json`，包含实际使用的模型、每项耗时、token 用量、总耗时和基线耗时。GitHub CI 自动执行 `make build`、`make vet`、`make test`，真实模型评测由开发者手动运行。 [评测入口](../internal/eval/runner.go) · [CI 工作流](../.github/workflows/ci.yml)

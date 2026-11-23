@@ -100,10 +100,15 @@ func Run(out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("provider 配置: %w", err)
 	}
-	model, err := llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL, sel.APIKeyEnv)
+	// 评测用默认模型的同厂商 flash 系列(见 model.go):选型与原因开场即报,结果文件留档。
+	choice := pickEvalModel(sel.Model, os.Getenv(EvalModelEnv), func() ([]string, error) {
+		return llm.FetchModelIDs(sel.Protocol, sel.BaseURL, sel.APIKeyEnv)
+	})
+	model, err := llm.NewProvider(sel.Protocol, choice.Model, sel.BaseURL, sel.APIKeyEnv)
 	if err != nil {
 		return fmt.Errorf("provider 构造: %w", err)
 	}
+	fmt.Fprintf(out, "评测模型: %s(%s)\n", choice.Model, choice.Why)
 	source, err := os.ReadFile(filepath.Join(root, "internal", "agent", "agent.go"))
 	if err != nil {
 		return fmt.Errorf("self_knowledge 夹具: %w", err)
@@ -184,7 +189,8 @@ func Run(out io.Writer) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(map[string]any{"passed": passed, "total": len(results), "tokens_in": in, "tokens_out": outTokens,
+	data, err := json.MarshalIndent(map[string]any{"passed": passed, "total": len(results), "model": choice.Model,
+		"tokens_in": in, "tokens_out": outTokens,
 		"baseline_duration_ms": baseline.Milliseconds(), "duration_ms": totalTime.Milliseconds(), "time_limit_pass": withinTimeLimit, "results": results}, "", "  ")
 	if err != nil {
 		return err
