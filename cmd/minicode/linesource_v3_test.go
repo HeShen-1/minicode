@@ -37,24 +37,46 @@ func newTestSource(t *testing.T) (*lineSource, *bytes.Buffer) {
 	return src, &out
 }
 
-// ↑↓ 翻历史:越过最新一条恢复进入历史前的草稿。
-func TestHistoryArrowsRestoreDraft(t *testing.T) {
+// ↑↓ 语义(用户 2026-11-23 定):缓冲为空才翻历史;非空单行 ↑↓ 不生效
+// (不覆盖草稿);非空多行只在逻辑行间移动光标。
+func TestHistoryArrowsOnlyOnEmptyBuffer(t *testing.T) {
 	src, _ := newTestSource(t)
 	src.history.entries = []string{"one", "two"}
 	src.histIdx = len(src.history.entries)
-	src.parser.SetText("draft", -1)
 
+	// 非空单行:↑↓ 不生效,草稿原样。
+	src.parser.SetText("draft", -1)
+	src.dispatch([]inputEvent{{Kind: evUp}, {Kind: evDown}})
+	if got := src.Current(); got != "draft" {
+		t.Fatalf("非空缓冲 ↑↓ 不应动, got %q", got)
+	}
+	if src.histIdx != 2 {
+		t.Fatalf("非空缓冲 ↑↓ 不应翻历史, histIdx=%d", src.histIdx)
+	}
+
+	// 非空多行:↑↓ 只移光标,缓冲不变。
+	src.parser.SetText("l1\nl2l2", -1)
+	src.dispatch([]inputEvent{{Kind: evUp}})
+	if got := src.Current(); got != "l1\nl2l2" {
+		t.Fatalf("多行 ↑ 应只移光标, got %q", got)
+	}
+	if cur := src.parser.Cursor(); cur != 2 {
+		t.Fatalf("多行 ↑ 光标应到首行尾 rune=2, got %d", cur)
+	}
+
+	// 空缓冲:↑ 翻历史,↓↓ 越过最新一条回到空缓冲。
+	src.parser.SetText("", -1)
 	src.dispatch([]inputEvent{{Kind: evUp}})
 	if got := src.Current(); got != "two" {
-		t.Fatalf("↑ 取最新历史, got %q", got)
+		t.Fatalf("空缓冲 ↑ 取最新历史, got %q", got)
 	}
 	src.dispatch([]inputEvent{{Kind: evUp}})
 	if got := src.Current(); got != "one" {
 		t.Fatalf("再↑ 取更旧一条, got %q", got)
 	}
 	src.dispatch([]inputEvent{{Kind: evDown}, {Kind: evDown}})
-	if got := src.Current(); got != "draft" {
-		t.Fatalf("越过最新一条应恢复草稿, got %q", got)
+	if got := src.Current(); got != "" {
+		t.Fatalf("越过最新一条应回到空缓冲, got %q", got)
 	}
 }
 

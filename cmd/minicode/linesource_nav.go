@@ -1,11 +1,11 @@
 // linesource_nav.go — lineSource 派发层的键盘导航:方向键优先级
-// (dispatchArrow:数轴 > 子框 > 菜单 > 多行光标 > 历史)、Home/End
+// (dispatchArrow:数轴 > 子框 > 菜单 > 历史(空缓冲/浏览中)或多行光标)、Home/End
 // (dispatchHomeEnd)、Esc 两义(dispatchEsc:关层/清草稿/打断)。
 // 代码自 linesource.go 原样搬来,零逻辑改动。
 // (评审 P1 拆分:AGENTS.md >800 行不再加新功能)
 package main
 
-// dispatchArrow 方向键优先级:数轴 > 子框 > 菜单 > 多行光标 > 历史。
+// dispatchArrow 方向键优先级:数轴 > 子框 > 菜单 > 历史(空缓冲或浏览中)或多行光标。
 func (s *lineSource) dispatchArrow(k evKind) {
 	// #44C:agent 忙且队列非空时 ↑↓ 选队列项(框此时不在打字态)。
 	if s.IsRunning() && s.QueueLen() > 0 && (k == evUp || k == evDown) {
@@ -56,16 +56,23 @@ func (s *lineSource) dispatchArrow(k evKind) {
 		s.box.MoveSel(buf, d, cur)
 		s.box.Redraw(buf, cur)
 	default:
-		// 多行缓冲:↑↓ 先在逻辑行间移动;单行再翻历史(v3)。
+		// ↑↓ 语义(用户 2026-11-23 定):缓冲为空,或已在翻历史(histIdx 未到尾,
+		// 否则从空缓冲进来后只能看最新一条、↓ 也回不去)→ 翻历史;
+		// 其余非空缓冲只在逻辑行间移动光标,单行不动(不再落到历史,避免误覆盖草稿)。
 		s.mu.Lock()
+		buf, cur = s.parser.View()
+		browsing := s.histIdx < s.history.len()
+		if buf == "" || browsing {
+			s.mu.Unlock()
+			s.historyMove(d)
+			return
+		}
 		moved := s.parser.buf.MoveVert(d)
 		buf, cur = s.parser.View()
 		s.mu.Unlock()
 		if moved {
 			s.box.Redraw(buf, cur)
-			return
 		}
-		s.historyMove(d)
 	}
 }
 
