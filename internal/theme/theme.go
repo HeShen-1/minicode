@@ -179,7 +179,7 @@ func Phosphor() Theme {
 		SyntaxKeyword:     "#33FF66",
 		SyntaxString:      "#FFB000",
 		SyntaxComment:     "#1D6B3B",
-		Selection:         "#B6FFC9",
+		Selection:         "#33FF66",
 	}
 }
 
