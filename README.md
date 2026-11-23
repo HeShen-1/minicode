@@ -67,7 +67,7 @@ minicode
 | 写项目约定或加一条自己的 `/命令` | 在工作目录放项目指令或 Markdown 命令模板。[项目指令与自定义命令](docs/cli-reference.md#项目指令与自定义命令) |
 | 让模型使用已有的外部工具 | 在项目配置中接入一个 stdio MCP 服务。[MCP 工具](docs/cli-reference.md#mcp-工具) |
 | 在 fork 中加入一个原生 Go 工具 | 参考现有工具如何声明参数并执行，再把工具加入内置列表。[读文件工具](internal/tools/read.go) · [内置工具列表](cmd/minicode/main.go#L378) |
-| 改变 agent 何时继续或结束 | 从模型响应后的分支入手，可直接追到下一轮读取的历史。[停止条件](internal/agent/agent.go#L166) |
+| 改变 agent 何时继续或结束 | 从模型响应后的分支入手，可直接追到下一轮读取的历史。[停止条件](internal/agent/agent.go#L167) |
 | 改变哪些操作需要确认 | 文件与命令的判定集中在权限包。[权限决策](internal/permission/permission.go) · [命令规则](internal/permission/execute.go) |
 
 终端按键、主题、会话恢复和配置示例见 [CLI 使用参考](docs/cli-reference.md)。
