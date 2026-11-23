@@ -296,6 +296,18 @@ func (b *inputBox) Scroll(delta int, buffer string, cursor int) {
 	b.paintScrollLocked(buffer, cursor)
 }
 
+// ScrollLines 是 Scroll 的按行版本(鼠标滚轮:1 格 = 3 行),上翻夹顶、
+// 下翻夹底由 transcript 负责。
+func (b *inputBox) ScrollLines(lines int, buffer string, cursor int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.alt == nil || b.trans == nil || !b.active {
+		return
+	}
+	b.trans.scrollLines(lines)
+	b.paintScrollLocked(buffer, cursor)
+}
+
 // Live 回到实时位置(有新输出/用户打字时),重绘回最新。
 func (b *inputBox) Live(buffer string, cursor int) {
 	b.mu.Lock()

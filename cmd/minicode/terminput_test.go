@@ -272,6 +272,30 @@ func TestParserPageKeys(t *testing.T) {
 	}
 }
 
+// SGR 鼠标滚轮:ESC[<64;x;yM → evWheel(-3),ESC[<65;x;ym → evWheel(+3);
+// 按键/拖拽事件(0/32/64 以外)整段吞掉;滚轮绝不变成 ↑↓ 进输入区。
+func TestParserSGRWheel(t *testing.T) {
+	p := newInputParser()
+	evs := feedAll(t, p, "\x1b[<64;10;5M\x1b[<65;10;5m\x1b[<0;10;5M\x1b[<32;10;5M\x1b[<64;10;5m", "x\r")
+	var wheels []int
+	for _, e := range evs {
+		if e.Kind == evWheel {
+			wheels = append(wheels, e.Lines)
+		}
+	}
+	if len(wheels) != 3 || wheels[0] != -3 || wheels[1] != 3 || wheels[2] != -3 {
+		t.Fatalf("want wheel -3,+3,-3, got %v", wheels)
+	}
+	for _, e := range evs {
+		if e.Kind == evUp || e.Kind == evDown {
+			t.Fatal("滚轮不得出 ↑↓ 事件")
+		}
+	}
+	if got := lines(evs); len(got) != 1 || got[0] != "x" {
+		t.Fatalf("鼠标序列不得进缓冲, got %v", got)
+	}
+}
+
 // 孤立 Esc(#33):EscArmed 判定 + TakeEsc 出事件;带后续字节则不是孤立。
 func TestParserLoneEsc(t *testing.T) {
 	p := newInputParser()

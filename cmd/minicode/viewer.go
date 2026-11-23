@@ -165,6 +165,12 @@ func runViewer(s *screen, src *lineSource, tabs []viewTab, initial int) {
 				offsets[active] += page
 			}
 			draw()
+		case evWheel: // 滚轮:按格滚行,上翻不出顶
+			offsets[active] += ev.Lines
+			if offsets[active] < 0 {
+				offsets[active] = 0
+			}
+			draw()
 		case evEsc, evEOF, evCtrlC: // #41:Ctrl-C 在查看器里 = 取消当前层(退出查看器)
 			return
 		case evLine:

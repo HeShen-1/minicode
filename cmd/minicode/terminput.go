@@ -54,6 +54,7 @@ const (
 	evKey                         // 权限模态:可打印键(Text),不进缓冲
 	evPageUp                      // PageUp:对话回看(alt-screen 固定布局)
 	evPageDown                    // PageDown:回到实时
+	evWheel                       // 鼠标滚轮(Lines<0 上翻 / >0 下翻):只滚动、绝不进输入区
 	evEsc                         // 孤立 Esc(30ms 判定):收起菜单/取消搜索/拒绝/打断
 	evCtrlC                       // Ctrl-C:#41 分级(取消层/打断/清空/两段式退出),非 ISIG 信号
 	evCtrlL                       // Ctrl-L:#41 整屏重画(header/滚动区/输入框/状态行)
@@ -73,6 +74,7 @@ type inputEvent struct {
 	Kind    evKind
 	Text    string // 事件主文本(evLine 为完整原文)
 	Display string // evLine 的折叠展示(chip 标签);空 = 同 Text
+	Lines   int    // evWheel:滚动行数(<0 上翻),其余种类为 0
 }
 
 // pasteStart/pasteEnd 是 bracketed paste 的起止标记(xterm 约定)。
@@ -563,6 +565,27 @@ func (p *inputParser) addPaste(content []byte) *inputEvent {
 	return &inputEvent{Kind: evEcho, Text: text}
 }
 
+// sgrWheel 解析 SGR 鼠标编码 ESC[<btn;col;row M|m 的参数部分:btn 64 = 滚轮上,
+// 65 = 滚轮下,各出 evWheel(wheelLines 行);别的按钮/拖拽返回 nil(吞掉,不出事件)。
+// 滚轮与方向键分开成事件种类,是刻意的:终端在 alt-screen 下默认把滚轮
+// 合成 ↑↓,曾导致滚动一下就切换输入区的历史命令。
+func sgrWheel(params string, final byte) *inputEvent {
+	if final != 'M' && final != 'm' {
+		return nil
+	}
+	btn, _, _ := strings.Cut(strings.TrimPrefix(params, "<"), ";")
+	switch btn {
+	case "64":
+		return &inputEvent{Kind: evWheel, Lines: -wheelLines}
+	case "65":
+		return &inputEvent{Kind: evWheel, Lines: wheelLines}
+	}
+	return nil
+}
+
+// wheelLines 滚轮一格滚几行:与主流终端默认的 3 行一致。
+const wheelLines = 3
+
 // stepEscape 解析 ESC 开头的序列:认识 Shift+Tab、粘贴起止、方向/Home/End/
 // Delete/PageUp/PageDown、Shift/Alt+Enter;其余整段吞掉。
 func (p *inputParser) stepEscape() (int, *inputEvent) {
@@ -580,6 +603,9 @@ func (p *inputParser) stepEscape() (int, *inputEvent) {
 			}
 			params := string(p.pend[2:i])
 			final := p.pend[i]
+			if strings.HasPrefix(params, "<") { // SGR 鼠标:只认滚轮 64/65,其余(按键/拖拽)整段吞掉
+				return i + 1, sgrWheel(params, final)
+			}
 			if ev := p.configured(csiSpec(final, params)); ev != nil { // #56:CSI 键位可配置
 				return i + 1, ev
 			}

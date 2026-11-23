@@ -12,13 +12,13 @@ func TestTerminalProtocolBytesAndIdempotent(t *testing.T) {
 	p := newTerminalProtocol(&buf)
 	p.Enable()
 	p.Enable() // 重复开启不重复写
-	if got := buf.String(); got != pasteEnable+kittyEnable+modifyEnable {
+	if got := buf.String(); got != pasteEnable+kittyEnable+modifyEnable+mouseEnable {
 		t.Fatalf("开启序列错: %q", got)
 	}
 	buf.Reset()
 	p.Disable()
 	p.Disable() // 重复关闭不重复写
-	if got := buf.String(); got != modifyDisable+kittyDisable+pasteDisable {
+	if got := buf.String(); got != mouseDisable+modifyDisable+kittyDisable+pasteDisable {
 		t.Fatalf("关闭序列错: %q", got)
 	}
 }
@@ -40,7 +40,7 @@ func TestTerminalProtocolRearmAfterEditor(t *testing.T) {
 	buf.Reset()
 	p.Disable() // 让位给 $EDITOR
 	p.Enable()  // 编辑器退出,重新武装
-	if got := buf.String(); got != modifyDisable+kittyDisable+pasteDisable+pasteEnable+kittyEnable+modifyEnable {
+	if got := buf.String(); got != mouseDisable+modifyDisable+kittyDisable+pasteDisable+pasteEnable+kittyEnable+modifyEnable+mouseEnable {
 		t.Fatalf("让位/重武装序列错: %q", got)
 	}
 }

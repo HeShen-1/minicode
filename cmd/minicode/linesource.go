@@ -501,6 +501,14 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 				}
 				s.box.Scroll(delta, buf, cur)
 			}
+		case evWheel:
+			// 鼠标滚轮只滚动对话区,不碰输入区(不切历史、不动光标)。
+			if s.box != nil && s.box.IsActive() && e.Lines != 0 {
+				s.mu.Lock()
+				buf, cur := s.parser.View()
+				s.mu.Unlock()
+				s.box.ScrollLines(e.Lines, buf, cur)
+			}
 		case evShiftTab:
 			s.pickMode()
 		case evUp, evDown, evLeft, evRight: // 数轴 > 子框 > 菜单 > 光标/历史(v3)

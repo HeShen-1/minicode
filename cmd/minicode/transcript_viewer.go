@@ -407,6 +407,12 @@ func runTranscriptViewer(s *screen, src *lineSource, trans *transcript, tool *to
 		case evPageDown:
 			st.offset += max(1, h-4)
 			draw()
+		case evWheel: // 滚轮:按格滚行,上翻不出顶(draw 内夹到底)
+			st.offset += ev.Lines
+			if st.offset < 0 {
+				st.offset = 0
+			}
+			draw()
 		case evHome:
 			st.offset = 0
 			draw()

@@ -23,6 +23,13 @@ const (
 	// xterm modifyOtherKeys:2 = 修饰键编码开,0 = 恢复。
 	modifyEnable  = "\x1b[>4;2m"
 	modifyDisable = "\x1b[>4;0m"
+
+	// 鼠标追踪(1000 = 普通按键/滚轮,1006 = SGR 编码)。动机:不开追踪时
+	// 终端会把 alt-screen 里的滚轮合成 ↑↓,落进输入区切历史;开了之后
+	// 滚轮以 ESC[<64/65;x;yM 到达,解析器出 evWheel,各层把它当滚动用。
+	// 只开 1000 不开 1002/1003:不需要拖拽/移动事件,少打扰读循环。
+	mouseEnable  = "\x1b[?1000h\x1b[?1006h"
+	mouseDisable = "\x1b[?1006l\x1b[?1000l"
 )
 
 // terminalProtocol 持有开启状态,保证「只开一次、只关一次」。
@@ -48,7 +55,7 @@ func (p *terminalProtocol) Enable() {
 		return
 	}
 	p.on = true
-	_, _ = io.WriteString(p.out, pasteEnable+kittyEnable+modifyEnable)
+	_, _ = io.WriteString(p.out, pasteEnable+kittyEnable+modifyEnable+mouseEnable)
 }
 
 // Disable 关闭协议并弹栈:先键盘协议后 paste,退出后终端回到默认输入模式。
@@ -62,5 +69,5 @@ func (p *terminalProtocol) Disable() {
 		return
 	}
 	p.on = false
-	_, _ = io.WriteString(p.out, modifyDisable+kittyDisable+pasteDisable)
+	_, _ = io.WriteString(p.out, mouseDisable+modifyDisable+kittyDisable+pasteDisable)
 }

@@ -199,6 +199,12 @@ func runDiffViewer(s *screen, src *lineSource, oldText, newText string, path ...
 		case evPageDown:
 			offset += max(1, src.Height()-4)
 			draw()
+		case evWheel: // 滚轮:按格滚行,上翻不出顶
+			offset += ev.Lines
+			if offset < 0 {
+				offset = 0
+			}
+			draw()
 		case evEcho:
 			switch ev.Text {
 			case "z", "Z":

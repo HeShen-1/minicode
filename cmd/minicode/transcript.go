@@ -412,6 +412,24 @@ func (t *transcript) scrollBy(delta int) {
 	}
 }
 
+// scrollLines 按视觉行滚动(鼠标滚轮):lines<0 上翻(offset 增),>0 下翻,
+// 两端夹紧。与 scrollBy 同一把锁,语义一致只是单位不同。
+func (t *transcript) scrollLines(lines int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	max := t.totalRowsLocked() - t.visible()
+	if max < 0 {
+		max = 0
+	}
+	t.offset -= lines
+	if t.offset < 0 {
+		t.offset = 0
+	}
+	if t.offset > max {
+		t.offset = max
+	}
+}
+
 // live 回到底部(一打字就调用)。
 func (t *transcript) live() {
 	t.mu.Lock()

@@ -87,7 +87,7 @@ func keyBindingTable() []keyBinding {
 		{keyHistory, "Ctrl-R", "反向搜索历史"},
 		{keyHistory, "⏎ / Esc", "搜索中采用 / 取消"},
 		// 回看
-		{keyReview, "PgUp / PgDn", "回看翻页"},
+		{keyReview, "PgUp / PgDn / 滚轮", "回看翻页(滚轮按行)"},
 		{keyReview, "打字", "回到实时"},
 		// 工具
 		{keyTool, "Ctrl-O", "展开 / 收起最近工具输出"},

@@ -132,3 +132,25 @@ func TestTranscriptGap(t *testing.T) {
 		t.Fatalf("空行必须真的写到下游, got %q", buf.String())
 	}
 }
+
+// scrollLines 按行滚动并两端夹紧(鼠标滚轮路径,offset 语义同 scrollBy:
+// 越大越靠上,0 = 实时)。
+func TestTranscriptScrollLines(t *testing.T) {
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 10) // 可见 9 行
+	for i := 0; i < 100; i++ {
+		fmt.Fprintln(tr.writer(), "line")
+	}
+	tr.scrollLines(-5)
+	if tr.offset != 5 {
+		t.Fatalf("上翻 5 行 offset=%d, want 5", tr.offset)
+	}
+	tr.scrollLines(-1000)
+	if want := 100 - 9; tr.offset != want {
+		t.Fatalf("上翻夹顶 offset=%d, want %d", tr.offset, want)
+	}
+	tr.scrollLines(1000)
+	if tr.offset != 0 {
+		t.Fatalf("下翻夹底 offset=%d, want 0", tr.offset)
+	}
+}
