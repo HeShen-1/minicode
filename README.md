@@ -58,7 +58,7 @@ minicode
     依次处理工具请求，将各自的结果按调用 ID 合成一条消息，追加到历史
 ```
 
-用户中断或模型调用失败也会结束这次提问；主代理默认没有轮数上限，子代理有独立限制。修复是否成功，要看原命令的实际输出和相关测试结果。想跟进源码，可以从 `Agent.run` 读起，再看 `Registry.Run` 如何按名字找到工具。 [主循环](internal/agent/agent.go#L65) · [工具注册表](internal/tools/tools.go#L51)
+用户中断或模型调用失败也会结束这次提问；主代理默认没有轮数上限，需要护栏时在 `.minicode.toml` 写 `[agent] max_turns = <n>`，到达上限的最后一轮会停用工具并由模型给出收尾总结；子代理有独立限制。修复是否成功，要看原命令的实际输出和相关测试结果。想跟进源码，可以从 `Agent.run` 读起，再看 `Registry.Run` 如何按名字找到工具。 [主循环](internal/agent/agent.go#L67) · [工具注册表](internal/tools/tools.go#L51)
 
 ## 定制与 fork
 
@@ -67,7 +67,7 @@ minicode
 | 写项目约定或加一条自己的 `/命令` | 在工作目录放项目指令或 Markdown 命令模板。[项目指令与自定义命令](docs/cli-reference.md#项目指令与自定义命令) |
 | 让模型使用已有的外部工具 | 在项目配置中接入一个 stdio MCP 服务。[MCP 工具](docs/cli-reference.md#mcp-工具) |
 | 在 fork 中加入一个原生 Go 工具 | 参考现有工具如何声明参数并执行，再把工具加入内置列表。[读文件工具](internal/tools/read.go) · [内置工具列表](cmd/minicode/main.go#L378) |
-| 改变 agent 何时继续或结束 | 从模型响应后的分支入手，可直接追到下一轮读取的历史。[停止条件](internal/agent/agent.go#L139) |
+| 改变 agent 何时继续或结束 | 从模型响应后的分支入手，可直接追到下一轮读取的历史。[停止条件](internal/agent/agent.go#L166) |
 | 改变哪些操作需要确认 | 文件与命令的判定集中在权限包。[权限决策](internal/permission/permission.go) · [命令规则](internal/permission/execute.go) |
 
 终端按键、主题、会话恢复和配置示例见 [CLI 使用参考](docs/cli-reference.md)。

@@ -59,7 +59,7 @@ Repeat until the model finishes its answer
     Append all results in one message, each paired with its call ID
 ```
 
-A user interrupt or a model error can also end the run. The main agent has no default turn limit; subagents have a separate limit. To check whether the fix worked, look at the output of the original command and the relevant tests. Start reading at `Agent.run`, then follow `Registry.Run` to see how it finds a tool by name. [Agent loop](internal/agent/agent.go#L65) · [Tool registry](internal/tools/tools.go#L51)
+A user interrupt or a model error can also end the run. The main agent has no default turn limit; set `[agent] max_turns = <n>` in `.minicode.toml` to add a cap. On the final turn the tools are disabled and the model writes a wrap-up summary. Subagents have a separate limit. To check whether the fix worked, look at the output of the original command and the relevant tests. Start reading at `Agent.run`, then follow `Registry.Run` to see how it finds a tool by name. [Agent loop](internal/agent/agent.go#L67) · [Tool registry](internal/tools/tools.go#L51)
 
 ## Customize and fork
 
@@ -68,7 +68,7 @@ A user interrupt or a model error can also end the run. The main agent has no de
 | Add project instructions or a `/command` | Put instructions or a Markdown command template in the working directory. [Project instructions and custom commands](docs/cli-reference.md#项目指令与自定义命令) |
 | Connect an existing tool | Configure a stdio MCP server for the project. [MCP tools](docs/cli-reference.md#mcp-工具) |
 | Add a native Go tool to your fork | Use an existing tool as a guide to declaring parameters and running the operation, then add yours to the built-in tool list. [Read-file tool](internal/tools/read.go) · [Built-in tool list](cmd/minicode/main.go#L378) |
-| Change when the agent continues or stops | Follow the branch that checks the model response, then trace which messages reach the next turn. [Stopping condition](internal/agent/agent.go#L139) |
+| Change when the agent continues or stops | Follow the branch that checks the model response, then trace which messages reach the next turn. [Stopping condition](internal/agent/agent.go#L166) |
 | Change which actions need approval | The permission package handles file and shell command decisions. [Permission decisions](internal/permission/permission.go) · [Command rules](internal/permission/execute.go) |
 
 For key bindings, themes, session recovery, and configuration examples, see the [CLI reference (Chinese)](docs/cli-reference.md).

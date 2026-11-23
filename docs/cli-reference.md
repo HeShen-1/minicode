@@ -97,6 +97,7 @@ protect_paths = ["*.env", ".git/**"]
 | `todo_tool` | `true` | 向模型提供待办工具 |
 | `command_timeout_ms` | `60000` | 命令前台超时，最小值为 5000 毫秒 |
 | `interactive_extra_commands` | 空列表 | 追加需要交互终端的命令名，供命令工具识别 |
+| `max_turns` | `0` | 每次提问的轮数上限，0 表示不限。到达上限的最后一轮停用工具，由模型给出收尾总结 |
 
 ## 会话与用量
 
