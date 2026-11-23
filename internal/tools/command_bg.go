@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/HeShen-1/minicode/internal/history"
 )
 
 // BackgroundJobs 追踪所有超时转后台的命令(#48)。/tasks 面板、退出确认都
@@ -145,6 +148,28 @@ func (b *BackgroundJobs) KillAll() {
 	for _, id := range b.LiveIDs() {
 		_ = b.Kill(id)
 	}
+}
+
+// output 返回后台任务 #id 的完整输出快照(给 task_output 工具):状态行 +
+// stdout + stderr,与 commandResult 同一截断口径(history.Truncate)。
+// 不存在返回 ok=false。
+func (b *BackgroundJobs) output(id int) (string, bool) {
+	b.mu.Lock()
+	j := b.jobs[id]
+	if j == nil {
+		b.mu.Unlock()
+		return "", false
+	}
+	state := "运行中"
+	if j.done {
+		state = fmt.Sprintf("已完成 exit %d", j.exitCode)
+	}
+	body := j.stdout.text()
+	if s := j.stderr.text(); s != "" {
+		body += "\n[stderr]\n" + s
+	}
+	b.mu.Unlock()
+	return history.Truncate(fmt.Sprintf("[后台任务 #%d %s] %s\n%s", id, state, j.Command, strings.TrimRight(body, "\n"))), true
 }
 
 // tailCombined 合并两个 collector 的最近 n 行,并标注来源(#48)。

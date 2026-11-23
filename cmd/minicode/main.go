@@ -394,6 +394,8 @@ func toolsetList(base string, gate *permission.Gate, reads *tools.ReadTracker, c
 		tools.NewWriteFile(base, gate),
 		tools.NewEditFile(base, gate, reads),
 		cmd.NewTool(base, gate),   // #48:runner 持超时/后台表/流式回调
+		cmd.NewListTool(),         // 后台任务表(配合 run_command 超时转后台)
+		cmd.NewOutputTool(),       // 读后台任务完整输出
 		tools.NewGlob(base, gate), // 检索两件套(#21):只读档自动放行
 		tools.NewGrep(base, gate),
 	}

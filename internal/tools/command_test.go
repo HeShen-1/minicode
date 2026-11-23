@@ -130,6 +130,43 @@ func TestCommandTimeoutSoonHint(t *testing.T) {
 	}
 }
 
+// task_output / list_background_tasks:转后台后模型能读回完整输出与状态。
+// 动机:此前转后台只返回一句提示,长命令的输出等于丢了。
+func TestCommandBackgroundOutputReadable(t *testing.T) {
+	r := NewCommandRunner(WithCommandTimeout(200 * time.Millisecond))
+	dir := t.TempDir()
+	tool := r.NewTool(dir, allowAllGate())
+	out, _ := tool.Run(context.Background(), map[string]any{"command": "sleep 0.5; echo RESULT_LINE; echo ERR_LINE 1>&2; exit 3"})
+	if !strings.Contains(out, "task_output id=1") {
+		t.Fatalf("转后台提示应指明 task_output 用法: %q", out)
+	}
+	lst, _ := r.NewListTool().Run(context.Background(), nil)
+	if !strings.Contains(lst, "#1 [运行中]") {
+		t.Fatalf("运行中状态不对: %q", lst)
+	}
+	outTool := r.NewOutputTool()
+	live, isErr := outTool.Run(context.Background(), map[string]any{"id": 1})
+	if isErr || !strings.Contains(live, "运行中") {
+		t.Fatalf("运行中读取: %q err=%v", live, isErr)
+	}
+	waitFor(t, 3*time.Second, func() bool { return r.Background().Live() == 0 })
+	done, isErr := outTool.Run(context.Background(), map[string]any{"id": float64(1)}) // JSON 解码常见 float64
+	if isErr || !strings.Contains(done, "已完成 exit 3") || !strings.Contains(done, "RESULT_LINE") ||
+		!strings.Contains(done, "[stderr]\nERR_LINE") {
+		t.Fatalf("完成后读取: %q err=%v", done, isErr)
+	}
+	lst, _ = r.NewListTool().Run(context.Background(), nil)
+	if !strings.Contains(lst, "#1 [已完成 exit 3]") || !strings.Contains(lst, "RESULT_LINE") {
+		t.Fatalf("完成后列表: %q", lst)
+	}
+	if miss, isErr := outTool.Run(context.Background(), map[string]any{"id": 99}); !isErr || !strings.Contains(miss, "没有后台任务 #99") {
+		t.Fatalf("不存在的任务应报错: %q %v", miss, isErr)
+	}
+	if none, _ := NewCommandRunner().NewListTool().Run(context.Background(), nil); none != "没有后台任务。" {
+		t.Fatalf("空表: %q", none)
+	}
+}
+
 // 等待中的 Esc/Ctrl-C 打断仍杀进程(#48:现语义保留)。
 func TestCommandContextCancelKills(t *testing.T) {
 	h := &hookLog{}

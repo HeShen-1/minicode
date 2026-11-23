@@ -75,8 +75,9 @@ func legacyScenarios(source []byte) []scenario {
 				return scenarioResult{}, err
 			}
 			gate := permission.NewGate(permission.ModeDefault, permission.Rules{}, func(permission.Request, string) (bool, bool) { return false, false }, nil)
+			cmds := tools.NewCommandRunner()
 			ag := &agent.Agent{Model: model, System: config.SystemPromptAt("default", base), Out: io.Discard,
-				Tools: tools.NewRegistry(tools.NewReadFile(base, gate), tools.NewWriteFile(base, gate), tools.NewRunCommand(base, gate))}
+				Tools: tools.NewRegistry(tools.NewReadFile(base, gate), tools.NewWriteFile(base, gate), cmds.NewTool(base, gate), cmds.NewListTool(), cmds.NewOutputTool())}
 			task := tasks(base)[index]
 			messages := []llm.Message{{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: task.Prompt}}}}
 			result := ag.Run(ctx, &messages)

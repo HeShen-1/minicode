@@ -28,12 +28,12 @@ type CommandHooks interface {
 // CommandRunner 持有 run_command 的跨调用状态(#48):超时、后台任务表、显示回调。
 // 它是工厂——gate 由 NewTool 时传入,父/子代理各用各的档位。
 type CommandRunner struct {
-	timeout    time.Duration
-	bg         *BackgroundJobs
-	hooks      CommandHooks
-	extraIact  map[string]string // 用户追加的交互命令(评审 #17:黑名单不再硬编码)
-	nextID     int
-	mu         sync.Mutex
+	timeout   time.Duration
+	bg        *BackgroundJobs
+	hooks     CommandHooks
+	extraIact map[string]string // 用户追加的交互命令(评审 #17:黑名单不再硬编码)
+	nextID    int
+	mu        sync.Mutex
 }
 
 // CommandOption 配置 CommandRunner 的可选口子(#48)。
@@ -106,6 +106,64 @@ func (r *CommandRunner) NewTool(base string, gate *permission.Gate) Tool {
 	}
 }
 
+// NewOutputTool 造 task_output 工具:读后台任务的完整输出与状态。
+// 动机:此前命令超时转后台后模型只拿到一句「已转后台」,再没有任何办法读到
+// 结果——长命令(go test ./...、make eval)的输出等于丢了。只读、不走权限门
+// (命令本身已经过审批,这里只是把它已经产生的输出读回来)。
+func (r *CommandRunner) NewOutputTool() Tool {
+	return Tool{
+		Name:        "task_output",
+		Description: "读取后台任务(#id)的完整输出与状态。命令超时转后台后,用 /tasks 或 list_background_tasks 查 ID,再用本工具取结果。",
+		Action:      permission.ActionRead,
+		Properties: map[string]any{
+			"id": map[string]any{
+				"type":        "integer",
+				"description": "后台任务 ID(转后台提示里的 #N)",
+			},
+		},
+		Required: []string{"id"},
+		Run: func(_ context.Context, input map[string]any) (string, bool) {
+			id, _ := input["id"].(int)
+			if f, ok := input["id"].(float64); ok {
+				id = int(f)
+			}
+			out, ok := r.bg.output(id)
+			if !ok {
+				return fmt.Sprintf("错误: 没有后台任务 #%d(用 list_background_tasks 查看现有任务)", id), true
+			}
+			return out, false
+		},
+	}
+}
+
+// NewListTool 造 list_background_tasks 工具:列出后台任务 ID/状态/尾部输出,
+// 与 /tasks 面板同源。
+func (r *CommandRunner) NewListTool() Tool {
+	return Tool{
+		Name:        "list_background_tasks",
+		Description: "列出超时转后台的命令任务(ID、运行中/已完成、退出码、输出尾部)。配合 task_output 读取完整输出。",
+		Action:      permission.ActionRead,
+		Run: func(_ context.Context, _ map[string]any) (string, bool) {
+			jobs := r.bg.List()
+			if len(jobs) == 0 {
+				return "没有后台任务。", false
+			}
+			var sb strings.Builder
+			for _, j := range jobs {
+				state := "运行中"
+				if j.Done {
+					state = fmt.Sprintf("已完成 exit %d", j.ExitCode)
+				}
+				fmt.Fprintf(&sb, "#%d [%s] %s\n", j.ID, state, j.Command)
+				for _, l := range j.Tail {
+					fmt.Fprintf(&sb, "    %s\n", l)
+				}
+			}
+			return sb.String(), false
+		},
+	}
+}
+
 func (r *CommandRunner) run(ctx context.Context, base string, gate *permission.Gate, input map[string]any) (string, bool) {
 	command, _ := input["command"].(string)
 	if command == "" {
@@ -171,7 +229,7 @@ func (r *CommandRunner) run(ctx context.Context, base string, gate *permission.G
 				r.hooks.Backgrounded(jobID, bg.ID)
 			}
 			go r.follow(bg, done, cmd)
-			return fmt.Sprintf("已转后台任务 #%d(命令仍在运行,用 /tasks 查看)", bg.ID), false
+			return fmt.Sprintf("已转后台任务 #%d(命令仍在运行,稍后用 task_output id=%d 读取结果;状态见 list_background_tasks)", bg.ID, bg.ID), false
 		case <-ctx.Done():
 			// 用户 Esc/Ctrl-C 打断:仍杀进程(现语义保留,#48)。
 			_ = killProcessGroup(cmd.Process)
