@@ -511,9 +511,9 @@ type slashDeps struct {
 	messages  *[]llm.Message
 	rec       *sessions.Recorder
 	meta      *sessions.Meta
-	metaPtr   *sessions.Meta   // 已开会话的 meta(热切同步用)
-	modelMeta *string          // 主模型名懒取(/model 与 task 同源)
-	model     string           // 启动模型 id(仅作初值展示)
+	metaPtr   *sessions.Meta // 已开会话的 meta(热切同步用)
+	modelMeta *string        // 主模型名懒取(/model 与 task 同源)
+	model     string         // 启动模型 id(仅作初值展示)
 	status    *statusState
 	themes    map[string]theme.Theme
 	base      string
@@ -593,8 +593,8 @@ func newSessionSlashState(d slashDeps) *slashState {
 			d.status.Model = curSel.Model
 			d.status.CtxWindow = contextWindowFor(d.status.Model, d.ctxConf) // 上下文随模型走,与 effort 无关
 			*d.modelMeta = curSel.Model
-			d.metaPtr.Model = curSel.Model  // 已开/将开会话的 meta 同步(评审 #3)
-			d.info.Model = curSel.Model     // 横幅/状态页同源(评审 minor)
+			d.metaPtr.Model = curSel.Model // 已开/将开会话的 meta 同步(评审 #3)
+			d.info.Model = curSel.Model    // 横幅/状态页同源(评审 minor)
 			d.info.Provider = curSel.Name
 			fmt.Fprintf(d.out, "模型已切换: %s(provider=%s)\n", curSel.Model, curSel.Name)
 			d.nt.SetTitle(curSel.Model, displayCwd(d.base)) // #46:热切刷新标题
@@ -613,9 +613,9 @@ func newSessionSlashState(d slashDeps) *slashState {
 		info:       d.info,
 		statusSt:   d.status,
 		banner:     func() { d.layout.reprintTheme(*d.info) },
-		clearQueue: func() { d.src.ClearQueue() },                          // #44C
+		clearQueue: func() { d.src.ClearQueue() },                           // #44C
 		setTitle:   func() { d.nt.SetTitle(d.info.Model, d.info.DirShort) }, // #46
-		tasks:      d.tasks,                                                // #48
-		mcp:        d.mcp,                                                  // #57
+		tasks:      d.tasks,                                                 // #48
+		mcp:        d.mcp,                                                   // #57
 	}
 }
