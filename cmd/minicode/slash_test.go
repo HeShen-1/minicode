@@ -10,7 +10,6 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/sessions"
@@ -49,7 +48,7 @@ func TestRunSlashNewStartsFreshSession(t *testing.T) {
 		meta:     &meta,
 		model:    "glm-5.3-flash",
 		status: &statusState{Model: "glm-5.3-flash", Profile: "default",
-			Mode: permission.ModeDefault, TokensIn: 900, TokensOut: 120, Turn: 5, MaxTurns: config.MaxTurns},
+			Mode: permission.ModeDefault, TokensIn: 900, TokensOut: 120, Turn: 5},
 		out: &buf,
 	}
 

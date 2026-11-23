@@ -193,12 +193,18 @@ func formatDuration(d time.Duration) string {
 // RenderTurnLine 回合行(整行 Dim)。
 func (t Theme) RenderTurnLine(turn, max, in, out int) string {
 	dim := styleOf(t.Colors.Dim).Render
+	template, maxText := t.TurnLine, strconv.Itoa(max)
+	if max <= 0 {
+		// 常见的分数模板省略分母;自定义模板单独使用 {max} 时显示无限。
+		template = strings.ReplaceAll(template, "/{max}", "")
+		maxText = "∞"
+	}
 	return strings.NewReplacer(
 		"{turn}", dim(strconv.Itoa(turn)),
-		"{max}", dim(strconv.Itoa(max)),
+		"{max}", dim(maxText),
 		"{in}", dim(strconv.Itoa(in)),
 		"{out}", dim(strconv.Itoa(out)),
-	).Replace(t.TurnLine)
+	).Replace(template)
 }
 
 // BannerInfo 启动横幅需要的事实(不 invent:全部来自启动路径真值)。

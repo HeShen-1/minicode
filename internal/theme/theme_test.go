@@ -238,3 +238,18 @@ func TestToolLineV2Validation(t *testing.T) {
 		t.Fatalf("可选占位符不该强制: %v", err)
 	}
 }
+
+func TestTurnLineWithoutLimit(t *testing.T) {
+	for _, name := range BuiltinNames() {
+		th, _ := Builtin(name)
+		got := ansi.Strip(th.RenderTurnLine(21, 0, 100, 5))
+		if !strings.Contains(got, "21") || strings.Contains(got, "21/0") {
+			t.Errorf("%s unlimited turn: %q", name, got)
+		}
+	}
+	th := Plain()
+	th.TurnLine = "{turn} max={max} in={in} out={out}"
+	if got := th.RenderTurnLine(21, 0, 100, 5); got != "21 max=∞ in=100 out=5" {
+		t.Fatalf("custom unlimited turn: %q", got)
+	}
+}

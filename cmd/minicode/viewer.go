@@ -217,7 +217,7 @@ func statusTabLines(info theme.BannerInfo, s statusState, themeName string) []st
 		"",
 		row("effort", coloredEffort(s.Effort)+"(/effort 切换)"),
 		row("tokens", fmt.Sprintf("in %s · out %s(会话累计)", comma(s.TokensIn), comma(s.TokensOut))),
-		row("turn", fmt.Sprintf("%d/%d", s.Turn, s.MaxTurns)),
+		row("turn", turnValue(s.Turn, s.MaxTurns)),
 		cacheLine(row, s.CacheRead, s.CacheCreation, s.CtxUsed),
 		"",
 		dim.Render("  会话文件在 " + info.Dir),

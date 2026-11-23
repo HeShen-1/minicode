@@ -106,3 +106,28 @@ func TestStatusLineV2Tokens(t *testing.T) {
 		t.Fatalf("mode 药丸应有底色 SGR: %q", got)
 	}
 }
+
+func TestUnlimitedTurnRendering(t *testing.T) {
+	th := theme.Plain()
+	th.StatusSegments = []string{"turn"}
+	withTheme(t, th)
+	for _, tc := range []struct {
+		max  int
+		want string
+	}{{0, "turn 21"}, {30, "turn 21/30"}} {
+		s := statusState{Turn: 21, MaxTurns: tc.max}
+		if got := ansi.Strip(renderStatusLine(s)); got != tc.want {
+			t.Errorf("status max=%d: got %q, want %q", tc.max, got, tc.want)
+		}
+		if got := rawSeg("turn", s); got != tc.want {
+			t.Errorf("chip max=%d: got %q, want %q", tc.max, got, tc.want)
+		}
+		if got := statusTabLines(theme.BannerInfo{}, s, "plain"); !anyContains(got, "turn  "+turnValue(s.Turn, s.MaxTurns)) {
+			t.Errorf("viewer max=%d: got %v, want %q", tc.max, got, tc.want)
+		}
+	}
+	// 撞到显式配置的上限:答复下方由 harness 点名,不指望模型自述
+	if got, want := turnLimitNote(30), "(已达 30 轮上限,以上为收尾总结,可继续提问)"; got != want {
+		t.Errorf("turn-limit note: got %q, want %q", got, want)
+	}
+}

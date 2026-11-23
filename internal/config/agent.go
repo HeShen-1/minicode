@@ -15,6 +15,7 @@ type agentSpec struct {
 	InstructionsBudget  *int     `toml:"instructions_budget"`        // #54:项目指令注入预算;缺省 8000,下限 100
 	ProjectInstructions *bool    `toml:"project_instructions"`       // #54:项目指令注入总开关;缺省 true
 	CustomCommands      *bool    `toml:"custom_commands"`            // #55:项目自定义斜杠命令开关;缺省 true
+	MaxTurns            *int     `toml:"max_turns"`                  // 每问轮数上限;缺省 0 = 不限轮,负值点名报错
 }
 
 const (
@@ -75,8 +76,19 @@ func LoadAgent() (AgentSpec, error) {
 	if fc.Agent.CustomCommands != nil {
 		customCommands = *fc.Agent.CustomCommands
 	}
+	// 轮数上限缺省不限:Claude Code / OpenCode / pi 的主循环默认都不限轮,靠用户打断
+	// 与压缩兜底,上限只做可选护栏(调研与决策:docs/agent-loop-limits-research.md)。
+	maxTurns := 0
+	if fc.Agent.MaxTurns != nil {
+		v := *fc.Agent.MaxTurns
+		if v < 0 {
+			return AgentSpec{}, fmt.Errorf("agent.max_turns 不能为负( got %d)", v)
+		}
+		maxTurns = v
+	}
 	return AgentSpec{CommandTimeoutMS: timeout, TodoTool: todoTool, InteractiveExtra: extra,
-		InstructionsBudget: budget, ProjectInstructions: projectInstructions, CustomCommands: customCommands}, nil
+		InstructionsBudget: budget, ProjectInstructions: projectInstructions, CustomCommands: customCommands,
+		MaxTurns: maxTurns}, nil
 }
 
 // AgentSpec 是 LoadAgent 的导出形态(缺省已解析)。
@@ -87,4 +99,5 @@ type AgentSpec struct {
 	InstructionsBudget  int
 	ProjectInstructions bool
 	CustomCommands      bool
+	MaxTurns            int // 每问轮数上限;0 = 不限轮,正数 = 到顶后最后一个模型轮收尾
 }

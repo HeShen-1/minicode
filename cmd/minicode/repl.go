@@ -162,13 +162,14 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	// 改窗后自然跟随,#38)。replChrome.w 持动态 writer:不再被 resize 原地改。
 	// 实时工具行与命令 runner 已在 toolset 装配前建好(见上)。
 	ag := &agent.Agent{
-		Model:  model,
-		System: config.SystemPromptFor(config.Profile(), mode),
-		Tools:  reg,
-		Out:    dynamicWriter{get: rs.out}, // 状态/中断文案进 transcript 块(#38),不直写 stdout
-		Events: rec,                        // agent loop 的 turn/message 事件走同一记录器
-		Opts:   config.GenerateOpts(),      // #18 + #33:[effort] 键/env 兜底;nil = thinking 关
-		Chrome: chrome,                     // 进度行按主题着色(热切即时生效)
+		Model:    model,
+		System:   config.SystemPromptFor(config.Profile(), mode),
+		Tools:    reg,
+		MaxTurns: agentCfg.MaxTurns,          // [agent].max_turns:缺省 0 = 不限轮;正数 = 到顶后收尾轮总结
+		Out:      dynamicWriter{get: rs.out}, // 状态/中断文案进 transcript 块(#38),不直写 stdout
+		Events:   rec,                        // agent loop 的 turn/message 事件走同一记录器
+		Opts:     config.GenerateOpts(),      // #18 + #33:[effort] 键/env 兜底;nil = thinking 关
+		Chrome:   chrome,                     // 进度行按主题着色(热切即时生效)
 	}
 	agRef = ag // task 子代理懒取当前主模型(#33 评审 #2)
 	// 启动横幅 = 主题的第一屏(plain 的 "line" 形态:管道与历史 printf 逐字节
@@ -211,7 +212,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		Model:    sel.Model,
 		Profile:  config.Profile(),
 		Mode:     gate.Mode(),
-		MaxTurns: config.MaxTurns,
+		MaxTurns: ag.MaxTurns,
 	}
 	fillHostCwdGit(&status, base) // 底栏环境段(#31):user@host / cwd / git 分支
 	if bx != nil {                // 状态行钉在框下随框渲染(#33 反馈)
@@ -596,15 +597,19 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 					fmt.Fprintln(ttyOut, res.Answer)
 				}
 			}
+			if res.TurnLimit {
+				// 收尾总结 ≠ 任务完成:由 harness 如实点名上限,不指望模型自述(同中断文案的出口)
+				fmt.Fprintf(ttyOut, "\n%s\n", turnLimitNote(ag.MaxTurns))
+			}
 		}
 		// 富主题的回合收据(v3.1):逐模型轮次的 TurnStats 已静默,这里在
 		// 本问结束后只落一条——滚动区里不再每隔几行插一条 token 账。
 		if toolView.enabled() && !interrupted && res.Turns > 0 {
 			rs.trans.gap()
-			fmt.Fprintln(ttyOut, statusTheme.RenderTurnLine(res.Turns, config.MaxTurns, res.TokensIn, res.TokensOut))
+			fmt.Fprintln(ttyOut, statusTheme.RenderTurnLine(res.Turns, ag.MaxTurns, res.TokensIn, res.TokensOut))
 		}
 		// 状态行折账(#25):token 会话累计;turn 取当前/上一问的 loop 轮次,
-		// 与回合日志 [turn n/20] 同一个数字、同一语义(口径唯一,不再是两套数字)。
+		// 与回合日志同一个数字、同一语义(口径唯一,不再是两套数字)。
 		foldRun(&status, res)
 		// #51:每问结束追加 rewind 检查点,保证 undo 后再提问/redo 都能被重放正确重建。
 		rwc.checkpoint()

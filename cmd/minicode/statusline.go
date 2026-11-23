@@ -7,7 +7,7 @@
 // 渲染是纯函数(statusState → string),是测试缝;往终端写只有薄薄一层。
 // token 口径只认 input+output(#4):各轮 RunResult 的 TokensIn/TokensOut 会话内累加,
 // 其余 usage 字段(缓存类)一律不进数。turn n 是当前/上一问的 loop 轮次 —— 与
-// 回合日志 [turn n/20] 同一个数字、同一语义(#25);N 是单轮循环上限(config.MaxTurns)。
+// 回合日志同一个数字、同一语义(#25);仅有上限时显示分母。
 //
 // 打印经 colorprofile.Writer(lipgloss.Writer)自动降级——非 TTY(管道/评测/测试)
 // 拿到纯文本,真终端才有颜色。/theme 热切时调 SetStatusTheme 换装。
@@ -70,7 +70,7 @@ type statusState struct {
 
 // foldRun 把一轮结果折进状态行(#25):token 是会话累计(input+output 口径,#4),
 // 各轮 RunResult 累加;turn 只保留当前/上一问的 loop 轮次 —— 与回合日志
-// [turn n/20] 同一个数字、同一语义,状态行里恰好一个 turn 口径。
+// 同一个数字、同一语义,状态行里恰好一个 turn 口径。
 func foldRun(s *statusState, res agent.RunResult) {
 	s.TokensIn += res.TokensIn
 	s.TokensOut += res.TokensOut
@@ -201,6 +201,9 @@ func renderStatusLineW(s statusState, w int) string {
 		case "tokens":
 			return dim("in ") + val(strconv.Itoa(s.TokensIn)) + dim(" out ") + val(strconv.Itoa(s.TokensOut))
 		default: // turn
+			if s.MaxTurns <= 0 {
+				return dim("turn ") + val(strconv.Itoa(s.Turn))
+			}
 			return dim("turn ") + val(strconv.Itoa(s.Turn)) + dim("/") + val(strconv.Itoa(s.MaxTurns))
 		}
 	}
@@ -422,8 +425,22 @@ func rawSeg(name string, s statusState) string {
 		}
 		return base
 	default:
-		return "turn " + strconv.Itoa(s.Turn) + "/" + strconv.Itoa(s.MaxTurns)
+		return "turn " + turnValue(s.Turn, s.MaxTurns)
 	}
+}
+
+func turnValue(turn, max int) string {
+	value := strconv.Itoa(turn)
+	if max > 0 {
+		value += "/" + strconv.Itoa(max)
+	}
+	return value
+}
+
+// turnLimitNote 撞到 [agent].max_turns 后落在答复下方的一行:收尾轮的总结
+// 不等于任务完成,由 harness 如实点名。缺省不限轮,只有显式配置了上限才会出现。
+func turnLimitNote(maxTurns int) string {
+	return fmt.Sprintf("(已达 %d 轮上限,以上为收尾总结,可继续提问)", maxTurns)
 }
 
 // kfmt 紧凑计数(#33 状态行六段都要可见):1234 → 1.2k。

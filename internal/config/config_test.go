@@ -728,6 +728,28 @@ func TestLoadAgentTodoTool(t *testing.T) {
 	}
 }
 
+// [agent].max_turns:缺省 0 = 不限轮,正数为上限,负值点名报错。
+func TestLoadAgentMaxTurns(t *testing.T) {
+	writeToml(t, "[agent]\n")
+	spec, err := LoadAgent()
+	if err != nil || spec.MaxTurns != 0 {
+		t.Fatalf("缺省应不限轮, got %+v err=%v", spec, err)
+	}
+	writeToml(t, "[agent]\nmax_turns = 30\n")
+	spec, err = LoadAgent()
+	if err != nil || spec.MaxTurns != 30 {
+		t.Fatalf("显式上限, got %+v err=%v", spec, err)
+	}
+	writeToml(t, "[agent]\nmax_turns = 0\n")
+	if spec, err = LoadAgent(); err != nil || spec.MaxTurns != 0 {
+		t.Fatalf("显式 0 仍是不限轮, got %+v err=%v", spec, err)
+	}
+	writeToml(t, "[agent]\nmax_turns = -1\n")
+	if _, err = LoadAgent(); err == nil || !strings.Contains(err.Error(), "max_turns") {
+		t.Fatalf("负值应点名报错, got %v", err)
+	}
+}
+
 // [agent].interactive_extra_commands(评审 #17):追加交互黑名单可配;
 // 带空格的项点名报错(每项必须是单个命令名)。
 func TestLoadAgentInteractiveExtra(t *testing.T) {
