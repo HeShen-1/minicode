@@ -200,6 +200,18 @@ func Run(out io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(out, "\n得分: %d/%d\n已写入 test/results/latest.json\n", passed, len(results))
+	// 历史序列(本机 gitignore):追加本次记录,并与上一条对比——新失败的场景是
+	// 回归,上次失败这次通过是修复;只有时长变化则归为波动。便于区分「中转
+	// 抽风」与「代码改坏」。
+	appendHistory(out, filepath.Join(root, "test", "results", "history.jsonl"), historyEntry{
+		At:         time.Now().UTC().Format(time.RFC3339),
+		Commit:     gitShortHash(root),
+		Model:      choice.Model,
+		Passed:     passed,
+		Total:      len(results),
+		DurationMS: totalTime.Milliseconds(),
+		Failed:     failedNames(results),
+	})
 	if passed != len(results) {
 		return fmt.Errorf("评测未通过: %d/%d", passed, len(results))
 	}

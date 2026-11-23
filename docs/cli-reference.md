@@ -196,4 +196,4 @@ timeout_ms = 30000
 
 25 项任务覆盖文件读取和编辑、命令拒绝、目录边界、搜索、多文件修改、项目指令、会话回放、后台任务、MCP 权限审计、待办及子代理隔离等行为。前 10 项顺序执行，作为同次耗时基线。其余任务最多同时运行 4 项，结果按固定顺序输出。评测中模型调用的重试上限为 20 次。
 
-通过条件是 **25 项全部通过**，且场景执行总耗时不超过同次基线的 **2.5 倍**。结果覆盖写入 `test/results/latest.json`，包含实际使用的模型、每项耗时、token 用量、总耗时和基线耗时。GitHub CI 自动执行 `make build`、`make vet`、`make test`，真实模型评测由开发者手动运行。 [评测入口](../internal/eval/runner.go) · [CI 工作流](../.github/workflows/ci.yml)
+通过条件是 **25 项全部通过**，且场景执行总耗时不超过同次基线的 **2.5 倍**。结果覆盖写入 `test/results/latest.json`，包含实际使用的模型、每项耗时、token 用量、总耗时和基线耗时；同时追加一行到本机 `test/results/history.jsonl`（不入库），并与上一条对比打印「回归 / 修复 / 波动」，用于区分中转波动与代码回归。GitHub CI 自动执行 `make build`、`make vet`、`make test`，真实模型评测由开发者手动运行。 [评测入口](../internal/eval/runner.go) · [CI 工作流](../.github/workflows/ci.yml)
