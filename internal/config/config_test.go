@@ -12,10 +12,14 @@ import (
 
 // writeToml 在隔离工作目录里落一份配置,返回目录路径。
 // 每个测试独立 t.TempDir + t.Setenv,互不污染。
+// 模型 env 一律清空:Model() 的兜底链会读外部 shell 的 ANTHROPIC_MODEL
+// (本机设了 glm-5.4),不断言「内置默认」的测试会被它带偏。
 func writeToml(t *testing.T, content string) string {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("MINI_AGENT_DIR", dir)
+	t.Setenv("MINI_AGENT_MODEL", "")
+	t.Setenv("ANTHROPIC_MODEL", "")
 	if err := os.WriteFile(filepath.Join(dir, ".minicode.toml"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
