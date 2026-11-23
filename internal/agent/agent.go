@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/textcut"
 	"github.com/HeShen-1/minicode/internal/tools"
@@ -22,6 +21,8 @@ import (
 // "失败是世界新状态"——错误文本照旧回传,只是这次带错误标记。
 // Streamed=true 表示终轮正文已经由 sink 流出(REPL 据此不重复打印 Answer);
 // 失败/中断/无文本的回合状态文案未流过,恒为 false。
+// TurnLimit=true 表示撞到 MaxTurns:最后一轮已停用工具让模型文字收尾,
+// Answer 是收尾总结而非完成答复,任务可能未完成——调用方据此如实点名。
 type RunResult struct {
 	Answer      string
 	Turns       int
@@ -31,6 +32,7 @@ type RunResult struct {
 	Interrupted bool
 	Failed      bool
 	Streamed    bool
+	TurnLimit   bool
 }
 
 // (端口类型 EventSink/StreamSink/Chrome/ToolStarter/ToolOutputSink/ProgressSink
@@ -41,7 +43,7 @@ type Agent struct {
 	Model    llm.LanguageModel
 	System   string
 	Tools    *tools.Registry
-	MaxTurns int
+	MaxTurns int            // 大于零时限制轮数(到顶的最后一轮停用工具、让模型收尾);零值不限轮
 	Out      io.Writer      // 进度输出([turn]/[tool] 行);测试接 io.Discard
 	Events   EventSink      // 会话事件流(t16);nil = 静默
 	Opts     map[string]any // Generate 逃生舱参数(#18);nil = 全默认
@@ -63,10 +65,6 @@ func (a *Agent) RunStream(ctx context.Context, messages *[]llm.Message, sink Str
 }
 
 func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSink) RunResult {
-	if a.MaxTurns <= 0 {
-		a.MaxTurns = config.MaxTurns
-	}
-
 	infos := make([]llm.ToolInfo, 0, len(a.Tools.Names()))
 	for _, name := range a.Tools.Names() {
 		if t, ok := a.Tools.Get(name); ok {
@@ -81,7 +79,19 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 	// #47:plan 审批一个用户回合只弹一次(评审修复:此前声明在轮循环内,
 	// 每个模型轮都重置——「继续只读」后模型再写 todo 会连环重弹模态)。
 	planPaused := false
-	for turn := 1; turn <= a.MaxTurns; turn++ {
+	// 无条件循环:出口只有三个——模型不再调工具(答完)、取消/失败、收尾轮到顶。
+	// MaxTurns <= 0 = 不限轮(缺省),失控交给用户打断,与 Claude Code / OpenCode / pi 一致。
+	for turn := 1; ; turn++ {
+		if err := ctx.Err(); err != nil {
+			if errors.Is(err, context.Canceled) {
+				res.Interrupted = true
+				res.Answer = "(本轮已中断)"
+			} else {
+				res.Failed = true
+				res.Answer = fmt.Sprintf("(模型调用失败: %v)", err)
+			}
+			return res
+		}
 		res.Turns = turn
 		if a.Events != nil {
 			a.Events.TurnStart(turn)
@@ -89,12 +99,19 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 		if a.Progress != nil {
 			a.Progress.TurnStart(turn) // #49:子代理轮次进度
 		}
+		// 收尾轮(见 turnlimit.go):撤掉工具清单 + system prompt 追加收尾指令,
+		// 模型这一轮只能用文字总结。只改本次调用的入参,a.System / a.Opts 不动。
+		system, turnInfos := a.System, infos
+		landing := a.landingTurn(turn)
+		if landing {
+			system, turnInfos = system+"\n\n"+landingPrompt, nil
+		}
 		var gen llm.Result
 		var err error
 		if sink == nil {
-			gen, err = a.Model.Generate(ctx, a.System, infos, *messages, a.Opts)
+			gen, err = a.Model.Generate(ctx, system, turnInfos, *messages, a.Opts)
 		} else {
-			gen, err = a.streamTurn(ctx, infos, *messages, sink)
+			gen, err = a.streamTurn(ctx, system, turnInfos, *messages, sink)
 		}
 		if err != nil {
 			// 人按 Ctrl-C:取消本轮,历史保留,对话不废
@@ -117,8 +134,10 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 		// usage 让"历史在膨胀"看得见:每轮的 in 都比上一轮大
 		if a.Chrome != nil {
 			a.Chrome.TurnStats(turn, a.MaxTurns, gen.Usage.Input, gen.Usage.Output)
-		} else {
+		} else if a.MaxTurns > 0 {
 			fmt.Fprintf(a.Out, "  [turn %d/%d] in=%d out=%d\n", turn, a.MaxTurns, gen.Usage.Input, gen.Usage.Output)
+		} else {
+			fmt.Fprintf(a.Out, "  [turn %d] in=%d out=%d\n", turn, gen.Usage.Input, gen.Usage.Output)
 		}
 
 		// assistant 消息(text + tool_call)进历史
@@ -126,23 +145,37 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 		if gen.Text != "" {
 			am.Blocks = append(am.Blocks, llm.Block{Type: llm.BlockText, Text: gen.Text})
 		}
-		for _, tc := range gen.ToolCalls {
-			am.Blocks = append(am.Blocks, llm.Block{
-				Type: llm.BlockToolCall, ID: tc.ID, Name: tc.Name, Input: tc.Input,
-			})
+		if !landing {
+			// 收尾轮不执行工具:模型无视指令仍请求的调用也不进历史——
+			// 否则历史以一条没有 tool_result 的悬空 tool_call 收口,下一问直接被 API 拒。
+			for _, tc := range gen.ToolCalls {
+				am.Blocks = append(am.Blocks, llm.Block{
+					Type: llm.BlockToolCall, ID: tc.ID, Name: tc.Name, Input: tc.Input,
+				})
+			}
 		}
-		*messages = append(*messages, am)
-		if a.Events != nil {
-			a.Events.Message(am) // 事件与历史同一条消息,原样内嵌
+		// 收尾轮模型只回了工具调用时(调用已丢弃)不留空消息:历史停在上一条
+		// 完整的 tool_result,下一问照常发得出去。
+		if !landing || len(am.Blocks) > 0 {
+			*messages = append(*messages, am)
+			if a.Events != nil {
+				a.Events.Message(am) // 事件与历史同一条消息,原样内嵌
+			}
 		}
 
-		if len(gen.ToolCalls) == 0 { // 没有工具调用 → 模型认为答完
+		if len(gen.ToolCalls) == 0 || landing { // 没有工具调用 → 模型认为答完
 			if a.Events != nil {
 				a.Events.TurnEnd(turn, gen.Usage)
 			}
 			res.Answer = gen.Text
 			res.Streamed = sink != nil && gen.Text != ""
-			if res.Answer == "" {
+			switch {
+			case landing:
+				res.TurnLimit = true // 收尾总结 ≠ 任务完成:交给调用方如实点名
+				if res.Answer == "" {
+					res.Answer = noLandingText
+				}
+			case res.Answer == "":
 				res.Answer = "(模型没有返回文本)"
 			}
 			return res
@@ -199,15 +232,13 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 			a.Events.TurnEnd(turn, gen.Usage)
 		}
 	}
-	res.Answer = fmt.Sprintf("(撞到 %d 轮循环上限,强制停止)", a.MaxTurns)
-	return res
 }
 
 // streamTurn 走 GenerateStream:TextDelta/ThinkingDelta 即时推给 sink,ToolCall/
 // Usage 缓冲;Done 后折算成与 Generate 同形状的 Result 交回 loop。流中途失败
 // (EventError)原样上抛,流式与非流式共享同一条错误路径(Ctrl-C 判定不变)。
-func (a *Agent) streamTurn(ctx context.Context, infos []llm.ToolInfo, msgs []llm.Message, sink StreamSink) (llm.Result, error) {
-	seq, err := a.Model.GenerateStream(ctx, a.System, infos, msgs, a.Opts)
+func (a *Agent) streamTurn(ctx context.Context, system string, infos []llm.ToolInfo, msgs []llm.Message, sink StreamSink) (llm.Result, error) {
+	seq, err := a.Model.GenerateStream(ctx, system, infos, msgs, a.Opts)
 	if err != nil {
 		return llm.Result{}, err
 	}

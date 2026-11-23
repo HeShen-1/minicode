@@ -24,7 +24,9 @@ import (
 // MaxConcurrent task 子代理并发上限:第 4 个并发调用阻塞等位。
 const MaxConcurrent = 3
 
-// ChildMaxTurns 子代理轮次上限:杂活不该比主任务跑得久。
+// ChildMaxTurns 子代理轮次上限:杂活不该比主任务跑得久。主循环缺省不限轮,
+// 子代理保留上限——它同步阻塞主回合,失控没人看得见。到顶走收尾轮
+// (agent/turnlimit.go):最后一轮停用工具,模型写总结。
 const ChildMaxTurns = 15
 
 // MaxReportRunes 报告字数上限:主循环要的是精华不是过程。
@@ -230,6 +232,11 @@ func (t *tool) run(ctx context.Context, input map[string]any) (string, bool) {
 
 	report := TruncateReport(res.Answer)
 	truncated := TruncatedReport(res.Answer)
+	if res.TurnLimit {
+		// 收尾总结 ≠ 任务完成:由 harness 如实点名,主模型不必从字里行间猜
+		// 「是全做完了还是被截断了」。#22 口径不变:部分结果也是结果,不算错误。
+		report = fmt.Sprintf("[子代理已达到 %d 轮上限并收尾,任务可能未完成]\n%s", ChildMaxTurns, report)
+	}
 	if res.Interrupted {
 		finalized = true
 		if progress != nil {

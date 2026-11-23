@@ -214,8 +214,9 @@ func (m *alwaysToolModel) GenerateStream(context.Context, string, []llm.ToolInfo
 	return nil, errors.New("alwaysToolModel 不支持流式")
 }
 
-// 15 轮上限(#22):子代理永不收敛时,第 15 次 Generate 后强制停止,
-// 报告说明撞限(is_error=false:部分结果也是结果)。
+// 15 轮上限(#22):子代理永不收敛时,第 15 次 Generate 是收尾轮,之后强制停止。
+// 收尾报告由 harness 点名上限(is_error=false:部分结果也是结果);
+// 模型在收尾轮仍只回工具调用时,报告是兜底文案。
 func TestTaskChildStopsAtMaxTurns(t *testing.T) {
 	model := &alwaysToolModel{}
 	out, isErr := runTask(t, testDeps(model), map[string]any{"prompt": "永不收敛的任务"})
@@ -225,8 +226,40 @@ func TestTaskChildStopsAtMaxTurns(t *testing.T) {
 	if model.calls != ChildMaxTurns {
 		t.Fatalf("child must stop after %d Generate calls, got %d", ChildMaxTurns, model.calls)
 	}
-	if !strings.Contains(out, "15") || !strings.Contains(out, "上限") {
+	want := "[子代理已达到 15 轮上限并收尾,任务可能未完成]\n(已达轮数上限,模型未给出收尾总结)"
+	if out != want {
 		t.Fatalf("report must explain the turn-limit stop, got %q", out)
+	}
+}
+
+// 收尾轮(学 OpenCode max-steps):第 15 次调用不带工具,模型写总结;
+// 主模型收到的是「上限点名 + 真正的部分结果」,而不是一句状态文案。
+func TestTaskChildSummarizesAtTurnLimit(t *testing.T) {
+	const summary = "结论:查到了一半。未完成:foo.go 的调用方。建议:主代理直接读 foo.go。"
+	var results []llm.Result
+	for i := 1; i < ChildMaxTurns; i++ {
+		results = append(results, llm.Result{ToolCalls: []llm.ToolCall{{ID: fmt.Sprintf("c%d", i), Name: "echo", Input: map[string]any{}}}})
+	}
+	results = append(results, llm.Result{Text: summary})
+	model := &fakeModel{results: results}
+	out, isErr := runTask(t, testDeps(model), map[string]any{"prompt": "很久的杂活"})
+	if isErr {
+		t.Fatalf("turn-limit landing is a report, not an error, got %q", out)
+	}
+	if want := "[子代理已达到 15 轮上限并收尾,任务可能未完成]\n" + summary; out != want {
+		t.Fatalf("report must be the flagged summary, got %q", out)
+	}
+	if len(model.toolNames) != ChildMaxTurns {
+		t.Fatalf("child must make exactly %d calls, got %d", ChildMaxTurns, len(model.toolNames))
+	}
+	for i, names := range model.toolNames {
+		want := 1
+		if i == ChildMaxTurns-1 {
+			want = 0 // 最后一次是收尾轮:工具清单必须为空,模型只能写文字
+		}
+		if len(names) != want {
+			t.Fatalf("call %d: got tools %v, want %d", i+1, names, want)
+		}
 	}
 }
 
