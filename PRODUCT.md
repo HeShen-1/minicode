@@ -4,58 +4,50 @@
 
 ## Platform
 
-terminal CLI(行式 REPL,Go 单模块;无 web / 移动端)
+minicode 是用 Go 单模块实现的终端编程助手。在交互终端里通过 TUI 工作，也支持通过管道逐行输入任务。
 
 ## Users
 
-- 主用户:river(Go 后端 / 基础设施工程师)——终端里的个人 code agent,单用户。
-- 次要受众:作品集评审(大厂社招面试官)与开源社区使用者。定位:**作品集 + 开源项目**,自用顺带。
+- 维护者 river 在自己的仓库里持续使用 minicode，亲自检验它能否完成真实的编程任务。
+- 想学懂 agent 的读者可以先运行一次任务，再用同一个例子理解模型、工具和对话历史之间的关系。短导读使用语言无关的伪代码。
+- 想做自己的编程助手的开发者可以 fork 源码，沿着核心循环更改工具、决策规则或权限，按需要沿用现有 TUI。
 
 ## Product Purpose
 
-minicode 是跑在终端里的个人 CLI code agent:问答、读写文件、跑命令、多轮工具循环、
-会话记录与恢复、权限门控、用量统计。成功标准:**一个真正可用的 agent/harness,
-agent 该有的内容做全做稳**;作品集含金量与日常好用随之自然达成,不单独追求。
+提供一款日常能直接使用的编程助手，同时给开发者一份可以读懂、接手和修改的实现。以修复一个可复现的 CLI bug 为例，用户提供复现命令和预期输出，完成的依据是定位到原因、做出最小修改、给出 diff，并用原命令和相关测试核对结果。
 
 ## Positioning
 
-- 极小可读:每个 internal/ 包一口气能读完,工程决策落在注释与 issue 里(可讲、可审计)。
-- 配置即产品:一切行为可配置、可扩展,不是硬编码黑盒(见 Product Principles)。
-- 模型后端中立:provider 路由(anthropic / openai-compat),默认 GLM 中转;单用户私有部署心态。
+- **核心保持 mini。** 衡量标准是理解和修改一次 agent 行为要付出多少成本。读者应能从模型请求一路追到工具结果回传，改停止条件时只需读相关核心代码。TUI 按实际使用需要打磨。
+- **二次开发从编程场景出发。** 配置、项目命令和 MCP 服务承接日常定制。深度定制以 fork 为主，开发者可以直接改变核心行为。
+- **先有需求，再维护通用入口。** 团队在自己的 fork 里加上 SQL 校验，就已经完成一次有价值的二开。当维护者自己也用到类似能力，或不同 fork 重复遇到同一需求，再判断哪些部分值得进入主线。
 
 ## Operating Context
 
-- 工作目录即沙箱根(BaseDir);密钥只进环境变量 / secret.env,永不落盘、永不进 git。
-- 交互形态:cbreak 行式 REPL(Shift+Tab 换权限档、/ 内置命令、bracketed paste);
-  非交互路径(管道 / 评测 / 测试)输出逐字节稳定,无 TTY 假设。
-- 会话 = append-only JSONL 事件流,逐事件 fsync;resume 重建对话,不重跑工具副作用。
-- 评测:eval 25 任务回归集,改 prompt / 代码后必跑;默认档文案变更需保持口径。
+- 单用户在目标项目的工作目录启动。`MINI_AGENT_DIR` 可覆盖工作目录，模型凭据取自环境变量或本地已忽略的 `secret.env`。
+- 终端显示工具动作、权限确认和执行结果。管道与评测遵循稳定的纯文本输出约定。
+- 会话使用逐事件同步写入的 JSONL 日志。续聊时从事件重建对话，历史工具副作用只在原执行时发生。
 
 ## Capabilities and Constraints
 
-- 工具:read / write / edit(read-before-edit)/ run_command / glob / grep + task 子代理(禁嵌套)。
-- 权限四档 default / work / plan / yolo;规则进 `.minicode.toml` `[permissions]`。
-- provider 路由 `.minicode.toml` `[provider.*]`,密钥只以环境变量名出现。
-- 主题系统(2026-11-17 起):内置 plain / phosphor / paperwhite / spectrum;
-  用户可在 `[theme.*]` 覆盖内置或派生新主题,`/theme` 热切;一切颜色与提示语皆令牌。
-- 约束:Go 单模块;依赖面克制(lipgloss / cobra / toml / anthropic-sdk);
-  未知配置字段与非法值显式报错,绝不静默吞。
+内置工具支持读写、精确编辑、搜索文件和运行命令。`edit_file` 要求先读目标文件。权限门提供 `default`、`work`、`plan`、`yolo` 四档。会话恢复、上下文压缩、用量统计和隔离的 `task` 子代理服务于较长的任务。
+
+模型服务由项目配置选择，支持 `anthropic` 和 `openai-compat` 两种协议，默认用于 GLM 中转。项目保持 Go 单模块并控制依赖规模。配置方法与终端功能见 [CLI 使用参考](docs/cli-reference.md)。
 
 ## Brand Commitments
 
-- 名字 minicode;CLI 输出中文,代码与 commit 英文。
-- 三套个性主题的世界观以 `.claude/tui-preview.html` 规格页为准(磷光 CRT / 纸白印刷 / 光谱全彩)。
+项目名为 minicode。CLI 面向用户的输出使用中文，代码标识符与提交信息使用英文。内置主题为 `plain`、`phosphor`、`paperwhite` 和 `spectrum`，后三者分别采用磷光 CRT、纸白印刷和光谱全彩的视觉风格。 [TUI 外观规格](.claude/tui-preview.html)
 
 ## Product Principles
 
-1. **配置即产品**:每个功能都带配置口;能写进 `.minicode.toml` 的不做硬编码;未知字段报错不吞。
-2. **小而可读**:包小、注释讲 why、决策有 issue;结构可审计 = 面试可讲。
-3. **非交互确定性**:管道 / 评测路径输出稳定;主题与样式只属于 TTY,降级自动剥色。
-4. **安全默认**:密钥不落盘;权限门 fail-safe;判定与写操作进会话事件流,可审计。
-5. **agent 完备优先**:先补齐 harness 该有的(会话 / 权限 / 评测 / 子代理 / 统计),再谈炫。
+1. **真实任务决定自用体验。** 用复现步骤、最小改动和验证结果衡量修复质量。作者持续独立试用，读者能否轻松理解和修改核心是文档与架构的设计目标。
+2. **核心的执行路径可追踪。** TUI 展示任务中发生的动作，短导读用同一任务说明工具结果怎样回到模型、下一步由谁决定。
+3. **配置即产品。** 进入主线的可调行为提供明确的配置入口，未知字段和非法值点名报错。
+4. **非交互输出稳定。** 样式与交互反馈按终端能力降级，管道、评测和测试保留既有纯文本契约。
+5. **权限与凭据有明确边界。** 文件工具限制在工作目录，命令按规则判定并记录权限决策。密钥通过环境变量名引用，真实凭据仅在用户环境或本地凭据文件中配置。
 
 ## Evidence on Hand
 
-- README.md(代码导读)、AGENTS.md(agent 协作约定)、docs/agents/(issue / label / domain 约定)。
-- eval 25 任务集(internal/eval)与真实会话 JSONL 数据。
-- TUI 三主题全量设计规格:`.claude/tui-preview.html`(2026-11-17:色板 / 字符 / 动效 / 落地要点)。
+- 自用验收以实际运行的复现命令、diff、复跑输出和测试结果为依据。README 中的管道任务是提问示例，修复记录在维护者实际验证后补充。 [提问示例](README.md#给它一个任务)
+- 构建、静态检查和单元测试由 GitHub CI 运行。提示词或评测可见行为的变更另有 25 项回归。 [CI 工作流](.github/workflows/ci.yml) · [评测规则](docs/cli-reference.md#运行评测)
+- 需要对外展示时，从已有的真实案例中整理演示。仓库的开发约定见 [AGENTS.md](AGENTS.md)。

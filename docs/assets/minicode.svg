@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 164" width="800" height="164" role="img" aria-labelledby="title desc">
+  <title id="title">minicode</title>
+  <desc id="desc">A pocket terminal and the five-row MINICODE wordmark in cyan, magenta and lime.</desc>
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="1" y2=".8" gradientUnits="objectBoundingBox">
+      <stop stop-color="#1a2c37"/>
+      <stop offset=".65" stop-color="#151c29"/>
+      <stop offset="1" stop-color="#101821"/>
+    </linearGradient>
+  </defs>
+
+  <path d="M27 5H755L795 45V136L772 159H27L5 137V27Z" fill="url(#plate)" stroke="#465d69" stroke-width="2"/>
+  <path d="M25 31l13-13h66m610 0h35l31 31M20 123v9l13 13h37" fill="none" stroke="#49616e" stroke-width="2"/>
+  <path d="M711 146h15m5 0h15m5 0h15" fill="none" stroke="#49616e" stroke-width="3"/>
+
+  <g id="terminal" transform="translate(41 33)">
+    <path d="M28 7V0l5-5h19l5 5v7" fill="none" stroke="#91b5bd" stroke-width="5"/>
+    <path d="M15 78h19v15l-5 5H15zm47 0h17v14l-5 6H62z" fill="#66909c"/>
+    <path d="M15 92h14v6H15zm47 0h12v6H62z" fill="#a4c6c9"/>
+    <path d="M17 8h62l16 16v50L82 89H17L5 77V21Z" fill="#578996"/>
+    <path d="M14 5h60l13 13v51L74 82H13L2 71V18Z" fill="#c9e8e7"/>
+    <path d="M17 14h51l10 10v35l-9 9H17l-7-7V22Z" fill="#0e212d"/>
+    <path d="M23 29l11 10-11 10" fill="none" stroke="#5ce0ff" stroke-width="6"/>
+    <path d="M44 49h16" fill="none" stroke="#b8ff5c" stroke-width="6"/>
+    <path d="M17 75h16m5 0h6" fill="none" stroke="#73949c" stroke-width="3"/>
+    <path d="M64 72h7v5h-7z" fill="#b75b8b"/>
+  </g>
+
+  <path d="M154 43v78" stroke="#3b4e59" stroke-width="2"/>
+  <!-- 字形跟随 internal/theme/render.go 的 blockBanner，行色取自 Spectrum 横幅。 -->
+  <g id="wordmark" transform="translate(181 47) scale(14)" fill="none" stroke-width=".89">
+    <path stroke="#00e5ff" d="M0 0.5h1 M4 0.5h1 M6 0.5h3 M10 0.5h1 M14 0.5h1 M16 0.5h3 M21 0.5h3 M26 0.5h3 M31 0.5h3 M36 0.5h4"/>
+    <path stroke="#7fa3ff" d="M0 1.5h2 M3 1.5h2 M7 1.5h1 M10 1.5h2 M14 1.5h1 M17 1.5h1 M20 1.5h1 M25 1.5h1 M29 1.5h1 M31 1.5h1 M34 1.5h1 M36 1.5h1"/>
+    <path stroke="#ff60ff" d="M0 2.5h1 M2 2.5h1 M4 2.5h1 M7 2.5h1 M10 2.5h1 M12 2.5h1 M14 2.5h1 M17 2.5h1 M20 2.5h1 M25 2.5h1 M29 2.5h1 M31 2.5h1 M34 2.5h1 M36 2.5h3"/>
+    <path stroke="#dcafae" d="M0 3.5h1 M4 3.5h1 M7 3.5h1 M10 3.5h1 M13 3.5h2 M17 3.5h1 M20 3.5h1 M25 3.5h1 M29 3.5h1 M31 3.5h1 M34 3.5h1 M36 3.5h1"/>
+    <path stroke="#b8ff5c" d="M0 4.5h1 M4 4.5h1 M6 4.5h3 M10 4.5h1 M14 4.5h1 M16 4.5h3 M21 4.5h3 M26 4.5h3 M31 4.5h3 M36 4.5h4"/>
+  </g>
+</svg>
