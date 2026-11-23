@@ -17,6 +17,8 @@ type agentSpec struct {
 	CustomCommands      *bool    `toml:"custom_commands"`            // #55:项目自定义斜杠命令开关;缺省 true
 	MaxTurns            *int     `toml:"max_turns"`                  // 每问轮数上限;缺省 0 = 不限轮,负值点名报错
 	APIRetries          *int     `toml:"api_retries"`                // #63:模型调用瞬时错误的重试次数;缺省 10,0 = 不重试
+	ToolOutputMaxLines  *int     `toml:"tool_output_max_lines"`      // 单个工具输出保留行数上限;缺省 50,下限 20
+	ToolOutputMaxChars  *int     `toml:"tool_output_max_chars"`      // 单个工具输出保留字符上限;缺省 4000,下限 1000
 }
 
 const (
@@ -98,9 +100,14 @@ func LoadAgent() (AgentSpec, error) {
 		}
 		apiRetries = v
 	}
+	outLines, outChars, err := decodeToolOutput(fc.Agent.ToolOutputMaxLines, fc.Agent.ToolOutputMaxChars)
+	if err != nil {
+		return AgentSpec{}, err
+	}
 	return AgentSpec{CommandTimeoutMS: timeout, TodoTool: todoTool, InteractiveExtra: extra,
 		InstructionsBudget: budget, ProjectInstructions: projectInstructions, CustomCommands: customCommands,
-		MaxTurns: maxTurns, APIRetries: apiRetries}, nil
+		MaxTurns: maxTurns, APIRetries: apiRetries,
+		ToolOutputMaxLines: outLines, ToolOutputMaxChars: outChars}, nil
 }
 
 // AgentSpec 是 LoadAgent 的导出形态(缺省已解析)。
@@ -113,4 +120,6 @@ type AgentSpec struct {
 	CustomCommands      bool
 	MaxTurns            int // 每问轮数上限;0 = 不限轮,正数 = 到顶后最后一个模型轮收尾
 	APIRetries          int // 模型调用瞬时错误的重试次数;0 = 不重试
+	ToolOutputMaxLines  int // 单个工具输出保留行数上限(history.Truncate)
+	ToolOutputMaxChars  int // 单个工具输出保留字符上限(history.Truncate)
 }

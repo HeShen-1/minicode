@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/HeShen-1/minicode/internal/config"
+	"github.com/HeShen-1/minicode/internal/history"
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/theme"
 )
@@ -64,6 +65,7 @@ func setupReplFrontend(themeFlag string) (fe *replFrontend, err error) {
 		return nil, fmt.Errorf("agent 配置: %w", err)
 	}
 	fe.agentCfg = agentCfg
+	history.SetLimits(agentCfg.ToolOutputMaxLines, agentCfg.ToolOutputMaxChars) // 工具输出封顶口
 	cur, themes, err := config.LoadTheme(themeFlag)
 	ttyDefaultTheme := themeFlag == "" && config.ThemeKey() == "" // 未显式选择:TTY 默认进设计世界
 	if err != nil {

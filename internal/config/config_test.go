@@ -705,6 +705,28 @@ func TestLoadAgentCommandTimeout(t *testing.T) {
 	}
 }
 
+// 工具输出封顶:缺省 50 行 / 4000 字符,可显式配置,低于下限点名报错。
+func TestLoadAgentToolOutput(t *testing.T) {
+	writeToml(t, "[agent]\n")
+	spec, err := LoadAgent()
+	if err != nil || spec.ToolOutputMaxLines != DefaultToolOutputMaxLines || spec.ToolOutputMaxChars != DefaultToolOutputMaxChars {
+		t.Fatalf("缺省, got %+v err=%v", spec, err)
+	}
+	writeToml(t, "[agent]\ntool_output_max_lines = 200\ntool_output_max_chars = 20000\n")
+	spec, err = LoadAgent()
+	if err != nil || spec.ToolOutputMaxLines != 200 || spec.ToolOutputMaxChars != 20000 {
+		t.Fatalf("显式配置, got %+v err=%v", spec, err)
+	}
+	writeToml(t, "[agent]\ntool_output_max_lines = 5\n")
+	if _, err := LoadAgent(); err == nil || !strings.Contains(err.Error(), "tool_output_max_lines") {
+		t.Fatalf("低于下限应点名报错, got %v", err)
+	}
+	writeToml(t, "[agent]\ntool_output_max_chars = 10\n")
+	if _, err := LoadAgent(); err == nil || !strings.Contains(err.Error(), "tool_output_max_chars") {
+		t.Fatalf("低于下限应点名报错, got %v", err)
+	}
+}
+
 // #49:子代理实时进度缺省开,可显式关闭(关则只显示标题/收口)。
 func TestLoadUITaskProgress(t *testing.T) {
 	writeToml(t, "[ui]\n")

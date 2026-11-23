@@ -26,7 +26,7 @@ func NewReadFileTracked(base string, gate *permission.Gate, reads *ReadTracker) 
 	base, _ = filepath.Abs(base)
 	return Tool{
 		Name:        "read_file",
-		Description: "读取工作目录内的一个文本文件。单次最多 45 行;长文件用 offset 翻页,返回带「共 N 行 + 下一步 offset」指引。",
+		Description: "读取工作目录内的一个文本文件。单次最多 45 行(可配 [agent].tool_output_max_lines 调大);长文件用 offset 翻页,返回带「共 N 行 + 下一步 offset」指引。",
 		Action:      permission.ActionRead,
 		Properties: map[string]any{
 			"path": map[string]any{
@@ -39,7 +39,7 @@ func NewReadFileTracked(base string, gate *permission.Gate, reads *ReadTracker) 
 			},
 			"limit": map[string]any{
 				"type":        "integer",
-				"description": "本次读取行数,默认 45,最大 45",
+				"description": "本次读取行数,默认与上限相同(缺省 45)",
 			},
 		},
 		Required: []string{"path"},
@@ -70,7 +70,7 @@ func NewReadFileTracked(base string, gate *permission.Gate, reads *ReadTracker) 
 			reads.Mark(target) // 读成功才登记(#20):分页读也算读过,防呆靠 edit 唯一性兜底
 
 			// 分页(#30,#5 建议):窗口读取 + 下一步指引。
-			// 窗口 ≤45 行,保证指引行落在 history.Truncate 的 50 行窗内不被吃掉。
+			// 窗口 ≤ readMaxLines(),保证指引行落在 history.Truncate 的窗口内不被吃掉。
 			lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
 			// 直接调用传 Go int,JSON 解码给 float64——两种都收。
 			toInt := func(v any) (int, bool) {
@@ -88,12 +88,13 @@ func NewReadFileTracked(base string, gate *permission.Gate, reads *ReadTracker) 
 			if v, ok := toInt(input["offset"]); ok && v >= 1 {
 				offset = v
 			}
-			limit := readMaxLines
+			maxLines := readMaxLines()
+			limit := maxLines
 			if v, ok := toInt(input["limit"]); ok && v >= 1 {
 				limit = v
 			}
-			if limit > readMaxLines {
-				limit = readMaxLines
+			if limit > maxLines {
+				limit = maxLines
 			}
 			total := len(lines)
 			if offset > total {
@@ -112,9 +113,16 @@ func NewReadFileTracked(base string, gate *permission.Gate, reads *ReadTracker) 
 	}
 }
 
-// readMaxLines 单次读取上限:45 行 + 1 行指引 = 46 行,留在
-// history.Truncate 的 50 行窗口内(指引永不被截断器吃掉)。
-const readMaxLines = 45
+// readMaxLines 单次读取上限:由 history 的封顶行数推导(缺省 50 - 5 = 45 行),
+// 留几行余量给「共 N 行 + 下一步 offset」指引,让指引永不被截断器吃掉。
+// [agent].tool_output_max_lines 调大后这里自动跟上,不必再改代码。
+func readMaxLines() int {
+	lines, _ := history.Limits()
+	if n := lines - 5; n > 0 {
+		return n
+	}
+	return 1
+}
 
 // ResolveIn 是 resolveIn 的导出面:read-before-edit 的 resume 重建(#20)
 // 需要把事件流里的原始 path 归一成与活会话相同的绝对路径身份;
