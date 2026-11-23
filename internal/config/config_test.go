@@ -750,6 +750,23 @@ func TestLoadAgentMaxTurns(t *testing.T) {
 	}
 }
 
+// [agent].api_retries(#63):缺省 10,0 = 不重试,负值点名报错。
+func TestLoadAgentAPIRetries(t *testing.T) {
+	writeToml(t, "[agent]\n")
+	spec, err := LoadAgent()
+	if err != nil || spec.APIRetries != DefaultAPIRetries {
+		t.Fatalf("缺省, got %+v err=%v", spec, err)
+	}
+	writeToml(t, "[agent]\napi_retries = 0\n")
+	if spec, err = LoadAgent(); err != nil || spec.APIRetries != 0 {
+		t.Fatalf("显式 0 = 不重试, got %+v err=%v", spec, err)
+	}
+	writeToml(t, "[agent]\napi_retries = -1\n")
+	if _, err = LoadAgent(); err == nil || !strings.Contains(err.Error(), "api_retries") {
+		t.Fatalf("负值应点名报错, got %v", err)
+	}
+}
+
 // [agent].interactive_extra_commands(评审 #17):追加交互黑名单可配;
 // 带空格的项点名报错(每项必须是单个命令名)。
 func TestLoadAgentInteractiveExtra(t *testing.T) {

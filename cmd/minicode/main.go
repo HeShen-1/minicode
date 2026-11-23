@@ -251,6 +251,19 @@ func (c replChrome) TurnStats(turn, max, in, out int) {
 	fmt.Fprintln(c.out(), statusTheme.RenderTurnLine(turn, max, in, out))
 }
 
+// Retrying 模型调用重试(#63):收起转轮,落一行暗级耳语,再把转轮起回来——
+// 等待期间界面既有「Ns 后重试 i/N」的说明,也还有活动感。plain 与管道经
+// colorprofile 自动降级成纯文本。
+func (c replChrome) Retrying(n llm.RetryNotice) {
+	if c.busy != nil {
+		c.busy.Stop()
+	}
+	fmt.Fprintln(c.out(), statusTheme.RenderWhisper("✦ "+n.String()))
+	if c.busy != nil {
+		c.busy.Start()
+	}
+}
+
 // contextWindowFor 解析状态行的 ctx 窗口:显式配置优先,否则按当前模型取
 // 支持的最大值(GLM = 1M)。与 effort 完全无关——选思考程度不改上下文窗口。
 func contextWindowFor(model string, configured int) int {

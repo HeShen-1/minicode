@@ -526,6 +526,7 @@ type slashDeps struct {
 	ag        *agent.Agent
 	sel       config.Selection // 当前 selection 的初值(裸 id 热切落它,评审 #1)
 	ctxConf   int              // [ui].context_window(模型热切后重算 ctx 用)
+	retries   int              // [agent].api_retries(模型热切后的新 provider 沿用,#63)
 	src       *lineSource
 	scr       *screen
 	layout    *replScreen
@@ -583,7 +584,7 @@ func newSessionSlashState(d slashDeps) *slashState {
 				cs.Model = target
 				curSel = cs
 			}
-			nm, err := llm.NewProvider(curSel.Protocol, curSel.Model, curSel.BaseURL, curSel.APIKeyEnv)
+			nm, err := llm.NewProvider(curSel.Protocol, curSel.Model, curSel.BaseURL, curSel.APIKeyEnv, llm.WithRetries(d.retries))
 			if err != nil {
 				fmt.Fprintf(d.out, "模型切换失败: %v\n", err)
 				return

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/HeShen-1/minicode/internal/config"
@@ -102,12 +103,38 @@ func TestNewProviderOpenAICompatValidation(t *testing.T) {
 		t.Fatal("apiKeyEnv 指向空环境变量必须报错")
 	}
 
-	m, err := NewProvider("openai-compat", "m", "https://api.deepseek.com", "")
+	m, err := NewProvider("openai-compat", "m", "https://api.deepseek.com", "", WithRetries(0))
 	if err != nil {
 		t.Fatalf("合法构造不应报错: %v", err)
 	}
 	if _, ok := m.(*OpenAICompatModel); !ok {
 		t.Fatalf("want *OpenAICompatModel, got %T", m)
+	}
+}
+
+// #63:工厂缺省套上重试装饰器(两协议只有这一处策略);WithRetries(0) 关闭,
+// 返回裸适配器;负数点名报错。
+func TestNewProviderRetryWiring(t *testing.T) {
+	m, err := NewProvider("anthropic", "glm-5.3-flash", "", "")
+	if err != nil {
+		t.Fatalf("got %v", err)
+	}
+	if r, ok := m.(*retried); !ok || r.policy.Max != DefaultRetries {
+		t.Fatalf("default must wrap with %d retries, got %T %+v", DefaultRetries, m, m)
+	}
+	m, err = NewProvider("anthropic", "glm-5.3-flash", "", "", WithRetries(20))
+	if r, ok := m.(*retried); err != nil || !ok || r.policy.Max != 20 {
+		t.Fatalf("WithRetries(20) must win, got %T %+v err=%v", m, m, err)
+	}
+	if _, err := NewProvider("anthropic", "m", "", "", WithRetries(-1)); err == nil || !strings.Contains(err.Error(), "重试次数") {
+		t.Fatalf("negative retries must be rejected, got %v", err)
+	}
+}
+
+// 配置缺省与 llm 缺省是同一个数:两处各写一份常量,用测试钉住。
+func TestDefaultRetriesMatchConfig(t *testing.T) {
+	if DefaultRetries != config.DefaultAPIRetries {
+		t.Fatalf("llm.DefaultRetries=%d, config.DefaultAPIRetries=%d", DefaultRetries, config.DefaultAPIRetries)
 	}
 }
 
@@ -170,10 +197,10 @@ model = "deepseek-chat"
 	}
 }
 
-// anthropic 协议 + 空 baseURL = 今日构造路径(anthropic.NewClient() 无 option),
-// 行为逐字节一致;类型上返回 LanguageModel。
+// anthropic 协议 + 空 baseURL = SDK 默认端点(读 ANTHROPIC_BASE_URL);
+// 关闭重试时工厂返回裸适配器。
 func TestNewProviderAnthropicNoBaseURLIsLegacyConstruction(t *testing.T) {
-	m, err := NewProvider("anthropic", "glm-5.3-flash", "", "")
+	m, err := NewProvider("anthropic", "glm-5.3-flash", "", "", WithRetries(0))
 	if err != nil {
 		t.Fatalf("got %v", err)
 	}

@@ -48,6 +48,12 @@ type ToolOutputSink interface {
 	ToolOutput(name, output string)
 }
 
+// RetrySink 可选扩展(#63):模型调用因瞬时错误重试时落一行提示。agent 用类型
+// 断言探测;不实现它的渲染器走 a.Out 的纯文本行(与 [turn] 行同出口)。
+type RetrySink interface {
+	Retrying(n llm.RetryNotice)
+}
+
 // ProgressSink 子代理过程上报口(#49):task 子代理把每轮/每工具的关键节点
 // 推给主会话做嵌套进度块。nil = 旧行为(只有最终报告),评测字节不变。
 // 接口长在消费方(agent),实现在 task 包。

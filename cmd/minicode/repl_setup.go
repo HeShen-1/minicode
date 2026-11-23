@@ -19,17 +19,18 @@ import (
 
 // replFrontend 是装配产物:repl 主循环与后续装配(gate/工具/agent)从这里拿句柄。
 type replFrontend struct {
-	base   string
-	sel    config.Selection
-	model  llm.LanguageModel
-	cur    theme.Theme
-	themes map[string]theme.Theme
-	uiCfg  config.UISpec
-	scr    *screen
-	src    *lineSource
-	rs     *replScreen
-	bx     *inputBox
-	nt     *notifier
+	base     string
+	sel      config.Selection
+	model    llm.LanguageModel
+	agentCfg config.AgentSpec // [agent] 段:构造模型时已用到 api_retries,主循环继续用其余字段
+	cur      theme.Theme
+	themes   map[string]theme.Theme
+	uiCfg    config.UISpec
+	scr      *screen
+	src      *lineSource
+	rs       *replScreen
+	bx       *inputBox
+	nt       *notifier
 
 	lines    <-chan string
 	modeKeys <-chan struct{}
@@ -58,6 +59,11 @@ func setupReplFrontend(themeFlag string) (fe *replFrontend, err error) {
 		return nil, fmt.Errorf("provider 配置: %w", err)
 	}
 	fe.sel = sel
+	agentCfg, err := config.LoadAgent() // [agent].api_retries 在构造模型之前就要
+	if err != nil {
+		return nil, fmt.Errorf("agent 配置: %w", err)
+	}
+	fe.agentCfg = agentCfg
 	cur, themes, err := config.LoadTheme(themeFlag)
 	ttyDefaultTheme := themeFlag == "" && config.ThemeKey() == "" // 未显式选择:TTY 默认进设计世界
 	if err != nil {
@@ -65,7 +71,7 @@ func setupReplFrontend(themeFlag string) (fe *replFrontend, err error) {
 	}
 	fe.cur, fe.themes = cur, themes
 	SetStatusTheme(cur)
-	model, err := llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL, sel.APIKeyEnv)
+	model, err := llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL, sel.APIKeyEnv, llm.WithRetries(agentCfg.APIRetries))
 	if err != nil {
 		return nil, fmt.Errorf("provider 构造: %w", err)
 	}

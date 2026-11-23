@@ -784,6 +784,12 @@ PHOSPHOR BUILD v0.1.0 · 60HZ · CRT-1</span>
         <td>plain / paperwhite 仍按模型轮次输出 <code>turn_line</code>;无轮次上限时不显示分母。</td>
       </tr>
       <tr>
+        <td><b>重试提示</b></td>
+        <td>模型调用因瞬时错误(限流、过载、服务端故障)重试时落一行暗级提示,<code>✦ HTTP 529,3s 后重试 2/10</code>;转轮先收再起,等待期间界面既有说明也仍有活动感。</td>
+        <td>复用 <code>RenderWhisper</code> 的 Faint 样式,不新增主题令牌;字形沿用思考行的 <code>✦</code>。</td>
+        <td>plain / 非 TTY 剥色为同一句纯文本;不发生重试时零字节变化。</td>
+      </tr>
+      <tr>
         <td><b>耗时</b></td>
         <td>光谱主题的 <code>tool_duration_color</code> 从 Accent 青降到 Faint 灰。</td>
         <td>工具行的焦点回到名字/结果;毫秒级耗时只做注脚,不抢眼。</td>

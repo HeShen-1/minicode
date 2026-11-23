@@ -13,6 +13,10 @@ import (
 // EvalModelEnv 显式指定评测模型的环境变量(逃生舱):非空则原样使用,不再推导。
 const EvalModelEnv = "MINI_EVAL_MODEL"
 
+// EvalRetries 评测的重试上限(#63):无人值守,多等一会儿没有代价,主力模型
+// 高峰期的 529 靠它扛过去。仍受每个场景 3 分钟超时的约束。
+const EvalRetries = 20
+
 // flashSuffix flash 系列的判定:以它结尾。flashx 这类加速档是另一档,不算。
 const flashSuffix = "-flash"
 

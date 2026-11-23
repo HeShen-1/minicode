@@ -95,7 +95,7 @@ func (m *OpenAICompatModel) Generate(ctx context.Context, system string, tis []T
 		return Result{}, fmt.Errorf("openai-compat: 读响应失败: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return Result{}, decodeChatError(resp.StatusCode, raw)
+		return Result{}, decodeChatError(resp, raw)
 	}
 
 	var out chatResponse
@@ -257,7 +257,9 @@ func (m *OpenAICompatModel) newChatHTTPPost(ctx context.Context, system string, 
 
 // decodeChatError 提取错误信息:标准信封 {"error":{"message":...}} 优先,
 // 拿不到就回退原始 body 截断——中转的 404/HTML 页面也进错误,不是 panic(#4)。
-func decodeChatError(status int, body []byte) error {
+// 返回 StatusError:文案不变,另带状态码、响应体与服务端等待提示供重试判定(#63)。
+func decodeChatError(resp *http.Response, body []byte) error {
+	status := resp.StatusCode
 	var envelope struct {
 		Error struct {
 			Message string `json:"message"`
@@ -277,7 +279,7 @@ func decodeChatError(status int, body []byte) error {
 		}
 		msg = trimmed
 	}
-	return fmt.Errorf("openai-compat: HTTP %d: %s", status, msg)
+	return NewStatusError(status, body, fmt.Sprintf("openai-compat: HTTP %d: %s", status, msg), resp.Header)
 }
 
 // GenerateStream 同参数流式:POST /chat/completions 的 SSE,解析 data: 行与 [DONE]。
@@ -296,7 +298,7 @@ func (m *OpenAICompatModel) GenerateStream(ctx context.Context, system string, t
 	if resp.StatusCode != http.StatusOK {
 		raw, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		return nil, decodeChatError(resp.StatusCode, raw)
+		return nil, decodeChatError(resp, raw)
 	}
 	return streamChatEvents(resp.Body), nil
 }

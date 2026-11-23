@@ -16,6 +16,7 @@ type agentSpec struct {
 	ProjectInstructions *bool    `toml:"project_instructions"`       // #54:项目指令注入总开关;缺省 true
 	CustomCommands      *bool    `toml:"custom_commands"`            // #55:项目自定义斜杠命令开关;缺省 true
 	MaxTurns            *int     `toml:"max_turns"`                  // 每问轮数上限;缺省 0 = 不限轮,负值点名报错
+	APIRetries          *int     `toml:"api_retries"`                // #63:模型调用瞬时错误的重试次数;缺省 10,0 = 不重试
 }
 
 const (
@@ -28,6 +29,9 @@ const (
 	DefaultInstructionsBudget = 8000
 	// MinInstructionsBudget 指令预算下限(#54):100 字符以下注入没有意义。
 	MinInstructionsBudget = 100
+	// DefaultAPIRetries 模型调用瞬时错误的默认重试次数(#63):与 Claude Code /
+	// OpenCode 的默认对齐;和 llm.DefaultRetries 同值(llm 的测试钉住)。
+	DefaultAPIRetries = 10
 )
 
 // LoadAgent 解析 [agent] 段(#48):无 toml/无段 → 默认超时;非法值点名报错,
@@ -86,9 +90,17 @@ func LoadAgent() (AgentSpec, error) {
 		}
 		maxTurns = v
 	}
+	apiRetries := DefaultAPIRetries
+	if fc.Agent.APIRetries != nil {
+		v := *fc.Agent.APIRetries
+		if v < 0 {
+			return AgentSpec{}, fmt.Errorf("agent.api_retries 不能为负( got %d)", v)
+		}
+		apiRetries = v
+	}
 	return AgentSpec{CommandTimeoutMS: timeout, TodoTool: todoTool, InteractiveExtra: extra,
 		InstructionsBudget: budget, ProjectInstructions: projectInstructions, CustomCommands: customCommands,
-		MaxTurns: maxTurns}, nil
+		MaxTurns: maxTurns, APIRetries: apiRetries}, nil
 }
 
 // AgentSpec 是 LoadAgent 的导出形态(缺省已解析)。
@@ -100,4 +112,5 @@ type AgentSpec struct {
 	ProjectInstructions bool
 	CustomCommands      bool
 	MaxTurns            int // 每问轮数上限;0 = 不限轮,正数 = 到顶后最后一个模型轮收尾
+	APIRetries          int // 模型调用瞬时错误的重试次数;0 = 不重试
 }

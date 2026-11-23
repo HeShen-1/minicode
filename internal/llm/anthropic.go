@@ -48,14 +48,16 @@ func thinkingFromOpts(opts map[string]any) anthropic.ThinkingConfigParamUnion {
 	return anthropic.ThinkingConfigParamUnion{OfEnabled: &anthropic.ThinkingConfigEnabledParam{BudgetTokens: budget}}
 }
 
+// 两个构造函数都关掉 SDK 自带重试(默认 2 次):重试统一由 retry.go 的装饰器管,
+// 否则两套策略叠加——一次「重试」背后是 SDK 的三次尝试,退避节奏与可见性都对不上。
 func NewAnthropic(model string) *AnthropicModel {
-	return &AnthropicModel{client: anthropic.NewClient(), model: model}
+	return &AnthropicModel{client: anthropic.NewClient(option.WithMaxRetries(0)), model: model}
 }
 
 // NewAnthropicWithBaseURL 显式指定 base URL(多中转/本地网关场景,#15 路由)。
 // 密钥仍走环境(ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY,SDK 自动读),永不落盘。
 func NewAnthropicWithBaseURL(model, baseURL string) *AnthropicModel {
-	return &AnthropicModel{client: anthropic.NewClient(option.WithBaseURL(baseURL)), model: model}
+	return &AnthropicModel{client: anthropic.NewClient(option.WithBaseURL(baseURL), option.WithMaxRetries(0)), model: model}
 }
 
 func (m *AnthropicModel) Generate(ctx context.Context, system string, tis []ToolInfo, msgs []Message, opts map[string]any) (Result, error) {

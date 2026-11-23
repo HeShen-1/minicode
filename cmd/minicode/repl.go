@@ -85,10 +85,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		resumeFilter += text
 		bx.OpenPicker(sessionPickerRows(), sessionPickerIDs(), "/resume ")
 	}
-	agentCfg, err := config.LoadAgent()
-	if err != nil {
-		return fmt.Errorf("agent 配置: %w", err)
-	}
+	agentCfg := fe.agentCfg // [agent] 段在前端装配时已解析并校验(模型构造要用 api_retries)
 	cmdHooks := newCommandHooks(toolView, nt)
 	cmdRunner := tools.NewCommandRunner(
 		tools.WithCommandTimeout(time.Duration(agentCfg.CommandTimeoutMS)*time.Millisecond),
@@ -146,6 +143,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		ParentID:         func() string { return task.SessionID(rec.Path()) },
 		Out:              dynamicWriter{get: rs.out},           // #38:子代理进度行落 transcript 块,不旁路 stdout
 		Progress:         newTaskProgressBridge(toolView, rec), // #49:嵌套进度块 + 主会话节流事件
+		APIRetries:       agentCfg.APIRetries,                  // #63:子代理的具名 provider 与主模型同一套重试策略
 	}))
 	// #57:MCP server(无配置零开销):启动时发现工具清单注入 prompt,
 	// 发现完即停进程;首次调用才真正 spawn(惰性)。
@@ -300,6 +298,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		ag:        ag,
 		sel:       sel,
 		ctxConf:   ctxConfigured,
+		retries:   agentCfg.APIRetries,
 		src:       src,
 		scr:       scr,
 		layout:    rs,

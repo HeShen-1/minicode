@@ -65,6 +65,7 @@ func (a *Agent) RunStream(ctx context.Context, messages *[]llm.Message, sink Str
 }
 
 func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSink) RunResult {
+	ctx = a.retryContext(ctx) // 重试通知走这次调用的 ctx(#63)
 	infos := make([]llm.ToolInfo, 0, len(a.Tools.Names()))
 	for _, name := range a.Tools.Names() {
 		if t, ok := a.Tools.Get(name); ok {

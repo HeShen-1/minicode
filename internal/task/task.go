@@ -88,6 +88,7 @@ type Deps struct {
 	ParentID         func() string // 主会话 id(血缘);nil/空 = 无血缘列
 	Out              io.Writer     // 子代理进度输出([task] 前缀);nil = 静默
 	Progress         Progress      // #49:过程上报(嵌套进度块);nil = 旧行为
+	APIRetries       int           // [agent].api_retries(#63):具名 provider 的重试次数,与主模型同一套;0 = 不重试
 }
 
 // Progress 子代理过程上报口(#49):主 REPL 实现它,把每个子代理的轮次/工具
@@ -306,7 +307,7 @@ func (t *tool) namedModel(name string) (llm.LanguageModel, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	m, err := llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL, sel.APIKeyEnv)
+	m, err := llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL, sel.APIKeyEnv, llm.WithRetries(t.deps.APIRetries))
 	if err != nil {
 		return nil, "", err
 	}

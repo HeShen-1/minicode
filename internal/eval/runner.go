@@ -104,7 +104,7 @@ func Run(out io.Writer) error {
 	choice := pickEvalModel(sel.Model, os.Getenv(EvalModelEnv), func() ([]string, error) {
 		return llm.FetchModelIDs(sel.Protocol, sel.BaseURL, sel.APIKeyEnv)
 	})
-	model, err := llm.NewProvider(sel.Protocol, choice.Model, sel.BaseURL, sel.APIKeyEnv)
+	model, err := llm.NewProvider(sel.Protocol, choice.Model, sel.BaseURL, sel.APIKeyEnv, llm.WithRetries(EvalRetries))
 	if err != nil {
 		return fmt.Errorf("provider 构造: %w", err)
 	}

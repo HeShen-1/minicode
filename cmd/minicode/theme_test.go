@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/rivo/uniseg"
 
+	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/theme"
 )
@@ -241,5 +242,15 @@ func TestMascotBannerSlim(t *testing.T) {
 	stripped := ansi.Strip(joined)
 	if !strings.Contains(stripped, "████  v0.1.0") {
 		t.Fatalf("版本贴点阵末行右侧, got %q", stripped)
+	}
+}
+
+// 模型重试提示(#63):暗级耳语一行,plain 主题剥色后是纯文本,措辞与 llm 层摘要一致。
+func TestRetryingWhisperLine(t *testing.T) {
+	withTheme(t, theme.Plain())
+	var buf bytes.Buffer
+	(replChrome{w: &buf}).Retrying(llm.RetryNotice{Attempt: 2, Max: 10, Delay: 2900 * time.Millisecond, Reason: "HTTP 529"})
+	if got, want := ansi.Strip(buf.String()), "✦ HTTP 529,3s 后重试 2/10\n"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }
