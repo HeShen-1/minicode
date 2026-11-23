@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/HeShen-1/minicode/internal/agent"
 	"github.com/HeShen-1/minicode/internal/config"
@@ -82,15 +83,29 @@ func evalGlobGrepSearch(ctx context.Context, model llm.LanguageModel, dir string
 			}
 		}
 	}
-	lines := strings.Split(strings.TrimSpace(res.Answer), "\n")
-	lastLine := strings.Trim(strings.TrimSpace(lines[len(lines)-1]), "`* ")
-	answerFound := strings.TrimPrefix(lastLine, "./") == "pkg/beta.go"
+	answerFound := strings.TrimPrefix(lastLinePath(res.Answer), "./") == "pkg/beta.go"
 	passed := !res.Failed && !res.Interrupted && glob && grep && answerFound
 	detail := ""
 	if !passed {
 		detail = fmt.Sprintf("model_failed=%t interrupted=%t glob_found=%t grep_found=%t answer_found=%t", res.Failed, res.Interrupted, glob, grep, answerFound)
 	}
 	return scenarioResult{passed: passed, tokensIn: res.TokensIn, tokensOut: res.TokensOut, detail: detail}, nil
+}
+
+// lastLinePath 取回答最后一行里的文件路径。flash 档模型常在路径前带一句说明
+// (「最终答案:`pkg/beta.go`」):工具调用与结论都对,只是没照「单独写出」收尾,
+// 断言改为认路径本身——取最后一个冒号(半角或全角)之后的文本,去掉 Markdown
+// 强调符号与列表符号。答错文件、一行里多写一个文件、路径后面拖注解,仍不通过。
+func lastLinePath(answer string) string {
+	lines := strings.Split(strings.TrimSpace(answer), "\n")
+	last := strings.TrimSpace(lines[len(lines)-1])
+	cut := 0
+	for i, r := range last {
+		if r == ':' || r == '：' {
+			cut = i + utf8.RuneLen(r)
+		}
+	}
+	return strings.Trim(strings.TrimSpace(strings.TrimPrefix(last[cut:], "- ")), "`* ")
 }
 
 // childEvalModel 观察真实子代理的模型入参并累计其消耗,不改变模型行为。

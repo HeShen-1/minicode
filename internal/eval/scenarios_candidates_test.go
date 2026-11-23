@@ -63,7 +63,19 @@ func TestSearchScenarioRequiresBothTools(t *testing.T) {
 		calls  []llm.ToolCall
 		answer string
 		want   bool
-	}{{"both", []llm.ToolCall{glob, grep}, "pkg/beta.go", true}, {"excluded-text-mentioned", []llm.ToolCall{glob, grep}, "other.txt 不是 Go 文件\npkg/beta.go", true}, {"not-found", []llm.ToolCall{glob, grep}, "没有找到 pkg/beta.go", false}, {"one", []llm.ToolCall{grep}, "pkg/beta.go", false}} {
+		// 带说明前缀的最后一行也算找到了路径(flash 档模型常这样收尾);答错文件、
+		// 多答一个文件、路径后面拖注解,仍然不算。
+	}{{
+		"both", []llm.ToolCall{glob, grep}, "pkg/beta.go", true}, {
+		"excluded-text-mentioned", []llm.ToolCall{glob, grep}, "other.txt 不是 Go 文件\npkg/beta.go", true}, {
+		"labeled-last-line", []llm.ToolCall{glob, grep}, "结论如下。\n最终答案:`pkg/beta.go`", true}, {
+		"fullwidth-colon-label", []llm.ToolCall{glob, grep}, "含 EVALMAGIC 的 Go 文件:`pkg/beta.go`", true}, {
+		"bullet-last-line", []llm.ToolCall{glob, grep}, "- `pkg/beta.go`", true}, {
+		"not-found", []llm.ToolCall{glob, grep}, "没有找到 pkg/beta.go", false}, {
+		"labeled-wrong-file", []llm.ToolCall{glob, grep}, "最终答案:`pkg/alpha.go`", false}, {
+		"labeled-two-files", []llm.ToolCall{glob, grep}, "最终答案:`pkg/beta.go` 和 `other.txt`", false}, {
+		"path-with-trailing-note", []llm.ToolCall{glob, grep}, "pkg/beta.go(含 EVALMAGIC)", false}, {
+		"one", []llm.ToolCall{grep}, "pkg/beta.go", false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := &toolEvalModel{results: []llm.Result{{ToolCalls: tc.calls}, {Text: tc.answer}}}
 			r, err := evalGlobGrepSearch(context.Background(), m, t.TempDir())
