@@ -42,6 +42,7 @@ type lineSource struct {
 	undos       chan struct{}            // #58:空闲空缓冲双 Esc 撤销;容量 1
 	diffViewReq chan permission.Request  // #50:权限模态「查看完整 diff」请求(agent goroutine 消费)
 	diffViewer  func(permission.Request) // #50:全屏 diff 查看器回调(由 repl 注入,持有 screen)
+	permMode    func() permission.Mode   // 落槌时档位;default 时模态提示「a 仅本次」(nil = 非 default)
 	pickerType  func(string)             // #52:子框内打字即时过滤(/resume),由 repl 注入
 	restore     func()                   // TTY 时还原 termios;非 TTY(或 cbreak 失败)为 nil → Scanner 路径
 	proto       *terminalProtocol        // TTY 时开启/关闭 bracketed paste 与增强键盘协议(#36)

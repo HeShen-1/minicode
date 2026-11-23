@@ -83,6 +83,8 @@ type inputBox struct {
 	permReq       permission.Request
 	permReason    string
 	permWasActive bool
+	// permAlwaysIgnored:当前档位不消费 allow_commands(default),模态提示改写。
+	permAlwaysIgnored bool
 }
 
 func newInputBox(out io.Writer, width func() int) *inputBox {

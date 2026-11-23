@@ -19,7 +19,9 @@ import (
 const permModalRows = 9
 
 // renderPermission 生成权限模态的行。sel:0 允许一次 / 1 总是允许 / 2 拒绝。
-func renderPermission(th theme.Theme, width int, req permission.Request, reason string, sel int) []string {
+// alwaysIgnored:当前档位不消费 allow_commands(default),「总是允许」会被
+// 降级为「允许一次」——键位提示行改为事先说明。
+func renderPermission(th theme.Theme, width int, req permission.Request, reason string, sel int, alwaysIgnored bool) []string {
 	cs := roundFrame
 	if th.InputFrame == "double" {
 		cs = doubleFrame
@@ -90,6 +92,11 @@ func renderPermission(th theme.Theme, width int, req permission.Request, reason 
 	rows = append(rows, modalRow(th, optRow, inner))
 
 	hint := dim(th).Render("↑↓ 选择 · ⏎ 确认 · y/a/N 直按 · Esc 拒绝")
+	if alwaysIgnored {
+		// default 档不读 allow_commands:「总是允许」在这档落了也不会被用上(见 askDecision),
+		// 与其让用户白按,不如事先说清并指路。
+		hint = warnStyle(th).Render("default 档 a 仅本次生效 · Shift+Tab 切 work 可记住 · Esc 拒绝")
+	}
 	rows = append(rows, modalRow(th, centerRow(hint, inner), inner))
 
 	// 结构上限 9 行:目标/原因/diff 都各占一行,天然放得下;内容行

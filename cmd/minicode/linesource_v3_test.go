@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -164,5 +165,83 @@ func TestAskPermissionModalEscDenies(t *testing.T) {
 	}
 	if b.PermissionActive() {
 		t.Fatal("落槌后模态应关闭")
+	}
+}
+
+// default 档按 a:不读 allow_commands(#14),askDecision 把 a 降级为 y 并打提示;
+// work 档 a 照旧 (true, true)。非 TTY 路径,提示走 stderr 不污染 stdout。
+func TestAskDecisionDowngradesAlwaysInDefault(t *testing.T) {
+	newSrc := func() (*lineSource, chan string, *bytes.Buffer) {
+		inR, inW, _ := os.Pipe()
+		defer inW.Close()
+		var out bytes.Buffer
+		src := newLineSource(inR, &out)
+		lines := make(chan string, 1)
+		return src, lines, &out
+	}
+	t.Run("default", func(t *testing.T) {
+		src, lines, out := newSrc()
+		ask := askDecision(src, lines, func() permission.Mode { return permission.ModeDefault })
+		lines <- "a"
+		allow, always := ask(permission.Request{Tool: "run_command", Command: "ls"}, "r")
+		if !allow || always {
+			t.Fatalf("default 档 a 应降级为允许一次, got allow=%v always=%v", allow, always)
+		}
+		if out.Len() != 0 {
+			t.Fatalf("非 TTY 提示应走 stderr,stdout 应为空, got %q", out.String())
+		}
+	})
+	t.Run("work", func(t *testing.T) {
+		src, lines, _ := newSrc()
+		ask := askDecision(src, lines, func() permission.Mode { return permission.ModeWork })
+		lines <- "a"
+		if allow, always := ask(permission.Request{Tool: "run_command", Command: "ls"}, "r"); !allow || !always {
+			t.Fatalf("work 档 a 应保持总是允许, got %v %v", allow, always)
+		}
+	})
+	t.Run("y 不受影响", func(t *testing.T) {
+		src, lines, _ := newSrc()
+		ask := askDecision(src, lines, func() permission.Mode { return permission.ModeDefault })
+		lines <- "y"
+		if allow, always := ask(permission.Request{Tool: "run_command", Command: "ls"}, "r"); !allow || always {
+			t.Fatalf("y 应为允许一次, got %v %v", allow, always)
+		}
+	})
+}
+
+// TTY 模态路径(default 档):按 a → 模态提示行含「a 仅本次生效」,落槌为允许一次,
+// transcript 出口多一行 [提示]。模态走 OpenPermission,需 box.alt 在场。
+func TestAskPermissionDefaultAModalHint(t *testing.T) {
+	var out bytes.Buffer
+	src := newLineSource(nil, &out)
+	src.restore = func() {} // 伪装 TTY(IsTTY = restore != nil)
+	b := newInputBox(&out, func() int { return 80 })
+	b.alt = &altLayout{height: 30, width: 80}
+	b.trans = newTranscript(&out, b.alt.regionTop(), b.alt.regionBottom())
+	b.th = theme.Spectrum()
+	src.EnableBox(b)
+	src.setPermMode(func() permission.Mode { return permission.ModeDefault })
+
+	got := make(chan permDecision, 1)
+	ask := askDecision(src, nil, func() permission.Mode { return permission.ModeDefault })
+	go func() {
+		a, al := ask(permission.Request{Tool: "run_command", Command: "ls"}, "r")
+		got <- permDecision{allow: a, always: al}
+	}()
+	waitFor(t, "权限问询挂起", src.permissionPending)
+	if !strings.Contains(out.String(), "a 仅本次生效") {
+		t.Fatalf("default 档模态提示缺失: %q", ansiStrip(out.String()))
+	}
+	src.dispatch([]inputEvent{{Kind: evKey, Text: "a"}})
+	select {
+	case d := <-got:
+		if d.allow != true || d.always != false {
+			t.Fatalf("a 在 default 档应降级为允许一次, got %+v", d)
+		}
+		if !strings.Contains(ansiStrip(out.String()), "[提示] default 档不读 allow_commands") {
+			t.Fatalf("降级后应打一行提示: %q", ansiStrip(out.String()))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("权限问询未落槌")
 	}
 }

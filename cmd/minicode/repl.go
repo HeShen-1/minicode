@@ -48,8 +48,9 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	if err != nil {
 		return fmt.Errorf("permissions 配置: %w", err)
 	}
-	ask := askDecision(src, lines) // TTY 走模态;管道/评测读行,EOF = 拒绝
-	gate := permission.NewGate(mode, rules, ask, config.AppendAllowCommands)
+	var gate *permission.Gate                 // 先声明:ask 闭包要读 gate.Mode(),声明后才能被引用
+	ask := askDecision(src, lines, gate.Mode) // TTY 走模态;管道/评测读行,EOF = 拒绝;default 档 a 降级为 y
+	gate = permission.NewGate(mode, rules, ask, config.AppendAllowCommands)
 	// read-before-edit 登记簿(#20):活会话由 read_file 喂,resume 时从
 	// 事件流继承(feedReads);edit_file 动手前查同一本簿。
 	reads := tools.NewReadTracker()

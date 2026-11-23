@@ -46,6 +46,15 @@ func (b *inputBox) PermissionMove(d int) {
 	b.drawPermissionLocked()
 }
 
+// SetPermissionAlwaysIgnored 标记当前档位不消费 allow_commands(default):
+// 模态键位提示改为「a 仅本次生效 · Shift+Tab 切 work 可记住」。AskPermission
+// 每次开模态前刷新(Shift+Tab 可在两问之间切档)。
+func (b *inputBox) SetPermissionAlwaysIgnored(v bool) {
+	b.mu.Lock()
+	b.permAlwaysIgnored = v
+	b.mu.Unlock()
+}
+
 // RedrawPermission 全屏 diff 查看器返回后重画模态(#50:选中态 permSel 不变)。
 func (b *inputBox) RedrawPermission() {
 	b.mu.Lock()
@@ -125,7 +134,7 @@ func (b *inputBox) drawPermissionLocked() {
 	if !b.permOpen || b.alt == nil {
 		return
 	}
-	rows := renderPermission(b.th, b.termWidth()-1, b.permReq, b.permReason, b.permSel)
+	rows := renderPermission(b.th, b.termWidth()-1, b.permReq, b.permReason, b.permSel, b.permAlwaysIgnored)
 	b.drawFooterRows(rows)
 }
 
