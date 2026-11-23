@@ -60,7 +60,7 @@ type inputBox struct {
 	trans   *transcript // 下一段输出该落的行(alt 模式)
 	frame   *screen     // 单一输出管线的帧同步(#37);回看整屏重绘时加帧
 	draftOn bool        // 底部是否已有预打字草稿行(#38)
-	busy    bool        // agent 忙(#42):框底键位行切到打断键
+	busy    bool        // agent 忙(#42):原驱动框底键位行切打断键;键位行已移除,字段保留供状态查询
 	queueOn bool        // 底部是否已有队列预览行(#44C)
 
 	// #44A @ 文件补全:files 是启动扫好的沙箱文件索引(逐键只做内存 fuzzy)。
@@ -224,7 +224,7 @@ func (b *inputBox) draw(buffer string, cursor int) {
 	if usable < 40 {
 		usable = 40
 	}
-	menuVis := b.vis - 6 // 顶底边+键位行+内容行的固定预算,余量给菜单/子框
+	menuVis := b.vis - 5 // 顶底边+内容行的固定预算(键位行已移除,2026-11-23),余量给菜单/子框
 	if menuVis < 5 {
 		menuVis = 5 // 菜单/子框至少 5 行(用户 2026-11-19 要求)
 	}
@@ -236,7 +236,6 @@ func (b *inputBox) draw(buffer string, cursor int) {
 		picker:  b.pickerStateOf(),
 		gauge:   b.gaugeStateOf(),
 		search:  searchState{open: b.searchOpen, query: b.searchQuery, found: b.searchFound},
-		keyHint: b.contextHint(buffer),
 		atMenu:  b.atStateOfLocked(buffer, cursor),
 	}
 	view := renderBox(b.th, usable, in)
@@ -337,7 +336,6 @@ func (b *inputBox) paintScrollLocked(buffer string, cursor int) {
 		picker:  b.pickerStateOf(),
 		gauge:   b.gaugeStateOf(),
 		search:  searchState{open: b.searchOpen, query: b.searchQuery, found: b.searchFound},
-		keyHint: b.contextHint(buffer),
 		atMenu:  b.atStateOfLocked(buffer, cursor),
 	}
 	view := renderBox(b.th, usable, in)

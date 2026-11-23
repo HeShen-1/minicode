@@ -116,17 +116,50 @@ func ctxPercent(s statusState) int {
 	return pct
 }
 
-// ctxBars 五格近似条,与百分比同源。
-func ctxBars(pct int) string {
-	var b strings.Builder
-	for i := 0; i < 5; i++ {
-		if i < pct*5/100 {
-			b.WriteString("▰")
-		} else {
-			b.WriteString("▱")
-		}
+// ctxBarWidth 矩形进度条的格数(用户 2026-11-23:▰▱ 五格 → 矩形条)。
+const ctxBarWidth = 10
+
+// ctxBarColor 进度条分段色:0–40% 绿(ok)/ 41–60% 黄(warn)/ 61–100% 红(err)。
+// 主题没配对应色时返回空串(调用方不上色)。
+func ctxBarColor(pct int, t theme.Theme) string {
+	switch {
+	case pct <= 40:
+		return t.Colors.Ok
+	case pct <= 60:
+		return t.Colors.Warn
+	default:
+		return t.Colors.Err
 	}
-	return b.String()
+}
+
+// ctxBars 矩形进度条,与百分比同源:pct 映射到 ctxBarWidth 格,已用格 █、余格 ░。
+// 纯文本、不带 SGR——上色由 ctxBarStyled 负责(非 TTY 字节契约不带色)。
+func ctxBars(pct int) string {
+	if pct < 0 {
+		pct = 0
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	fill := (pct*ctxBarWidth + 99) / 100 // 向上取整:1% 起就亮一格,让"刚开始用"可见
+	if fill > ctxBarWidth {
+		fill = ctxBarWidth
+	}
+	return strings.Repeat("█", fill) + strings.Repeat("░", ctxBarWidth-fill)
+}
+
+// ctxBarStyled 进度条的上色出口:只在 TTY 且主题配了分段色时套 SGR,
+// 非 TTY 直接返回纯文本(管道/评测逐字节稳定,AGENTS.md 非交互确定性)。
+func ctxBarStyled(pct int) string {
+	bar := ctxBars(pct)
+	if !statusTTY {
+		return bar
+	}
+	c := ctxBarColor(pct, statusTheme)
+	if c == "" {
+		return bar
+	}
+	return lipgloss.NewStyle().Foreground(lipgloss.Color(c)).Render(bar)
 }
 
 // renderStatusLineW 带宽度预算的渲染(w ≤ 0 = 不限宽):
@@ -177,7 +210,7 @@ func renderStatusLineW(s statusState, w int) string {
 		case "ctx":
 			if s.CtxWindow > 0 {
 				pct := ctxPercent(s)
-				return dim("ctx ") + val(fmt.Sprintf("%d%% %s", pct, ctxBars(pct)))
+				return dim("ctx ") + val(fmt.Sprintf("%d%% ", pct)) + ctxBarStyled(pct)
 			}
 			return dim("ctx ") + val(kfmt(s.CtxUsed)) // 窗口未知:最近 prompt 的 k 记法
 		case "effort":
@@ -388,7 +421,7 @@ func chipSeg(name string, s statusState, fallback func(string) string) string {
 	return theme.ChipStyle(fg).Render(raw)
 }
 
-// rawSeg 徽章段的纯文本(无 SGR;tokens 段在窗口已知时带 ▰▱ 近似计量)。
+// rawSeg 徽章段的纯文本(无 SGR;tokens 段在窗口已知时带矩形进度条,不上色)。
 func rawSeg(name string, s statusState) string {
 	switch name {
 	case "host":

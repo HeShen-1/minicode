@@ -272,6 +272,10 @@
   .st-code { background: rgba(255,96,255,.14); color: #FF9CFF; border: 1px solid rgba(255,96,255,.35); }
   .st-model{ background: rgba(0,229,255,.12);  color: #6FE3FF; border: 1px solid rgba(0,229,255,.32); }
   .st-ctx  { background: rgba(184,255,92,.10); color: #C9FCAA; border: 1px solid rgba(184,255,92,.30); }
+  /* ctx 矩形进度条(2026-11-23):0–40% 绿 / 41–60% 黄 / 61–100% 红;色仅 TTY */
+  .st-ctxbar-ok   { color: #B8FF5C; }
+  .st-ctxbar-warn { color: #FFC888; }
+  .st-ctxbar-err  { color: #FF6B6B; }
   .st-q    { background: rgba(255,184,108,.10); color: #FFD3A6; border: 1px solid rgba(255,184,108,.30); }
 
   /* second-state panels + notes */
@@ -554,7 +558,7 @@ PHOSPHOR BUILD v0.1.0 · 60HZ · CRT-1</span>
 <span class="sparkle">✦</span> <span class="n-lime">turn 1 · in 1,244 · out 356 · 8.4s</span>
 
 <span class="n-input"><span class="ph-cycle"><span class="n-dim">想做什么?</span><span class="n-dim">Brrrrr…</span><span class="n-dim">Ready!</span></span></span>
-<div class="n-status"><b class="st-code">▌CODE</b><b class="st-model">glm-5.3-flash</b><b class="st-ctx">▰▰▰▱▱ 42% ctx</b><b class="st-q">2 queued</b></div></div>
+<div class="n-status"><b class="st-code">▌CODE</b><b class="st-model">glm-5.3-flash</b><b class="st-ctx"><span class="st-ctxbar st-ctxbar-warn">█████░░░░░</span> 42% ctx</b><b class="st-q">2 queued</b></div></div>
   </div>
 
   <div class="after">
@@ -664,12 +668,12 @@ PHOSPHOR BUILD v0.1.0 · 60HZ · CRT-1</span>
     <li><b>effort 横版数轴</b>(#33 反馈:LR 滑动):/effort 渲染强度五档数轴 <code>◐low ── medium ── high ── xhigh ── max</code>(off 不上轴,/effort off 关闭),←→/↑↓ 滑动(两端夹取),当前档着色+旋转帧;数轴自适应界面宽(分隔逐级压缩 " ── "→" ─ "→"─");五档只是思考程度(内部形状 1024/2048/3072/6144/12288),<b>不是 token 预算</b>——不改 max_tokens、不改上下文窗口;说明行显示「思考程度 · 浅/中/深/更深/最深」。</li>
     <li><b>常见命令补齐</b>(#33):/model(provider 子框上下选或 /model &lt;名|裸id&gt; 热切,元信息同源)、/clear(= /new,CC 同名)、/export(会话导出 markdown 落沙箱根)、/copy(最近回答 → OSC52 终端剪贴板,ssh/tmux 透传)、/compact(手动压缩历史为摘要)。</li>
     <li><b>菜单首尾相接回绕</b>:↑↓ 与 Tab 在命令列表两端循环(首行↑到末行、末行↓到首行);退出命令只留 /exit。</li>
-    <li><b>effort 视觉语言</b>(#33,参考 OpenCode/CC):off 灰(隐藏)、low 青 #5CE0FF、medium 琥珀 #FFC888、high 品红 #FF60FF;选择器行按档位着色;开启思考时底栏 effort 段带旋转帧(◐◓◑◒,400ms/帧 ticker 驱动框重画);ctx 段紧凑 k 记法(ctx 12.3k/1.7k,窗口已知时 42% ▰▰▱▱▱)保证六段在 100 列内全部可见。</li>
+    <li><b>effort 视觉语言</b>(#33,参考 OpenCode/CC):off 灰(隐藏)、low 青 #5CE0FF、medium 琥珀 #FFC888、high 品红 #FF60FF;选择器行按档位着色;开启思考时底栏 effort 段带旋转帧(◐◓◑◒,400ms/帧 ticker 驱动框重画);ctx 段紧凑 k 记法(ctx 12.3k/1.7k,窗口已知时 <code>42% █████░░░░░</code>:10 格矩形进度条,0–40% 绿 / 41–60% 黄 / 61–100% 红,色仅 TTY,非 TTY 纯文本)保证六段在 100 列内全部可见。</li>
     <li><b>/new 真正新开</b>:TTY 清屏重印横幅(旧内容进 scrollback),token/turn 归零。</li>
-    <li><b>状态行统一六件套</b>:host·cwd·git·model·ctx·effort(+mode·turn),四主题同序;ctx = 窗口已知时 <code>42% ▰▰▱▱▱</code> 否则 in/out 文本;effort 由 <code>/effort</code>(子框选择 off/low/medium/high/xhigh/max,只表达思考程度,热切即改 agent opts)驱动,off 不显示;上下文窗口与 effort 无关,默认取模型最大值(GLM = 1M),<code>[ui].context_window</code> 显式配置优先。</li>
+    <li><b>状态行统一六件套</b>:host·cwd·git·model·ctx·effort(+mode·turn),四主题同序;ctx = 窗口已知时 <code>42% █████░░░░░</code>(10 格矩形条,绿/黄/红分段,仅 TTY 上色) 否则 in/out 文本;effort 由 <code>/effort</code>(子框选择 off/low/medium/high/xhigh/max,只表达思考程度,热切即改 agent opts)驱动,off 不显示;上下文窗口与 effort 无关,默认取模型最大值(GLM = 1M),<code>[ui].context_window</code> 显式配置优先。</li>
     <li><b>/sessions 子框</b>:与 /resume 同一只候选子框(时间+摘要,↑↓/⏎/Esc),选中即续聊;清单打印只留给非 TTY。</li>
     <li><b>用量报表</b>:标题 Accent、标签 Dim、按天带 in 占比条(≤16 格)+ 千位分隔;参考 OpenCode/CC 的结构化报表。</li>
-    <li><b>换档指示</b>:Shift+Tab 不打提示行——档位内联进键位行与状态行,非 default 档变色(work=Ok/plan=Warn/yolo=Err);状态行档位色仅 TTY,管道逐字节不动。</li>
+    <li><b>换档指示</b>:Shift+Tab 不打提示行——档位内联进状态行,非 default 档变色(work=Ok/plan=Warn/yolo=Err);状态行档位色仅 TTY,管道逐字节不动。</li>
     <li><b>Tab 补全</b>:补到完整命令名,不带尾随空格(空格不可见 = 像没反应)。</li>
     <li><b>/resume 子框</b>:无参 /resume 在输入框内开 8 行滚动候选(时间+摘要,选中反色),↑↓ 移动 ⏎ 取 ID,Esc 取消;/sessions 仍走清单打印。</li>
     <li><b>回合标记</b>:回答一律无前缀直接开始;用户行用主题字形(plain <code>&gt; </code>、phosphor <code>▸ </code>、paperwhite <code>▏ </code>、spectrum <code>❯ </code>);管道/评测字节不动(plain = 历史输出)。</li>
@@ -929,7 +933,7 @@ PHOSPHOR BUILD v0.1.0 · 60HZ · CRT-1</span>
   </div>
   <ul class="notes">
     <li><b>词法白名单</b>:按扩展名 <code>md / go / py / ts</code> 决定词法器,其余一律纯文本(no-op)。<code>internal/syntax</code> 是唯一实现;Ctrl-O 展开明细、全场 transcript 查看器、全屏 diff 的代码块共用它。非法颜色启动时点名报错。</li>
-    <li><b>[keys] 键位配置</b>:<code>.minicode.toml</code> 的 <code>[keys]</code> 段以 <code>action = "ctrl+j"</code> 形式覆盖默认键;action 名即键位表的动作名(穷举校验),未知 action / 非法键序列 / 同键绑两个 action 启动时点名报错。模态内固定键(权限 <code>y/a/N</code>、菜单 <code>↑↓</code>、取消 <code>Esc</code>)不参与配置。<code>?</code> 面板与框底键位行渲染改后的键。</li>
+    <li><b>[keys] 键位配置</b>:<code>.minicode.toml</code> 的 <code>[keys]</code> 段以 <code>action = "ctrl+j"</code> 形式覆盖默认键;action 名即键位表的动作名(穷举校验),未知 action / 非法键序列 / 同键绑两个 action 启动时点名报错。模态内固定键(权限 <code>y/a/N</code>、菜单 <code>↑↓</code>、取消 <code>Esc</code>)不参与配置。<code>?</code> 面板与 /help 渲染改后的键(框底键位行已移除 2026-11-23,<code>[ui].show_key_hints</code> 仅为兼容解析、无效果;文本提示统一归 <code>/help</code> 与 <code>?</code> 面板;↑↓:空缓冲或在翻历史中 → 翻历史,非空多行 → 光标上下移行,非空单行 → 不生效)。</li>
     <li><b>亮暗探测</b>:未显式选主题(<code>--theme</code> / toml 都无)且 TTY 支持时发 OSC 11 背景查询(带超时回退);亮色 → paperwhite,暗色 → spectrum,探测失败维持 spectrum。<code>[ui].theme_auto = false</code> 可关(默认开)。非 TTY 一个字节都不发。</li>
     <li><b>字节契约</b>:所有新增视觉只在 TTY + 非 plain 主题生效;plain / 管道 / 评测输出与历史逐字节一致,<code>make eval</code> 10/10 不变。</li>
   </ul>

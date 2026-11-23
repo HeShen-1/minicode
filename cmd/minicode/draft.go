@@ -40,11 +40,9 @@ func (b *inputBox) Draft(buffer string, cursor int) bool {
 	sb.WriteString(clearRow(row))
 	sb.WriteString(at(row, 1) + text)
 	sb.WriteString(at(row, col))
-	// #42:agent 忙时草稿行下方给打断键位行(与 /help、? 面板同源)。
-	if hint := contextKeyHint(keyCtxBusy, b.th); hint != "" {
-		sb.WriteString(clearRow(row + 1))
-		sb.WriteString(at(row+1, 1) + fitHeadANSI(hint, width))
-	}
+	// 键位提示行已移除(用户 2026-11-23):文本提示统一归 /help 与 ? 面板,
+	// 草稿行下方不再追加打断键位行;需清掉上一帧可能残留的行。
+	sb.WriteString(clearRow(row + 1))
 	fmt.Fprint(b.out, sb.String())
 	b.draftOn = true
 	return true

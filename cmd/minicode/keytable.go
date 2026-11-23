@@ -1,5 +1,6 @@
 // keytable.go — 键位的单一事实来源(#42 / #33 票 5)。仿 slash_table.go:
-// ? 面板、框底上下文键位行、/help 的键位段、查看器图例全部读这一张表,
+// ? 面板、/help 的键位段、查看器图例全部读这一张表(框底键位行已移除,
+// 用户 2026-11-23:文本提示统一归 /help 与 ? 面板),
 // 不出现第二份清单。后续编辑器/查看器票的新键也登记到这里。
 package main
 
@@ -23,7 +24,7 @@ const (
 	keyTool                      // 工具
 	keyPermission                // 权限
 	keyViewer                    // 查看器
-	keyMenu                      // 菜单/子框(上下文键位行用)
+	keyMenu                      // 菜单/子框
 	keyKindCount
 )
 
@@ -173,58 +174,6 @@ func padKey(s string) string {
 		return s + " "
 	}
 	return s + strings.Repeat(" ", n)
-}
-
-// keyContext 框底键位行的上下文。内容全部从 keyBindingTable 派生,不写第二份清单。
-type keyContext int
-
-const (
-	keyCtxIdle   keyContext = iota // 空闲空缓冲
-	keyCtxTyping                   // 正在打字
-	keyCtxMenu                     // 菜单/子框/数轴
-	keyCtxBusy                     // agent 忙
-	keyCtxReview                   // 回看中
-)
-
-// keyHintsEnabled 键位行总开关([ui].show_key_hints,默认 true);程序启动装配期设一次。
-var keyHintsEnabled = true
-
-type keySelector struct {
-	kind keyKind
-	key  string
-}
-
-// contextKeyHint 按上下文挑一组键位渲染成一行(键帽色 + 暗色说明 #42)。
-func contextKeyHint(ctx keyContext, th theme.Theme) string {
-	if !keyHintsEnabled {
-		return ""
-	}
-	var want []keySelector
-	switch ctx {
-	case keyCtxIdle:
-		want = []keySelector{{keyGlobal, "?"}, {keyGlobal, "Enter"}, {keyGlobal, "Shift+Tab"}, {keyGlobal, "Ctrl-C"}}
-	case keyCtxTyping:
-		want = []keySelector{{keyEdit, "← →"}, {keyEdit, "Home/End · Ctrl-A/E"}, {keyEdit, "Ctrl-J / Shift+Enter"}, {keyGlobal, "Enter"}}
-	case keyCtxMenu:
-		want = []keySelector{{keyMenu, "↑ ↓"}, {keyMenu, "Tab / Enter"}, {keyMenu, "Esc"}}
-	case keyCtxBusy:
-		want = []keySelector{{keyGlobal, "Esc"}, {keyGlobal, "Ctrl-C"}}
-	case keyCtxReview:
-		want = []keySelector{{keyReview, "PgUp / PgDn"}, {keyReview, "打字"}}
-	}
-	byKey := make(map[keySelector]string)
-	for _, b := range keyBindingTable() {
-		byKey[keySelector{b.Kind, b.Key}] = b.Desc
-	}
-	cap, desc := keycapStyle(th), keyDescStyle(th)
-	sep := desc.Render(" · ")
-	var parts []string
-	for _, w := range want {
-		if d, ok := byKey[w]; ok {
-			parts = append(parts, cap.Render(displayKeyLabel(w.key))+desc.Render(" "+d))
-		}
-	}
-	return strings.Join(parts, sep)
 }
 
 // helpKeyLines /help 的键位段(与面板同源,只是纯文本短说明)。

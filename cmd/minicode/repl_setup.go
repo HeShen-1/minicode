@@ -108,7 +108,6 @@ func setupReplFrontend(themeFlag string) (fe *replFrontend, err error) {
 	fe.uiCfg = uiCfg
 	fe.src.SetExitGuard(time.Duration(uiCfg.ExitGuardMs) * time.Millisecond) // #41:两段式 Ctrl-C 窗口
 	fe.src.SetPasteFoldMin(uiCfg.PasteFoldMin)                               // #40:粘贴折叠阈值(0 = 关闭)
-	keyHintsEnabled = uiCfg.ShowKeyHints                                     // #42:框底键位行开关
 	fe.src.SetEscEscUndo(uiCfg.EscEscUndo)                                   // #58:双 Esc 撤销开关
 	fe.nt = newNotifier(fe.scr.writer(), fe.src.IsTTY())                     // #46
 	fe.nt.titleOn, fe.nt.bell = uiCfg.SetTitle, uiCfg.Bell

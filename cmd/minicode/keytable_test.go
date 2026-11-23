@@ -65,37 +65,21 @@ func TestKeyPanelRenderAndScroll(t *testing.T) {
 	}
 }
 
-// 框底键位行上下文化(#42):空闲/打字/菜单/忙/回看各取对应组,且都源自表。
-func TestContextKeyHint(t *testing.T) {
-	old := keyHintsEnabled
-	keyHintsEnabled = true
-	defer func() { keyHintsEnabled = old }()
-	withTheme(t, theme.Plain())
-
-	idle := ansi.Strip(contextKeyHint(keyCtxIdle, statusTheme))
-	if !strings.Contains(idle, "?") || !strings.Contains(idle, "快捷键") {
-		t.Fatalf("空闲应显示 ? 快捷键, got %q", idle)
+// 框底键位行已移除(用户 2026-11-23):键位文本只在 /help 与 ? 面板,均源自同一张表。
+func TestKeyTableSingleSource(t *testing.T) {
+	old := statusTheme
+	statusTheme = theme.Plain()
+	defer func() { statusTheme = old }()
+	lines := helpKeyLines()
+	joined := strings.Join(lines, "\n")
+	for _, want := range []string{"Ctrl-J", "PgUp", "Esc"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("/help 键位段应含 %q, got %q", want, joined)
+		}
 	}
-	typing := ansi.Strip(contextKeyHint(keyCtxTyping, statusTheme))
-	if !strings.Contains(typing, "Ctrl-J") {
-		t.Fatalf("打字应显示编辑键, got %q", typing)
-	}
-	menu := ansi.Strip(contextKeyHint(keyCtxMenu, statusTheme))
-	if !strings.Contains(menu, "Esc") {
-		t.Fatalf("菜单应显示菜单键, got %q", menu)
-	}
-	busy := ansi.Strip(contextKeyHint(keyCtxBusy, statusTheme))
-	if !strings.Contains(busy, "打断") {
-		t.Fatalf("忙应显示打断键, got %q", busy)
-	}
-	review := ansi.Strip(contextKeyHint(keyCtxReview, statusTheme))
-	if !strings.Contains(review, "PgUp") {
-		t.Fatalf("回看应显示翻页键, got %q", review)
-	}
-
-	keyHintsEnabled = false
-	if got := contextKeyHint(keyCtxIdle, statusTheme); got != "" {
-		t.Fatalf("关闭后应无键位行, got %q", got)
+	view := ansi.Strip(strings.Join(keyPanelLines(), "\n"))
+	if !strings.Contains(view, "Ctrl-J") {
+		t.Fatalf("? 面板应含编辑键, got %q", view)
 	}
 }
 

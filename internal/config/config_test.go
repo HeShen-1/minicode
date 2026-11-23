@@ -607,7 +607,8 @@ func TestLoadUIAtAndBang(t *testing.T) {
 	}
 }
 
-// [ui].show_key_hints(#42):缺省 true,显式 false 关闭框底键位行。
+// [ui].show_key_hints(#42 → deprecated 2026-11-23):框底键位行已移除,字段
+// 仍解析以兼容旧配置(不报未知字段),但无任何效果。
 func TestLoadUIShowKeyHints(t *testing.T) {
 	writeToml(t, "[ui]\n")
 	spec, err := LoadUI()

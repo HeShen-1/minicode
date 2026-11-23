@@ -131,3 +131,42 @@ func TestUnlimitedTurnRendering(t *testing.T) {
 		t.Errorf("turn-limit note: got %q, want %q", got, want)
 	}
 }
+
+// ctx 矩形进度条(用户 2026-11-23):10 格,分段色 0–40 绿 / 41–60 黄 / 61–100 红;
+// 非 TTY 纯文本无 SGR(字节契约),TTY 且主题有色才上色。
+func TestCtxBarShapeAndColor(t *testing.T) {
+	if got := ctxBars(0); got != "░░░░░░░░░░" {
+		t.Fatalf("0%% 应全空, got %q", got)
+	}
+	if got := ctxBars(100); got != "██████████" {
+		t.Fatalf("100%% 应全满, got %q", got)
+	}
+	if got := ctxBars(42); got != "█████░░░░░" {
+		t.Fatalf("42%% 应 5 格(向上取整), got %q", got)
+	}
+	for pct, want := range map[int]int{0: 0, 40: 0, 41: 1, 60: 1, 61: 2, 100: 2} {
+		c := ctxBarColor(pct, theme.Theme{Colors: theme.Colors{Ok: "ok", Warn: "warn", Err: "err"}})
+		if c != []string{"ok", "warn", "err"}[want] {
+			t.Fatalf("%d%% 应为段 %d, got %q", pct, want, c)
+		}
+	}
+
+	oldTTY, oldTh := statusTTY, statusTheme
+	statusTTY, statusTheme = false, theme.Plain()
+	defer func() { statusTTY, statusTheme = oldTTY, oldTh }()
+	if got := ctxBarStyled(70); got != ctxBars(70) {
+		t.Fatalf("非 TTY 应为纯文本, got %q", got)
+	}
+	statusTTY = true
+	statusTheme = theme.Theme{Colors: theme.Colors{Err: "9"}}
+	if got := ctxBarStyled(70); got == ctxBars(70) || !strings.Contains(got, "\x1b[") {
+		t.Fatalf("TTY 且有色应带 SGR, got %q", got)
+	}
+	if ansi.Strip(ctxBarStyled(70)) != ctxBars(70) {
+		t.Fatalf("上色不应改文本, got %q", ctxBarStyled(70))
+	}
+	statusTheme = theme.Plain() // plain 无分段色 → 不上色
+	if got := ctxBarStyled(70); got != ctxBars(70) {
+		t.Fatalf("主题无色应退回纯文本, got %q", got)
+	}
+}

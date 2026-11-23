@@ -41,7 +41,6 @@ type boxInput struct {
 	picker     pickerState
 	gauge      gaugeState
 	search     searchState
-	keyHint    string      // 框底上下文键位行(#42);空 = 不渲染
 	atMenu     atMenuState // #44A:@ 文件补全菜单
 	maxContent int         // >0:内容行上限(围绕光标开窗);0 = 不限制
 }
@@ -249,10 +248,7 @@ func renderBox(th theme.Theme, width int, in boxInput) boxView {
 		rows = append(rows, border.Render(cs.v)+" "+dim(th).Render(fitTail(l, inner))+" "+border.Render(cs.v))
 	}
 
-	// 框底上下文键位行(#42):内容从键位表派生,空缓冲显示「? 快捷键」。
-	if in.keyHint != "" {
-		rows = append(rows, border.Render(cs.v)+" "+fitTail(in.keyHint, inner)+" "+border.Render(cs.v))
-	}
+	// 框底键位行已移除(用户 2026-11-23):文本提示统一归 /help 与 ? 面板。
 
 	botExtra := ""
 	if end < len(lay.rows) {

@@ -11,7 +11,7 @@ type uiSpec struct {
 	ResizeDebounce int    `toml:"resize_debounce_ms"`   // 改窗重排的静默期毫秒;0=默认 50
 	ExitGuardMs    int    `toml:"exit_guard_ms"`        // #41:两段式 Ctrl-C 退出确认窗口毫秒;0=默认 2000
 	PasteFoldMin   *int   `toml:"paste_fold_min_lines"` // #40:粘贴折叠阈值;nil=默认 5,显式 0=关闭
-	ShowKeyHints   *bool  `toml:"show_key_hints"`       // #42:框底键位行开关;nil/true=显示
+	ShowKeyHints   *bool  `toml:"show_key_hints"`       // deprecated(2026-11-23):框底键位行已移除,字段仅为兼容旧配置而解析,无效果
 	AtAttachMax    int    `toml:"at_attach_max_bytes"`  // #44A:单附件上限;0=默认 32768,负数报错
 	BangShell      *bool  `toml:"bang_shell"`           // #44B:! shell 模式;nil/true=开
 	SetTitle       *bool  `toml:"set_title"`            // #46:OSC 0 终端标题;nil/true=开
@@ -113,7 +113,7 @@ type UISpec struct {
 	ResizeDebounce int
 	ExitGuardMs    int
 	PasteFoldMin   int
-	ShowKeyHints   bool
+	ShowKeyHints   bool // deprecated:仅为兼容保留,已无消费者(键位行移除,2026-11-23)
 	AtAttachMax    int
 	BangShell      bool
 	SetTitle       bool

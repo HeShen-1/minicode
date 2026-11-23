@@ -43,33 +43,13 @@ func (b *inputBox) atStateOfLocked(buffer string, cursor int) atMenuState {
 	return atMenuState{open: true, sel: b.atSel, items: items}
 }
 
-// SetBusy #42:agent 忙时框底键位行切到打断键。主 goroutine 在 SetRunning 时设。
+// SetBusy #42:agent 忙标记。原用于框底键位行切到打断键;键位行已移除
+// (用户 2026-11-23 定:文本提示全归 /help 与 ? 面板),保留字段供状态查询,
+// 不再影响渲染。主 goroutine 在 SetRunning 时设。
 func (b *inputBox) SetBusy(v bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.busy = v
-}
-
-// contextHint #42:按当前编辑态从键位表派生框底键位行(锁内调用)。
-// plain 主题不加这一行:plain = 历史输出是字节契约(AGENTS.md),
-// 富主题专属的可发现性 UI 不得改变 plain 的框高与字节(评审 P1)。
-func (b *inputBox) contextHint(buffer string) string {
-	if b.th.Name == "plain" || !keyHintsEnabled {
-		return ""
-	}
-	ctx := keyCtxIdle
-	switch {
-	case b.busy:
-		ctx = keyCtxBusy
-	case b.trans != nil && b.trans.offset > 0:
-		ctx = keyCtxReview
-	case b.pickerOpen || b.gaugeOpen ||
-		(len(slashMenuEntries(buffer)) > 0 && !b.menuClosed):
-		ctx = keyCtxMenu
-	case buffer != "":
-		ctx = keyCtxTyping
-	}
-	return contextKeyHint(ctx, b.th)
 }
 
 // hintRow 一次性提示的渲染行:主题有 Faint 色用色,plain 用 faint 属性。
