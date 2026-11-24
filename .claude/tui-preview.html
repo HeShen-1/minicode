@@ -939,7 +939,34 @@ PHOSPHOR BUILD v0.1.0 · 60HZ · CRT-1</span>
   </ul>
 </section>
 
-<footer class="colophon">规格均为设计推演值,选定方向后按本页色板/字符/动效表出实现票;终端字形以等宽字体渲染为准。v2 增量结构见「v2 精致行式规范」一节,v3 交互增量见「输入编辑器 · 工具实时行 · 权限模态」一节,v3.1 排版见「滚动区排版:回合块」一节,diff 令牌见「diff 令牌规范」一节,syntax/selection 与键位/亮暗探测见「syntax / selection 令牌 + 键位配置 + 亮暗探测」一节。</footer>
+<section class="vs" id="cursor-token">
+  <h2 class="vs-h">输入光标令牌 cursor(alt-screen 无光标修复 · 2026-11-24 决策落地)</h2>
+  <p class="tagline">alt-screen 进入时发 <code>?25l</code> 藏终端光标,但历史上没有任何代码再画光标——带框主题在 alt 下看不到打字点(只有纸白走 line-mode 幸免)。本页「A · <code>▸ INPUT █</code>」早就要求块状光标,实现补齐:终端光标保持隐藏(重画不闪跳),由输入框在打字点<b>自画主题化光标</b>。<b>所有主题通用</b>——不配令牌也有光标,未来新主题自动继承。</p>
+  <div class="chips">
+    <span class="chip">令牌 <b>cursor = "字形 [#颜色]"</b></span>
+    <span class="chip">取色 <b>令牌色 → selection → accent → 反色格</b></span>
+    <span class="chip">只在 <b>alt-screen</b> 自画</span>
+    <span class="chip">line-mode / 管道 <b>零新字节</b></span>
+  </div>
+  <div class="matrix" style="margin-top:14px">
+    <table>
+      <tr><th>主题</th><th>cursor 配置</th><th>实际渲染</th></tr>
+      <tr><td>plain</td><td><i>未配</i></td><td>反色空格块(与菜单选中行同款,不引入新色)</td></tr>
+      <tr><td>phosphor 磷光</td><td><i>未配</i></td><td><code>█</code> <code>#33FF66</code>(回落 selection)</td></tr>
+      <tr><td>paperwhite 纸白</td><td><i>未配</i></td><td><code>█</code> <code>#191917</code>(回落 selection;常态走 line-mode 用终端光标)</td></tr>
+      <tr><td>spectrum 光谱</td><td><i>未配</i></td><td><code>█</code> <code>#FF60FF</code>(回落 selection)</td></tr>
+      <tr><td>自定义</td><td><code>cursor = "▮ #FFD166"</code></td><td><code>▮</code> <code>#FFD166</code></td></tr>
+    </table>
+  </div>
+  <ul class="notes">
+    <li><b>形态</b>:有内容时光标插在打字点,原字符右移一格(<code>❯ a█bc</code>);空缓冲为 <code>❯ █ 想做什么?</code>(提示符 + 光标 + 占位符)。按 grapheme 定位,宽字符/组合字符不劈开;行满时光标替换前一个 grapheme 保证可见。</li>
+    <li><b>校验</b>:字形必须是单个字符(显示宽 ≤ 2),颜色格式同其他令牌;只写颜色不写字形(<code>"#FF0000"</code>)、多余字段均启动时点名报错。</li>
+    <li><b>边界</b>:候选子框(/resume)与 effort 数轴打开时输入行不是焦点,不画;line-mode 下终端光标可见,自画会重影,故只在 alt-screen 启用。</li>
+    <li><b>字节契约</b>:纯渲染层改动,不碰任何光标控制序列;plain line-mode、管道、评测输出逐字节不变。</li>
+  </ul>
+</section>
+
+<footer class="colophon">规格均为设计推演值,选定方向后按本页色板/字符/动效表出实现票;终端字形以等宽字体渲染为准。v2 增量结构见「v2 精致行式规范」一节,v3 交互增量见「输入编辑器 · 工具实时行 · 权限模态」一节,v3.1 排版见「滚动区排版:回合块」一节,diff 令牌见「diff 令牌规范」一节,syntax/selection 与键位/亮暗探测见「syntax / selection 令牌 + 键位配置 + 亮暗探测」一节,输入光标见「输入光标令牌 cursor」一节。</footer>
 
 </body>
 </html>

@@ -16,6 +16,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/rivo/uniseg"
 )
 
 // Colors 是语义色板:角色命名,不按终端 16 色命名(换主题只改值)。
@@ -108,6 +110,12 @@ type Theme struct {
 	SyntaxString  string
 	SyntaxComment string
 	Selection     string
+
+	// 输入光标令牌(alt-screen 藏了终端光标,由输入框在打字点自画):
+	// 格式 "<字形> [#颜色]",如 "█" 或 "▮ #FF60FF";空 = "█" + 主题色
+	// (Selection → Accent → 反色格)。渲染层解析,见 cmd/minicode 的
+	// cursorGlyph/cursorColor。配置键 cursor。
+	Cursor string
 }
 
 // ===== 内置主题 =====
@@ -428,6 +436,9 @@ func (t Theme) Overlay(src Theme) Theme {
 	if src.Selection != "" {
 		out.Selection = src.Selection
 	}
+	if src.Cursor != "" {
+		out.Cursor = src.Cursor
+	}
 	return out
 }
 
@@ -477,6 +488,10 @@ func (t Theme) Validate() error {
 			return fmt.Errorf("theme %q %s: %w", t.Name, name, err)
 		}
 	}
+	// 光标令牌:至少一个字形;可带一个颜色。拆开校验,非法值点名。
+	if err := validateCursor(t.Cursor); err != nil {
+		return fmt.Errorf("theme %q cursor: %w", t.Name, err)
+	}
 	switch t.Banner {
 	case "line", "quiet", "boot", "wordmark", "off":
 	case "":
@@ -508,6 +523,42 @@ func (t Theme) Validate() error {
 		default:
 			return fmt.Errorf("theme %q: 未知 status_segments 段 %q(合法段: host|cwd|git|model|ctx|effort|profile|mode|tokens|turn)", t.Name, seg)
 		}
+	}
+	return nil
+}
+
+// ParseCursor 拆解光标令牌:返回 (字形, 颜色)。空令牌 = ("", "")。
+// 合法形态: "" | "<字形>" | "<字形> <颜色>";多余字段点名报错,不静默吞。
+func ParseCursor(tok string) (glyph, color string, err error) {
+	fields := strings.Fields(tok)
+	switch len(fields) {
+	case 0:
+		return "", "", nil
+	case 1:
+		return fields[0], "", nil
+	case 2:
+		if err := validColor(fields[1]); err != nil {
+			return "", "", fmt.Errorf("颜色 %q 无法识别(支持 #RRGGBB / 0-255 / 基础 ANSI 色名)", fields[1])
+		}
+		return fields[0], fields[1], nil
+	}
+	return "", "", fmt.Errorf("非法光标令牌 %q(合法: \"█\" 或 \"█ #RRGGBB\")", tok)
+}
+
+// validateCursor:形态合法 + 字形必须是单个 grapheme 且显示宽 ≤ 2。
+// 只写颜色不写字形("#FF0000")会被当成 7 字符宽的字形,必须拦住。
+func validateCursor(tok string) error {
+	glyph, _, err := ParseCursor(tok)
+	if err != nil {
+		return err
+	}
+	if glyph == "" {
+		return nil
+	}
+	gr := uniseg.NewGraphemes(glyph)
+	gr.Next()
+	if gr.Next() || uniseg.StringWidth(glyph) > 2 {
+		return fmt.Errorf("光标字形 %q 必须是单个字符(如 \"█\"、\"▮\")", glyph)
 	}
 	return nil
 }
@@ -546,4 +597,3 @@ func validColor(c string) error {
 	}
 	return fmt.Errorf("颜色 %q 无法识别(支持 #RRGGBB / 0-255 / 基础 ANSI 色名)", c)
 }
-

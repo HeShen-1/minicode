@@ -43,6 +43,7 @@ type boxInput struct {
 	search     searchState
 	atMenu     atMenuState // #44A:@ 文件补全菜单
 	maxContent int         // >0:内容行上限(围绕光标开窗);0 = 不限制
+	drawCursor bool        // 自画块状光标(仅 alt-screen:终端光标已藏),见 box_cursor.go
 }
 
 // boxView 是渲染结果 + 光标在内容区里的位置。
@@ -114,6 +115,14 @@ func renderBox(th theme.Theme, width int, in boxInput) boxView {
 	rows = append(rows, topRow)
 	contentRows := 0
 	prompt := displayPrompt(th)
+	cursorGlyph, cursorSt := cursorStyleFor(th)
+	// 光标落在哪条物理行:软换行恰好填满一行时布局把光标记在行尾
+	// (curCol == inner),块状光标画不下,顺延到下一条物理行行首。
+	cursorRow, cursorCol := lay.curRow, lay.curCol
+	if cursorCol >= inner && cursorRow < len(lay.rows)-1 {
+		cursorRow++
+		cursorCol = 0
+	}
 	for i := start; i < end; i++ {
 		row := lay.rows[i]
 		var content string
@@ -123,10 +132,21 @@ func renderBox(th theme.Theme, width int, in boxInput) boxView {
 				ph = lipgloss.NewStyle().Foreground(lipgloss.Color(th.StatusValueColor))
 			}
 			content = ph.Render(th.Placeholder)
+			// 空缓冲 + 自画光标:补上提示符并把光标放在提示符与占位符之间
+			// (CC 形态 `❯ █ 想做什么?`);line-mode 不画光标,形态不变。
+			if in.drawCursor && !in.picker.open && !in.gauge.open {
+				content = accent.Render(prompt) + cursorSt.Render(cursorGlyph) + " " + content
+			}
 		} else if row.prompt {
 			content = accent.Render(prompt) + strings.TrimPrefix(row.text, prompt)
 		} else {
 			content = row.text
+		}
+		// 自画光标(box_cursor.go)只在 alt-screen 启用(终端光标已藏);
+		// line-mode 终端光标可见,再画一个会重影。候选子框/数轴开着时
+		// 输入行不是焦点,不画。
+		if in.drawCursor && in.buffer != "" && i-start == cursorRow && !in.picker.open && !in.gauge.open {
+			content = insertCursor(content, cursorCol, cursorGlyph, cursorSt, inner)
 		}
 		rows = append(rows, border.Render(cs.v)+" "+fitTail(styleChipLabels(content, th), inner)+" "+border.Render(cs.v))
 		contentRows++
@@ -260,14 +280,16 @@ func renderBox(th theme.Theme, width int, in boxInput) boxView {
 	}
 	rows = append(rows, border.Render(cs.botL+strings.Repeat(cs.h, botFill)+botExtra+cs.botR))
 
-	curRow := lay.curRow - start
+	// 光标行/列回报给调用方定位(隐藏的)终端光标:与自画光标同一位置,
+	// 这样 alt 退出瞬间(?25h)终端光标正好落在块状光标处,不跳。
+	curRow := cursorRow - start
 	if curRow < 0 {
 		curRow = 0
 	}
 	if curRow >= contentRows && contentRows > 0 {
 		curRow = contentRows - 1
 	}
-	curCol := lay.curCol
+	curCol := cursorCol
 	if curCol > inner {
 		curCol = inner
 	}

@@ -253,3 +253,25 @@ func TestTurnLineWithoutLimit(t *testing.T) {
 		t.Fatalf("custom unlimited turn: %q", got)
 	}
 }
+
+// 光标令牌(alt-screen 自画光标):解析与校验。非法值点名,不静默吞。
+func TestCursorToken(t *testing.T) {
+	for _, c := range []struct{ tok, g, col string }{
+		{"", "", ""}, {"█", "█", ""}, {"▮ #FF60FF", "▮", "#FF60FF"}, {"▎ red", "▎", "red"}, {"  ", "", ""},
+	} {
+		g, col, err := ParseCursor(c.tok)
+		if err != nil || g != c.g || col != c.col {
+			t.Errorf("ParseCursor(%q) = %q,%q,%v; want %q,%q", c.tok, g, col, err, c.g, c.col)
+		}
+	}
+	for _, bad := range []string{"█ #zzz", "█ red extra", "#FF0000", "██", "a█"} {
+		th := Spectrum()
+		th.Cursor = bad
+		if err := th.Validate(); err == nil || !strings.Contains(err.Error(), "cursor") {
+			t.Errorf("cursor %q 应被点名拒绝, got %v", bad, err)
+		}
+	}
+	if err := (Theme{Name: "x", Banner: "off", InputFrame: "none", ToolLine: "{name}{input}{preview}", TurnLine: "{turn}{max}{in}{out}"}).Validate(); err != nil {
+		t.Fatalf("空 cursor 合法: %v", err)
+	}
+}

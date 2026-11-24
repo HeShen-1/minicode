@@ -76,6 +76,7 @@ type themeSpec struct {
 	SyntaxString      string          `toml:"syntax_string"`
 	SyntaxComment     string          `toml:"syntax_comment"`
 	Selection         string          `toml:"selection"`
+	Cursor            string          `toml:"cursor"` // 光标令牌:字形 [+ 颜色],见 theme.ParseCursor
 }
 
 // themesFromSpec 把内置主题 + 用户 [themes.*] 合成一张可用主题表。
@@ -141,6 +142,7 @@ func themesFromSpec(specs map[string]themeSpec) (map[string]theme.Theme, error) 
 			SyntaxString:      spec.SyntaxString,
 			SyntaxComment:     spec.SyntaxComment,
 			Selection:         spec.Selection,
+			Cursor:            spec.Cursor,
 		})
 		if err := merged.Validate(); err != nil {
 			return nil, err

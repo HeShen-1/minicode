@@ -239,6 +239,8 @@ func (b *inputBox) draw(buffer string, cursor int) {
 		gauge:   b.gaugeStateOf(),
 		search:  searchState{open: b.searchOpen, query: b.searchQuery, found: b.searchFound},
 		atMenu:  b.atStateOfLocked(buffer, cursor),
+		// alt-screen 下终端光标已藏(?25l),由渲染层自画;line-mode 不画。
+		drawCursor: b.alt != nil,
 	}
 	view := renderBox(b.th, usable, in)
 	// alt-screen:底部保留区只有 9 行。内容(软换行/多行)超预算时围绕
@@ -343,14 +345,15 @@ func (b *inputBox) paintScrollLocked(buffer string, cursor int) {
 		menuVis = 5
 	}
 	in := boxInput{
-		buffer:  buffer,
-		cursor:  cursor,
-		menu:    b.menuStateOf(buffer),
-		menuVis: menuVis,
-		picker:  b.pickerStateOf(),
-		gauge:   b.gaugeStateOf(),
-		search:  searchState{open: b.searchOpen, query: b.searchQuery, found: b.searchFound},
-		atMenu:  b.atStateOfLocked(buffer, cursor),
+		buffer:     buffer,
+		cursor:     cursor,
+		menu:       b.menuStateOf(buffer),
+		menuVis:    menuVis,
+		picker:     b.pickerStateOf(),
+		gauge:      b.gaugeStateOf(),
+		search:     searchState{open: b.searchOpen, query: b.searchQuery, found: b.searchFound},
+		atMenu:     b.atStateOfLocked(buffer, cursor),
+		drawCursor: true, // 只在 alt 下调用
 	}
 	view := renderBox(b.th, usable, in)
 	if b.alt != nil {

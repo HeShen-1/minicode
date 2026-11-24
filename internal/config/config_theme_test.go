@@ -82,6 +82,7 @@ tool_duration_color = "#00FF00"
 status_git_glyph = "⎇"
 status_mode_pill = true
 menu_keycap_color = "#FFFF00"
+cursor = "▮ #FFFF00"
 `)
 	th, _, err := LoadTheme("")
 	if err != nil {
@@ -89,7 +90,7 @@ menu_keycap_color = "#FFFF00"
 	}
 	if th.ToolGlyphOk != "✓" || th.ToolGlyphErr != "✗" || th.ToolGlyphRun != "~" ||
 		th.ToolDurationColor != "#00FF00" || th.StatusGitGlyph != "⎇" ||
-		!th.StatusModePill || th.MenuKeycapColor != "#FFFF00" {
+		!th.StatusModePill || th.MenuKeycapColor != "#FFFF00" || th.Cursor != "▮ #FFFF00" {
 		t.Fatalf("v2 令牌装载失败: %+v", th)
 	}
 	// 未写的字段仍继承 spectrum 基座。
@@ -106,6 +107,20 @@ tool_duration_color = "#zzz"
 `)
 	if _, _, err := LoadTheme(""); err == nil || !strings.Contains(err.Error(), "tool_duration_color") {
 		t.Fatalf("非法耗时色必须点名, got %v", err)
+	}
+}
+
+// cursor 令牌:非法值必须点名报错(配置即产品,绝不静默失效)。
+func TestLoadThemeRejectsBadCursor(t *testing.T) {
+	for _, bad := range []string{`"█ #zzz"`, `"█ red extra"`, `"#FF0000"`} {
+		writeConfig(t, `
+[themes.bad]
+base = "spectrum"
+cursor = `+bad+`
+`)
+		if _, _, err := LoadTheme("bad"); err == nil || !strings.Contains(err.Error(), "cursor") {
+			t.Fatalf("非法 cursor %s 必须点名, got %v", bad, err)
+		}
 	}
 }
 
