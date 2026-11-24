@@ -133,7 +133,7 @@ Linux 终端支持逐键编辑。终端高度足够且主题带输入框时，�
 
 `[ui]` 控制界面行为。`resize_debounce_ms` 默认 50 毫秒，`0` 使用默认值。`task_progress`、`esc_esc_undo`、`theme_auto` 默认开启。`context_window` 可覆盖底栏用于显示上下文占用的 token 容量，GLM 的内置显示值为 1,000,000。
 
-`paste_image` 控制粘贴图片：剪贴板里有图时，自动落临时文件并把 `@路径` 插进输入（Linux 需要 `wl-paste` 或 `xclip`，macOS 需要 `pngpaste`）。`auto`（默认）在每次粘贴时探测；`key` 只在按 Ctrl-V（可在 `[keys]` 改绑 `paste_image`）时探测，没图提示一行；`off` 关闭。Linux 下按 PNG → JPEG → 任意图片类型的顺序向剪贴板要图；微信等应用写入的 BMP 会自动转成 PNG。
+`paste_image` 控制粘贴图片：剪贴板里有图时，自动落临时文件并把 `@路径` 插进输入（Linux 需要 `wl-paste` 或 `xclip`，macOS 需要 `pngpaste`）。`auto`（默认）在每次粘贴时探测；`key` 只在按 Ctrl-V（可在 `[keys]` 改绑 `paste_image`）时探测，没图提示一行；`off` 关闭。Linux 下按 PNG → JPEG → 任意图片类型的顺序向剪贴板要图；微信等应用写入的 BMP 会自动转成 PNG。在文件管理器里「复制图片文件」后粘贴（剪贴板里只有文件 URI、没有位图）同样生效：首条是本地图片文件就复制进粘贴临时目录。
 
 `[attachments]` 控制图片附件。默认开启：长边超过 2000 像素自动等比缩小，单图超过 4.5MB 或无法处理时改为占位文本，SVG 经本机的 `rsvg-convert` / `inkscape` / ImageMagick 转成 PNG（未安装则占位）。两种协议都支持：anthropic 协议发 `image` 块，openai-compat 发 `image_url` data URL。图片随会话 JSONL 落盘，`--resume` 后模型仍能看到。
 

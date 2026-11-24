@@ -6,6 +6,7 @@
 package main
 
 import (
+	"net/url"
 	"strings"
 
 	"github.com/HeShen-1/minicode/internal/config"
@@ -54,14 +55,22 @@ func (p *inputParser) SetPasteImage(mode string) { p.pasteImage = mode }
 
 // PasteImage 读剪贴板落临时文件,把 @绝对路径 插到光标处(前面补空格隔开
 // 已有文字);返回展示文案(false = 剪贴板没图/不可用,不提示)。
+//
+// srcPath 非空 = 图来自「复制的图片文件」:终端会把同一段路径当文本粘进来
+// (实机反馈:输入框里同时出现 @/tmp/… 与 /home/…/粘贴的图像 (14).png),
+// 而「整块先解析、后派发」意味着那段文本此刻已在缓冲里、紧贴光标前。
+// 这里把它删掉,只留 @ 引用——带空格的原路径会被当成普通文本,模型读不到图。
 func (p *inputParser) PasteImage() (string, bool) {
 	fn := p.pasteImageFn
 	if fn == nil {
 		fn = pasteImage
 	}
-	path, _, err := fn()
+	path, _, srcPath, err := fn()
 	if err != nil {
 		return "", false
+	}
+	if srcPath != "" {
+		p.dropTextBeforeCursor(pastePathForms(srcPath))
 	}
 	ref := "@" + path
 	if p.buf.Len() > 0 && !strings.HasSuffix(p.buf.Text(), " ") {
@@ -69,4 +78,32 @@ func (p *inputParser) PasteImage() (string, bool) {
 	}
 	p.buf.Insert(ref)
 	return ref, true
+}
+
+// pastePathForms 同一路径在粘贴文本里的各种形态:裸路径与 file:// URI
+// (终端按剪贴板 text/uri-list 原样给出,未百分号解码)。
+func pastePathForms(path string) []string {
+	uri := "file://" + (&url.URL{Path: path}).EscapedPath()
+	if uri == "file://"+path {
+		return []string{path}
+	}
+	return []string{path, uri}
+}
+
+// dropTextBeforeCursor 若光标前紧邻 text(任一形态)则删掉;否则不动。
+// 只认紧邻:路径前面是否补过空格由终端决定,这里不多猜。
+func (p *inputParser) dropTextBeforeCursor(forms []string) {
+	for _, s := range forms {
+		n := len([]rune(s))
+		if n == 0 || n > p.buf.cur {
+			continue
+		}
+		if string(p.buf.runes[p.buf.cur-n:p.buf.cur]) != s {
+			continue
+		}
+		p.buf.snapshot()
+		p.buf.runes = append(p.buf.runes[:p.buf.cur-n], p.buf.runes[p.buf.cur:]...)
+		p.buf.cur -= n
+		return
+	}
 }

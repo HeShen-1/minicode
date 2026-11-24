@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"image"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,7 +71,7 @@ func TestReadClipboardImageFallback(t *testing.T) {
 					}
 					return name, nil
 				}
-				data, ext, err := readClipboardImage(tc.goos, look)
+				data, ext, _, err := readClipboardImage(tc.goos, look)
 				if tc.fail {
 					if !errors.Is(err, errNoClipboardImage) {
 						t.Fatalf("应报 errNoClipboardImage, got %v", err)
@@ -96,10 +97,10 @@ func TestPasteImageWritesFile(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	orig := readClipboardFn
-	readClipboardFn = func() ([]byte, string, error) { return []byte("\x89PNG\r\n\x1a\nzz"), "png", nil }
+	readClipboardFn = func() ([]byte, string, string, error) { return []byte("\x89PNG\r\n\x1a\nzz"), "png", "", nil }
 	defer func() { readClipboardFn = orig }()
 
-	path, ext, err := pasteImage()
+	path, ext, _, err := pasteImage()
 	if err != nil || ext != "png" {
 		t.Fatalf("pasteImage: ext=%s err=%v", ext, err)
 	}
@@ -118,9 +119,109 @@ func TestPasteImageWritesFile(t *testing.T) {
 		t.Fatalf("目录权限应 0700: %v %v", dir, err)
 	}
 
-	readClipboardFn = func() ([]byte, string, error) { return nil, "", errNoClipboardImage }
-	if _, _, err := pasteImage(); !errors.Is(err, errNoClipboardImage) {
+	readClipboardFn = func() ([]byte, string, string, error) { return nil, "", "", errNoClipboardImage }
+	if _, _, _, err := pasteImage(); !errors.Is(err, errNoClipboardImage) {
 		t.Fatalf("无图应原样透传错误: %v", err)
+	}
+}
+
+// 内容去重(实机反馈:同一张图粘两次落两个文件):同字节 → 同路径、不新建;
+// 不同字节 → 不同文件。
+func TestPasteImageDedupByContent(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	orig := readClipboardFn
+	defer func() { readClipboardFn = orig }()
+	img := []byte("\x89PNG\r\n\x1a\nzz")
+	readClipboardFn = func() ([]byte, string, string, error) { return img, "png", "", nil }
+	a, _, _, err := pasteImage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _, _, err := pasteImage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	readClipboardFn = func() ([]byte, string, string, error) { return append(append([]byte{}, img...), 1), "png", "", nil }
+	c, _, _, err := pasteImage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a != b || a == c {
+		t.Fatalf("同内容应同路径、异内容应异路径: a=%s b=%s c=%s", a, b, c)
+	}
+	if n := len(globPNG(t, filepath.Dir(a))); n != 2 {
+		t.Fatalf("应只落 2 个文件, got %d", n)
+	}
+}
+
+func globPNG(t *testing.T, dir string) []string {
+	t.Helper()
+	m, err := filepath.Glob(filepath.Join(dir, "*.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// uri-list 兜底:位图探测全落空后读 text/uri-list,首条是本地图片文件就返回字节;
+// 非图片扩展名 / 非 file 方案 / 目录 / 文件不存在 → 仍报 errNoClipboardImage。
+func TestReadClipboardImageURIList(t *testing.T) {
+	tmp := t.TempDir()
+	img := filepath.Join(tmp, "粘贴的图像 (14).png") // 原路径带空格+中文
+	if err := os.WriteFile(img, []byte("\x89PNG\r\n\x1a\nzz"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	goFile := filepath.Join(tmp, "main.go")
+	if err := os.WriteFile(goFile, []byte("package main"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	uri := func(p string) string { return "file://" + (&url.URL{Path: p}).EscapedPath() + "\r\n" }
+	look := func(string) (string, error) { return "", nil } // wl-paste 在:位图路径靠 mock 落空
+
+	cases := []struct {
+		name string
+		uri  string // uri-list 内容;"" = 工具报错
+		fail bool
+		ext  string
+	}{
+		{name: "本地图片 → 读出字节", uri: uri(img), ext: "png"},
+		{name: "注释行 + 多条取首条", uri: "# comment\r\n" + uri(img) + uri(img), ext: "png"},
+		{name: "非图片扩展名不认", uri: uri(goFile), fail: true},
+		{name: "非 file 方案不认", uri: "https://example.com/a.png\r\n", fail: true},
+		{name: "文件不存在", uri: uri(filepath.Join(tmp, "nope.png")), fail: true},
+		{name: "目录不认", uri: uri(tmp + "/"), fail: true},
+		{name: "空内容", uri: "\r\n", fail: true},
+		{name: "工具报错", uri: "", fail: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			orig := runClipboardToolFn
+			runClipboardToolFn = func(tool imagePasteTool) ([]byte, error) {
+				if tool.name != "wl-paste" || strings.Join(tool.args, " ") != "-t text/uri-list" {
+					return nil, errors.New("exit status 1") // 位图路径全部落空
+				}
+				if tc.uri == "" {
+					return nil, errors.New("exit status 1")
+				}
+				return []byte(tc.uri), nil
+			}
+			defer func() { runClipboardToolFn = orig }()
+			data, ext, _, err := readClipboardImage("linux", look)
+			if tc.fail {
+				if !errors.Is(err, errNoClipboardImage) {
+					t.Fatalf("应报 errNoClipboardImage, got %v", err)
+				}
+				return
+			}
+			if err != nil || ext != tc.ext || !bytes.HasPrefix(data, []byte("\x89PNG")) {
+				t.Fatalf("got %q ext=%s err=%v", data, ext, err)
+			}
+		})
+	}
+	// windows 没有 uri-list 读取路径:不能因此 panic。
+	t.Setenv("WAYLAND_DISPLAY", "")
+	if _, _, _, err := readClipboardImage("windows", look); !errors.Is(err, errNoClipboardImage) {
+		t.Fatalf("windows 应报 errNoClipboardImage: %v", err)
 	}
 }
 
@@ -176,14 +277,14 @@ func TestParserPasteImageEvents(t *testing.T) {
 // dispatch:剪贴板有图 → @绝对路径 插进缓冲(前面有空格隔开已有文字);
 // 没图:auto 档静默、文本粘贴照常;显式键提示一行。
 func TestDispatchPasteImage(t *testing.T) {
-	newSrc := func(mode string, fn func() (string, string, error)) *lineSource {
+	newSrc := func(mode string, fn func() (string, string, string, error)) *lineSource {
 		src := newDispatchSrc()
 		src.parser.SetPasteImage(mode)
 		src.parser.pasteImageFn = fn
 		return src
 	}
-	ok := func() (string, string, error) { return "/tmp/minicode-paste-7/paste-1.png", "png", nil }
-	no := func() (string, string, error) { return "", "", errNoClipboardImage }
+	ok := func() (string, string, string, error) { return "/tmp/minicode-paste-7/paste-1.png", "png", "", nil }
+	no := func() (string, string, string, error) { return "", "", "", errNoClipboardImage }
 
 	// 有图:先敲字,再 Ctrl-V,再 Enter。lines 无缓冲:收行放 goroutine。
 	src := newSrc(config.PasteImageKey, ok)
@@ -271,7 +372,7 @@ func TestAtRefPastedImageSandboxExempt(t *testing.T) {
 // 回归:终端一次 read 送达 "\x16\r"(Ctrl-V 与 Enter 同批)——解析期 evLine 不能
 // 提前定型,否则 @ 引用落在已清空的缓冲里、提交行丢了图片(#64)。
 func TestDispatchPasteImageSameBatchAsEnter(t *testing.T) {
-	ok := func() (string, string, error) { return "/tmp/minicode-paste-7/paste-2.png", "png", nil }
+	ok := func() (string, string, string, error) { return "/tmp/minicode-paste-7/paste-2.png", "png", "", nil }
 	for _, mode := range []string{config.PasteImageKey, config.PasteImageAuto} {
 		src := newDispatchSrc()
 		src.parser.SetPasteImage(mode)
@@ -297,10 +398,48 @@ func TestDispatchPasteImageSameBatchAsEnter(t *testing.T) {
 	// 图片事件已全部派发:之后的 Enter 恢复即时定型(held 不残留)。
 	src := newDispatchSrc()
 	src.parser.SetPasteImage(config.PasteImageKey)
-	src.parser.pasteImageFn = func() (string, string, error) { return "", "", errNoClipboardImage }
+	src.parser.pasteImageFn = func() (string, string, string, error) { return "", "", "", errNoClipboardImage }
 	src.dispatch(feedAll(t, src.parser, "\x16"))
 	if evs := feedAll(t, src.parser, "x\r"); len(evs) != 2 || evs[1].Kind != evLine || evs[1].held ||
 		evs[1].Text != "x" {
 		t.Fatalf("图片事件派发后 Enter 应回到即时定型: %+v", evs)
+	}
+}
+
+// 回归(实机反馈 #64):文件管理器里「复制图片文件」→ 剪贴板同时有位图与
+// text/uri-list,终端把路径当文本粘进来,输入框里出现
+// 「@/tmp/…paste-N.png/home/river/下载/粘贴的图像 (14).png」两份引用。
+// 读取链路带回 srcPath,PasteImage 把光标前紧邻的那段路径文本删掉。
+func TestDispatchPasteImageDropsSourcePathText(t *testing.T) {
+	src := "/home/river/下载/粘贴的图像 (14).png"
+	ok := func(s string) func() (string, string, string, error) {
+		return func() (string, string, string, error) { return "/tmp/minicode-paste-7/paste-3.png", "png", s, nil }
+	}
+	want := "看 @/tmp/minicode-paste-7/paste-3.png"
+	uri := "file://" + (&url.URL{Path: src}).EscapedPath()
+	for _, tc := range []struct{ name, pasted, srcPath, want string }{
+		{"裸路径", src, src, want},
+		{"file:// 形态", uri, src, want},
+		{"路径前粘了别的字(x 保留,路径删)", "x" + src, src, "看x @/tmp/minicode-paste-7/paste-3.png"},
+		{"路径不紧邻光标(srcPath 与粘贴文本不符)不动", "plain", src, "看plain @/tmp/minicode-paste-7/paste-3.png"},
+		{"位图粘贴(srcPath 空)文本照常", "plain", "", "看plain @/tmp/minicode-paste-7/paste-3.png"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newDispatchSrc()
+			s.parser.SetPasteImage(config.PasteImageAuto)
+			s.parser.pasteImageFn = ok(tc.srcPath)
+			s.dispatch(feedAll(t, s.parser, "看"))
+			lineCh := make(chan string, 1)
+			go func() { lineCh <- <-s.lines }()
+			s.dispatch(feedAll(t, s.parser, "\x1b[200~"+tc.pasted+"\x1b[201~\r"))
+			select {
+			case line := <-lineCh:
+				if line != tc.want {
+					t.Fatalf("got %q, want %q", line, tc.want)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("未收到提交行")
+			}
+		})
 	}
 }
