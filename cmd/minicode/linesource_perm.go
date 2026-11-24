@@ -156,7 +156,13 @@ func (s *lineSource) permissionPending() bool {
 }
 
 // dispatchPermission 权限模态按键:↑↓ 选择、⏎ 确认、y/a/n 直按、Esc 拒绝。
+// Shift+Tab 例外:放行给 pickMode,由主循环切门后重画模态(default 档的
+// 提示行让人「Shift+Tab 切 work」,这里吞掉就会按不动)。
 func (s *lineSource) dispatchPermission(e inputEvent) {
+	if e.Kind == evShiftTab {
+		s.pickMode()
+		return
+	}
 	switch e.Kind {
 	case evKey:
 		switch strings.ToLower(e.Text) {
@@ -214,6 +220,18 @@ func (s *lineSource) finishPermission(allow, always bool) {
 	}
 	if pw != nil {
 		pw.ch <- permDecision{allow: allow, always: always}
+	}
+}
+
+// RefreshPermission 换档后按当前档位重画挂起的权限模态(模态开着时 Shift+Tab
+// 经 dispatchPermission → pickMode → 主循环切门,再调这里);没有挂起问询则无事。
+func (s *lineSource) RefreshPermission() {
+	if !s.permissionPending() {
+		return
+	}
+	if s.box != nil {
+		s.box.SetPermissionSessionOnlyAlways(s.permMode != nil && s.permMode() == permission.ModeDefault)
+		s.box.RedrawPermission()
 	}
 }
 

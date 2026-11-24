@@ -578,10 +578,17 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				fmt.Fprintln(ttyOut, "\n(本轮已中断,可继续提问)")
 				finished = true
 			case <-modeKeys: // 干活中换档照样即时生效(#24):门已切,刷状态行
-				status.Mode = permission.NextMode(gate.Mode())
+				next := permission.NextMode(gate.Mode())
+				if next == permission.ModePlan { // 与空闲分支同款:记住进 plan 前的档位
+					prePlanMode = gate.Mode()
+				}
+				status.Mode = next
 				gate.SetMode(status.Mode)
 				refreshBoxStatus()
 				printStatus(status)
+				if src.permissionPending() { // 权限模态开着:按新档位重画(会话级/持久化提示随之变)
+					src.RefreshPermission()
+				}
 			case <-resized: // agent 干活时改窗也即时重排(#35)
 				rs.resize()
 			case <-src.Redraws(): // #41:agent 干活时 Ctrl-L 也重画(草稿/转轮不丢)

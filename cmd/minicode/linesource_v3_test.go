@@ -247,3 +247,21 @@ func TestAskPermissionDefaultAModalHint(t *testing.T) {
 		t.Fatal("权限问询未落槌")
 	}
 }
+
+// 权限模态开着时 Shift+Tab 不被吞:信号进 modeKeys、问询仍挂起;换档后
+// RefreshPermission 无挂起问询时无事(不 panic)。
+func TestPermissionModalLetsShiftTabThrough(t *testing.T) {
+	src := newDispatchSrc()
+	src.perm = &permWait{ch: make(chan permDecision, 1)}
+	src.dispatch([]inputEvent{{Kind: evShiftTab}})
+	select {
+	case <-src.ModeKeys():
+	default:
+		t.Fatal("模态里的 Shift+Tab 应放行到 modeKeys")
+	}
+	if !src.permissionPending() {
+		t.Fatal("Shift+Tab 不该落槌权限问询")
+	}
+	src.finishPermission(true, false)
+	src.RefreshPermission() // 已无挂起问询:应为空操作
+}
