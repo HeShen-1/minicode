@@ -21,6 +21,7 @@ type agentSpec struct {
 	ToolOutputMaxChars  *int     `toml:"tool_output_max_chars"`      // 单个工具输出保留字符上限;缺省 4000,下限 1000
 	BackgroundNotify    *bool    `toml:"background_notify"`          // 后台任务完成即注入回合唤醒 agent;缺省 true
 	LoopDetection       *bool    `toml:"loop_detection"`             // #61:重复工具调用检测开关;缺省 true
+	TurnCompaction      *bool    `toml:"turn_compaction"`            // #62:轮边界压缩开关;缺省 true
 }
 
 const (
@@ -114,9 +115,14 @@ func LoadAgent() (AgentSpec, error) {
 	if fc.Agent.LoopDetection != nil {
 		loopDetection = *fc.Agent.LoopDetection
 	}
+	turnCompaction := true
+	if fc.Agent.TurnCompaction != nil {
+		turnCompaction = *fc.Agent.TurnCompaction
+	}
 	return AgentSpec{CommandTimeoutMS: timeout, TodoTool: todoTool, InteractiveExtra: extra,
 		InstructionsBudget: budget, ProjectInstructions: projectInstructions, CustomCommands: customCommands,
 		MaxTurns: maxTurns, APIRetries: apiRetries, BackgroundNotify: backgroundNotify, LoopDetection: loopDetection,
+		TurnCompaction:     turnCompaction,
 		ToolOutputMaxLines: outLines, ToolOutputMaxChars: outChars}, nil
 }
 
@@ -134,4 +140,5 @@ type AgentSpec struct {
 	ToolOutputMaxChars  int  // 单个工具输出保留字符上限(history.Truncate)
 	BackgroundNotify    bool // 后台任务完成即注入一条回合唤醒 agent
 	LoopDetection       bool // 重复工具调用检测(#61):窗口内同签名重复达阈值即停止
+	TurnCompaction      bool // 轮边界压缩(#62):loop 每轮开头按阈值瘦身历史
 }

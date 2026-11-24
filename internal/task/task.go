@@ -15,6 +15,7 @@ import (
 
 	"github.com/HeShen-1/minicode/internal/agent"
 	"github.com/HeShen-1/minicode/internal/config"
+	"github.com/HeShen-1/minicode/internal/history"
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/sessions"
@@ -228,6 +229,9 @@ func (t *tool) run(ctx context.Context, input map[string]any) (string, bool) {
 		// #61:子代理没有配置口,检测恒开——子代理失联烧 token 用户看不见,
 		// 兜底比主循环更有必要;主开关 [agent].loop_detection 只管主循环。
 		LoopDetection: true,
+		// #62:子代理恒开轮边界压缩——子会话有档时 compact 事件入同一记录器,
+		// 与主会话同语义;子代理跑长任务更易撞窗口,比主循环更需要。
+		TurnCompactor: history.NewTurnCompactor(rec),
 		Out:           t.childOut(),
 		Events:        events,
 		Progress:      &childProgress{outer: progress, id: id},

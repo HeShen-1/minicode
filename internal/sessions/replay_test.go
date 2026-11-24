@@ -77,6 +77,36 @@ func TestReplayAppliesCompactSplice(t *testing.T) {
 	}
 }
 
+// #62 轮边界压缩的 resume:一问之内 compact 替换 [0,keep) 保留尾部回合,
+// 之后继续追加 message,再落检查点(条数 = 压缩后的真实条数);重放必须逐条复原。
+func TestReplayMidTurnCompactKeepsTailAndCheckpoint(t *testing.T) {
+	stream := jsonl(
+		`{"type":"message","message":{"role":"user","blocks":[{"type":"text","text":"q"}]}}`,
+		`{"type":"message","message":{"role":"assistant","blocks":[{"type":"tool_call","id":"c1","name":"read_file","input":{"path":"a"}}]}}`,
+		`{"type":"message","message":{"role":"user","blocks":[{"type":"tool_result","id":"c1","text":"A"}]}}`,
+		`{"type":"message","message":{"role":"assistant","blocks":[{"type":"tool_call","id":"c2","name":"read_file","input":{"path":"b"}}]}}`,
+		`{"type":"message","message":{"role":"user","blocks":[{"type":"tool_result","id":"c2","text":"B"}]}}`,
+		// 轮边界压缩:摘要替换前 3 条(q + 第 1 回合),保留第 2 回合
+		`{"type":"compact","replaced":{"from":0,"to":3},"messages":[{"role":"user","blocks":[{"type":"text","text":"[之前对话的摘要] S"}]},{"role":"assistant","blocks":[{"type":"text","text":"收到,我在这个基础上继续。"}]}]}`,
+		`{"type":"message","message":{"role":"assistant","blocks":[{"type":"text","text":"答完了"}]}}`,
+		`{"type":"rewind","rewind_keep":5}`,
+	)
+	got, err := Replay(strings.NewReader(stream))
+	if err != nil {
+		t.Fatalf("Replay: %v", err)
+	}
+	want := []llm.Message{
+		{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "[之前对话的摘要] S"}}},
+		{Role: "assistant", Blocks: []llm.Block{{Type: llm.BlockText, Text: "收到,我在这个基础上继续。"}}},
+		{Role: "assistant", Blocks: []llm.Block{{Type: llm.BlockToolCall, ID: "c2", Name: "read_file", Input: map[string]any{"path": "b"}}}},
+		{Role: "user", Blocks: []llm.Block{{Type: llm.BlockToolResult, ID: "c2", Text: "B"}}},
+		{Role: "assistant", Blocks: []llm.Block{{Type: llm.BlockText, Text: "答完了"}}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("mid-turn compact replay mismatch:\n got %+v\nwant %+v", got, want)
+	}
+}
+
 // 损坏输入显式报错:resume 拿残缺历史继续聊比直接失败更危险。
 func TestReplayRejectsCorruptStreams(t *testing.T) {
 	for name, stream := range map[string]string{

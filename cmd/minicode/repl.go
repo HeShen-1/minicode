@@ -176,12 +176,13 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		Model:         model,
 		System:        config.SystemPromptFor(config.Profile(), mode),
 		Tools:         reg,
-		MaxTurns:      agentCfg.MaxTurns,          // [agent].max_turns:缺省 0 = 不限轮;正数 = 到顶后收尾轮总结
-		LoopDetection: agentCfg.LoopDetection,     // #61:重复工具调用检测,缺省开
-		Out:           dynamicWriter{get: rs.out}, // 状态/中断文案进 transcript 块(#38),不直写 stdout
-		Events:        rec,                        // agent loop 的 turn/message 事件走同一记录器
-		Opts:          config.GenerateOpts(),      // #18 + #33:[effort] 键/env 兜底;nil = thinking 关
-		Chrome:        chrome,                     // 进度行按主题着色(热切即时生效)
+		MaxTurns:      agentCfg.MaxTurns,                              // [agent].max_turns:缺省 0 = 不限轮;正数 = 到顶后收尾轮总结
+		LoopDetection: agentCfg.LoopDetection,                         // #61:重复工具调用检测,缺省开
+		Out:           dynamicWriter{get: rs.out},                     // 状态/中断文案进 transcript 块(#38),不直写 stdout
+		Events:        rec,                                            // agent loop 的 turn/message 事件走同一记录器
+		TurnCompactor: turnCompactorFor(agentCfg.TurnCompaction, rec), // #62:轮边界压缩;false 时为 nil
+		Opts:          config.GenerateOpts(),                          // #18 + #33:[effort] 键/env 兜底;nil = thinking 关
+		Chrome:        chrome,                                         // 进度行按主题着色(热切即时生效)
 	}
 	agRef = ag // task 子代理懒取当前主模型(#33 评审 #2)
 	// 启动横幅 = 主题的第一屏(plain 的 "line" 形态:管道与历史 printf 逐字节
@@ -657,6 +658,10 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			if res.LoopDetected {
 				// #61:与 turnLimitNote 同一出口;只在这一种情况多出这一行
 				fmt.Fprintf(ttyOut, "\n%s\n", loopDetectedNote())
+			}
+			if res.Compacted {
+				// #62:一问之内瘦过身,由 harness 点名(对话边界的压缩行走 scr.writer,同一口径)
+				fmt.Fprintf(ttyOut, "\n%s\n", turnCompactedNote())
 			}
 		}
 		// 富主题的回合收据(v3.1):逐模型轮次的 TurnStats 已静默,这里在

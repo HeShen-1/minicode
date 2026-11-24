@@ -61,16 +61,8 @@ func CompactImageCost(img *llm.ImageData) int {
 }
 
 func MaybeCompact(ctx context.Context, model llm.LanguageModel, messages *[]llm.Message, out io.Writer, sink CompactSink) {
-	total := 0
-	for _, m := range *messages {
-		for _, b := range m.Blocks {
-			total += len(b.Text) + len(b.ID) + len(b.Name) + len(fmt.Sprint(b.Input))
-			if b.Image != nil {
-				total += CompactImageCost(b.Image) // #64:图片占上下文,但按视觉 token 估,不按 base64 长度
-			}
-		}
-	}
-	if total < config.CompactThresholdChars {
+	// 字符口径抽成 historyChars(#62):轮边界压缩走同一个账本,两处不漂移。
+	if historyChars(*messages) < config.CompactThresholdChars {
 		return
 	}
 	latest := (*messages)[len(*messages)-1]

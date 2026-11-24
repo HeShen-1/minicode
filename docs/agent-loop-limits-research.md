@@ -51,3 +51,4 @@
 2026-11-24 落地（#61 / #62）：
 
 - #61：`internal/agent/loopdetect.go`，学 crush 的签名口径（工具名 + 入参 + 对应 tool_result 输出，单轮多调用合并为一个签名，无工具调用的轮次不参与）。窗口 10、阈值 5 为导出常量（REPL 提示行引用，不另开配置口）。`RunResult.LoopDetected` 与 `TurnLimit` 并列，历史以完整 tool_result 收口；配置口 `[agent] loop_detection`（缺省开），子代理恒开（无配置口：子代理失控用户看不见）。
+- #62：`internal/history/turncompact.go` 的 `MaybeCompactTurn`，agent 侧经 `TurnCompactor` 接口在每轮模型调用前调用（第 1 轮跳过：那是对话边界，归 `MaybeCompact`）。阈值沿用 `CompactThresholdChars`；保留区按**回合成对**（assistant + 紧随的 tool_result user）从尾部收最近 2 回合，`TurnKeepPairs` 常量——按条数而非字符数，模型接续任务靠的是最近几次调用的完整入参/输出。事件与对话边界压缩同一类型 `Compact(0, keep, …)`，sessions 的 `splice` 本就支持 `to < len`，resume / undo / redo 不需要改动。配置口 `[agent] turn_compaction`（缺省开），子代理恒开。

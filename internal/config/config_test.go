@@ -827,3 +827,38 @@ func TestLoadAgentLoopDetection(t *testing.T) {
 		t.Fatal("非布尔值应报错")
 	}
 }
+
+// [agent].turn_compaction(#62):轮边界压缩;缺省开,可关。
+func TestLoadAgentTurnCompaction(t *testing.T) {
+	writeToml(t, "[agent]\n")
+	spec, err := LoadAgent()
+	if err != nil || !spec.TurnCompaction {
+		t.Fatalf("缺省应开启, got %+v err=%v", spec, err)
+	}
+	writeToml(t, "[agent]\nturn_compaction = false\n")
+	if spec, err = LoadAgent(); err != nil || spec.TurnCompaction {
+		t.Fatalf("显式 false 应关闭, got %+v err=%v", spec, err)
+	}
+	writeToml(t, "[agent]\nturn_compaction = \"on\"\n")
+	if _, err = LoadAgent(); err == nil {
+		t.Fatal("非布尔值应报错")
+	}
+}
+
+// [agent].interactive_extra_commands(评审 #17):追加交互黑名单可配;
+// 带空格的项点名报错(每项必须是单个命令名)。
+func TestLoadAgentInteractiveExtra(t *testing.T) {
+	writeToml(t, "[agent]\ninteractive_extra_commands = [\"psql\", \"mysql\"]\n")
+	spec, err := LoadAgent()
+	if err != nil {
+		t.Fatalf("合法配置不该报错: %v", err)
+	}
+	if len(spec.InteractiveExtra) != 2 || spec.InteractiveExtra[0] != "psql" {
+		t.Fatalf("want [psql mysql], got %v", spec.InteractiveExtra)
+	}
+
+	writeToml(t, "[agent]\ninteractive_extra_commands = [\"git log\"]\n")
+	if _, err := LoadAgent(); err == nil || !strings.Contains(err.Error(), "interactive_extra_commands") {
+		t.Fatalf("带空格的项应点名报错, got %v", err)
+	}
+}

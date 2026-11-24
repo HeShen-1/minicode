@@ -58,7 +58,7 @@ minicode
     依次处理工具请求，将各自的结果按调用 ID 合成一条消息，追加到历史
 ```
 
-用户中断或模型调用失败也会结束这次提问；主代理默认没有轮数上限，需要护栏时在 `.minicode.toml` 写 `[agent] max_turns = <n>`，到达上限的最后一轮会停用工具并由模型给出收尾总结；子代理有独立限制。不限轮的两道兜底：最近 10 轮里同一工具调用（名 + 入参 + 输出）重复 5 次即判定死循环并停止（`[agent] loop_detection`）。修复是否成功，要看原命令的实际输出和相关测试结果。想跟进源码，可以从 `Agent.run` 读起，再看 `Registry.Run` 如何按名字找到工具。 [主循环](internal/agent/agent.go#L67) · [工具注册表](internal/tools/tools.go#L51)
+用户中断或模型调用失败也会结束这次提问；主代理默认没有轮数上限，需要护栏时在 `.minicode.toml` 写 `[agent] max_turns = <n>`，到达上限的最后一轮会停用工具并由模型给出收尾总结；子代理有独立限制。不限轮的两道兜底：最近 10 轮里同一工具调用（名 + 入参 + 输出）重复 5 次即判定死循环并停止（`[agent] loop_detection`），长任务中途每轮按阈值把历史压缩为摘要、保留最近 2 回合（`[agent] turn_compaction`）。修复是否成功，要看原命令的实际输出和相关测试结果。想跟进源码，可以从 `Agent.run` 读起，再看 `Registry.Run` 如何按名字找到工具。 [主循环](internal/agent/agent.go#L67) · [工具注册表](internal/tools/tools.go#L51)
 
 ## 定制与 fork
 

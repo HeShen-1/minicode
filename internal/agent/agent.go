@@ -37,6 +37,8 @@ type RunResult struct {
 	// 同一「工具名 + 入参 + 输出」签名重复达到 loopThreshold 次,判定死循环并停止。
 	// 历史以完整的 tool_result 收口;Answer 是兜底文案而非模型答复。
 	LoopDetected bool
+	// Compacted=true 表示本问中途发生过轮边界压缩(#62);只影响提示,不影响成败。
+	Compacted bool
 }
 
 // (端口类型 EventSink/StreamSink/Chrome/ToolStarter/ToolOutputSink/ProgressSink
@@ -57,6 +59,16 @@ type Agent struct {
 	// LoopDetection 重复工具调用检测开关(#61);缺省 true 由装配方显式置入
 	// (零值 = 关,与 config 缺省相反,调用方必须从配置读)。
 	LoopDetection bool
+	// TurnCompactor 轮边界压缩(#62):每轮模型调用前按阈值检查历史,超阈值则
+	// 摘要瘦身。接口长在消费方,history.MaybeCompactTurn 满足它;nil = 不压缩
+	// (评测/测试路径行为不变)。流式紧凑提示经 a.Out,不走 sink。
+	TurnCompactor TurnCompactor
+}
+
+// TurnCompactor 轮边界压缩口(#62):返回是否发生了压缩。
+// 实现见 history.MaybeCompactTurn——摘要、事件、失败语义与对话边界同一套。
+type TurnCompactor interface {
+	CompactAtTurnStart(ctx context.Context, model llm.LanguageModel, messages *[]llm.Message, out io.Writer) bool
 }
 
 // Run 处理一轮用户输入(非流式):就地扩展 messages(历史跨轮保留,模型唯一的记忆)。
@@ -103,6 +115,14 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 			return res
 		}
 		res.Turns = turn
+		// #62:每轮模型调用前按阈值瘦身。轮边界是安全切点(历史以 tool_result
+		// 收口),压缩后模型继续当前任务;失败由实现方兜住(保留原历史)。
+		// 不触发时零输出、零事件,评测字节不变。
+		if a.TurnCompactor != nil && turn > 1 {
+			if a.TurnCompactor.CompactAtTurnStart(ctx, a.Model, messages, a.Out) {
+				res.Compacted = true
+			}
+		}
 		if a.Events != nil {
 			a.Events.TurnStart(turn)
 		}
