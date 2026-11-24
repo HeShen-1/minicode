@@ -35,7 +35,7 @@ func TestScreenByteOrderAndTeardown(t *testing.T) {
 	s.BeginFrame() // 退出时仍有未关帧
 	buf.Reset()
 	s.Teardown()
-	want := frameEnd + "\x1b[?25h" + scrollAll + "\x1b[?1049l" // 上一帧未关:先补关帧
+	want := frameEnd + scrollAll + "\x1b[?1049l" + "\x1b[?25h" // 上一帧未关:先补关帧
 	if buf.String() != want {
 		t.Fatalf("teardown 顺序错:\n got %q\nwant %q", buf.String(), want)
 	}
@@ -51,11 +51,11 @@ func TestScreenTeardownIdempotent(t *testing.T) {
 	buf.Reset()
 	s.Teardown()
 	first := buf.String()
-	if !strings.HasSuffix(first, scrollAll+"\x1b[?1049l") {
+	if !strings.HasSuffix(first, "\x1b[?1049l\x1b[?25h") {
 		t.Fatalf("teardown 应复位滚动区再退 alt: %q", first)
 	}
-	if i := strings.Index(first, "\x1b[?25h"); i < 0 || i > strings.Index(first, scrollAll) {
-		t.Fatalf("显光标应在复位滚动区之前: %q", first)
+	if i, j := strings.Index(first, "\x1b[?25h"), strings.Index(first, scrollAll); i < 0 || i < j {
+		t.Fatalf("显光标应在复位滚动区与退 alt 之后: %q", first)
 	}
 	buf.Reset()
 	s.Teardown()
@@ -94,7 +94,7 @@ func TestScreenExitAltResetsScrollRegion(t *testing.T) {
 	s.EnterAlt(2, 20)
 	buf.Reset()
 	s.ExitAlt()
-	want := "\x1b[?25h" + scrollAll + "\x1b[?1049l"
+	want := "\x1b[r\x1b[?1049l\x1b[?25h"
 	if buf.String() != want {
 		t.Fatalf("ExitAlt 顺序错:\n got %q\nwant %q", buf.String(), want)
 	}

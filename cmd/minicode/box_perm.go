@@ -115,10 +115,13 @@ func (b *inputBox) ClosePermission() {
 		return
 	}
 	b.permOpen = false
+	// 显光标在 alt==nil 判断之前:模态期间 drawFooterRows 发了 ?25l,
+	// 若开模态后窗口缩到 line-mode(alt 被置空),原先的提前 return 会让
+	// ?25h 永远发不出去,光标就此消失。
+	fmt.Fprint(b.out, "\x1b[?25h")
 	if b.alt == nil {
 		return
 	}
-	fmt.Fprint(b.out, "\x1b[?25h") // 模态结束恢复光标
 	if b.permWasActive && b.active {
 		b.draw(b.lastBuffer, b.lastCursor)
 		b.permWasActive = false

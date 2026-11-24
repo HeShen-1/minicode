@@ -122,8 +122,8 @@ func TestFullscreenSuspendResumeRoundtrip(t *testing.T) {
 	}
 	buf.Reset()
 	s2.EndFullscreen()
-	if !strings.Contains(buf.String(), "\x1b[?1049l") || !strings.Contains(buf.String(), "\x1b[?25h") {
-		t.Fatalf("line-mode 起点退出应显光标并退 alt: %q", buf.String())
+	if got := buf.String(); got != "\x1b[?1049l\x1b[?25h" {
+		t.Fatalf("line-mode 起点退出应退 alt 后再显光标: %q", got)
 	}
 }
 

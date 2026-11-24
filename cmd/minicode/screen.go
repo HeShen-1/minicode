@@ -6,8 +6,9 @@
 //
 // 颜色档位启动时探测一次(NO_COLOR / TERM=dumb / 非 TTY = 剥色),所有 SGR
 // 经 colorprofile.Writer 降级;全屏重绘帧用 CSI ?2026h/l 包住防撕裂,
-// 流式正文不整帧包裹。退出顺序固定且幂等:
-// ?2026l → ?25h → CSI r → ?1049l → 关 paste/键盘协议。
+// 流式正文不整帧包裹。退出顺序固定且幂等(?25h 必须在 ?1049l 之后:
+// DECTCEM 在 xterm 系终端跨屏保存,先显再切会把主屏的隐藏态恢复回来):
+// ?2026l → CSI r → ?1049l → ?25h → 关 paste/键盘协议。
 package main
 
 import (
@@ -142,7 +143,10 @@ func (s *screen) ExitAlt() {
 	s.alt = false
 	// CSI r 复位滚动区(评审修复):DECSTBM 在 xterm 系终端跨屏幕缓冲存续,
 	// 只发 ?1049l 回主屏会带着 alt 里设的滚动区——与 Teardown 同款收尾。
-	_, _ = io.WriteString(s.color, "\x1b[?25h\x1b[r\x1b[?1049l")
+	// ?25h 必须在 ?1049l 之后:DECTCEM 同样跨屏保存,先显再切回主屏时,
+	// xterm 系会把主屏的「隐藏」状态恢复回来,光标就此消失(用户报告的
+	// 「输入时光标有时消失」,缩窗 / [ 灌回 scrollback 时触发)。
+	_, _ = io.WriteString(s.color, "\x1b[r\x1b[?1049l\x1b[?25h")
 }
 
 // BeginFullscreen 把屏幕临时让给全屏子视图(查看器)。两种起点都必须可逆:
@@ -178,7 +182,7 @@ func (s *screen) EndFullscreen() {
 		s.fsWasAlt = false
 		return
 	}
-	_, _ = io.WriteString(s.color, "\x1b[?25h\x1b[?1049l")
+	_, _ = io.WriteString(s.color, "\x1b[?1049l\x1b[?25h") // 显光标在退 alt 之后,理由同 ExitAlt
 	s.alt = false
 	s.fsWasAlt = false
 }
@@ -193,7 +197,7 @@ func (s *screen) ForceExitAlt() {
 }
 
 // Teardown 退出时的统一收尾(正常退出 / Ctrl-C / 错误返回都走它)。
-// 顺序固定:关帧 → 显光标 → 复位滚动区 → 退 alt-screen → 关键盘协议。
+// 顺序固定:关帧 → 复位滚动区 → 退 alt-screen → 显光标 → 关键盘协议。
 // 幂等:重复调用不写任何字节。
 //
 // 协议关闭必须放到解锁之后:proto 的 out 通常就是 screenWriter,持 s.mu
@@ -210,11 +214,11 @@ func (s *screen) Teardown() {
 		seq += frameEnd
 		s.frameDepth = 0
 	}
-	seq += "\x1b[?25h"
 	if s.alt {
-		seq += scrollAll + "\x1b[?1049l"
+		seq += scrollAll + "\x1b[?1049l" // 退 alt 之后再显光标,理由见 ExitAlt
 		s.alt = false
 	}
+	seq += "\x1b[?25h"
 	_, _ = io.WriteString(s.color, seq)
 	proto := s.proto
 	s.mu.Unlock()
