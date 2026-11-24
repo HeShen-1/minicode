@@ -63,6 +63,9 @@ type inputBox struct {
 	busy    bool        // agent 忙(#42):原驱动框底键位行切打断键;键位行已移除,字段保留供状态查询
 	queueOn bool        // 底部是否已有队列预览行(#44C)
 
+	queueItems []string // 队列预览快照(随框重画,框常驻后不被整区清行抹掉)
+	queueSel   int
+
 	// #44A @ 文件补全:files 是启动扫好的沙箱文件索引(逐键只做内存 fuzzy)。
 	files []string
 	atSel int
@@ -119,14 +122,38 @@ func (b *inputBox) Redraw(buffer string, cursor ...int) {
 	b.draw(buffer, cur)
 }
 
-// Collapse 提交:框收成回显文本行,活动态复位。
-func (b *inputBox) Collapse(text string) {
+// KeepBox 提交但框留在屏上(用户 2026-11-24 定:agent 干活期间保留输入框,
+// 可预打字;与 Claude Code 同形态)。alt-screen 下回显进 transcript、框原地
+// 清空重画;line-mode 保持旧语义(Collapse)——行模式没有固定底栏,框跟光标走,
+// 留着会被输出推走。
+func (b *inputBox) KeepBox(text string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !b.active {
 		return
 	}
+	if b.alt == nil {
+		b.collapseLocked(text)
+		return
+	}
 	b.searchOpen = false
+	rows := b.echoRows(text)
+	var sb strings.Builder
+	sb.WriteString(b.clearFooter())
+	sb.WriteString(b.trans.seek())
+	fmt.Fprint(b.out, sb.String())
+	if b.th.Name != "plain" {
+		b.trans.gap()
+	}
+	b.trans.writeLines(rows)
+	// 框留场:关闭层、清草稿/队列行,用空缓冲重画(active 保持 true)
+	b.menuSel, b.menuClosed, b.atSel = 0, false, 0
+	b.pickerOpen, b.gaugeOpen = false, false
+	b.draw("", 0)
+}
+
+// echoRows 提交回显的行(Collapse / KeepBox 共用):提示符字形 + 换行缩进 + chip 样式 + 反色条。
+func (b *inputBox) echoRows(text string) []string {
 	prompt := displayPrompt(b.th)
 	indent := strings.Repeat(" ", uniseg.StringWidth(prompt))
 	glyph := prompt
@@ -148,6 +175,23 @@ func (b *inputBox) Collapse(text string) {
 			rows[i] = bar.Render(rows[i])
 		}
 	}
+	return rows
+}
+
+// Collapse 提交:框收成回显文本行,活动态复位。
+func (b *inputBox) Collapse(text string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.active {
+		return
+	}
+	b.collapseLocked(text)
+}
+
+// collapseLocked 是 Collapse 的持锁本体(KeepBox 的 line-mode 分支也走它)。调用方持锁。
+func (b *inputBox) collapseLocked(text string) {
+	b.searchOpen = false
+	rows := b.echoRows(text)
 	if b.alt != nil {
 		var sb strings.Builder
 		sb.WriteString(b.clearFooter())
@@ -202,6 +246,13 @@ func (b *inputBox) IsActive() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.active
+}
+
+// InAlt 报告框是否在固定布局(alt-screen)下:决定提交后收框还是留框。
+func (b *inputBox) InAlt() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.alt != nil
 }
 
 // draw 无锁本体:渲染 + 原地重画 + 记录新高度。
@@ -409,6 +460,12 @@ func (b *inputBox) drawAlt(rows []string, curRow, curCol int) {
 	}
 	// rows[0] 是顶边;内容从 top+1 起,光标列 = 左边框 1 + 内边距 1 + 行内列。
 	sb.WriteString(at(top+1+curRow, 3+curCol))
+	// 框常驻后(用户 2026-11-24)队列预览行(#44C)会被上面的整区清行抹掉,
+	// 框在场时随框重画——否则入队后敲一个字队列行就消失。
+	if b.queueOn && len(b.queueItems) > 0 {
+		sb.WriteString(clearRow(b.alt.regionBottom() + 2))
+		sb.WriteString(at(b.alt.regionBottom()+2, 1) + b.queueText())
+	}
 	fmt.Fprint(b.out, sb.String())
 	b.height, b.topRow = len(rows), top
 }

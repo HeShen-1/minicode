@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"testing"
 	"time"
+
+	"github.com/HeShen-1/minicode/internal/theme"
 )
 
 // 三态分级判定是纯函数(#41):层 > 运行 > 缓冲,穷举所有状态组合。
@@ -166,6 +168,34 @@ func TestDispatchCtrlCInterrupt(t *testing.T) {
 	}
 	if got := src.parser.Text(); got != "预打字" {
 		t.Fatalf("打断不该清空缓冲, got %q", got)
+	}
+}
+
+// 框常驻时(用户 2026-11-24):忙时 Esc = 打断而非清草稿;空闲时 Esc 仍清草稿。
+func TestDispatchEscBusyKeepsDraft(t *testing.T) {
+	withTheme(t, theme.Plain())
+	var buf bytes.Buffer
+	src := newDispatchSrc()
+	src.box = newInputBox(&buf, func() int { return 80 })
+	src.box.alt = &altLayout{height: 30, width: 80}
+	src.box.th = theme.Plain()
+	src.box.active = true
+	src.SetRunning(true)
+	src.parser.SetText("预打字", -1)
+	src.dispatch([]inputEvent{{Kind: evEsc}})
+	select {
+	case <-src.Interrupts():
+	default:
+		t.Fatal("框在场且忙时 Esc 应发打断信号")
+	}
+	if got := src.parser.Text(); got != "预打字" {
+		t.Fatalf("忙时 Esc 不该清空预打字, got %q", got)
+	}
+	// 空闲:Esc 回到清草稿语义
+	src.SetRunning(false)
+	src.dispatch([]inputEvent{{Kind: evEsc}})
+	if got := src.parser.Text(); got != "" {
+		t.Fatalf("空闲 Esc 应清空草稿, got %q", got)
 	}
 }
 

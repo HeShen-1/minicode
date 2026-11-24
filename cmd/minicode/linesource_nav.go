@@ -95,8 +95,9 @@ func (s *lineSource) dispatchHomeEnd(home bool) {
 	}
 }
 
-// dispatchEsc Esc 两义(v3 规格):有模态/菜单/子框/数轴 → 关闭;输入框有
-// 草稿 → 清空;agent 干活中 → 打断本回合。
+// dispatchEsc Esc 两义(v3 规格):有模态/菜单/子框/数轴 → 关闭;agent 干活中
+// → 打断本回合(草稿保留,用户 2026-11-24 定:框常驻后 Esc 不该把预打字吃掉);
+// 空闲且输入框有草稿 → 清空。
 func (s *lineSource) dispatchEsc() {
 	if s.box != nil && s.box.IsActive() {
 		s.mu.Lock()
@@ -112,6 +113,12 @@ func (s *lineSource) dispatchEsc() {
 		case s.box.MenuOpen(buf, cur) && !s.box.MenuClosed():
 			s.box.CloseMenu()
 			s.box.Redraw(buf, cur)
+		case s.IsRunning():
+			// 忙时 Esc = 打断(优先于清草稿):框常驻后打断是更高频的操作
+			select {
+			case s.interrupts <- struct{}{}:
+			default:
+			}
 		case buf != "":
 			s.mu.Lock()
 			s.parser.ClearBuffer()

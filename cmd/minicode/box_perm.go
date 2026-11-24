@@ -123,6 +123,9 @@ func (b *inputBox) ClosePermission() {
 		return
 	}
 	if b.permWasActive && b.active {
+		// alt 下终端光标本应隐藏(框自画光标);恢复框时重新藏起来,
+		// 否则实心光标叠在自画光标旁重影(框常驻后此路径成高频,用户 2026-11-24)。
+		fmt.Fprint(b.out, "\x1b[?25l")
 		b.draw(b.lastBuffer, b.lastCursor)
 		b.permWasActive = false
 		return

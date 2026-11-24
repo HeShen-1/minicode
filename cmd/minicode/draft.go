@@ -50,6 +50,7 @@ func (b *inputBox) Draft(buffer string, cursor int) bool {
 
 // ShowQueue 底部保留区的队列预览(#44C):最多 2 条 + "+N";选中项 ▸ 标记。
 // 空队列清掉该行。仅 alt-screen 有此行,line-mode no-op。
+// 状态存进 queueItems/queueSel(锁内),框常驻时随框重画(见 drawAlt)。
 func (b *inputBox) ShowQueue(items []string, sel int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -58,24 +59,29 @@ func (b *inputBox) ShowQueue(items []string, sel int) {
 	}
 	row := b.alt.regionBottom() + 2
 	if len(items) == 0 {
+		b.queueItems, b.queueSel, b.queueOn = nil, 0, false
 		fmt.Fprint(b.out, clearRow(row))
-		b.queueOn = false
 		return
 	}
-	var parts []string
-	for i := 0; i < len(items) && i < 2; i++ {
+	b.queueItems, b.queueSel, b.queueOn = append([]string(nil), items...), sel, true
+	text := b.queueText()
+	fmt.Fprint(b.out, clearRow(row)+at(row, 1)+fitHeadANSI(text, b.termWidth()-1))
+}
+
+// queueText 队列预览行文本(调用方持锁):最多 2 条 + "+N",选中项 ▸ 标记。
+func (b *inputBox) queueText() string {
+	parts := make([]string, 0, 3)
+	for i := 0; i < len(b.queueItems) && i < 2; i++ {
 		mark := " "
-		if i == sel {
+		if i == b.queueSel {
 			mark = "▸"
 		}
-		parts = append(parts, fmt.Sprintf("%s[%d] %s", mark, i+1, fitHead(items[i], 20)))
+		parts = append(parts, fmt.Sprintf("%s[%d] %s", mark, i+1, fitHead(b.queueItems[i], 20)))
 	}
-	if len(items) > 2 {
-		parts = append(parts, fmt.Sprintf("+%d", len(items)-2))
+	if len(b.queueItems) > 2 {
+		parts = append(parts, fmt.Sprintf("+%d", len(b.queueItems)-2))
 	}
-	text := "队列 " + strings.Join(parts, "  ")
-	fmt.Fprint(b.out, clearRow(row)+at(row, 1)+fitHeadANSI(text, b.termWidth()-1))
-	b.queueOn = true
+	return fitHeadANSI("队列 "+strings.Join(parts, "  "), b.termWidth()-1)
 }
 
 // ClearDraft 收掉预打字草稿行(回合结束时;缓冲本身不动)。

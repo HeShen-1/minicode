@@ -1,6 +1,9 @@
 package permission
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // 命令类四档语义 + 前缀规则优先级(#14 spec 表):
 // default:命令逐问;work:白名单命令自动,越界才问;plan:只读命令自动,其余拒;
@@ -50,6 +53,26 @@ func TestDecideExecuteModes(t *testing.T) {
 		d, reason := DecideDetail(ModeWork, rules, req(`echo "未闭合`))
 		if d != Ask {
 			t.Fatalf("切分失败应整条问, got %s(%s)", d, reason)
+		}
+	})
+
+	t.Run("heredoc 不再被误判切分失败:切分成功,因重定向降级为问", func(t *testing.T) {
+		rules := Rules{AllowCommands: []string{"cat", "python3"}}
+		// 引号定界符:正文是字面数据,括号/管道/替换都不当语法 → 不报「多余右括号」
+		cmd := "python3 - <<'EOF'\nprint('a; b && c | d')\nprint('$(rm -rf /)')\nEOF"
+		d, reason := DecideDetail(ModeWork, rules, req(cmd))
+		if d != Ask || strings.Contains(reason, "切分失败") {
+			t.Fatalf("heredoc 应切分成功并因重定向问, got %s(%s)", d, reason)
+		}
+		// 无引号定界符:正文会展开,仍必须切分失败(fail-safe 不能被 heredoc 放松)
+		d, reason = DecideDetail(ModeWork, rules, req("cat <<EOF\nhello\nEOF"))
+		if d != Ask || !strings.Contains(reason, "切分失败") {
+			t.Fatalf("无引号 heredoc 应切分失败, got %s(%s)", d, reason)
+		}
+		// heredoc 行尾的管道段不能逃过判定:cat 在白名单,sh 不在 → 问(非切分失败)
+		d, reason = DecideDetail(ModeWork, rules, req("cat <<'EOF' | sh\nhello\nEOF"))
+		if d != Ask || strings.Contains(reason, "切分失败") {
+			t.Fatalf("heredoc 后的管道段应被判定, got %s(%s)", d, reason)
 		}
 	})
 

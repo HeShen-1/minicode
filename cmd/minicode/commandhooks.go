@@ -17,10 +17,11 @@ import (
 const streamThrottle = 80 * time.Millisecond
 
 type commandHooks struct {
-	tv    *toolView
-	nt    *notifier
-	mu    sync.Mutex
-	binds map[int]*commandBind
+	tv       *toolView
+	nt       *notifier
+	mu       sync.Mutex
+	binds    map[int]*commandBind
+	bgNotify *bgNotifier // #65:后台任务完成注入;nil = 关闭(非 TTY / 配置 off)
 }
 
 type commandBind struct {
@@ -119,8 +120,12 @@ func (h *commandHooks) Backgrounded(jobID, bgID int) {
 	}
 }
 
-// Finished 后台任务收口:块内落「后台 #N 完成 → exit M」+ BEL(#48)。
+// Finished 后台任务收口:块内落「后台 #N 完成 → exit M」+ BEL(#48);
+// 同时通知注入器(#65):REPL 主循环据此开启新一轮模型调用。
 func (h *commandHooks) Finished(jobID, bgID, exitCode int) {
+	if h.bgNotify != nil {
+		h.bgNotify.push(bgID)
+	}
 	h.mu.Lock()
 	b := h.binds[jobID]
 	if b == nil {

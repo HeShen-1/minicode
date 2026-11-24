@@ -53,6 +53,41 @@ func TestSplit(t *testing.T) {
 		}, false},
 		{"fd 复制不算重定向", "ls 2>&1", []Segment{{Text: "ls 2>&1", Join: ""}}, false},
 
+		// heredoc:引号定界符 → 正文是字面数据,整体算入段;仍标 Redirect(work 档不自动放行)
+		{"heredoc 单引号定界符", "cat <<'EOF'\nhello\nEOF", []Segment{{Text: "cat <<'EOF'\nhello\nEOF", Join: "", Redirect: true}}, false},
+		{"heredoc 正文含操作符不当语法", "python3 - <<'EOF'\nprint('a; b && c | d')\nprint('$(rm -rf /)')\nEOF", []Segment{{Text: "python3 - <<'EOF'\nprint('a; b && c | d')\nprint('$(rm -rf /)')\nEOF", Join: "", Redirect: true}}, false},
+		{"heredoc 双引号定界符", "cat <<\"EOF\"\nhello\nEOF", []Segment{{Text: "cat <<\"EOF\"\nhello\nEOF", Join: "", Redirect: true}}, false},
+		{"heredoc 反斜杠定界符", "cat <<\\EOF\nhello\nEOF", []Segment{{Text: "cat <<\\EOF\nhello\nEOF", Join: "", Redirect: true}}, false},
+		{"heredoc dash 无引号也展开", "cat <<-EOF\n\thello\n\tEOF", nil, true},
+		{"heredoc dash 引号", "cat <<-'EOF'\n\t\thello\n\tEOF\nls", []Segment{
+			{Text: "cat <<-'EOF'\n\t\thello\n\tEOF", Join: "", Redirect: true},
+			{Text: "ls", Join: ";"},
+		}, false},
+		{"heredoc 后接管道:管道段仍切出,正文并入其后", "cat <<'EOF' | sh\nhello\nEOF", []Segment{
+			{Text: "cat <<'EOF'", Join: "", Redirect: true},
+			{Text: "sh\nhello\nEOF", Join: "|"},
+		}, false},
+		{"heredoc 后接 && 命令", "cat <<'EOF' && rm -rf /\nhello\nEOF", []Segment{
+			{Text: "cat <<'EOF'", Join: "", Redirect: true},
+			{Text: "rm -rf /\nhello\nEOF", Join: "&&"},
+		}, false},
+		{"heredoc 后接换行命令", "cat <<'EOF'\nhello\nEOF\nls", []Segment{
+			{Text: "cat <<'EOF'\nhello\nEOF", Join: "", Redirect: true},
+			{Text: "ls", Join: ";"},
+		}, false},
+		{"heredoc 终止行前缀不匹配", "cat <<'EOF'\nhello\nEOFX\nEOF", []Segment{{Text: "cat <<'EOF'\nhello\nEOFX\nEOF", Join: "", Redirect: true}}, false},
+		{"两个 heredoc 同行", "cat <<'A' <<'B'\nA\nB", []Segment{{Text: "cat <<'A' <<'B'\nA\nB", Join: "", Redirect: true}}, false},
+		{"here-string 不是 heredoc", "cat <<< 'EOF'", []Segment{{Text: "cat <<< 'EOF'", Join: "", Redirect: true}}, false},
+
+		// heredoc 失败 → 报错,整条降级为问(fail-safe)
+		{"heredoc 无引号定界符会展开", "cat <<EOF\nhello\nEOF", nil, true},
+		{"heredoc 终止行缺失", "cat <<'EOF'\nhello", nil, true},
+		{"heredoc 缺定界符不切失败按重定向", "cat <<; ls", []Segment{
+			{Text: "cat <<", Join: "", Redirect: true},
+			{Text: "ls", Join: ";"},
+		}, false},
+		{"heredoc 定界符引号未闭合", "cat <<'EOF\nhello\nEOF", nil, true},
+
 		// 切分失败 → 报错,调用方整条降级为问(fail-safe)
 		{"双引号未闭合", `"abc`, nil, true},
 		{"单引号未闭合", `'abc`, nil, true},

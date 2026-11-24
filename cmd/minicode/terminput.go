@@ -120,7 +120,7 @@ type inputParser struct {
 	lineHeld          bool
 	// 读剪贴板落文件的实现(测试注入;nil = 真实现 pasteImage)。放 parser 而非
 	// lineSource:PasteImage 在锁内跑,注入点要跟着锁走。
-	pasteImageFn func() (string, string, error)
+	pasteImageFn func() (path, ext, srcPath string, err error)
 
 	keyActions map[string]keyBehavior // #56:[keys] 规范键序列 → 行为;nil = 全默认
 }
@@ -483,6 +483,14 @@ func (p *inputParser) stepModal() (int, *inputEvent) {
 		if ev != nil && (ev.Kind == evEsc || ev.Kind == evCtrlC) {
 			return n, &inputEvent{Kind: evEsc}
 		}
+		// 导航类事件原样放行:dispatchPermission 靠 ↑↓←→ 移动选中项、
+		// Shift+Tab 交给 pickMode 切档。此前一律吞成 nil——弹窗里方向键
+		// 全无反应,只有 y / Esc / ⏎ 有效(实机 Ghostty 反馈)。
+		// 其余(粘贴标记、Alt 组合、Home/End 等编辑类)仍吞掉,不进缓冲。
+		switch evKindOf(ev) {
+		case evUp, evDown, evLeft, evRight, evShiftTab:
+			return n, ev
+		}
 		return n, nil
 	case b == '\r' || b == '\n':
 		if p.skipNL && b == '\n' {
@@ -505,6 +513,14 @@ func (p *inputParser) stepModal() (int, *inputEvent) {
 		}
 		return size, &inputEvent{Kind: evKey, Text: string(r)}
 	}
+}
+
+// evKindOf 取事件种类(nil 安全):switch 里判别用。
+func evKindOf(ev *inputEvent) evKind {
+	if ev == nil {
+		return -1
+	}
+	return ev.Kind
 }
 
 // utf8SeqLen 报告以 b 为首字节的 UTF-8 序列总长;非合法首字节返回 -1

@@ -489,13 +489,22 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 				if name, ok := s.box.TakeSelected(e.Text); ok {
 					text, display = name, name
 				}
-				s.box.Collapse(display) // 回显折叠为 chip(#40);落盘/模型仍拿完整原文
+				// 用户 2026-11-24 定:alt-screen 下提交不收框——agent 干活期间
+				// 输入框留在底部,可预打字(Claude Code 同形态);line-mode 维持 Collapse。
+				if s.box.InAlt() {
+					s.box.KeepBox(display) // 回显折叠为 chip(#40);落盘/模型仍拿完整原文
+				} else {
+					s.box.Collapse(display)
+				}
 			}
 			s.history.add(text)
 			s.histIdx = s.history.len()
 			s.histDraft = ""
 			if s.EnqueueIfRunning(text) { // #44C:忙时 Enter = 入队(不 steering),输入行清空
-				if s.box != nil {
+				if s.box != nil && s.box.IsActive() {
+					// 框常驻(用户 2026-11-24):入队后缓冲已清,重画空框
+					s.box.Redraw("", 0)
+				} else if s.box != nil {
 					s.box.ClearDraft()
 				}
 				continue

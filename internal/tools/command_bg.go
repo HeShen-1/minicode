@@ -172,6 +172,10 @@ func (b *BackgroundJobs) output(id int) (string, bool) {
 	return history.Truncate(fmt.Sprintf("[后台任务 #%d %s] %s\n%s", id, state, j.Command, strings.TrimRight(body, "\n"))), true
 }
 
+// Output 是 output 的导出形态:REPL 的后台任务注入(#65)在任务完成时
+// 读取同一份输出去组装注入消息——与 task_output 工具同一口径。
+func (b *BackgroundJobs) Output(id int) (string, bool) { return b.output(id) }
+
 // tailCombined 合并两个 collector 的最近 n 行,并标注来源(#48)。
 func tailCombined(out, errOut *streamCollector, n int) []string {
 	a, b := out.tail(n), errOut.tail(n)

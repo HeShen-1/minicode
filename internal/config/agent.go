@@ -19,6 +19,7 @@ type agentSpec struct {
 	APIRetries          *int     `toml:"api_retries"`                // #63:模型调用瞬时错误的重试次数;缺省 10,0 = 不重试
 	ToolOutputMaxLines  *int     `toml:"tool_output_max_lines"`      // 单个工具输出保留行数上限;缺省 50,下限 20
 	ToolOutputMaxChars  *int     `toml:"tool_output_max_chars"`      // 单个工具输出保留字符上限;缺省 4000,下限 1000
+	BackgroundNotify    *bool    `toml:"background_notify"`          // 后台任务完成即注入回合唤醒 agent;缺省 true
 }
 
 const (
@@ -104,9 +105,13 @@ func LoadAgent() (AgentSpec, error) {
 	if err != nil {
 		return AgentSpec{}, err
 	}
+	backgroundNotify := true
+	if fc.Agent.BackgroundNotify != nil {
+		backgroundNotify = *fc.Agent.BackgroundNotify
+	}
 	return AgentSpec{CommandTimeoutMS: timeout, TodoTool: todoTool, InteractiveExtra: extra,
 		InstructionsBudget: budget, ProjectInstructions: projectInstructions, CustomCommands: customCommands,
-		MaxTurns: maxTurns, APIRetries: apiRetries,
+		MaxTurns: maxTurns, APIRetries: apiRetries, BackgroundNotify: backgroundNotify,
 		ToolOutputMaxLines: outLines, ToolOutputMaxChars: outChars}, nil
 }
 
@@ -118,8 +123,9 @@ type AgentSpec struct {
 	InstructionsBudget  int
 	ProjectInstructions bool
 	CustomCommands      bool
-	MaxTurns            int // 每问轮数上限;0 = 不限轮,正数 = 到顶后最后一个模型轮收尾
-	APIRetries          int // 模型调用瞬时错误的重试次数;0 = 不重试
-	ToolOutputMaxLines  int // 单个工具输出保留行数上限(history.Truncate)
-	ToolOutputMaxChars  int // 单个工具输出保留字符上限(history.Truncate)
+	MaxTurns            int  // 每问轮数上限;0 = 不限轮,正数 = 到顶后最后一个模型轮收尾
+	APIRetries          int  // 模型调用瞬时错误的重试次数;0 = 不重试
+	ToolOutputMaxLines  int  // 单个工具输出保留行数上限(history.Truncate)
+	ToolOutputMaxChars  int  // 单个工具输出保留字符上限(history.Truncate)
+	BackgroundNotify    bool // 后台任务完成即注入一条回合唤醒 agent
 }

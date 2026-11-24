@@ -94,3 +94,72 @@ func TestAltComposerDrawAndCollapse(t *testing.T) {
 		t.Fatalf("CollapseQuiet 应回 transcript 当前行: %q", buf.String())
 	}
 }
+
+// KeepBox(用户 2026-11-24 定:提交后框留在屏上,agent 干活期间可预打字):
+// 回显进 transcript、框 active 保持、缓冲清空重画、层状态复位。
+func TestAltComposerKeepBox(t *testing.T) {
+	withTheme(t, theme.Plain())
+	var buf bytes.Buffer
+	b := newInputBox(&buf, func() int { return 80 })
+	b.alt = &altLayout{height: 30, width: 80}
+	b.trans = newTranscript(&buf, b.alt.regionTop(), b.alt.regionBottom())
+	b.DrawPrompt(theme.Plain(), "hello")
+	buf.Reset()
+	b.menuSel = 2
+	b.menuClosed = true
+	b.KeepBox("hello")
+	got := buf.String()
+	if !strings.Contains(ansi.Strip(got), "> hello\n") {
+		t.Fatalf("回显应打进 transcript: %q", got)
+	}
+	if !b.active {
+		t.Fatal("KeepBox 后框应保持 active")
+	}
+	if b.menuSel != 0 || b.menuClosed {
+		t.Fatal("KeepBox 应复位菜单层状态")
+	}
+	// 框仍在底部保留区(底对齐 28..30),且内容行为空(占位符)
+	if !strings.Contains(got, at(28, 1)) || !strings.Contains(got, at(30, 1)) {
+		t.Fatalf("空框应重画在底部保留区: %q", got)
+	}
+	if strings.Contains(ansi.Strip(got), "> hello\n│") {
+		t.Fatalf("框内不该残留已提交文本: %q", got)
+	}
+	// 后续 Redraw 可用(预打字)
+	buf.Reset()
+	b.Redraw("next", 4)
+	if !strings.Contains(buf.String(), "next") {
+		t.Fatalf("框常驻后应可继续重画: %q", buf.String())
+	}
+	// line-mode(alt==nil)退回 Collapse 语义
+	b2 := newInputBox(&buf, func() int { return 80 })
+	b2.DrawPrompt(theme.Plain(), "x")
+	b2.KeepBox("x")
+	if b2.active {
+		t.Fatal("line-mode KeepBox 应收框")
+	}
+}
+
+// 框常驻时队列预览随框重画(整区清行后不丢)。
+func TestAltQueueSurvivesRedraw(t *testing.T) {
+	withTheme(t, theme.Plain())
+	var buf bytes.Buffer
+	b := newInputBox(&buf, func() int { return 80 })
+	b.alt = &altLayout{height: 30, width: 80}
+	b.DrawPrompt(theme.Plain(), "")
+	buf.Reset()
+	b.ShowQueue([]string{"first", "second"}, 0)
+	if !strings.Contains(ansi.Strip(buf.String()), "队列") {
+		t.Fatalf("队列行应显示: %q", buf.String())
+	}
+	buf.Reset()
+	b.Redraw("typing", 6)
+	if !strings.Contains(ansi.Strip(buf.String()), "队列") {
+		t.Fatalf("重画框后队列行不应消失: %q", buf.String())
+	}
+	buf.Reset()
+	b.ShowQueue(nil, 0)
+	if strings.Contains(ansi.Strip(buf.String()), "队列") {
+		t.Fatalf("清队列后不该残留: %q", buf.String())
+	}
+}

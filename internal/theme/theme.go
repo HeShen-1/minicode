@@ -256,7 +256,7 @@ func Spectrum() Theme {
 		Placeholder:       "想做什么?",
 		MenuKeycapColor:   "#5CE0FF",
 		ExitLine:          "✦ bye",
-		ToolLine:          "  ⌁ {status} {name}({input}) → {preview} · {duration}",
+		ToolLine:          "  {status} {name}({input}) → {preview} · {duration}", // 状态圆 ◐ 独占行首:不再叠 ⌁ 闪电
 		ToolGlyphOk:       "✔",
 		ToolGlyphErr:      "✖",
 		ToolGlyphRun:      "◐",

@@ -16,6 +16,8 @@ import (
 	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/rivo/uniseg"
 
 	"github.com/HeShen-1/minicode/internal/theme"
 )
@@ -70,7 +72,9 @@ func Render(block string, th theme.Theme) string {
 		codeLang = ""
 	}
 
-	for _, line := range strings.Split(block, "\n") {
+	lines := strings.Split(block, "\n")
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
 		trimmed := strings.TrimSpace(line)
 
 		// 围栏码块:``` 开/关,内部原样(dim + 两空格缩进)
@@ -89,6 +93,19 @@ func Render(block string, th theme.Theme) string {
 			continue
 		}
 
+		// 表格(用户 2026-11-24 反馈"markdown 未渲染"):表头行 + 紧随的
+		// |---| 分隔行 + 若干数据行,整体按列宽对齐;分隔行画成横线。
+		// 必须整表一次排:列宽取决于全部行,逐行来不了。
+		if isTableLine(trimmed) && i+1 < len(lines) && isTableSep(lines[i+1]) {
+			j := i + 2
+			for j < len(lines) && isTableLine(strings.TrimSpace(lines[j])) {
+				j++
+			}
+			out = append(out, renderTable(lines[i:j], st)...)
+			i = j - 1
+			continue
+		}
+
 		switch {
 		case trimmed == "":
 			out = append(out, "")
@@ -104,8 +121,20 @@ func Render(block string, th theme.Theme) string {
 			}
 			out = append(out, h)
 		case isListItem(trimmed):
-			_, rest := splitListItem(trimmed)
-			out = append(out, "  "+st.bullet.Render("•")+" "+inline(rest, st))
+			marker, rest := splitListItem(trimmed)
+			prefix := "  " + st.bullet.Render("•") + " "
+			if marker != "-" && marker != "*" && marker != "+" { // 有序列表:保留编号(用户 2026-11-24 反馈"markdown 未渲染")
+				prefix = "  " + st.bullet.Render(marker) + " "
+			}
+			if task, ok := splitTask(rest); ok { // 任务列表:☐/☑ 代替 [ ]/[x]
+				box := "☐"
+				if task.done {
+					box = "☑"
+				}
+				prefix += st.bullet.Render(box) + " "
+				rest = task.text
+			}
+			out = append(out, prefix+inline(rest, st))
 		case strings.HasPrefix(trimmed, ">"):
 			rest := strings.TrimSpace(strings.TrimPrefix(trimmed, ">"))
 			out = append(out, "  "+st.quote.Render("│ "+inline(rest, st)))
@@ -201,6 +230,120 @@ func headingLevel(s string) (int, string) {
 func isListItem(s string) bool {
 	_, rest := splitListItem(s)
 	return rest != ""
+}
+
+// taskItem 任务列表项:- [ ] 待办 / - [x] 完成。
+type taskItem struct {
+	done bool
+	text string
+}
+
+// splitTask 识别 "[ ] xxx" / "[x] xxx"(大小写不敏感),不匹配返回 ok=false。
+func splitTask(s string) (taskItem, bool) {
+	if len(s) < 4 || s[0] != '[' || s[2] != ']' {
+		return taskItem{}, false
+	}
+	switch s[1] {
+	case ' ':
+		return taskItem{done: false, text: strings.TrimPrefix(s[3:], " ")}, true
+	case 'x', 'X':
+		return taskItem{done: true, text: strings.TrimPrefix(s[3:], " ")}, true
+	}
+	return taskItem{}, false
+}
+
+// isTableLine 表格行:以 | 开头、以 | 结尾(首尾空白已去)。
+func isTableLine(s string) bool {
+	return len(s) >= 2 && s[0] == '|' && s[len(s)-1] == '|'
+}
+
+// isTableSep 表格分隔行:|---|:---:| 之类,只含 -、:、| 与空白。
+func isTableSep(line string) bool {
+	s := strings.TrimSpace(line)
+	if !isTableLine(s) {
+		return false
+	}
+	return strings.Trim(s, "-:| ") == ""
+}
+
+// tableCells 拆一行表格的单元格:去首尾 |,按 | 切,每格去空白。
+func tableCells(line string) []string {
+	s := strings.TrimSpace(line)
+	s = strings.TrimPrefix(s, "|")
+	s = strings.TrimSuffix(s, "|")
+	parts := strings.Split(s, "|")
+	cells := make([]string, len(parts))
+	for i, p := range parts {
+		cells[i] = strings.TrimSpace(p)
+	}
+	return cells
+}
+
+// renderTable 整表对齐:算列宽(按显示宽度,CJK 占 2 列)→ 表头加粗 →
+// 分隔行画成 ─ 横线 → 数据行按列宽补空格。列间 " │ " 分隔。
+func renderTable(lines []string, st styles) []string {
+	rows := make([][]string, 0, len(lines)-1)
+	rows = append(rows, tableCells(lines[0])) // 表头
+	for _, l := range lines[2:] {             // 跳过分隔行
+		rows = append(rows, tableCells(l))
+	}
+	cols := 0
+	for _, r := range rows {
+		if len(r) > cols {
+			cols = len(r)
+		}
+	}
+	if cols == 0 {
+		return nil
+	}
+	// 先渲染每个单元格的行内标记,再按渲染后显示宽度对齐(样式序列零宽)。
+	rendered := make([][]string, len(rows))
+	for i, r := range rows {
+		rendered[i] = make([]string, cols)
+		for c := 0; c < cols; c++ {
+			txt := ""
+			if c < len(r) {
+				txt = inline(r[c], st)
+			}
+			if i == 0 {
+				txt = st.bold.Render(txt)
+			}
+			rendered[i][c] = txt
+		}
+	}
+	widths := make([]int, cols)
+	for _, r := range rendered {
+		for c, cell := range r {
+			if w := uniseg.StringWidth(ansi.Strip(cell)); w > widths[c] {
+				widths[c] = w
+			}
+		}
+	}
+	var out []string
+	for i, r := range rendered {
+		var sb strings.Builder
+		sb.WriteString("  ")
+		for c, cell := range r {
+			pad := widths[c] - uniseg.StringWidth(ansi.Strip(cell))
+			sb.WriteString(cell + strings.Repeat(" ", pad))
+			if c < cols-1 {
+				sb.WriteString(" │ ")
+			}
+		}
+		out = append(out, sb.String())
+		if i == 0 { // 表头下方横线:按列宽逐段画,视觉上与列对齐
+			var hr strings.Builder
+			hr.WriteString("  ")
+			for c := 0; c < cols; c++ {
+				hr.WriteString(st.hr.Render(strings.Repeat("─", widths[c])))
+				if c < cols-1 {
+					hr.WriteString("─┼─")
+				}
+			}
+			out = append(out, hr.String())
+		}
+	}
+	return out
 }
 
 func splitListItem(s string) (marker, rest string) {

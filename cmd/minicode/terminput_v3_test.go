@@ -177,6 +177,28 @@ func TestParserModalKeys(t *testing.T) {
 	}
 }
 
+// 方向键在权限模态里必须照常出事件(dispatchPermission 靠 evUp/evDown 移动
+// 选中项)。实机回归:stepModal 曾把 stepEscape 解析出的方向事件吞成 nil,
+// 弹窗里 ↑↓←→ 全无反应,只有 y / Esc / ⏎ 有效。
+func TestParserModalArrowKeys(t *testing.T) {
+	p := newInputParser()
+	p.SetModal(true)
+	for _, c := range []struct {
+		seq  string
+		kind evKind
+	}{
+		{"\x1b[A", evUp}, {"\x1b[B", evDown}, {"\x1b[C", evRight}, {"\x1b[D", evLeft},
+	} {
+		evs := p.feed([]byte(c.seq))
+		if len(evs) != 1 || evs[0].Kind != c.kind {
+			t.Errorf("模态里 %q 应出 %v, got %+v", c.seq, c.kind, evs)
+		}
+	}
+	if p.Text() != "" {
+		t.Fatalf("方向键不得进编辑缓冲, got %q", p.Text())
+	}
+}
+
 func TestParserCtrlOInBothModes(t *testing.T) {
 	for _, rich := range []bool{false, true} {
 		p := newInputParser()

@@ -794,6 +794,23 @@ func TestLoadAgentAPIRetries(t *testing.T) {
 	}
 }
 
+// [agent].background_notify(#65):后台任务完成即注入回合;缺省 true,可关。
+func TestLoadAgentBackgroundNotify(t *testing.T) {
+	writeToml(t, "[agent]\n")
+	spec, err := LoadAgent()
+	if err != nil || !spec.BackgroundNotify {
+		t.Fatalf("缺省应开启, got %+v err=%v", spec, err)
+	}
+	writeToml(t, "[agent]\nbackground_notify = false\n")
+	if spec, err = LoadAgent(); err != nil || spec.BackgroundNotify {
+		t.Fatalf("显式 false 应关闭, got %+v err=%v", spec, err)
+	}
+	writeToml(t, "[agent]\nbackground_notify = \"yes\"\n")
+	if _, err = LoadAgent(); err == nil {
+		t.Fatal("非布尔值应报错")
+	}
+}
+
 // [agent].interactive_extra_commands(评审 #17):追加交互黑名单可配;
 // 带空格的项点名报错(每项必须是单个命令名)。
 func TestLoadAgentInteractiveExtra(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	"context"
 	"fmt"
 	"io"
-
+	"os"
 	"strings"
 	"time"
 
@@ -93,6 +93,10 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		tools.WithCommandHooks(cmdHooks),
 		tools.WithInteractiveExtra(agentCfg.InteractiveExtra), // 评审 #17:交互黑名单配置口
 	)
+	// #65:后台任务完成即注入回合。非 TTY 时 hooks 不挂,注入器也随之关闭
+	// (newBgNotifier 的 enabled 条件与 hooks 同步)。
+	bgn := newBgNotifier(cmdRunner, agentCfg.BackgroundNotify && src.IsTTY())
+	cmdHooks.bgNotify = bgn
 	// toolset 工厂(#22):主 registry 与 task 子代理共用同一工厂——工具进工厂,
 	// 主会话与子代理两端同享(子代理侧 task 已剔除,禁止嵌套 spawn)。
 	toolset := func(gate *permission.Gate) []tools.Tool {
@@ -343,9 +347,13 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	}
 
 	pending := ""
+	var bgPending string // #65:待注入的后台任务结果;回合中收到时先攒着,收口后作为下一问
 	for {
 		var line string
-		if pending != "" { // #44C:回合结束自动取队头作为下一问,跳过等输入
+		injected := false
+		if bgPending != "" { // #65:后台任务完成注入优先于消息队列
+			line, bgPending, injected = bgPending, "", true
+		} else if pending != "" { // #44C:回合结束自动取队头作为下一问,跳过等输入
 			line, pending = pending, ""
 		} else {
 			// 回到等输入态只从这一个出口重绘(Review #12/#13)。框形态(#31)
@@ -386,6 +394,12 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 					}
 				}
 				continue
+			case <-bgn.C(): // #65:后台任务完成即注入:结果作为下一问,不等用户发消息
+				if msg, ok := bgn.take(); ok {
+					line, injected = msg, true
+				} else {
+					continue
+				}
 			case <-sig:
 				src.ClearBox() // 等待输入时 Ctrl-C:框退场不留残影
 				fmt.Fprintln(scr.writer(), "\n(已中断退出)")
@@ -454,7 +468,10 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			exitWithTasks()
 			return nil
 		}
-		if strings.HasPrefix(q, "/") { // 斜杠一律本地消化,绝不直接发给模型
+		if info, err := os.Stat(q); !injected && err == nil && !info.IsDir() && !strings.ContainsAny(q, " \t") {
+			// 用户粘贴了存在的文件路径(如 /home/u/x/a.go):当斜杠命令只会报错,转成 @引用交给模型。
+			q = "@" + q
+		} else if !injected && strings.HasPrefix(q, "/") { // 斜杠一律本地消化,绝不直接发给模型
 			runSlash(q, slash)
 			if quit {
 				exitWithTasks()
@@ -471,7 +488,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		// #44B:! shell 模式(空缓冲行首 !):不问权限直接跑,deny 规则照拒,审计照发。
 		// 仅 TTY:非 TTY 管道逐行照读、行为不变是硬验收项,管道里的 !cmd
 		// 只是一段给模型的文本,绝不能在本机执行(评审 P0)。
-		if shell.enabled && src.IsTTY() {
+		if !injected && shell.enabled && src.IsTTY() {
 			if cmd, isShell, repeat := parseShellLine(q, shell.last); isShell {
 				if repeat && cmd == "" {
 					fmt.Fprintln(scr.writer(), "(还没有可重复的 shell 命令)")
@@ -498,7 +515,13 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		}
 		// #44A:@ 引用展开(TTY/管道同一语义):附件正文进消息与事件流,模型收全文。
 		// #64:@ 引用指向图片时,消息里留占位文本,图片作为 image 块随 user 消息发出。
-		userText, atts := expandAtMessageCfg(q, base, uiCfg.AtAttachMax, atImageLoader(attachCfg))
+		var userText string
+		var atts []atAttachment
+		if injected { // #65:系统注入原样进历史,不走 @ 展开(输出里的 @ 会被误当引用)
+			userText = q
+		} else {
+			userText, atts = expandAtMessageCfg(q, base, uiCfg.AtAttachMax, atImageLoader(attachCfg))
+		}
 		var imageBlocks []llm.Block
 		for _, a := range atts {
 			if a.Image != nil {
@@ -569,6 +592,10 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				busy.Stop()
 				fmt.Fprintln(ttyOut, "\n(本轮已中断,可继续提问)")
 				finished = true
+			case <-bgn.C(): // #65:后台任务完成:不打断当前回合,记下待注入,收口后作为下一问
+				if msg, ok := bgn.take(); ok {
+					bgPending = msg
+				}
 			case <-sig: // 干活时按 Ctrl-C:取消本轮,等收尾,对话继续
 				src.CancelPermission()
 				cancel()
@@ -596,6 +623,12 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			}
 		}
 		src.SetRunning(false) // 本轮收口:Esc 回到普通编辑语义
+		// #65:回合最后一刻到达的完成信号(收口 select 已退出)在此兑现。
+		if bgPending == "" {
+			if msg, ok := bgn.take(); ok {
+				bgPending = msg
+			}
+		}
 		if bx != nil {
 			bx.ClearDraft() // 预打字草稿行收掉;parser 缓冲保留,下一轮接回(#38)
 		}
@@ -636,8 +669,10 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		printStatus(status)
 		nt.Bell("turn") // #46:回合完成响一次(key 去重,下一轮 ClearBell)
 		// #44C:回合结束自动消费队头(按序),队列本身不落盘。
-		if next, ok := src.DrainQueue(); ok {
-			pending = next
+		if bgPending == "" {
+			if next, ok := src.DrainQueue(); ok {
+				pending = next
+			}
 		}
 	}
 }

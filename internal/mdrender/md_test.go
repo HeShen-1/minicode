@@ -69,3 +69,51 @@ func TestRenderLeavesLoneMarkers(t *testing.T) {
 		t.Fatalf("孤立标记保留, got %q", out)
 	}
 }
+
+// 表格 / 有序列表编号 / 任务列表(用户 2026-11-24 反馈"markdown 未渲染"):
+// 三类高频结构此前原样落地,视觉上等于没渲染。
+func TestRenderTableOrderedListTask(t *testing.T) {
+	th := theme.Plain()
+	out := Render("| 名字 | 说明 |\n|---|---|\n| foo | 甲 |\n| bar | 乙 |", th)
+	if strings.Contains(out, "|---|") || strings.Contains(out, "| foo |") {
+		t.Fatalf("表格标记必须被吃掉, got %q", out)
+	}
+	lines := strings.Split(out, "\n")
+	if len(lines) != 4 {
+		t.Fatalf("表头 + 横线 + 2 数据行, got %d 行: %q", len(lines), out)
+	}
+	if !strings.Contains(lines[1], "───┼───") {
+		t.Fatalf("表头下应是横线分隔, got %q", lines[1])
+	}
+	// 列对齐:两个数据行的第二列起点必须相同
+	if c1, c2 := strings.Index(lines[2], "│"), strings.Index(lines[3], "│"); c1 != c2 {
+		t.Fatalf("列未对齐: %q vs %q", lines[2], lines[3])
+	}
+
+	out = Render("1. 第一步\n2. 第二步\n3. 第三步", th)
+	if !strings.Contains(ansi.Strip(out), "1. 第一步") || !strings.Contains(ansi.Strip(out), "3. 第三步") {
+		t.Fatalf("有序列表保留编号, got %q", out)
+	}
+	if strings.Contains(ansi.Strip(out), "• 第一步") {
+		t.Fatalf("有序列表不该画成 •, got %q", out)
+	}
+
+	out = Render("- [ ] 待办\n- [x] 已完成", th)
+	s := ansi.Strip(out)
+	if !strings.Contains(s, "☐ 待办") || !strings.Contains(s, "☑ 已完成") || strings.Contains(s, "[ ]") {
+		t.Fatalf("任务列表画成 ☐/☑, got %q", out)
+	}
+}
+
+// 表格单元格内含行内标记(粗体/行内码)时,对齐按显示宽度算,不被 SGR 序列干扰。
+func TestRenderTableCellInline(t *testing.T) {
+	out := Render("| a | b |\n|---|---|\n| `x` | **y** |", theme.Spectrum())
+	lines := strings.Split(out, "\n")
+	if len(lines) != 3 {
+		t.Fatalf("got %q", out)
+	}
+	l0, l2 := ansi.Strip(lines[0]), ansi.Strip(lines[2])
+	if c1, c2 := strings.Index(l0, "│"), strings.Index(l2, "│"); c1 != c2 {
+		t.Fatalf("含样式单元格列未对齐: %q vs %q", lines[0], lines[2])
+	}
+}
