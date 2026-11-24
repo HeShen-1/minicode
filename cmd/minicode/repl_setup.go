@@ -43,39 +43,59 @@ type replFrontend struct {
 	cleanups []func()
 }
 
+// setupOrCleanup 是「命名返回值 + defer 清理」装配模式的安全壳:body 失败时
+// 先对半成品 fe 跑 cleanup,再对外返回 (nil, err)。此前 repl_setup 里写成
+// `return nil, err` + `defer fe.close()`:命名返回值被 return nil 抹掉,defer
+// 对 nil 调 close() 直接 panic,把真正的配置错误(如非法主题名)吞成 SIGSEGV 栈。
+// 调用方拿到 fe==nil 即失败,不会持有已清理的半成品句柄。
+func setupOrCleanup[T any](body func() (T, error), cleanup func(T)) (T, error) {
+	fe, err := body()
+	if err != nil {
+		cleanup(fe)
+		var zero T
+		return zero, err
+	}
+	return fe, nil
+}
+
 // setupReplFrontend 装配前端并启动读循环(go src.run());任何失败都在
 // 内部执行已登记的清理(终端状态不留给调用方收拾),成功后清理责任移交
 // 调用方的 defer fe.close()。
-func setupReplFrontend(themeFlag string) (fe *replFrontend, err error) {
-	fe = &replFrontend{}
-	defer func() {
-		if err != nil {
+func setupReplFrontend(themeFlag string) (*replFrontend, error) {
+	return setupOrCleanup(func() (*replFrontend, error) { return setupReplFrontendBody(themeFlag) }, func(fe *replFrontend) {
+		if fe != nil {
 			fe.close()
 		}
-	}()
+	})
+}
+
+// setupReplFrontendBody 是装配本体:失败路径必须 `return fe, err`(不是 nil),
+// 否则外层 cleanup 拿不到 cleanups 还原终端。
+func setupReplFrontendBody(themeFlag string) (*replFrontend, error) {
+	fe := &replFrontend{}
 	config.LoadSecretEnv() // 必须在 Load 之前(secret.env 兜底终端缺的 env)
 	fe.base = config.BaseDir()
 	sel, err := config.Load()
 	if err != nil {
-		return nil, fmt.Errorf("provider 配置: %w", err)
+		return fe, fmt.Errorf("provider 配置: %w", err)
 	}
 	fe.sel = sel
 	agentCfg, err := config.LoadAgent() // [agent].api_retries 在构造模型之前就要
 	if err != nil {
-		return nil, fmt.Errorf("agent 配置: %w", err)
+		return fe, fmt.Errorf("agent 配置: %w", err)
 	}
 	fe.agentCfg = agentCfg
 	history.SetLimits(agentCfg.ToolOutputMaxLines, agentCfg.ToolOutputMaxChars) // 工具输出封顶口
 	cur, themes, err := config.LoadTheme(themeFlag)
 	ttyDefaultTheme := themeFlag == "" && config.ThemeKey() == "" // 未显式选择:TTY 默认进设计世界
 	if err != nil {
-		return nil, fmt.Errorf("主题配置: %w", err)
+		return fe, fmt.Errorf("主题配置: %w", err)
 	}
 	fe.cur, fe.themes = cur, themes
 	SetStatusTheme(cur)
 	model, err := llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL, sel.APIKeyEnv, llm.WithRetries(agentCfg.APIRetries))
 	if err != nil {
-		return nil, fmt.Errorf("provider 构造: %w", err)
+		return fe, fmt.Errorf("provider 构造: %w", err)
 	}
 	fe.model = model
 
@@ -93,7 +113,7 @@ func setupReplFrontend(themeFlag string) (fe *replFrontend, err error) {
 	// #56:[keys] 键位配置启动期校验并装进 parser(非法配置点名报错)。
 	keyActions, err := loadKeyActions()
 	if err != nil {
-		return nil, fmt.Errorf("键位配置: %w", err)
+		return fe, fmt.Errorf("键位配置: %w", err)
 	}
 	fe.src.parser.SetKeyActions(keyActions)
 	fe.scr.proto = fe.src.proto // #36:统一 teardown 关闭 paste/键盘协议
@@ -105,7 +125,7 @@ func setupReplFrontend(themeFlag string) (fe *replFrontend, err error) {
 	// 所以 [ui] 段在装配期先解一次。
 	uiCfg, uierr := config.LoadUI()
 	if uierr != nil {
-		return nil, fmt.Errorf("ui 配置: %w", uierr)
+		return fe, fmt.Errorf("ui 配置: %w", uierr)
 	}
 	fe.uiCfg = uiCfg
 	fe.src.SetExitGuard(time.Duration(uiCfg.ExitGuardMs) * time.Millisecond) // #41:两段式 Ctrl-C 窗口
