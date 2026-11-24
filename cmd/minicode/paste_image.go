@@ -4,7 +4,7 @@
 // Claude Code / OpenCode / pi 的做法一致:粘贴时读「系统」剪贴板,有图就落
 // 临时文件,消息里插文件引用——@ 引用链路(#64)负责送进模型。
 //
-// 探测顺序按平台:xclip(X11 / 带 X 的 WSL)或 wl-paste(Wayland)→ pngpaste(macOS)。
+// 探测顺序按平台:wl-paste 按类型逐个要(Wayland)、xclip(X11 / 带 X 的 WSL)→ pngpaste(macOS)。
 // 工具不存在 = 该路不可用,静默跳过;工具在但报错(SSH 远程、无图、
 // Wayland 掉了)同样静默——粘贴文本不能被剪贴板探测的噪音污染。失败只在
 // 用户显式按 Ctrl-V(paste_image 键)时提示一行。剪贴板读取有超时:远程
@@ -15,12 +15,15 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
+
+	"golang.org/x/image/bmp"
 
 	"github.com/HeShen-1/minicode/internal/attach"
 )
@@ -46,11 +49,33 @@ func clipboardImageTools(goos string) []imagePasteTool {
 		// wl-paste 与 xclip 都列上:Wayland 合成器常经 XWayland 暴露 xclip,
 		// 而 wl-paste 可能只吐 text/plain(剪贴板里是文件路径/文本)——
 		// 两条路按序试,谁先吐出图片魔数谁赢。没有的工具 LookPath 失败即跳过。
+		// wl-paste 按类型逐个要,而不是笼统的 `-t image`:合成器挑的是「offer 列表里
+		// 第一个匹配的」,微信等应用写入的是 BMP,笼统请求拿回 BMP,模型也不收。
+		// 先 PNG/JPEG,再退到 `image` 兜底(拿到 BMP 就转成 PNG)。
 		return []imagePasteTool{
+			{"wl-paste", []string{"-t", "image/png"}},
+			{"wl-paste", []string{"-t", "image/jpeg"}},
 			{"wl-paste", []string{"-t", "image"}},
 			{"xclip", []string{"-selection", "clipboard", "-t", "image/png", "-o"}},
 		}
 	}
+}
+
+// toPNG 把剪贴板给的 BMP(微信等应用写入的格式,模型不收)转成 PNG。
+// 只认 BMP:Go 标准库解码器表里没注册它,不 import 一份解码包 image.Decode 也认不出。
+func toPNG(data []byte) []byte {
+	if !bytes.HasPrefix(data, []byte("BM")) {
+		return nil
+	}
+	img, err := bmp.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil
+	}
+	return buf.Bytes()
 }
 
 var errNoClipboardImage = fmt.Errorf("剪贴板里没有图片")
@@ -77,6 +102,10 @@ func readClipboardImage(goos string, look func(string) (string, error)) ([]byte,
 		}
 		mime := attach.Sniff(data, "")
 		if mime == "" {
+			// BMP 等魔数不在 Sniff 名单里:解得开就转 PNG,解不开才是「不是图」。
+			if p := toPNG(data); p != nil {
+				return p, "png", nil
+			}
 			continue // 有字节但不是图(比如 xclip 返回了文件名文本):换下一条路
 		}
 		ext := strings.TrimPrefix(mime, "image/")

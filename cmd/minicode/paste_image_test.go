@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"image"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,18 +13,20 @@ import (
 	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/theme"
+	"golang.org/x/image/bmp"
 )
 
 // 剪贴板探测:按序试工具;有字节但不是图(文本路径)→ 换下一条;全失败 → errNoClipboardImage。
 func TestReadClipboardImageFallback(t *testing.T) {
 	png := []byte("\x89PNG\r\n\x1a\nxxxx")
 	jpg := []byte("\xff\xd8\xff\xe0xxxx")
+	bmp := testBMP(t)
 	cases := []struct {
 		name   string
 		tools  map[string][]byte // 工具名 → 输出(nil = 工具报错)
 		absent []string          // LookPath 找不到的
 		goos   string
-		want   []byte
+		want   []byte // 期望原样返回;nil 且 !fail = 期望转码后的 PNG
 		ext    string
 		fail   bool
 	}{
@@ -33,6 +36,9 @@ func TestReadClipboardImageFallback(t *testing.T) {
 		{name: "wl-paste 不在 → xclip", goos: "linux", absent: []string{"wl-paste"},
 			tools: map[string][]byte{"xclip": png}, want: png, ext: "png"},
 		{name: "全部失败", goos: "linux", tools: map[string][]byte{"wl-paste": nil, "xclip": nil}, fail: true},
+		// 微信写入的是 BMP:按类型的两条路都报错,`image` 兜底拿到 BMP → 转 PNG。
+		{name: "wl-paste 兜底拿到 BMP → 转 PNG", goos: "linux",
+			tools: map[string][]byte{"wl-paste|-t image/png": nil, "wl-paste|-t image/jpeg": nil, "wl-paste|-t image": bmp}, ext: "png"},
 		{name: "macOS pngpaste", goos: "darwin", tools: map[string][]byte{"pngpaste": png}, want: png, ext: "png"},
 		{name: "windows 不支持", goos: "windows", fail: true},
 	}
@@ -46,7 +52,10 @@ func TestReadClipboardImageFallback(t *testing.T) {
 				}
 				orig := runClipboardToolFn
 				runClipboardToolFn = func(tool imagePasteTool) ([]byte, error) {
-					out, ok := tc.tools[tool.name]
+					out, ok := tc.tools[tool.name+"|"+strings.Join(tool.args, " ")]
+					if !ok {
+						out, ok = tc.tools[tool.name]
+					}
 					if !ok || out == nil {
 						return nil, errors.New("exit status 1")
 					}
@@ -69,6 +78,12 @@ func TestReadClipboardImageFallback(t *testing.T) {
 					return
 				}
 				if err != nil || !bytes.Equal(data, tc.want) || ext != tc.ext {
+					if tc.want == nil && err == nil {
+						if ext != tc.ext || !bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) {
+							t.Fatalf("BMP 应转成 PNG: ext=%s head=%q", ext, data[:min(len(data), 8)])
+						}
+						return
+					}
 					t.Fatalf("got %q ext=%s err=%v, want %q ext=%s", data, ext, err, tc.want, tc.ext)
 				}
 			})
@@ -107,6 +122,17 @@ func TestPasteImageWritesFile(t *testing.T) {
 	if _, _, err := pasteImage(); !errors.Is(err, errNoClipboardImage) {
 		t.Fatalf("无图应原样透传错误: %v", err)
 	}
+}
+
+// testBMP 现编一张 2x2 的 BMP,模拟微信写入剪贴板的字节。
+func testBMP(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	var buf bytes.Buffer
+	if err := bmp.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }
 
 func itoa(n int) string {
