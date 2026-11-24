@@ -67,6 +67,7 @@ const (
 	evRedo                        // Alt+/:重做(#45)
 	evEditor                      // Ctrl+G:外部编辑器改写缓冲(#45)
 	evTodo                        // Ctrl+T:#47:todo 全屏面板
+	evPasteImage                  // 粘贴图片:读系统剪贴板落临时文件,插入 @ 引用(startPaste 探测或 Ctrl-V)
 )
 
 // inputEvent 是解析器的一个输出事件。Kind 判别,Text 只在部分事件有值。
@@ -75,6 +76,9 @@ type inputEvent struct {
 	Text    string // 事件主文本(evLine 为完整原文)
 	Display string // evLine 的折叠展示(chip 标签);空 = 同 Text
 	Lines   int    // evWheel:滚动行数(<0 上翻),其余种类为 0
+	// evLine 专用:提交行尚未定型(同批里前方有未派发的 evPasteImage,@ 引用
+	// 要先插进缓冲);dispatch 时经 parser.takeLine 取最终文本。
+	held bool
 }
 
 // pasteStart/pasteEnd 是 bracketed paste 的起止标记(xterm 约定)。
@@ -107,6 +111,16 @@ type inputParser struct {
 	modal   bool       // 权限模态:可打印键走 evKey,不进缓冲
 	search  *searchInput
 	foldMin int // #40:粘贴折叠阈值(<=0 关闭);0 值由 parser 默认补齐为 5
+
+	pasteImage string // [ui].paste_image:off|key|auto;auto 时每次粘贴开始先探剪贴板
+	// #64 图片粘贴:已产生、尚未派发的 evPasteImage 数 / 是否有提交行因此未定型。
+	// 解析整批在前、派发在后:同批里 Ctrl-V 或粘贴标记在 Enter 之前,派发时
+	// @ 引用才插进缓冲,enter() 不能提前把文本取走。见 takeLine。
+	pasteImagePending int
+	lineHeld          bool
+	// 读剪贴板落文件的实现(测试注入;nil = 真实现 pasteImage)。放 parser 而非
+	// lineSource:PasteImage 在锁内跑,注入点要跟着锁走。
+	pasteImageFn func() (string, string, error)
 
 	keyActions map[string]keyBehavior // #56:[keys] 规范键序列 → 行为;nil = 全默认
 }
@@ -261,6 +275,8 @@ func (p *inputParser) ctrlEvent(b byte) *inputEvent {
 		return &inputEvent{Kind: evUndo}
 	case 0x07: // Ctrl-G(#45):外部编辑器改写缓冲
 		return &inputEvent{Kind: evEditor}
+	case 0x16: // Ctrl-V:粘贴图片(默认键位;[keys] 可改绑,这里是未装键位表时的兜底)
+		return actionBehaviors["paste_image"](p)
 	case 0x04: // Ctrl-D:空行 = EOF,非空 = 删字(readline 语义)
 		if p.buf.Len() == 0 {
 			return &inputEvent{Kind: evEOF}
@@ -690,6 +706,10 @@ func (p *inputParser) enter() *inputEvent {
 		}
 		return &inputEvent{Kind: evEcho, Text: "\b \b\n"} // 行模式:抹掉 \ 再换行
 	}
+	if p.pasteImagePending > 0 { // 前方还有未派发的图片事件:缓冲留给它们插 @ 引用
+		p.lineHeld = true
+		return &inputEvent{Kind: evLine, held: true}
+	}
 	text := p.buf.Text()
 	display, _ := p.buf.View()
 	p.buf.Clear()
@@ -722,16 +742,6 @@ func (p *inputParser) newline() *inputEvent {
 	p.buf.Insert("\n")
 	return &inputEvent{Kind: evEcho, Text: "\n"}
 }
-
-// startPaste 进入粘贴态;标记后面的内容走 stepPaste。
-func (p *inputParser) startPaste() *inputEvent {
-	p.inPaste = true
-	return nil
-}
-
-// erase 删光标前一个 rune,并按其显示宽度构造回显抹除序列
-// (\b × w + 空格 × w + \b × w),中文双宽也抹干净。rich 模式由整框重画,
-// 不构造抹除字节。
 func (p *inputParser) erase() *inputEvent {
 	if p.buf.Cursor() == 0 {
 		return nil // 空缓冲/行首退格:no-op

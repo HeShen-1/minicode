@@ -64,6 +64,12 @@ var actionBehaviors = map[string]keyBehavior{
 	},
 	"page_up":   func(p *inputParser) *inputEvent { return &inputEvent{Kind: evPageUp} },
 	"page_down": func(p *inputParser) *inputEvent { return &inputEvent{Kind: evPageDown} },
+	"paste_image": func(p *inputParser) *inputEvent {
+		if p.pasteImage != config.PasteImageOff {
+			return p.pasteImageEvent("key") // Text=key:显式按键,失败要提示
+		}
+		return nil
+	},
 }
 
 // keyLabelSwap 一条 [keys] 改动的显示替换(默认标签 → 配置后标签)。

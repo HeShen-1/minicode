@@ -12,6 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/HeShen-1/minicode/internal/attach"
 	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/tools"
@@ -144,12 +145,18 @@ func expandAtMessageCfg(text, base string, maxBytes int, imgReader func(abs, rel
 	}
 	var atts []atAttachment
 	for _, ref := range refs {
-		// 沙箱红线(AGENTS.md:工具读写圈死沙箱根):@ 附件与 read_file 共用
-		// 同一判界(EvalSymlinks 防圈内链接指向圈外);越界视为不可读,
-		// 路径原样留给模型 —— 也堵住 @secret.env / @/etc/passwd 这类外泄。
-		path, err := tools.ResolveIn(base, ref.Path)
-		if err != nil {
-			continue
+		// 粘贴图片豁免沙箱判界:文件是用户自己按 Ctrl-V / 粘贴时由 minicode 写进
+		// 用户私有临时目录的(0700),不是模型能写的地方;@ 引用只是把它送进模型。
+		// 其余一切 @ 引用仍走 ResolveIn 圈死沙箱根。
+		path, err := resolvePastedImage(ref.Path)
+		if err != nil || path == "" {
+			// 沙箱红线(AGENTS.md:工具读写圈死沙箱根):@ 附件与 read_file 共用
+			// 同一判界(EvalSymlinks 防圈内链接指向圈外);越界视为不可读,
+			// 路径原样留给模型 —— 也堵住 @secret.env / @/etc/passwd 这类外泄。
+			path, err = tools.ResolveIn(base, ref.Path)
+			if err != nil {
+				continue
+			}
 		}
 		// 图片分支(#64):不读进字符串、不吃 at_attach_max_bytes(由 attach 的
 		// max_bytes/max_edge 管),行段对图片无意义、忽略。
@@ -198,6 +205,33 @@ func expandAtMessageCfg(text, base string, maxBytes int, imgReader func(abs, rel
 		b.WriteString("\n</附件>")
 	}
 	return b.String(), atts
+}
+
+// resolvePastedImage 判断 ref 是否指向粘贴图片目录内且是图片;是则返回解析后
+// 的绝对路径,否则返回 ""(调用方回落到沙箱判界)。只豁免粘贴目录本身:
+// EvalSymlinks 后必须仍在该目录内,`@/tmp/minicode-paste-uid/../../etc/passwd`
+// 这类穿越照旧被拒。
+func resolvePastedImage(ref string) (string, error) {
+	dir, err := pastedImagesDir()
+	if err != nil {
+		return "", err
+	}
+	if !attach.IsImagePath(ref) {
+		return "", nil
+	}
+	abs := ref
+	if !filepath.IsAbs(abs) {
+		return "", nil
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(dir, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("不在粘贴图片目录内")
+	}
+	return resolved, nil
 }
 
 // truncateRunes 按字节上限截头但不劈开 UTF-8(评审 P1):中文文件按

@@ -3,7 +3,10 @@
 // 配置口应该落在这里,不再往主文件里堆。
 package config
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // uiSpec 是 [ui] 段(#33):终端外观杂项的配置口(配置即产品)。
 type uiSpec struct {
@@ -20,7 +23,15 @@ type uiSpec struct {
 	TaskProgress   *bool  `toml:"task_progress"`        // #49:子代理实时进度块;nil/true=开
 	EscEscUndo     *bool  `toml:"esc_esc_undo"`         // #58:空闲空缓冲双 Esc 撤销;nil/true=开
 	ThemeAuto      *bool  `toml:"theme_auto"`           // #56:未显式选主题时 OSC 11 探测亮暗;nil/true=开
+	PasteImage     string `toml:"paste_image"`          // 图片粘贴:off|key|auto;空=auto(每次粘贴探一次剪贴板)
 }
+
+// PasteImage* 是 [ui].paste_image 的三个档位。
+const (
+	PasteImageOff  = "off"  // 不读系统剪贴板(远程/SSH 或无剪贴板工具时选它)
+	PasteImageKey  = "key"  // 只在按 paste_image 键(默认 Ctrl-V)时读
+	PasteImageAuto = "auto" // 每次粘贴开始时顺带探一次剪贴板,有图就贴图
+)
 
 // DefaultPasteFoldMin 粘贴折叠默认行数(#40):配置缺省时的阈值。
 const DefaultPasteFoldMin = 5
@@ -90,6 +101,13 @@ func LoadUI() (UISpec, error) {
 	if fc.UI.ThemeAuto != nil {
 		themeAuto = *fc.UI.ThemeAuto
 	}
+	pasteImage := strings.TrimSpace(strings.ToLower(fc.UI.PasteImage))
+	if pasteImage == "" {
+		pasteImage = PasteImageAuto
+	}
+	if pasteImage != PasteImageOff && pasteImage != PasteImageKey && pasteImage != PasteImageAuto {
+		return UISpec{}, fmt.Errorf("ui.paste_image 只能是 off|key|auto( got %q)", fc.UI.PasteImage)
+	}
 	return UISpec{
 		ContextWindow:  fc.UI.ContextWindow,
 		ResizeDebounce: fc.UI.ResizeDebounce,
@@ -104,6 +122,7 @@ func LoadUI() (UISpec, error) {
 		TaskProgress:   taskProgress,
 		EscEscUndo:     escEscUndo,
 		ThemeAuto:      themeAuto,
+		PasteImage:     pasteImage,
 	}, nil
 }
 
@@ -122,6 +141,7 @@ type UISpec struct {
 	TaskProgress   bool
 	EscEscUndo     bool
 	ThemeAuto      bool
+	PasteImage     string // off|key|auto
 }
 
 // DefaultAtAttachMaxBytes 单附件默认上限(#44A)。

@@ -168,6 +168,13 @@ func (s *lineSource) SetPasteFoldMin(n int) {
 	s.parser.SetPasteFoldMin(n)
 }
 
+// SetPasteImage 注入 [ui].paste_image 档位(off|key|auto)。启动装配期调用。
+func (s *lineSource) SetPasteImage(mode string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.parser.SetPasteImage(mode)
+}
+
 // IsRunning 报告 agent 是否正在干活(#38):预打字据此走输入框草稿区而非 transcript。
 func (s *lineSource) IsRunning() bool {
 	s.mu.Lock()
@@ -469,8 +476,12 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 					continue
 				}
 			}
-			text := e.Text
-			display := e.Display
+			text, display := e.Text, e.Display
+			if e.held { // #64:同批前方有图片事件,@ 引用已插进缓冲,这时才定型
+				s.mu.Lock()
+				text, display = s.parser.takeLine()
+				s.mu.Unlock()
+			}
 			if display == "" {
 				display = text
 			}
@@ -602,6 +613,9 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 			case s.todos <- struct{}{}:
 			default:
 			}
+		case evPasteImage: // 粘贴图片:读系统剪贴板(见 linesource_paste_image.go)
+			s.disarmExit()
+			s.handlePasteImage(e)
 		case evTab: // 斜杠补全(#31 实机反馈):就地改缓冲并整框重画;
 			// 不在命令上下文时是 no-op——制表符永远不进缓冲。
 			// 公共前缀=已敲内容时,继续 Tab 在候选间循环到全名(#33 实机反馈)。

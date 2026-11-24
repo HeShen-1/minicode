@@ -39,6 +39,7 @@ var Actions = []Action{
 	{"end", "end", "End"},
 	{"page_up", "pageup", "PageUp"},
 	{"page_down", "pagedown", "PageDown"},
+	{"paste_image", "ctrl+v", "Ctrl-V"},
 }
 
 // FixedSpecs 保留给模态/取消/退出的键,不接受 [keys] 覆盖。
