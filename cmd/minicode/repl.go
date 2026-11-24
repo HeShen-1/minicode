@@ -98,6 +98,14 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	toolset := func(gate *permission.Gate) []tools.Tool {
 		return toolsetList(base, gate, reads, cmdRunner)
 	}
+	// #64:图片附件。read_file 遇图走注入的读取器(占位文本 + image 块),
+	// @ 引用遇图由 expandAtMessage 展开成 image 块;[attachments] 配置口
+	// 非法即启动失败(配置即产品,不静默吞)。
+	attachCfg, err := config.LoadAttachments()
+	if err != nil {
+		return fmt.Errorf("attachments 配置: %w", err)
+	}
+	tools.SetImageReader(makeImageReader(attachCfg))
 	// 会话事件流(#16):首问落盘,一会话一 JSONL,append-only。
 	// 每个事件都 fsync,进程崩溃不丢已写入历史;落盘失败只停用记录,不影响会话。
 	// 提前建 recorder:task 子代理的血缘(parent_session_id)取自父会话文件。
@@ -489,14 +497,18 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			}
 		}
 		// #44A:@ 引用展开(TTY/管道同一语义):附件正文进消息与事件流,模型收全文。
-		userText, _ := expandAtMessage(q, base, uiCfg.AtAttachMax)
+		// #64:@ 引用指向图片时,消息里留占位文本,图片作为 image 块随 user 消息发出。
+		userText, atts := expandAtMessageCfg(q, base, uiCfg.AtAttachMax, atImageLoader(attachCfg))
+		var imageBlocks []llm.Block
+		for _, a := range atts {
+			if a.Image != nil {
+				imageBlocks = append(imageBlocks, llm.Block{Type: llm.BlockImage, Text: a.Content, Image: a.Image})
+			}
+		}
 		// #51:提问前压入撤销快照;新问清空 redo 栈(队列里的待处理项不受影响)。
 		rwc.push()
 		rec.Open(meta, userText) // 首问定文件名并写 session_meta;后续调用是 no-op
-		userMsg := llm.Message{
-			Role:   "user",
-			Blocks: []llm.Block{{Type: llm.BlockText, Text: userText}},
-		}
+		userMsg := llm.Message{Role: "user", Blocks: append([]llm.Block{{Type: llm.BlockText, Text: userText}}, imageBlocks...)}
 		messages = append(messages, userMsg)
 		rec.Message(userMsg) // IR 消息原样内嵌进事件行
 

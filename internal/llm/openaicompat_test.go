@@ -15,6 +15,7 @@ import (
 type capturedChat struct {
 	Path string
 	Auth string
+	Raw  string // 原始请求体(字节级断言用,#64)
 	Body map[string]any
 }
 
@@ -26,6 +27,7 @@ func newFakeOpenAI(t *testing.T, response string) (*httptest.Server, *capturedCh
 		raw, _ := io.ReadAll(r.Body)
 		cap.Path = r.URL.Path
 		cap.Auth = r.Header.Get("Authorization")
+		cap.Raw = string(raw)
 		_ = json.Unmarshal(raw, &cap.Body)
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(response))

@@ -129,8 +129,22 @@ Linux 终端支持逐键编辑。终端高度足够且主题带输入框时，�
 | 检查工具结果 | 富主题固定布局里用 `Ctrl+O` 查看工具详情，写入和编辑操作可以查看 diff |
 | 打断或撤销 | 工作中可用 `Esc` 或 `Ctrl+C` 中断当前任务。空闲且输入为空时连续按两次 `Esc` 可撤销最近一次提问 |
 | 引用文件 | 在提问中输入 `@path` 或 `@path#L20-45`，把文件或指定行段附到本次请求 |
+| 让模型看图 | `@shot.png`，或让它 `read_file` 一个图片文件（png / jpg / jpeg / gif / webp / svg）。模型收到的是图片本身，不是文本 |
 
 `[ui]` 控制界面行为。`resize_debounce_ms` 默认 50 毫秒，`0` 使用默认值。`task_progress`、`esc_esc_undo`、`theme_auto` 默认开启。`context_window` 可覆盖底栏用于显示上下文占用的 token 容量，GLM 的内置显示值为 1,000,000。
+
+`[attachments]` 控制图片附件。默认开启：长边超过 2000 像素自动等比缩小，单图超过 4.5MB 或无法处理时改为占位文本，SVG 经本机的 `rsvg-convert` / `inkscape` / ImageMagick 转成 PNG（未安装则占位）。两种协议都支持：anthropic 协议发 `image` 块，openai-compat 发 `image_url` data URL。图片随会话 JSONL 落盘，`--resume` 后模型仍能看到。
+
+```toml
+[attachments]
+enabled = true          # false = 图片只给占位文案，不送给模型
+max_edge = 2000         # 长边像素上限，0 = 默认
+max_bytes = 4500000     # 处理后单图上限，超出改占位
+jpeg_quality = 80       # 需要转码时的 JPEG 质量（PNG 保持 PNG）
+auto_resize = true      # false = 超限不缩放，直接占位
+svg_to_png = true       # false = SVG 占位
+formats = "png,jpg,jpeg,gif,webp,svg"  # 允许的扩展名白名单
+```
 
 用 `[keys]` 把一个动作绑定到一个可用键位。例如，将工具详情改到 `Alt+O`。
 

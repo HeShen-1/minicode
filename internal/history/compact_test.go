@@ -122,3 +122,46 @@ func TestMaybeCompactEmitsEventAtReplaceSite(t *testing.T) {
 		t.Fatalf("failed compaction → no event, got %d", quietFail.calls)
 	}
 }
+
+// #64:图片按视觉 token 估成本,不按 base64 长度;尺寸未知按 1000x1000;封顶 20000。
+func TestCompactImageCost(t *testing.T) {
+	small := CompactImageCost(&llm.ImageData{Width: 100, Height: 100})
+	if small != 100*100/750*4 {
+		t.Fatalf("100x100 → %d, got %d", 100*100/750*4, small)
+	}
+	if unknown := CompactImageCost(&llm.ImageData{}); unknown != 1000*1000/750*4 {
+		t.Fatalf("unknown size → %d, got %d", 1000*1000/750*4, unknown)
+	}
+	if big := CompactImageCost(&llm.ImageData{Width: 4000, Height: 4000}); big != 20000 {
+		t.Fatalf("cap 20000, got %d", big)
+	}
+}
+
+// #64:带图历史计入压缩账本(此前只看文本,满图会话永不压缩)。
+// 成本按视觉 token 估:3MB base64 的小图不触发;两张 2000px 大图(各 ~21K 封顶 20K)触发。
+func TestMaybeCompactCountsImages(t *testing.T) {
+	big := "[image: a.png]"
+	mk := func(w, h int) []llm.Message {
+		return []llm.Message{
+			{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "问"}}},
+			{Role: "assistant", Blocks: []llm.Block{{Type: llm.BlockText, Text: "答"}}},
+			{Role: "user", Blocks: []llm.Block{
+				{Type: llm.BlockText, Text: "x"},
+				{Type: llm.BlockImage, Text: big, Image: &llm.ImageData{Width: w, Height: h, Base64: strings.Repeat("A", 3_000_000)}},
+			}},
+		}
+	}
+	var sb strings.Builder
+	msgs := mk(10, 10)
+	MaybeCompact(context.Background(), fakeModel{text: "摘要"}, &msgs, &sb, nil)
+	if sb.Len() != 0 || len(msgs) != 3 {
+		t.Fatalf("小图(即便 base64 3MB)不应触发压缩, out=%q", sb.String())
+	}
+	sb.Reset()
+	msgs = mk(2000, 2000)
+	msgs = append(msgs, mk(2000, 2000)[2:]...) // 两张大图 → 2×20000 超阈值
+	MaybeCompact(context.Background(), fakeModel{text: "摘要"}, &msgs, &sb, nil)
+	if !strings.Contains(sb.String(), "[compact]") {
+		t.Fatalf("两张大图应触发压缩, out=%q", sb.String())
+	}
+}

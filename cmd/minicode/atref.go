@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/HeShen-1/minicode/internal/config"
+	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/tools"
 )
 
@@ -113,15 +114,27 @@ func atoiPositive(s string) (int, bool) {
 
 // atAttachment 是一处成功展开的附件。Found=false 的引用(文件不存在/不可读)
 // 不进附件表,路径原样留给模型。
+// Image 非 nil(#64):该附件是图片,Content 是给模型/会话流的占位文案,
+// 真正的图作为 BlockImage 随 user 消息发出。
 type atAttachment struct {
 	Ref       atRef
 	Content   string
 	Truncated bool
 	Total     int // 原文总字节数(截断前)
+	Image     *llm.ImageData
 }
 
 // expandAtMessage 把文本里的 @ 引用展开成附件注入消息。无附件时原文逐字节不变。
+// 图片按文本读(attachments 关闭形态,旧测试与调用方的既定行为);
+// 开了 [attachments] 的 REPL 走 expandAtMessageCfg。
 func expandAtMessage(text, base string, maxBytes int) (string, []atAttachment) {
+	return expandAtMessageCfg(text, base, maxBytes, nil)
+}
+
+// expandAtMessageCfg 是 expandAtMessage 的图片感知版(#64):imgReader 非 nil 且
+// 引用是图片时,附件不塞二进制正文,改为占位文案 + ImageData;imgReader 返回
+// img=nil 时把它的占位文案(含失败原因)当附件正文,模型知道「有图但看不了」。
+func expandAtMessageCfg(text, base string, maxBytes int, imgReader func(abs, rel string) (string, *llm.ImageData)) (string, []atAttachment) {
 	refs := parseAtRefs(text)
 	if len(refs) == 0 {
 		return text, nil
@@ -136,6 +149,16 @@ func expandAtMessage(text, base string, maxBytes int) (string, []atAttachment) {
 		// 路径原样留给模型 —— 也堵住 @secret.env / @/etc/passwd 这类外泄。
 		path, err := tools.ResolveIn(base, ref.Path)
 		if err != nil {
+			continue
+		}
+		// 图片分支(#64):不读进字符串、不吃 at_attach_max_bytes(由 attach 的
+		// max_bytes/max_edge 管),行段对图片无意义、忽略。
+		if imgReader != nil && tools.IsImagePath(ref.Path) {
+			if _, statErr := os.Stat(path); statErr != nil {
+				continue
+			}
+			placeholder, img := imgReader(path, ref.Path)
+			atts = append(atts, atAttachment{Ref: ref, Content: placeholder, Image: img})
 			continue
 		}
 		data, err := os.ReadFile(path)

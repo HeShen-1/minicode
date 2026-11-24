@@ -245,8 +245,9 @@ type fileConfig struct {
 	Agent           agentSpec               `toml:"agent"`
 	Themes          map[string]themeSpec    `toml:"themes"`
 	UI              uiSpec                  `toml:"ui"`
-	Keys            map[string]string       `toml:"keys"` // #56:action = "ctrl+j"
-	MCP             map[string]any          `toml:"mcp"`  // #57:[mcp] allow + [mcp.<name>] 段;严格校验在 LoadMCP
+	Keys            map[string]string       `toml:"keys"`        // #56:action = "ctrl+j"
+	MCP             map[string]any          `toml:"mcp"`         // #57:[mcp] allow + [mcp.<name>] 段;严格校验在 LoadMCP
+	Attachments     attachmentsSpec         `toml:"attachments"` // #64:图片附件(开关/缩放/格式/SVG)
 }
 
 // permissionsSpec 是 [permissions] 段:命令前缀规则与禁写 glob(#17)。
@@ -375,7 +376,7 @@ func loadFile() (fileConfig, error) {
 		}
 		if len(keys) > 0 {
 			return fileConfig{}, fmt.Errorf(
-				"%s: 未知配置字段: %s(合法字段: default_provider / provider.<name>.protocol|base_url_env|api_key_env|model / permissions.allow_commands|deny_commands|protect_paths / agent.command_timeout_ms|todo_tool|instructions_budget|project_instructions|custom_commands|interactive_extra_commands|max_turns|api_retries|tool_output_max_lines|tool_output_max_chars / theme / themes.<name> 的 base|light|colors.*|banner|banner_gradient|prompt|answer|exit_line|input_frame|placeholder|input_label|tool_line|turn_line|status_segments|status_sep|status_label_color|status_value_color|diff_add|diff_del|diff_context|diff_hunk|diff_lineno|diff_linenoe|syntax_keyword|syntax_string|syntax_comment|selection / keys.<action> / ui.context_window|resize_debounce_ms|exit_guard_ms|paste_fold_min_lines|show_key_hints|at_attach_max_bytes|bang_shell|set_title|bell|hyperlinks|task_progress|esc_esc_undo|theme_auto)",
+				"%s: 未知配置字段: %s(合法字段: default_provider / provider.<name>.protocol|base_url_env|api_key_env|model / permissions.allow_commands|deny_commands|protect_paths / agent.command_timeout_ms|todo_tool|instructions_budget|project_instructions|custom_commands|interactive_extra_commands|max_turns|api_retries|tool_output_max_lines|tool_output_max_chars / theme / themes.<name> 的 base|light|colors.*|banner|banner_gradient|prompt|answer|exit_line|input_frame|placeholder|input_label|tool_line|turn_line|status_segments|status_sep|status_label_color|status_value_color|diff_add|diff_del|diff_context|diff_hunk|diff_lineno|diff_linenoe|syntax_keyword|syntax_string|syntax_comment|selection / keys.<action> / ui.context_window|resize_debounce_ms|exit_guard_ms|paste_fold_min_lines|show_key_hints|at_attach_max_bytes|bang_shell|set_title|bell|hyperlinks|task_progress|esc_esc_undo|theme_auto / attachments.enabled|max_bytes|max_edge|jpeg_quality|auto_resize|svg_to_png|formats)",
 				ConfigPath(), strings.Join(keys, ", "))
 		}
 	}

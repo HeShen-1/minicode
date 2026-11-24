@@ -204,11 +204,15 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 			}
 			var output string
 			var isErr bool
+			var extra []llm.Block // 附属块(#64):read_file 读图时的 image 块
 			if decision == PlanReject {
 				output = "用户拒绝了计划,未执行。计划内容:\n" + planTodoText(tc.Input)
 				isErr = true
 			} else {
-				output, isErr = a.Tools.Run(ctx, tc.Name, tc.Input)
+				var blocks []llm.Block
+				blocks, isErr = a.Tools.RunBlocks(ctx, tc.Name, tc.Input)
+				output = blocks[0].Text
+				extra = blocks[1:]
 			}
 			duration := time.Since(start)
 			preview := output
@@ -226,6 +230,11 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 			um.Blocks = append(um.Blocks, llm.Block{
 				Type: llm.BlockToolResult, ID: tc.ID, Text: output, IsError: isErr,
 			})
+			// 附属图块紧跟其后、同一 ID:适配器据此内嵌/挪位(#64)
+			for _, eb := range extra {
+				eb.ID = tc.ID
+				um.Blocks = append(um.Blocks, eb)
+			}
 		}
 		*messages = append(*messages, um) // 所有 tool_result 同一条 user 消息
 		if a.Events != nil {

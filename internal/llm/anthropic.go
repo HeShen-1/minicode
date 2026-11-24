@@ -260,18 +260,35 @@ func (a *anthropicStreamAcc) finish() []StreamEvent {
 // toSDKMessages 把 IR 历史转成 SDK 参数:assistant 的 tool_call →
 // NewToolUseBlock;我们的 tool_result → NewToolResultBlock(ID 必须与
 // tool_call 对应,且全部结果放同一条 user 消息——API 要求)。
+// image 块(#64):user 消息里 → 独立 image 块;紧跟 tool_result 的 image
+// (read_file 读图)→ 内嵌进该 tool_result 的 content(GLM 中转实测透传,#64 评论 2)。
 func toSDKMessages(msgs []Message) []anthropic.MessageParam {
 	out := make([]anthropic.MessageParam, 0, len(msgs))
 	for _, m := range msgs {
 		var blocks []anthropic.ContentBlockParamUnion
-		for _, b := range m.Blocks {
+		for i, b := range m.Blocks {
 			switch b.Type {
 			case BlockText:
 				blocks = append(blocks, anthropic.NewTextBlock(b.Text))
+			case BlockImage:
+				// ID 非空的 image 是前一 tool_result 的附属图,已内嵌进该结果
+				if b.ID != "" && i > 0 && m.Blocks[i-1].Type == BlockToolResult {
+					continue
+				}
+				blocks = append(blocks, imageBlockParam(b.Image))
 			case BlockToolCall:
 				blocks = append(blocks, anthropic.NewToolUseBlock(b.ID, b.Input, b.Name))
 			case BlockToolResult:
-				blocks = append(blocks, anthropic.NewToolResultBlock(b.ID, b.Text, b.IsError))
+				tr := anthropic.ToolResultBlockParam{
+					ToolUseID: b.ID,
+					Content:   []anthropic.ToolResultBlockParamContentUnion{{OfText: &anthropic.TextBlockParam{Text: b.Text}}},
+					IsError:   anthropic.Bool(b.IsError),
+				}
+				// 紧随其后、ID 相同的 image 块(read_file 读图)内嵌进本结果
+				for j := i + 1; j < len(m.Blocks) && m.Blocks[j].Type == BlockImage && m.Blocks[j].ID == b.ID; j++ {
+					tr.Content = append(tr.Content, anthropic.ToolResultBlockParamContentUnion{OfImage: imageSourceParam(m.Blocks[j].Image)})
+				}
+				blocks = append(blocks, anthropic.ContentBlockParamUnion{OfToolResult: &tr})
 			}
 		}
 		if m.Role == "assistant" {
@@ -281,4 +298,19 @@ func toSDKMessages(msgs []Message) []anthropic.MessageParam {
 		}
 	}
 	return out
+}
+
+// imageSourceParam → ImageBlockParam(source=base64)。MIME 原样透传:
+// 进 IR 之前 attach 已把 SVG 等协议不收的格式转成 PNG(GLM 1210,#64)。
+func imageSourceParam(img *ImageData) *anthropic.ImageBlockParam {
+	return &anthropic.ImageBlockParam{
+		Source: anthropic.ImageBlockParamSourceUnion{OfBase64: &anthropic.Base64ImageSourceParam{
+			MediaType: anthropic.Base64ImageSourceMediaType(img.MIME),
+			Data:      img.Base64,
+		}},
+	}
+}
+
+func imageBlockParam(img *ImageData) anthropic.ContentBlockParamUnion {
+	return anthropic.ContentBlockParamUnion{OfImage: imageSourceParam(img)}
 }

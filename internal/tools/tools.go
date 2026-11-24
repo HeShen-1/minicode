@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/permission"
 )
 
@@ -20,6 +21,7 @@ type Tool struct {
 	Properties  map[string]any // JSON Schema properties
 	Required    []string
 	Run         func(ctx context.Context, input map[string]any) (string, bool)
+	RunRich     RichRun // 可选(#64):带附属块的结果;nil = 只有 Run
 }
 
 // Registry 按名字分发工具调用;order 保住注册顺序(日志与测试稳定)。
@@ -59,4 +61,33 @@ func (r *Registry) Run(ctx context.Context, name string, input map[string]any) (
 		}
 	}()
 	return t.Run(ctx, input)
+}
+
+// RunRich 是 Tool 的可选扩展(#64):结果除文本外还带附属块(read_file 读图 →
+// image 块)。返回块里 Type=tool_result 的语义由 agent 转成 IR:首块文本即
+// tool_result 文本,其余 Type=image 的块 ID 留空,agent 回填为本次调用 id,
+// 适配器据 ID 把图内嵌进 tool_result(anthropic)或挪进后续 user 消息(openai)。
+// nil 或返回空 → 走 Run,行为不变。
+type RichRun func(ctx context.Context, input map[string]any) (extra []llm.Block, isErr bool)
+
+// RunBlocks 执行一次工具调用,返回完整结果块:首块是 tool_result 的文本,
+// 之后是附属块(image)。工具无 RunRich 时结果只有文本块(与 Run 完全等价)。
+func (r *Registry) RunBlocks(ctx context.Context, name string, input map[string]any) (blocks []llm.Block, isErr bool) {
+	t, ok := r.byName[name]
+	if !ok {
+		return []llm.Block{{Type: llm.BlockText, Text: fmt.Sprintf("错误: 未知工具 %s", name)}}, true
+	}
+	defer func() {
+		if rec := recover(); rec != nil {
+			blocks, isErr = []llm.Block{{Type: llm.BlockText, Text: fmt.Sprintf("错误: 工具 panic: %v", rec)}}, true
+		}
+	}()
+	if t.RunRich != nil {
+		if extra, err := t.RunRich(ctx, input); len(extra) > 0 {
+			return extra, err
+		}
+		// 返回空块(该路径不是图片)→ 回落普通 Run
+	}
+	text, isErr := t.Run(ctx, input)
+	return []llm.Block{{Type: llm.BlockText, Text: text}}, isErr
 }

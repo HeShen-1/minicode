@@ -42,11 +42,15 @@ func NewOpenAICompat(model, baseURL, apiKeyEnv string) *OpenAICompatModel {
 // ===== 请求形状(chat.completion 的最小集合)=====
 
 // chatMessage 同时覆盖四种角色:system/user(文本)、assistant(文本+tool_calls)、
-// tool(回传,tool_call_id 必须对应)。Content omitempty:assistant 只带 tool_calls
-// 时 content 缺省,是 OpenAI 协议的合法形状。
+// tool(回传,tool_call_id 必须对应)。Content 是 RawMessage(#64):纯文本时
+// 序列化为 JSON 字符串(与此前 string 字段逐字节一致);user 消息含图时是
+// OpenAI 标准的 parts 数组 [{type:"text"},{type:"image_url"}]。assistant 只带
+// tool_calls 时 content 缺省,是 OpenAI 协议的合法形状。
+// role=tool 的消息 OpenAI 协议不收图片:read_file 读图时图片块挪进紧随其后的
+// 一条 user 消息(OpenAI 官方推荐做法),tool_call_id 留在 ImageBlockID 备查。
 type chatMessage struct {
 	Role       string            `json:"role"`
-	Content    string            `json:"content,omitempty"`
+	Content    json.RawMessage   `json:"content,omitempty"`
 	ToolCalls  []chatToolCallReq `json:"tool_calls,omitempty"`
 	ToolCallID string            `json:"tool_call_id,omitempty"`
 }
@@ -60,6 +64,48 @@ type chatToolCallReq struct {
 type chatToolCallFunc struct {
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"` // OpenAI 协议:参数是 JSON 字符串,不是对象
+}
+
+// chatContentPart 是 user 多模态消息的一个 part:text 或 image_url(data URL)。
+type chatContentPart struct {
+	Type     string        `json:"type"` // "text" | "image_url"
+	Text     string        `json:"text,omitempty"`
+	ImageURL *chatImageURL `json:"image_url,omitempty"`
+}
+
+type chatImageURL struct {
+	URL string `json:"url"` // data:{mime};base64,{data}
+}
+
+// chatContent 把一段 blocks 的文本与图片编成 content:无图 → JSON 字符串
+// (旧行为);有图 → parts 数组。空文本且无图 → nil(字段省略)。
+func chatContent(texts []string, images []*ImageData) json.RawMessage {
+	if len(images) == 0 {
+		s := strings.Join(texts, "\n")
+		if s == "" {
+			return nil
+		}
+		return json.RawMessage(jsonString(s))
+	}
+	var parts []chatContentPart
+	for _, t := range texts {
+		if t != "" {
+			parts = append(parts, chatContentPart{Type: "text", Text: t})
+		}
+	}
+	for _, img := range images {
+		parts = append(parts, chatContentPart{Type: "image_url", ImageURL: &chatImageURL{
+			URL: "data:" + img.MIME + ";base64," + img.Base64,
+		}})
+	}
+	raw, _ := json.Marshal(parts)
+	return raw
+}
+
+// jsonString 编一个 JSON 字符串字面量;json.Marshal 对 string 不会失败。
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }
 
 type chatTool struct {
@@ -198,18 +244,28 @@ func extractChatText(raw json.RawMessage) string {
 // assistant 消息(content 与 tool_calls 可共存);我们的 tool_result →
 // 独立 role=tool 消息(OpenAI 协议不收组合回传),tool_call_id 必须对应;
 // 同一条 IR user 消息里混 text 时,text 合成一条 user 消息排在 tool 之后。
+// 图片(#64):user 消息的图进同一条 user 消息的 parts;tool_result 附属的图
+// (read_file 读图)挪进紧随的 user 消息——role=tool 不收多模态内容。
 func toChatMessages(system string, msgs []Message) []chatMessage {
 	out := make([]chatMessage, 0, len(msgs)+1)
 	if system != "" {
-		out = append(out, chatMessage{Role: "system", Content: system})
+		out = append(out, chatMessage{Role: "system", Content: chatContent([]string{system}, nil)})
 	}
 	for _, m := range msgs {
 		var texts []string
+		var images []*ImageData
+		var toolImages []*ImageData
 		var calls []chatToolCallReq
 		for _, b := range m.Blocks {
 			switch b.Type {
 			case BlockText:
 				texts = append(texts, b.Text)
+			case BlockImage:
+				if b.ID != "" {
+					toolImages = append(toolImages, b.Image) // tool_result 附属图
+				} else {
+					images = append(images, b.Image)
+				}
 			case BlockToolCall:
 				args, _ := json.Marshal(b.Input)
 				calls = append(calls, chatToolCallReq{
@@ -218,11 +274,14 @@ func toChatMessages(system string, msgs []Message) []chatMessage {
 					Function: chatToolCallFunc{Name: b.Name, Arguments: string(args)},
 				})
 			case BlockToolResult:
-				out = append(out, chatMessage{Role: "tool", Content: b.Text, ToolCallID: b.ID})
+				out = append(out, chatMessage{Role: "tool", Content: chatContent([]string{b.Text}, nil), ToolCallID: b.ID})
 			}
 		}
-		if len(texts) > 0 || len(calls) > 0 {
-			out = append(out, chatMessage{Role: m.Role, Content: strings.Join(texts, "\n"), ToolCalls: calls})
+		if len(texts) > 0 || len(calls) > 0 || len(images) > 0 {
+			out = append(out, chatMessage{Role: m.Role, Content: chatContent(texts, images), ToolCalls: calls})
+		}
+		if len(toolImages) > 0 {
+			out = append(out, chatMessage{Role: "user", Content: chatContent(nil, toolImages)})
 		}
 	}
 	return out

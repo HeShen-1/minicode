@@ -334,6 +334,9 @@ func exportMarkdown(base string, messages []llm.Message) (string, error) {
 				fmt.Fprintf(&sb, "## %s(工具调用)\n\n```json\n{\"tool\": %q, \"input\": %v}\n```\n\n", who, b.Name, b.Input)
 			case llm.BlockToolResult:
 				fmt.Fprintf(&sb, "## 工具结果\n\n```\n%s\n```\n\n", b.Text)
+			case llm.BlockImage:
+				// #64:图片不进 markdown 正文(base64 会把文件撑爆),只记一行来源
+				fmt.Fprintf(&sb, "## 附件图片\n\n%s\n\n", b.Text)
 			}
 		}
 	}

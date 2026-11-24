@@ -43,11 +43,31 @@ func CompactNow(ctx context.Context, model llm.LanguageModel, messages *[]llm.Me
 	fmt.Fprintf(out, "  [compact] 历史已压缩为摘要(%d 字符)\n", len(summary))
 }
 
+// CompactImageCost 估一张图在压缩账本里的「字符成本」(#64)。Anthropic 口径
+// 约 (w*h)/750 token,一张 2000px 长边的图 2-5K token;OpenAI 类似量级。
+// 按字符 ≈ 4×token 折算并封顶,不用 base64 长度(那是 100× 的虚高,一张图
+// 就会把整段历史压掉)。尺寸未知按 1000x1000 算。
+func CompactImageCost(img *llm.ImageData) int {
+	const perChar = 4
+	w, h := img.Width, img.Height
+	if w <= 0 || h <= 0 {
+		w, h = 1000, 1000
+	}
+	cost := w * h / 750 * perChar
+	if cost > 20000 {
+		cost = 20000
+	}
+	return cost
+}
+
 func MaybeCompact(ctx context.Context, model llm.LanguageModel, messages *[]llm.Message, out io.Writer, sink CompactSink) {
 	total := 0
 	for _, m := range *messages {
 		for _, b := range m.Blocks {
 			total += len(b.Text) + len(b.ID) + len(b.Name) + len(fmt.Sprint(b.Input))
+			if b.Image != nil {
+				total += CompactImageCost(b.Image) // #64:图片占上下文,但按视觉 token 估,不按 base64 长度
+			}
 		}
 	}
 	if total < config.CompactThresholdChars {

@@ -15,7 +15,19 @@ const (
 	BlockText       = "text"        // 普通文本
 	BlockToolCall   = "tool_call"   // 模型发起的工具调用
 	BlockToolResult = "tool_result" // 我们执行后的回传,ID 必须对应
+	BlockImage      = "image"       // 图片附件(#64):载荷在 Image 字段;Text 放占位文案
 )
+
+// ImageData 是一张待送模型的图片(#64):MIME + base64 原文,不在此处解码——
+// 缩放/转码由 internal/attach 在进 IR 之前做完,适配器只负责按协议摆位置。
+// 尺寸与名字只服务占位文案与日志,模型不收。
+type ImageData struct {
+	MIME   string `json:"mime"`   // image/jpeg | image/png | image/gif | image/webp
+	Base64 string `json:"base64"` // 文件字节原文的 base64
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+	Name   string `json:"name"` // 来源文件名,占位文案用
+}
 
 type Block struct {
 	Type    string         `json:"type"`
@@ -24,6 +36,7 @@ type Block struct {
 	Name    string         `json:"name,omitempty"`     // 工具名
 	Input   map[string]any `json:"input,omitempty"`    // 工具调用参数
 	IsError bool           `json:"is_error,omitempty"` // tool_result:错误标记
+	Image   *ImageData     `json:"image,omitempty"`    // Type=image 时的载荷;其余类型为 nil
 }
 
 type Message struct {
