@@ -361,7 +361,7 @@ func (s *Server) ensureLocked() error {
 	if err := s.callLocked("initialize", map[string]any{
 		"protocolVersion": "2024-11-05",
 		"capabilities":    map[string]any{},
-		"clientInfo":      map[string]any{"name": "minicode", "version": "0.1.0"},
+		"clientInfo":      map[string]any{"name": "minicode", "version": config.Version},
 	}, &init); err != nil {
 		err = wrapTail(err, pr.stderr) // #59:附 stderr 尾部,配置错一眼可辨
 		s.stop()

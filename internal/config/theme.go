@@ -27,7 +27,7 @@ import (
 )
 
 // Version 是产品版本号(启动横幅等展示位使用;发布节奏见 git tag)。
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 // themeColorsSpec 是 [themes.<name>.colors] 段:语义角色名,值格式见 theme.validColor。
 type themeColorsSpec struct {
