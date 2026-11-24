@@ -54,18 +54,18 @@ func TestRenderPermissionFileSummary(t *testing.T) {
 	}
 }
 
-// default 档不消费 allow_commands:键位提示行改为事先说明 a 仅本次、指路 work。
-func TestRenderPermissionAlwaysIgnoredHint(t *testing.T) {
+// default 档不持久化授权:键位提示行改为事先说明「总是允许」仅本会话、指路 work。
+func TestRenderPermissionSessionOnlyAlwaysHint(t *testing.T) {
 	th := theme.Spectrum()
 	req := permission.Request{Tool: "run_command", Command: "ls"}
 	joined := ansiStrip(strings.Join(renderPermission(th, 80, req, "需确认", 1, true), "\n"))
-	for _, want := range []string{"a 仅本次生效", "Shift+Tab 切 work"} {
+	for _, want := range []string{"仅本会话生效", "Shift+Tab 切 work"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("default 档提示缺少 %q: %q", want, joined)
 		}
 	}
 	plain := ansiStrip(strings.Join(renderPermission(th, 80, req, "需确认", 1, false), "\n"))
-	if strings.Contains(plain, "仅本次") {
-		t.Fatalf("非 default 档不应出现降级提示: %q", plain)
+	if strings.Contains(plain, "仅本会话") {
+		t.Fatalf("非 default 档不应出现会话级提示: %q", plain)
 	}
 }

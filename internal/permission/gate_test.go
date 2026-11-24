@@ -36,6 +36,42 @@ func TestGateCheckWithSessionGrant(t *testing.T) {
 	}
 }
 
+// default 档按 a:落会话 grant(同一条命令本会话免问),但不持久化——
+// 「一律逐问、不动磁盘」是 default 档的安全基线;work 档同一操作照旧写配置。
+func TestGateDefaultAlwaysSessionOnlyNoPersist(t *testing.T) {
+	var persisted [][]string
+	persist := func(rules []string) error {
+		persisted = append(persisted, rules)
+		return nil
+	}
+	g := NewGate(ModeDefault, Rules{}, func(Request, string) (bool, bool) { return true, true }, persist)
+	req := Request{Tool: "run_command", Action: ActionExecute, Command: "go test ./..."}
+	if d, _ := g.Check(req); d != Ask {
+		t.Fatalf("default 档首次应问, got %s", d)
+	}
+	if !g.Prompt(req, "测试") {
+		t.Fatal("Prompt 应放行")
+	}
+	if d, reason := g.Check(req); d != Allow {
+		t.Fatalf("default 档 a 后同一条命令应会话免问, got %s(%s)", d, reason)
+	}
+	if len(persisted) != 0 {
+		t.Fatalf("default 档 a 不得写配置, got %v", persisted)
+	}
+	// 近似命令不沾光:会话 grant 按整条命令全文为身份,不是前缀
+	if d, _ := g.Check(Request{Tool: "run_command", Action: ActionExecute, Command: "go test ./pkg/..."}); d != Ask {
+		t.Fatalf("不同命令仍应问, got %s", d)
+	}
+	// 对照:work 档同一操作落配置
+	gw := NewGate(ModeWork, Rules{}, func(Request, string) (bool, bool) { return true, true }, persist)
+	if !gw.Prompt(req, "测试") {
+		t.Fatal("work 档 Prompt 应放行")
+	}
+	if len(persisted) != 1 || !reflect.DeepEqual(persisted[0], []string{"go test ./..."}) {
+		t.Fatalf("work 档 a 应逐段持久化, got %v", persisted)
+	}
+}
+
 // 文件写入的 always 只落会话 grant,不触发持久化(#14:文件批准关会话即失效)。
 func TestGateFileGrantSessionOnly(t *testing.T) {
 	var persisted [][]string

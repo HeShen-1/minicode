@@ -6,7 +6,7 @@ minicode:个人 CLI code agent。Go 单模块:`cmd/` + `internal/`。代码导�
 
 ## 命令纪律
 
-- 构建/测试:`go build ./... && go test ./...`(等价 `make build` / `make test`);可以不经请示直接跑——前提是 `--mode work` 启动且 `.minicode.toml [permissions].allow_commands` 含 `go build` / `go test`(本机已配)。default 档一律逐问,与 allow 规则无关;default 档按 `a` 也只当「允许一次」(不持久化,模态与 transcript 都会提示切 work)。
+- 构建/测试:`go build ./... && go test ./...`(等价 `make build` / `make test`);可以不经请示直接跑——前提是 `--mode work` 启动且 `.minicode.toml [permissions].allow_commands` 含 `go build` / `go test`(本机已配)。default 档一律逐问,与 allow 规则无关;default 档按 `a` 只在本会话内记住同一条命令(不写配置,模态与 transcript 都会提示切 work)。
 - 改了 prompt、agent loop 或任何评测可见行为 → 必跑 `make eval`(25 任务回归,25/25 才算过)。见 [README.md](README.md)。
 - 交付时 build / vet / test 全绿;不带着红走。
 

@@ -142,8 +142,8 @@ func (g *Gate) RecordAllow(req Request, reason string) {
 }
 
 // Prompt 在 Ask 决策时问人;人选"总是"则落授权:
-//   - 命令 → 会话 grant + 切段逐条持久化到项目配置(黑名单段/重定向段不落;
-//     切分失败不持久化;持久化失败只告警不回滚本次放行)
+//   - 命令 → 会话 grant + 切段逐条持久化到项目配置(default 档不持久化,只记会话;
+//     黑名单段/重定向段不落;切分失败不持久化;持久化失败只告警不回滚本次放行)
 //   - 文件 → 仅会话 grant(#14 故事 10:文件批准关会话即失效)
 //
 // 黑名单命令人工放行只对本次生效,不落任何授权(恒问是硬约束)。
@@ -196,7 +196,11 @@ func (g *Gate) grant(req Request) bool {
 		g.mu.Lock()
 		g.grants[grantKey(req)] = true
 		g.mu.Unlock()
-		if g.persist == nil {
+		if g.persist == nil || g.Mode() == ModeDefault {
+			// nil persist = 调用方不想要持久化(只记会话)。default 档不持久化:
+			// 这档不读 allow_commands,写进配置的规则在 default 档也用不上;
+			// 「一律逐问、不动磁盘」是 default 档的安全基线——a 只落会话 grant
+			// (对齐 pi / OpenCode 的会话级「总是允许」)。要落配置请切 work 档。
 			return false
 		}
 		if len(segs) == 0 {

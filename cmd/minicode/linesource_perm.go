@@ -59,7 +59,7 @@ func (s *lineSource) AskPermission(req permission.Request, reason string) (bool,
 	s.parser.SetModal(true)
 	modal := false
 	if s.box != nil {
-		s.box.SetPermissionAlwaysIgnored(s.permMode != nil && s.permMode() == permission.ModeDefault)
+		s.box.SetPermissionSessionOnlyAlways(s.permMode != nil && s.permMode() == permission.ModeDefault)
 		modal = s.box.OpenPermission(req, reason)
 	}
 	s.mu.Unlock()
@@ -229,29 +229,21 @@ func (s *lineSource) say(msg string) {
 // askDecision 权限问询端构造(REPL 主门与 task 子代理共用):TTY 走行源的
 // 模态问询(按键不进编辑缓冲);非 TTY(管道/评测)从行通道读一行 y/a,
 // EOF 与其余输入 = 拒绝,fail-safe。拆自 repl.go。
-//
 // mode 报告落槌那一刻的权限档位(nil = 视为非 default)。default 档下
-// [permissions].allow_commands 不参与决策(#14 钉死逐问),「a 总是允许」
-// 写进配置的规则在这一档永远匹配不上——用户以为一劳永逸,下次照样弹窗。
-// 这里把 default 档的 a 降级为 y(仅本次放行,不持久化)并打一行提示指路:
-// 要免确认请 Shift+Tab 切 work 档,或 --mode work 启动。其它三档 a 照旧。
+// [permissions].allow_commands 不参与决策(#14 钉死逐问),且 Gate 在这档
+// 不持久化授权——「a 总是允许」只落会话 grant(同一条命令本会话内免问),
+// 不写项目配置。这里打一行提示把范围说清,并指路:要写进配置请切 work 档
+// (Shift+Tab 或 --mode work)。其它三档 a 照旧,不打提示。
 func askDecision(src *lineSource, lines <-chan string, mode func() permission.Mode) func(permission.Request, string) (bool, bool) {
 	src.setPermMode(mode) // 模态提示也要知道档位(每次开模态前读取,跟随 Shift+Tab 热切)
-	downgrade := func(allow, always bool) (bool, bool) {
-		if allow && always && (mode == nil || mode() == permission.ModeDefault) {
-			src.say("[提示] default 档不读 allow_commands,「a 总是允许」不会生效;本次按「允许一次」放行。" +
-				"要免确认请 Shift+Tab 切到 work 档(或 --mode work 启动)。")
-			return true, false
-		}
-		return allow, always
-	}
+	inDefault := func() bool { return mode == nil || mode() == permission.ModeDefault }
 	return func(req permission.Request, reason string) (bool, bool) {
 		if src.IsTTY() {
 			allow, always := src.AskPermission(req, reason)
-			if !allow {
-				return false, false
+			if allow && always && inDefault() {
+				src.say("[提示] default 档「总是允许」只在本会话生效,不写入配置;要写进 allow_commands 请切到 work 档。")
 			}
-			return downgrade(allow, always)
+			return allow, always
 		}
 		l, ok := <-lines
 		if !ok {
@@ -261,12 +253,11 @@ func askDecision(src *lineSource, lines <-chan string, mode func() permission.Mo
 		case "y":
 			return true, false // 一次
 		case "a":
-			// 非 TTY 没有模态可提示,降级文案走 stderr:评测/管道的 stdout 契约不变。
-			if mode == nil || mode() == permission.ModeDefault {
-				fmt.Fprintln(os.Stderr, "[提示] default 档不读 allow_commands,「a 总是允许」不会生效;本次按「允许一次」放行(要免确认请 --mode work)。")
-				return true, false
+			// 非 TTY 没有模态可提示,提示文案走 stderr:评测/管道的 stdout 契约不变。
+			if inDefault() {
+				fmt.Fprintln(os.Stderr, "[提示] default 档「总是允许」只在本会话生效,不写入配置(要写入配置请 --mode work)。")
 			}
-			return true, true // 总是:命令规则永久落项目配置,文件批准仅本会话
+			return true, true // 总是:work 档命令规则落项目配置;default 档与文件批准仅本会话
 		default:
 			return false, false
 		}

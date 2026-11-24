@@ -145,7 +145,8 @@ func TestAuditDefaultAskYN(t *testing.T) {
 // answer=a 且切段持久化成功(#28):reason 必须带上持久化标记——审计行直接
 // 看得出"这次批准落了项目配置"。
 func TestAuditAlwaysReflectsPersistence(t *testing.T) {
-	g, events := newAuditGate(ModeDefault, Rules{}, func(Request, string) (bool, bool) {
+	// work 档:default 档的 a 只落会话 grant、不持久化,留痕场景要用会写盘的档位
+	g, events := newAuditGate(ModeWork, Rules{}, func(Request, string) (bool, bool) {
 		return true, true
 	}, func([]string) error { return nil })
 	req := Request{Tool: "run_command", Action: ActionExecute, Command: "go test ./..."}
@@ -265,7 +266,7 @@ func TestAuditDetailTruncatedTo80Runes(t *testing.T) {
 func TestAuditNilSinkUnchanged(t *testing.T) {
 	var persisted [][]string
 	asked := 0
-	g := NewGate(ModeDefault, Rules{}, func(Request, string) (bool, bool) {
+	g := NewGate(ModeWork, Rules{}, func(Request, string) (bool, bool) {
 		asked++
 		return true, true
 	}, func(rules []string) error {

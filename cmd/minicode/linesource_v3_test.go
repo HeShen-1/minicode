@@ -168,9 +168,10 @@ func TestAskPermissionModalEscDenies(t *testing.T) {
 	}
 }
 
-// default 档按 a:不读 allow_commands(#14),askDecision 把 a 降级为 y 并打提示;
-// work 档 a 照旧 (true, true)。非 TTY 路径,提示走 stderr 不污染 stdout。
-func TestAskDecisionDowngradesAlwaysInDefault(t *testing.T) {
+// default 档按 a:Gate 不持久化(#14 default 逐问、不动磁盘),但 always 照常
+// 回传 → 落会话 grant;askDecision 打一行提示说明只在本会话生效。work 档 a
+// 照旧 (true, true),不打提示。非 TTY 路径,提示走 stderr 不污染 stdout。
+func TestAskDecisionAlwaysSessionOnlyInDefault(t *testing.T) {
 	newSrc := func() (*lineSource, chan string, *bytes.Buffer) {
 		inR, inW, _ := os.Pipe()
 		defer inW.Close()
@@ -184,8 +185,8 @@ func TestAskDecisionDowngradesAlwaysInDefault(t *testing.T) {
 		ask := askDecision(src, lines, func() permission.Mode { return permission.ModeDefault })
 		lines <- "a"
 		allow, always := ask(permission.Request{Tool: "run_command", Command: "ls"}, "r")
-		if !allow || always {
-			t.Fatalf("default 档 a 应降级为允许一次, got allow=%v always=%v", allow, always)
+		if !allow || !always {
+			t.Fatalf("default 档 a 应为总是允许(会话级), got allow=%v always=%v", allow, always)
 		}
 		if out.Len() != 0 {
 			t.Fatalf("非 TTY 提示应走 stderr,stdout 应为空, got %q", out.String())
@@ -209,8 +210,9 @@ func TestAskDecisionDowngradesAlwaysInDefault(t *testing.T) {
 	})
 }
 
-// TTY 模态路径(default 档):按 a → 模态提示行含「a 仅本次生效」,落槌为允许一次,
-// transcript 出口多一行 [提示]。模态走 OpenPermission,需 box.alt 在场。
+// TTY 模态路径(default 档):按 a → 模态提示行含「仅本会话生效」,落槌为总是允许
+// (会话 grant,Gate 在这档不持久化),transcript 出口多一行 [提示]。模态走
+// OpenPermission,需 box.alt 在场。
 func TestAskPermissionDefaultAModalHint(t *testing.T) {
 	var out bytes.Buffer
 	src := newLineSource(nil, &out)
@@ -229,17 +231,17 @@ func TestAskPermissionDefaultAModalHint(t *testing.T) {
 		got <- permDecision{allow: a, always: al}
 	}()
 	waitFor(t, "权限问询挂起", src.permissionPending)
-	if !strings.Contains(out.String(), "a 仅本次生效") {
+	if !strings.Contains(out.String(), "仅本会话生效") {
 		t.Fatalf("default 档模态提示缺失: %q", ansiStrip(out.String()))
 	}
 	src.dispatch([]inputEvent{{Kind: evKey, Text: "a"}})
 	select {
 	case d := <-got:
-		if d.allow != true || d.always != false {
-			t.Fatalf("a 在 default 档应降级为允许一次, got %+v", d)
+		if d.allow != true || d.always != true {
+			t.Fatalf("a 在 default 档应为总是允许(会话级), got %+v", d)
 		}
-		if !strings.Contains(ansiStrip(out.String()), "[提示] default 档不读 allow_commands") {
-			t.Fatalf("降级后应打一行提示: %q", ansiStrip(out.String()))
+		if !strings.Contains(ansiStrip(out.String()), "[提示] default 档「总是允许」只在本会话生效") {
+			t.Fatalf("a 后应打一行提示: %q", ansiStrip(out.String()))
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("权限问询未落槌")

@@ -69,7 +69,7 @@ deny_commands = ["git push --force"]
 protect_paths = ["*.env", ".git/**"]
 ```
 
-收到确认时，`y` 允许一次，`a` 请求记住授权，`N` 拒绝。适合持久化的命令授权会写入项目的允许规则；**该规则只在 `work` 档参与自动放行**，`default` 档保持逐条确认（`a` 的会话内授权仍生效）。危险名单中的命令每次单独确认。 [命令判定顺序](../internal/permission/execute.go) · [授权处理](../internal/permission/gate.go)
+收到确认时，`y` 允许一次，`a` 请求记住授权，`N` 拒绝。命令授权在 `work` 档会写入项目的允许规则，**该规则只在 `work` 档参与自动放行**；`default` 档保持逐条确认，`a` 只在本会话内记住同一条命令，不写入配置（模态与提示行会说明）。危险名单中的命令每次单独确认。 [命令判定顺序](../internal/permission/execute.go) · [授权处理](../internal/permission/gate.go)
 
 内置 `glob`、`grep` 用于搜索，`read_file`、`write_file` 和 `edit_file` 处理工作目录内的文件。`edit_file` 需要先读取目标文件，再按原文做精确替换。`run_command` 运行非交互 Shell 命令，`/tasks` 可查看转入后台的任务；模型侧用 `list_background_tasks` 查状态、`task_output` 读回完整输出。`task` 可委派隔离的子任务并把报告交回主会话，子任务仅使用其可用的工具集，委派深度为一层。
 
