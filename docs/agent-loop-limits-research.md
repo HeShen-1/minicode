@@ -47,3 +47,7 @@
 - 配置了上限时（含子代理的 `ChildMaxTurns = 15`），最后一轮是收尾轮，做法学 OpenCode：撤掉工具清单并在 system prompt 追加收尾指令，模型用文字总结已完成 / 未完成 / 下一步。`RunResult.TurnLimit` 置位，由调用方如实说明任务可能未完成（REPL 落一行提示，task 报告点名），不指望模型自述。模型无视指令仍请求工具时不执行、不进历史，避免留下没有 tool_result 的悬空 tool_call。
 - 子代理保留上限：它同步阻塞主回合，失控无人可见。撞线报告沿用 #22 的口径「部分结果也是结果」，不算错误。
 - 另开 issue 跟进，不并入本次：#61 重复工具调用检测（承接原硬上限「防失控烧 token」的保护意图）；#62 轮边界压缩（每轮开头的历史以完整的 tool_result 收尾，是安全切点）。
+
+2026-11-24 落地（#61 / #62）：
+
+- #61：`internal/agent/loopdetect.go`，学 crush 的签名口径（工具名 + 入参 + 对应 tool_result 输出，单轮多调用合并为一个签名，无工具调用的轮次不参与）。窗口 10、阈值 5 为导出常量（REPL 提示行引用，不另开配置口）。`RunResult.LoopDetected` 与 `TurnLimit` 并列，历史以完整 tool_result 收口；配置口 `[agent] loop_detection`（缺省开），子代理恒开（无配置口：子代理失控用户看不见）。

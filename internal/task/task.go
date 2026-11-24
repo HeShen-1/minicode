@@ -225,9 +225,12 @@ func (t *tool) run(ctx context.Context, input map[string]any) (string, bool) {
 		System:   ChildSystemPrompt(t.deps.Base),
 		Tools:    childReg,
 		MaxTurns: ChildMaxTurns,
-		Out:      t.childOut(),
-		Events:   events,
-		Progress: &childProgress{outer: progress, id: id},
+		// #61:子代理没有配置口,检测恒开——子代理失联烧 token 用户看不见,
+		// 兜底比主循环更有必要;主开关 [agent].loop_detection 只管主循环。
+		LoopDetection: true,
+		Out:           t.childOut(),
+		Events:        events,
+		Progress:      &childProgress{outer: progress, id: id},
 	}
 	res := child.Run(ctx, &msgs)
 
@@ -237,6 +240,10 @@ func (t *tool) run(ctx context.Context, input map[string]any) (string, bool) {
 		// 收尾总结 ≠ 任务完成:由 harness 如实点名,主模型不必从字里行间猜
 		// 「是全做完了还是被截断了」。#22 口径不变:部分结果也是结果,不算错误。
 		report = fmt.Sprintf("[子代理已达到 %d 轮上限并收尾,任务可能未完成]\n%s", ChildMaxTurns, report)
+	}
+	if res.LoopDetected {
+		// #61:死循环被兜底截停,同样如实点名;不是模型错误,不标 is_error。
+		report = fmt.Sprintf("[子代理检测到重复的工具调用,已停止,任务可能未完成]\n%s", report)
 	}
 	if res.Interrupted {
 		finalized = true

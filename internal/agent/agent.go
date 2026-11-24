@@ -33,6 +33,10 @@ type RunResult struct {
 	Failed      bool
 	Streamed    bool
 	TurnLimit   bool
+	// LoopDetected=true 表示触发重复工具调用检测(#61):最近 loopWindow 轮里
+	// 同一「工具名 + 入参 + 输出」签名重复达到 loopThreshold 次,判定死循环并停止。
+	// 历史以完整的 tool_result 收口;Answer 是兜底文案而非模型答复。
+	LoopDetected bool
 }
 
 // (端口类型 EventSink/StreamSink/Chrome/ToolStarter/ToolOutputSink/ProgressSink
@@ -50,6 +54,9 @@ type Agent struct {
 	Chrome   Chrome         // 进度行渲染器(主题);nil = 历史纯文本
 	PlanHook PlanHook       // plan 档 todo 审批暂停(#47);nil = 旧行为
 	Progress ProgressSink   // 子代理过程上报(#49);nil = 只有最终报告
+	// LoopDetection 重复工具调用检测开关(#61);缺省 true 由装配方显式置入
+	// (零值 = 关,与 config 缺省相反,调用方必须从配置读)。
+	LoopDetection bool
 }
 
 // Run 处理一轮用户输入(非流式):就地扩展 messages(历史跨轮保留,模型唯一的记忆)。
@@ -80,6 +87,8 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 	// #47:plan 审批一个用户回合只弹一次(评审修复:此前声明在轮循环内,
 	// 每个模型轮都重置——「继续只读」后模型再写 todo 会连环重弹模态)。
 	planPaused := false
+	// #61:死循环兜底,窗口随本问生命周期;子代理走同一 loop,自然生效。
+	loop := newLoopDetector(a.LoopDetection)
 	// 无条件循环:出口只有三个——模型不再调工具(答完)、取消/失败、收尾轮到顶。
 	// MaxTurns <= 0 = 不限轮(缺省),失控交给用户打断,与 Claude Code / OpenCode / pi 一致。
 	for turn := 1; ; turn++ {
@@ -183,6 +192,7 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 		}
 
 		um := llm.Message{Role: "user"}
+		outputs := make([]string, 0, len(gen.ToolCalls)) // #61 签名用:与 tool_result 一一对应
 		for _, tc := range gen.ToolCalls {
 			// 计时只服务进度行展示(v2):nil Chrome 路径照样测,但渲染层不用,
 			// 历史纯文本格式逐字节不变(评测口径)。
@@ -230,6 +240,7 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 			um.Blocks = append(um.Blocks, llm.Block{
 				Type: llm.BlockToolResult, ID: tc.ID, Text: output, IsError: isErr,
 			})
+			outputs = append(outputs, output)
 			// 附属图块紧跟其后、同一 ID:适配器据此内嵌/挪位(#64)
 			for _, eb := range extra {
 				eb.ID = tc.ID
@@ -240,6 +251,12 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 		if a.Events != nil {
 			a.Events.Message(um)
 			a.Events.TurnEnd(turn, gen.Usage)
+		}
+		// #61:工具结果已入历史,切点安全;判定死循环则在本轮收口。
+		if loop.observe(gen.ToolCalls, outputs) {
+			res.Answer = loopDetectedAnswer
+			res.LoopDetected = true
+			return res
 		}
 	}
 }

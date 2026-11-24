@@ -17,6 +17,13 @@ const landingPrompt = "【收尾轮】已达到本次任务的轮数上限,工�
 // noLandingText 模型在收尾轮没给出文字(或只回了工具调用)时的兜底文案。
 const noLandingText = "(已达轮数上限,模型未给出收尾总结)"
 
+// loopDetectedAnswer 触发重复工具调用检测时的兜底文案(#61):点名「检测到
+// 重复的工具调用」,由调用方在 REPL / task 报告里如实说明。
+const loopDetectedAnswer = "(检测到重复的工具调用,已停止本轮以避免空转)"
+
+// loopDetectedAnswerFor 导出兜底文案的访问口(task 报告要原文引用,#61)。
+func LoopDetectedAnswer() string { return loopDetectedAnswer }
+
 // landingTurn 本轮是否收尾轮:配置了上限且恰好是最后一轮。
 func (a *Agent) landingTurn(turn int) bool {
 	return a.MaxTurns > 0 && turn == a.MaxTurns

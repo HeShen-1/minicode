@@ -205,8 +205,10 @@ type alwaysToolModel struct{ calls int }
 
 func (m *alwaysToolModel) Generate(_ context.Context, _ string, _ []llm.ToolInfo, _ []llm.Message, _ map[string]any) (llm.Result, error) {
 	m.calls++
+	// 入参随轮次变化:本测试验证的是收尾轮,不是死循环——同样的入参重复 5 轮
+	// 会先被 #61 的重复工具调用检测拦下。
 	return llm.Result{ToolCalls: []llm.ToolCall{
-		{ID: fmt.Sprintf("c%d", m.calls), Name: "echo", Input: map[string]any{}},
+		{ID: fmt.Sprintf("c%d", m.calls), Name: "echo", Input: map[string]any{"step": m.calls}},
 	}}, nil
 }
 
@@ -238,7 +240,8 @@ func TestTaskChildSummarizesAtTurnLimit(t *testing.T) {
 	const summary = "结论:查到了一半。未完成:foo.go 的调用方。建议:主代理直接读 foo.go。"
 	var results []llm.Result
 	for i := 1; i < ChildMaxTurns; i++ {
-		results = append(results, llm.Result{ToolCalls: []llm.ToolCall{{ID: fmt.Sprintf("c%d", i), Name: "echo", Input: map[string]any{}}}})
+		// 入参逐轮变化:避开 #61 的重复工具调用检测,本测试只验证收尾轮
+		results = append(results, llm.Result{ToolCalls: []llm.ToolCall{{ID: fmt.Sprintf("c%d", i), Name: "echo", Input: map[string]any{"step": i}}}})
 	}
 	results = append(results, llm.Result{Text: summary})
 	model := &fakeModel{results: results}
@@ -260,6 +263,25 @@ func TestTaskChildSummarizesAtTurnLimit(t *testing.T) {
 		if len(names) != want {
 			t.Fatalf("call %d: got tools %v, want %d", i+1, names, want)
 		}
+	}
+}
+
+// #61:子代理走同一 loop——同一调用重复到阈值即停止,报告如实点名,不算错误。
+func TestTaskChildReportsLoopDetection(t *testing.T) {
+	var results []llm.Result
+	for i := 0; i < agent.LoopThreshold+3; i++ {
+		results = append(results, llm.Result{ToolCalls: []llm.ToolCall{{ID: fmt.Sprintf("c%d", i), Name: "echo", Input: map[string]any{"x": 1}}}})
+	}
+	model := &fakeModel{results: results}
+	out, isErr := runTask(t, testDeps(model), map[string]any{"prompt": "原地打转"})
+	if isErr {
+		t.Fatalf("loop detection is a report, not an error, got %q", out)
+	}
+	if want := "[子代理检测到重复的工具调用,已停止,任务可能未完成]\n" + agent.LoopDetectedAnswer(); out != want {
+		t.Fatalf("report must be flagged, got %q", out)
+	}
+	if len(model.toolNames) != agent.LoopThreshold {
+		t.Fatalf("child must stop at the threshold, made %d calls", len(model.toolNames))
 	}
 }
 

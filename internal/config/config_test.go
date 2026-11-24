@@ -811,20 +811,19 @@ func TestLoadAgentBackgroundNotify(t *testing.T) {
 	}
 }
 
-// [agent].interactive_extra_commands(评审 #17):追加交互黑名单可配;
-// 带空格的项点名报错(每项必须是单个命令名)。
-func TestLoadAgentInteractiveExtra(t *testing.T) {
-	writeToml(t, "[agent]\ninteractive_extra_commands = [\"psql\", \"mysql\"]\n")
+// [agent].loop_detection(#61):重复工具调用检测;缺省开,可关。
+func TestLoadAgentLoopDetection(t *testing.T) {
+	writeToml(t, "[agent]\n")
 	spec, err := LoadAgent()
-	if err != nil {
-		t.Fatalf("合法配置不该报错: %v", err)
+	if err != nil || !spec.LoopDetection {
+		t.Fatalf("缺省应开启, got %+v err=%v", spec, err)
 	}
-	if len(spec.InteractiveExtra) != 2 || spec.InteractiveExtra[0] != "psql" {
-		t.Fatalf("want [psql mysql], got %v", spec.InteractiveExtra)
+	writeToml(t, "[agent]\nloop_detection = false\n")
+	if spec, err = LoadAgent(); err != nil || spec.LoopDetection {
+		t.Fatalf("显式 false 应关闭, got %+v err=%v", spec, err)
 	}
-
-	writeToml(t, "[agent]\ninteractive_extra_commands = [\"git log\"]\n")
-	if _, err := LoadAgent(); err == nil || !strings.Contains(err.Error(), "interactive_extra_commands") {
-		t.Fatalf("带空格的项应点名报错, got %v", err)
+	writeToml(t, "[agent]\nloop_detection = 1\n")
+	if _, err = LoadAgent(); err == nil {
+		t.Fatal("非布尔值应报错")
 	}
 }

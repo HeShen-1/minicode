@@ -20,6 +20,7 @@ type agentSpec struct {
 	ToolOutputMaxLines  *int     `toml:"tool_output_max_lines"`      // 单个工具输出保留行数上限;缺省 50,下限 20
 	ToolOutputMaxChars  *int     `toml:"tool_output_max_chars"`      // 单个工具输出保留字符上限;缺省 4000,下限 1000
 	BackgroundNotify    *bool    `toml:"background_notify"`          // 后台任务完成即注入回合唤醒 agent;缺省 true
+	LoopDetection       *bool    `toml:"loop_detection"`             // #61:重复工具调用检测开关;缺省 true
 }
 
 const (
@@ -109,9 +110,13 @@ func LoadAgent() (AgentSpec, error) {
 	if fc.Agent.BackgroundNotify != nil {
 		backgroundNotify = *fc.Agent.BackgroundNotify
 	}
+	loopDetection := true
+	if fc.Agent.LoopDetection != nil {
+		loopDetection = *fc.Agent.LoopDetection
+	}
 	return AgentSpec{CommandTimeoutMS: timeout, TodoTool: todoTool, InteractiveExtra: extra,
 		InstructionsBudget: budget, ProjectInstructions: projectInstructions, CustomCommands: customCommands,
-		MaxTurns: maxTurns, APIRetries: apiRetries, BackgroundNotify: backgroundNotify,
+		MaxTurns: maxTurns, APIRetries: apiRetries, BackgroundNotify: backgroundNotify, LoopDetection: loopDetection,
 		ToolOutputMaxLines: outLines, ToolOutputMaxChars: outChars}, nil
 }
 
@@ -128,4 +133,5 @@ type AgentSpec struct {
 	ToolOutputMaxLines  int  // 单个工具输出保留行数上限(history.Truncate)
 	ToolOutputMaxChars  int  // 单个工具输出保留字符上限(history.Truncate)
 	BackgroundNotify    bool // 后台任务完成即注入一条回合唤醒 agent
+	LoopDetection       bool // 重复工具调用检测(#61):窗口内同签名重复达阈值即停止
 }

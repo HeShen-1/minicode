@@ -173,14 +173,15 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	// 改窗后自然跟随,#38)。replChrome.w 持动态 writer:不再被 resize 原地改。
 	// 实时工具行与命令 runner 已在 toolset 装配前建好(见上)。
 	ag := &agent.Agent{
-		Model:    model,
-		System:   config.SystemPromptFor(config.Profile(), mode),
-		Tools:    reg,
-		MaxTurns: agentCfg.MaxTurns,          // [agent].max_turns:缺省 0 = 不限轮;正数 = 到顶后收尾轮总结
-		Out:      dynamicWriter{get: rs.out}, // 状态/中断文案进 transcript 块(#38),不直写 stdout
-		Events:   rec,                        // agent loop 的 turn/message 事件走同一记录器
-		Opts:     config.GenerateOpts(),      // #18 + #33:[effort] 键/env 兜底;nil = thinking 关
-		Chrome:   chrome,                     // 进度行按主题着色(热切即时生效)
+		Model:         model,
+		System:        config.SystemPromptFor(config.Profile(), mode),
+		Tools:         reg,
+		MaxTurns:      agentCfg.MaxTurns,          // [agent].max_turns:缺省 0 = 不限轮;正数 = 到顶后收尾轮总结
+		LoopDetection: agentCfg.LoopDetection,     // #61:重复工具调用检测,缺省开
+		Out:           dynamicWriter{get: rs.out}, // 状态/中断文案进 transcript 块(#38),不直写 stdout
+		Events:        rec,                        // agent loop 的 turn/message 事件走同一记录器
+		Opts:          config.GenerateOpts(),      // #18 + #33:[effort] 键/env 兜底;nil = thinking 关
+		Chrome:        chrome,                     // 进度行按主题着色(热切即时生效)
 	}
 	agRef = ag // task 子代理懒取当前主模型(#33 评审 #2)
 	// 启动横幅 = 主题的第一屏(plain 的 "line" 形态:管道与历史 printf 逐字节
@@ -652,6 +653,10 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			if res.TurnLimit {
 				// 收尾总结 ≠ 任务完成:由 harness 如实点名上限,不指望模型自述(同中断文案的出口)
 				fmt.Fprintf(ttyOut, "\n%s\n", turnLimitNote(ag.MaxTurns))
+			}
+			if res.LoopDetected {
+				// #61:与 turnLimitNote 同一出口;只在这一种情况多出这一行
+				fmt.Fprintf(ttyOut, "\n%s\n", loopDetectedNote())
 			}
 		}
 		// 富主题的回合收据(v3.1):逐模型轮次的 TurnStats 已静默,这里在
