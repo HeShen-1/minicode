@@ -284,11 +284,11 @@ func (r *Recorder) Checkpoint(keepMsgs, turns, in, out, cacheRead, cacheCreate i
 func (r *Recorder) Restore(restored []llm.Message, turns, in, out, cacheRead, cacheCreate int) {
 	r.emit(event{
 		Type: "restore", TS: time.Now(),
-		Messages:          restored,
-		RewindTurns:       turns,
-		RewindIn:          in,
-		RewindOut:         out,
-		RewindCacheRead:   cacheRead,
+		Messages:            restored,
+		RewindTurns:         turns,
+		RewindIn:            in,
+		RewindOut:           out,
+		RewindCacheRead:     cacheRead,
 		RewindCacheCreation: cacheCreate,
 	})
 }

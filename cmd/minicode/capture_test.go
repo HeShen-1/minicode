@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/mdrender"
 	"github.com/HeShen-1/minicode/internal/theme"
 )
@@ -49,7 +50,7 @@ func captureOne(w *os.File, th theme.Theme) {
 
 	// 启动横幅(真 TTY 形态)
 	for _, row := range th.BannerLines(theme.BannerInfo{
-		Version: "0.1.0", Provider: "glm", Model: "glm-5.3-flash",
+		Version: config.Version, Provider: "glm", Model: "glm-5.3-flash",
 		Profile: "default", Mode: "work", Dir: "~/w/P/minicode",
 		DirShort: "~/w/P/minicode", IsTTY: true, Clock: "14:32:05",
 	}) {

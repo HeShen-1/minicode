@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/rivo/uniseg"
 
+	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/theme"
@@ -231,7 +232,7 @@ func TestCursorColEmptyBufferAtLineStart(t *testing.T) {
 // TTY 横幅瘦身(实机反馈"形态冗余"):信息不与底栏重复——只留模型与退出
 // 提示;目录/档位/git 全在底栏。
 func TestMascotBannerSlim(t *testing.T) {
-	info := theme.BannerInfo{Version: "0.1.0", Model: "glm-5.3-flash", Profile: "default",
+	info := theme.BannerInfo{Version: config.Version, Model: "glm-5.3-flash", Profile: "default",
 		Mode: "default", Dir: "/home/river/work/Python/minicode", DirShort: "~/w/P/minicode", IsTTY: true}
 	lines := theme.Plain().BannerLines(info)
 	joined := strings.Join(lines, "\n")
@@ -240,7 +241,7 @@ func TestMascotBannerSlim(t *testing.T) {
 	}
 	// 点阵字标(#33:全主题统一霓虹款);版本贴末行,信息行不再有
 	stripped := ansi.Strip(joined)
-	if !strings.Contains(stripped, "████  v0.1.0") {
+	if !strings.Contains(stripped, "████  v"+config.Version) {
 		t.Fatalf("版本贴点阵末行右侧, got %q", stripped)
 	}
 }

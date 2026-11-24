@@ -167,7 +167,7 @@ func TestBlockBannerRowsAligned(t *testing.T) {
 // line 横幅的双形态(#31):管道 = 历史一行(评测口径逐字节);TTY = 吉祥物三行。
 func TestLineBannerMascotOnlyOnTTY(t *testing.T) {
 	p := Plain()
-	info := BannerInfo{Version: "0.1.0", Provider: "default", Model: "glm-5.3-flash",
+	info := BannerInfo{Version: "9.9.9", Provider: "default", Model: "glm-5.3-flash",
 		Profile: "default", Mode: "default", Dir: "/tmp/p"}
 	pipe := p.BannerLines(info)
 	if len(pipe) != 1 || !strings.HasPrefix(pipe[0], "minicode 已启动 (provider=") {
@@ -178,7 +178,7 @@ func TestLineBannerMascotOnlyOnTTY(t *testing.T) {
 	if len(tty) != 5 { // 点阵字标五行(#33 反馈:无主题标识改成 minicode)
 		t.Fatalf("TTY 点阵五行, got %q", tty)
 	}
-	if !strings.Contains(tty[4], "v0.1.0") {
+	if !strings.Contains(tty[4], "v9.9.9") {
 		t.Fatalf("末行右侧带版本, got %q", tty)
 	}
 	_ = tty // 字标带渐变 SGR(#33:全主题统一霓虹款);管道口径仍无 SGR

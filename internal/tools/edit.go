@@ -95,9 +95,9 @@ func NewEditFile(base string, gate *permission.Gate, reads *ReadTracker) Tool {
 			req := permission.Request{
 				Tool: "edit_file", Action: permission.ActionWrite,
 				AbsPath: target, RelPath: rel,
-				Diff:     diff.Text(content, updated),
-				OldText:  content, // 原文交给全屏查看器重渲染(#50,评审修复)
-				NewText:  updated,
+				Diff:    diff.Text(content, updated),
+				OldText: content, // 原文交给全屏查看器重渲染(#50,评审修复)
+				NewText: updated,
 			}
 			d, reason := gate.Check(req)
 			switch d {

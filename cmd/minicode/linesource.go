@@ -223,9 +223,7 @@ func (s *lineSource) UseBox() bool { return s.box != nil }
 // ReDrawCurrent 用当前缓冲重画框(effort 动效 ticker / 工具展开用,#33);
 // 框不在场 no-op。
 func (s *lineSource) ReDrawCurrent() {
-	s.mu.Lock()
-	buf, cur := s.parser.View()
-	s.mu.Unlock()
+	buf, cur := s.view()
 	if s.box != nil {
 		s.box.Redraw(buf, cur)
 	}
@@ -260,9 +258,7 @@ func (s *lineSource) DrawPromptBox() {
 	if s.box == nil {
 		return
 	}
-	s.mu.Lock()
-	buf, cur := s.parser.View()
-	s.mu.Unlock()
+	buf, cur := s.view()
 	s.box.DrawPrompt(statusTheme, buf, cur)
 }
 
@@ -432,9 +428,7 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 				continue
 			}
 			if s.box != nil && s.box.IsActive() {
-				s.mu.Lock()
-				buf, cur := s.parser.View()
-				s.mu.Unlock()
+				buf, cur := s.view()
 				s.box.CloseGauge()   // 开始打字即收数轴(#33)
 				s.box.ClosePicker()  // 开始打字即收子框(#33)
 				s.box.ReopenMenu()   // 输入变化重开菜单(Esc 收起后,再敲键重现)
@@ -442,9 +436,7 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 				s.box.Redraw(buf, cur)
 			} else if s.IsRunning() && s.box != nil {
 				// agent 干活期间的预打字(#38):显示在输入框草稿区,不进 transcript。
-				s.mu.Lock()
-				buf, cur := s.parser.View()
-				s.mu.Unlock()
+				buf, cur := s.view()
 				if !s.box.Draft(buf, cur) {
 					fmt.Fprint(s.out, e.Text) // 矮屏 line-mode:Draft 没画,退回逐字回显
 				}
@@ -452,70 +444,11 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 				fmt.Fprint(s.out, e.Text)
 			}
 		case evLine:
-			s.disarmExit() // #41:提交即撤销守卫
-			s.mu.Lock()    // #58:提交后撤销窗口作废
-			s.escUndoAt = time.Time{}
-			s.mu.Unlock()
-			if s.box != nil && s.box.IsActive() && s.box.GaugeActive() { // 数轴优先(#33)
-				if v, ok := s.box.GaugePick(); ok {
-					s.mu.Lock()
-					s.parser.ClearBuffer()
-					s.mu.Unlock()
-					s.box.CollapseQuiet() // 已回显过命令名,选档不再打第二行
-					s.pick(v)
-					continue
-				}
-			}
-			if s.box != nil && s.box.IsActive() && s.box.PickerActive() {
-				if v, ok := s.box.PickerPick(); ok {
-					s.mu.Lock()
-					s.parser.ClearBuffer() // 缓冲里的 "/resume" 一并清掉
-					s.mu.Unlock()
-					s.box.CollapseQuiet() // 已回显过命令名,选候选不再打第二行
-					s.pick(v)
-					continue
-				}
-			}
-			text, display := e.Text, e.Display
-			if e.held { // #64:同批前方有图片事件,@ 引用已插进缓冲,这时才定型
-				s.mu.Lock()
-				text, display = s.parser.takeLine()
-				s.mu.Unlock()
-			}
-			if display == "" {
-				display = text
-			}
-			if s.box != nil && s.box.IsActive() {
-				if name, ok := s.box.TakeSelected(e.Text); ok {
-					text, display = name, name
-				}
-				// 用户 2026-11-24 定:alt-screen 下提交不收框——agent 干活期间
-				// 输入框留在底部,可预打字(Claude Code 同形态);line-mode 维持 Collapse。
-				if s.box.InAlt() {
-					s.box.KeepBox(display) // 回显折叠为 chip(#40);落盘/模型仍拿完整原文
-				} else {
-					s.box.Collapse(display)
-				}
-			}
-			s.history.add(text)
-			s.histIdx = s.history.len()
-			s.histDraft = ""
-			if s.EnqueueIfRunning(text) { // #44C:忙时 Enter = 入队(不 steering),输入行清空
-				if s.box != nil && s.box.IsActive() {
-					// 框常驻(用户 2026-11-24):入队后缓冲已清,重画空框
-					s.box.Redraw("", 0)
-				} else if s.box != nil {
-					s.box.ClearDraft()
-				}
-				continue
-			}
-			s.lines <- text
+			s.dispatchLine(e)
 		case evPageUp, evPageDown:
 			// 对话回看:PageUp 上翻 / PageDown 下翻;无框(非 TTY/矮屏)忽略。
 			if s.box != nil && s.box.IsActive() {
-				s.mu.Lock()
-				buf, cur := s.parser.View()
-				s.mu.Unlock()
+				buf, cur := s.view()
 				delta := 1
 				if e.Kind == evPageUp {
 					delta = -1
@@ -525,9 +458,7 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 		case evWheel:
 			// 鼠标滚轮只滚动对话区,不碰输入区(不切历史、不动光标)。
 			if s.box != nil && s.box.IsActive() && e.Lines != 0 {
-				s.mu.Lock()
-				buf, cur := s.parser.View()
-				s.mu.Unlock()
+				buf, cur := s.view()
 				s.box.ScrollLines(e.Lines, buf, cur)
 			}
 		case evShiftTab:
@@ -555,14 +486,10 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 
 		case evChanged, evMove:
 			if s.box != nil && s.box.IsActive() {
-				s.mu.Lock()
-				buf, cur := s.parser.View()
-				s.mu.Unlock()
+				buf, cur := s.view()
 				s.box.Redraw(buf, cur)
 			} else if s.IsRunning() && s.box != nil {
-				s.mu.Lock()
-				buf, cur := s.parser.View()
-				s.mu.Unlock()
+				buf, cur := s.view()
 				s.box.Draft(buf, cur)
 			}
 		case evCtrlO: // #43:忙=展开最近工具(旧语义);空闲=全场查看器
@@ -572,9 +499,7 @@ func (s *lineSource) dispatch(evs []inputEvent) bool {
 					// 展开/收起会重画 transcript 并把光标留在滚动区;输入框在场时
 					// 要把光标还给打字点,否则接着敲字看不见光标。
 					if s.box != nil && s.box.IsActive() {
-						s.mu.Lock()
-						buf, cur := s.parser.View()
-						s.mu.Unlock()
+						buf, cur := s.view()
 						s.box.Redraw(buf, cur)
 					}
 				}
@@ -717,6 +642,14 @@ func (s *lineSource) activeLayer() bool {
 
 // parserText 取缓冲+光标快照(锁内);dispatch 各分支共用。
 func (s *lineSource) parserText() (string, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.parser.View()
+}
+
+// view 取缓冲+光标快照(锁内)。dispatch 各分支里「锁 → View → 解锁」的简写;
+// parserText 是同一个东西的字符串版本(行派发里判菜单用)。
+func (s *lineSource) view() (string, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.parser.View()
