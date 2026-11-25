@@ -138,6 +138,14 @@ func (b *inputBox) KeepBox(text string) {
 	}
 	b.searchOpen = false
 	rows := b.echoRows(text)
+	// 回看中(offset>0)不 seek 进滚动区:随后 gap / writeLines 只记账不写屏,
+	// 框也不重画(光标不在框里,Live 会按重画路径恢复)。
+	if b.trans.offset > 0 {
+		b.trans.writeLines(rows)
+		b.menuSel, b.menuClosed, b.atSel = 0, false, 0
+		b.pickerOpen, b.gaugeOpen = false, false
+		return
+	}
 	var sb strings.Builder
 	sb.WriteString(b.clearFooter())
 	sb.WriteString(b.trans.seek())
@@ -193,6 +201,11 @@ func (b *inputBox) collapseLocked(text string) {
 	b.searchOpen = false
 	rows := b.echoRows(text)
 	if b.alt != nil {
+		if b.trans.offset > 0 { // 回看中:只记账回显,不 seek 进滚动区写屏
+			b.trans.writeLines(rows)
+			b.height, b.active = 0, false
+			return
+		}
 		var sb strings.Builder
 		sb.WriteString(b.clearFooter())
 		// 回显打在 transcript 当前行(从 header 下方起),不是区底——
@@ -219,10 +232,12 @@ func (b *inputBox) CollapseQuiet() {
 		return
 	}
 	if b.alt != nil {
-		var sb strings.Builder
-		sb.WriteString(b.clearFooter())
-		sb.WriteString(b.trans.seek()) // 光标回到 transcript 当前行,不推进
-		fmt.Fprint(b.out, sb.String())
+		if b.trans.offset == 0 { // 回看中光标不在框里,不 seek 进滚动区
+			var sb strings.Builder
+			sb.WriteString(b.clearFooter())
+			sb.WriteString(b.trans.seek()) // 光标回到 transcript 当前行,不推进
+			fmt.Fprint(b.out, sb.String())
+		}
 	} else {
 		fmt.Fprint(b.out, clearSeq(b.height, b.prevUp)+"\r\n")
 	}

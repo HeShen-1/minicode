@@ -154,3 +154,52 @@ func TestTranscriptScrollLines(t *testing.T) {
 		t.Fatalf("下翻夹底 offset=%d, want 0", tr.offset)
 	}
 }
+
+// 回看中(offset>0)到达的新输出只记账不写屏:否则新行/空行会糊在历史视图上。
+// 回到实时后视图必须已含新内容。回归:transWriter.Write / gap / addLine 补上与
+// updateBlock 同样的 offset>0 保护。
+func TestTranscriptScrollbackNoWriteWhileBrowsing(t *testing.T) {
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 6) // 可见 5 行
+	for i := 1; i <= 12; i++ {
+		fmt.Fprintln(tr.writer(), fmt.Sprintf("line-%02d", i))
+	}
+	tr.scrollBy(-1)
+	if tr.offset != 4 {
+		t.Fatalf("应在回看态, offset=%d", tr.offset)
+	}
+	mark := buf.Len()
+
+	fmt.Fprint(tr.writer(), "late\n") // 回看中来的新行
+	tr.gap()                          // 回看中来的回合空行
+	id := tr.addLine("block-line", 80)
+	tr.updateBlock(id, "block-line-edited", 80)
+
+	if got := buf.String()[mark:]; got != "" {
+		t.Fatalf("回看中不得写屏, got %q", got)
+	}
+	// row 夹在区底(= bottom 6),不因回看中的输出继续推进
+	if tr.row != 6 {
+		t.Fatalf("row 应夹在区底 6, got %d", tr.row)
+	}
+	joined := strings.Join(tr.lines, "\n")
+	for _, want := range []string{"late", "block-line-edited"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("账本应记录 %q, got %q", want, tr.lines)
+		}
+	}
+	if n := strings.Count(joined, "\n") + 1; n < 12+3 {
+		t.Fatalf("账本应含 late / 空行 / block, got %q", tr.lines)
+	}
+
+	// 回看视图仍不受新输出影响
+	view := ansiStripAll(strings.Join(tr.view(80), "\n"))
+	if strings.Contains(view, "late") {
+		t.Fatalf("回看视图不应含回看期间的新输出: %q", view)
+	}
+	tr.live()
+	view = ansiStripAll(strings.Join(tr.view(80), "\n"))
+	if !strings.Contains(view, "late") || !strings.Contains(view, "block-line-edited") {
+		t.Fatalf("归位后实时视图应含新输出: %q", view)
+	}
+}

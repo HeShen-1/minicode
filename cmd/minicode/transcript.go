@@ -46,6 +46,10 @@ type transWriter struct{ t *transcript }
 func (w transWriter) Write(p []byte) (int, error) {
 	w.t.mu.Lock()
 	defer w.t.mu.Unlock()
+	if w.t.offset > 0 { // 回看中:只记账不写屏(同 addLine / updateBlock 的保护)
+		w.t.recordLocked(string(p))
+		return len(p), nil
+	}
 	written, err := w.t.out.Write(p)
 	if written > 0 {
 		w.t.recordLocked(string(p[:written]))
@@ -152,7 +156,9 @@ func (t *transcript) gap() {
 	if len(t.blocks) == 0 || strings.TrimSpace(ansiStrip(t.blocks[len(t.blocks)-1].raw)) == "" {
 		return
 	}
-	fmt.Fprint(t.out, "\n")
+	if t.offset == 0 { // 回看中不写屏,只记账
+		fmt.Fprint(t.out, "\n")
+	}
 	t.recordLocked("\n")
 }
 
@@ -163,6 +169,11 @@ func (t *transcript) addLine(s string, width int) blockID {
 	defer t.mu.Unlock()
 	if width > 0 {
 		t.width = width
+	}
+	if t.offset > 0 { // 回看中:只记账不写屏,免得新输出糊在历史视图上;回实时时按账本重画
+		id := t.newBlockLocked(s)
+		t.moveRowLocked()
+		return id
 	}
 	if t.open { // 末行是半截输出:先换行,别把工具行粘上去
 		fmt.Fprint(t.out, "\n")

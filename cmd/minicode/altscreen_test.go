@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -161,5 +162,58 @@ func TestAltQueueSurvivesRedraw(t *testing.T) {
 	b.ShowQueue(nil, 0)
 	if strings.Contains(ansi.Strip(buf.String()), "队列") {
 		t.Fatalf("清队列后不该残留: %q", buf.String())
+	}
+}
+
+// 回看中(offset>0)提交:KeepBox / Collapse / CollapseQuiet 的回显只记账不写屏,
+// 账本仍含回显,归位后可见。否则提交时会盖掉用户正在看的历史。
+func TestAltComposerSubmitWhileScrollback(t *testing.T) {
+	withTheme(t, theme.Plain())
+	var buf bytes.Buffer
+	b := newInputBox(&buf, func() int { return 80 })
+	b.alt = &altLayout{height: 30, width: 80}
+	b.trans = newTranscript(&buf, b.alt.regionTop(), b.alt.regionBottom())
+	// alt 区高 19 行,须写满超过一屏才能进入回看态
+	for i := 1; i <= 30; i++ {
+		fmt.Fprint(b.trans.writer(), fmt.Sprintf("line-%02d\n", i))
+	}
+	b.trans.scrollBy(-1)
+	if b.trans.offset <= 0 {
+		t.Fatalf("应在回看态, offset=%d", b.trans.offset)
+	}
+	b.DrawPrompt(theme.Plain(), "submitted-while-browsing")
+	buf.Reset()
+	b.KeepBox("submitted-while-browsing")
+	if got := buf.String(); got != "" {
+		t.Fatalf("KeepBox 回看中不得写屏: %q", got)
+	}
+	if !b.active {
+		t.Fatal("KeepBox 后框应保持 active")
+	}
+	// 预打字后收框:同样不写屏
+	b.Redraw("second", 6)
+	buf.Reset()
+	b.Collapse("second")
+	if got := buf.String(); got != "" {
+		t.Fatalf("Collapse 回看中不得写屏: %q", got)
+	}
+	if b.active {
+		t.Fatal("Collapse 后框应复位")
+	}
+	// CollapseQuiet 回看中不 seek
+	b.DrawPrompt(theme.Plain(), "/model")
+	buf.Reset()
+	b.trans.scrollBy(-1)
+	b.CollapseQuiet()
+	if got := buf.String(); got != "" {
+		t.Fatalf("CollapseQuiet 回看中不得写屏: %q", got)
+	}
+
+	b.trans.live()
+	view := ansi.Strip(strings.Join(b.trans.view(80), "\n"))
+	for _, want := range []string{"submitted-while-browsing", "second"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("归位后视图应含 %q: %q", want, view)
+		}
 	}
 }
