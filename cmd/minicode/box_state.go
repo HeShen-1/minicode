@@ -312,16 +312,7 @@ func (b *inputBox) draw(buffer string, cursor int) {
 	// alt-screen:底部保留区只有 9 行。内容(软换行/多行)超预算时围绕
 	// 光标开窗,先把框压进保留区;线模式不限高(终端自然滚)。
 	if b.alt != nil {
-		budget := b.alt.height - b.alt.regionBottom()
-		overhead := len(view.rows) - view.contentRows
-		max := budget - overhead - b.footerExtra()
-		if max < 1 {
-			max = 1
-		}
-		if view.totalContent > max {
-			in.maxContent = max
-			view = renderBox(b.th, usable, in)
-		}
+		view, in.menuVis = b.fitAlt(usable, in)
 	}
 	rows := view.rows
 	if b.statusText != "" { // 状态行钉在框底边之下(随框起落,#33 反馈)
@@ -423,16 +414,7 @@ func (b *inputBox) paintScrollLocked(buffer string, cursor int) {
 	}
 	view := renderBox(b.th, usable, in)
 	if b.alt != nil {
-		budget := b.alt.height - b.alt.regionBottom()
-		overhead := len(view.rows) - view.contentRows
-		max := budget - overhead - b.footerExtra()
-		if max < 1 {
-			max = 1
-		}
-		if view.totalContent > max {
-			in.maxContent = max
-			view = renderBox(b.th, usable, in)
-		}
+		view, in.menuVis = b.fitAlt(usable, in)
 	}
 	rows := view.rows
 	if b.statusText != "" {
@@ -469,6 +451,15 @@ func (b *inputBox) drawAlt(rows []string, curRow, curCol int) {
 	for r := b.alt.regionBottom() + 1; r <= b.alt.height; r++ {
 		sb.WriteString(clearRow(r))
 	}
+	// 最后防线(2026-11-25):预算计算漏算时宁可截尾,也不许写出屏底——
+	// 越界行会让终端滚动,把 footer 卷走(Ghostty 多轮思考时实测)。
+	if keep := b.footerExtra(); top+len(rows) > b.alt.height {
+		// 截掉的是中间的内容/菜单行,尾部状态行/提示行照画:它们是
+		// footer 的一部分,丢了用户就看不到"再按一次退出"之类的提示。
+		n := b.alt.height - top
+		head := rows[:n-keep]
+		rows = append(head, rows[len(rows)-keep:]...)
+	}
 	for i, r := range rows {
 		sb.WriteString(at(top+i, 1))
 		sb.WriteString(r)
@@ -489,7 +480,9 @@ func (b *inputBox) drawAlt(rows []string, curRow, curCol int) {
 // 可视行数夹取,返回 [start, end)。
 func menuWindow(sel, total, vis int) (int, int) {
 	if vis <= 0 {
-		vis = 3
+		// 2026-11-25:0 行 = 真不渲染(fitAlt 把菜单压到底)。以前兜底成 3,
+		// 菜单压不掉,总高出预算,drawAlt 只好从尾部截掉状态行/提示行。
+		return 0, 0
 	}
 	if total <= vis {
 		return 0, total
@@ -637,8 +630,7 @@ func (b *inputBox) SetStatusText(text string) {
 	b.statusText = text
 }
 
-// SetHint 换入一次性提示(#41)并整框重画。读 goroutine(计时器/dispatch)
-// 调用,用最近渲染的缓冲/光标重画,不打断编辑。
+// footerExtra 底部保留区里状态行/提示占用的额外行数(框内容预算用)。
 func (b *inputBox) footerExtra() int {
 	n := 0
 	if b.statusText != "" {
@@ -680,3 +672,33 @@ func (b *inputBox) SetSearch(open bool, query string, found bool) {
 // OpenPermission 在底部保留区弹出权限模态(v3)。agent 干活时框本来
 // 不在场;子代理在主输入态问询时先记下 active,关闭后恢复。
 // 返回是否真的画成了模态(false = 无 alt-screen,调用方退回文本提示)。
+
+// fitAlt 把框压进 alt 底部保留区(2026-11-25 Ghostty 实测:菜单 + 状态行
+// + 提示挤爆 9 行,多出的行写到屏底之外把 footer 卷出屏幕)。
+// 预算 = 保留区行数 - 状态行/提示行。菜单可视行数没有硬下限:屏越矮
+// 菜单越短,但框永远不出屏。先用满菜单预算渲染,内容仍超时再围绕
+// 光标开窗;两者都放不下时优先保内容行,菜单让位。
+func (b *inputBox) fitAlt(usable int, in boxInput) (boxView, int) {
+	budget := b.alt.height - b.alt.regionBottom() - b.footerExtra()
+	if budget < 3 {
+		budget = 3 // 顶边+底边+1 行内容,最矮的合法框
+	}
+	menuVis := in.menuVis
+	in.maxContent = 0
+	v := renderBox(b.th, usable, in)
+	// 菜单/子框占的行随 menuVis 线性变化:先把它压到预算内。
+	if n := len(v.rows); n > budget && menuVis > 0 && n > v.contentRows+2 {
+		menuVis -= n - budget
+		if menuVis < 0 {
+			menuVis = 0
+		}
+		in.menuVis = menuVis
+		v = renderBox(b.th, usable, in)
+	}
+	// 内容(软换行/多行)超预算:围绕光标开窗。
+	if max := budget - (len(v.rows) - v.contentRows); v.totalContent > max {
+		in.maxContent = max
+		v = renderBox(b.th, usable, in)
+	}
+	return v, in.menuVis
+}

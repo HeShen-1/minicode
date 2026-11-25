@@ -4,6 +4,8 @@ package main
 
 import "charm.land/lipgloss/v2"
 
+// SetHint 换入一次性提示(#41)并整框重画。读 goroutine(计时器/dispatch)
+// 调用,用最近渲染的缓冲/光标重画,不打断编辑。
 func (b *inputBox) SetHint(h string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -13,7 +15,7 @@ func (b *inputBox) SetHint(h string) {
 	}
 }
 
-// footerExtra 底部保留区里状态行/提示占用的额外行数(框内容预算用)。
+// SetFiles #44A:换入文件索引快照,不改布局。
 func (b *inputBox) SetFiles(files []string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
