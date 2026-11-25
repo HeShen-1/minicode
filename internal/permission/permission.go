@@ -96,6 +96,9 @@ type Rules struct {
 	AllowCommands []string
 	DenyCommands  []string
 	ProtectPaths  []string
+	// GrantScopeTools 覆盖「工具+子命令」归一表(见 subcommand.go):nil/空 =
+	// 内置默认表。配置口是 [permissions].grant_scope_tools;完全替换,不与默认表合并。
+	GrantScopeTools []string
 }
 
 // Decide 纯函数:mode + rules + request → allow/ask/deny。

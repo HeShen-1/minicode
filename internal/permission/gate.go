@@ -180,7 +180,7 @@ func (g *Gate) Prompt(req Request, reason string) bool {
 }
 
 // grant 落授权,返回规则是否真的写进了项目配置(#28 审计要区分"a 落了配置"
-// 与"a 只本次放行")。execute:会话 grant 原始命令 + 尽力持久化各段;
+// 与"a 只本次放行")。execute:会话 grant 归一身份 + 尽力持久化各段;
 // write:仅会话 grant(以绝对路径为身份)。read 永不问,无需 grant。
 func (g *Gate) grant(req Request) bool {
 	switch req.Action {
@@ -194,10 +194,9 @@ func (g *Gate) grant(req Request) bool {
 			return false
 		}
 		g.mu.Lock()
-		g.grants[grantKey(req)] = true
+		g.grants[grantKey(g, req)] = true
 		g.mu.Unlock()
-		if g.persist == nil || g.Mode() == ModeDefault {
-			// nil persist = 调用方不想要持久化(只记会话)。default 档不持久化:
+		if g.persist == nil || g.Mode() == ModeDefault { // nil persist = 调用方不想要持久化(只记会话)。default 档不持久化:
 			// 这档不读 allow_commands,写进配置的规则在 default 档也用不上;
 			// 「一律逐问、不动磁盘」是 default 档的安全基线——a 只落会话 grant
 			// (对齐 pi / OpenCode 的会话级「总是允许」)。要落配置请切 work 档。
@@ -215,7 +214,7 @@ func (g *Gate) grant(req Request) bool {
 			if _, hit := matchBlacklist(seg.Text); hit {
 				continue // 黑名单段写进 allow 也豁免不了,不写
 			}
-			ruleList = append(ruleList, seg.Text)
+			ruleList = append(ruleList, g.grantScopeOf(seg.Text))
 		}
 		if len(ruleList) == 0 {
 			return false
@@ -227,7 +226,7 @@ func (g *Gate) grant(req Request) bool {
 		return true
 	case ActionWrite:
 		g.mu.Lock()
-		g.grants[grantKey(req)] = true
+		g.grants[grantKey(g, req)] = true
 		g.mu.Unlock()
 		return false // 文件批准仅本会话(#14):无配置可落,审计不报持久化
 	}
@@ -238,14 +237,21 @@ func (g *Gate) grant(req Request) bool {
 func (g *Gate) hasGrant(req Request) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.grants[grantKey(req)]
+	return g.grants[grantKey(g, req)]
 }
 
-// grantKey 授权身份:命令用原始命令全文(crush 的 GrantKey=完整命令语义),
-// 文件用解析后的绝对路径。
-func grantKey(req Request) string {
+// grantScopeOf 用配置的归一表算命令的授权身份。不取 g.mu:hasGrant 持锁
+// 调用它(Mutex 不可重入,再 Lock 即死锁);rules 构造后只读,无需加锁。
+func (g *Gate) grantScopeOf(command string) string {
+	return grantScopeFor(g.rules.GrantScopeTools, command)
+}
+
+// grantKey 授权身份:命令用 grantScope 归一后的身份(工具+子命令形态取
+// 「git commit」,其余取命令全文;见 subcommand.go),文件用解析后的绝对路径。
+// 可在持锁路径内调用(不取锁)。
+func grantKey(g *Gate, req Request) string {
 	if req.Action == ActionExecute {
-		return "cmd\x00" + req.Command
+		return "cmd\x00" + g.grantScopeOf(req.Command)
 	}
 	return "path\x00" + req.AbsPath
 }

@@ -34,6 +34,7 @@ model = "glm-5.3-flash"
 allow_commands = ["go test", "ls"]
 deny_commands = ["git push"]
 protect_paths = [".git/**", "*.env"]
+grant_scope_tools = ["git", "gh"]
 `)
 
 	rules, err := LoadPermissions()
@@ -48,6 +49,9 @@ protect_paths = [".git/**", "*.env"]
 	}
 	if want := []string{".git/**", "*.env"}; !equal(rules.ProtectPaths, want) {
 		t.Fatalf("protect_paths got %v", rules.ProtectPaths)
+	}
+	if want := []string{"git", "gh"}; !equal(rules.GrantScopeTools, want) {
+		t.Fatalf("grant_scope_tools got %v", rules.GrantScopeTools)
 	}
 	// provider 路由同文件共存不冲突
 	if sel, err := Load(); err != nil || sel.Model != "glm-5.3-flash" {

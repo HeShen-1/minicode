@@ -256,22 +256,27 @@ type permissionsSpec struct {
 	AllowCommands []string `toml:"allow_commands"`
 	DenyCommands  []string `toml:"deny_commands"`
 	ProtectPaths  []string `toml:"protect_paths"`
+	// GrantScopeTools 覆盖「工具+子命令」授权身份归一表(nil/空 = 内置默认表;
+	// 完整替换,不与默认表合并)。见 internal/permission/subcommand.go。
+	GrantScopeTools []string `toml:"grant_scope_tools"`
 }
 
 // toRules 换成 permission 包的规则类型(值拷贝,config 不持有引用)。
 func (p permissionsSpec) toRules() permission.Rules {
 	return permission.Rules{
-		AllowCommands: p.AllowCommands,
-		DenyCommands:  p.DenyCommands,
-		ProtectPaths:  p.ProtectPaths,
+		AllowCommands:   p.AllowCommands,
+		DenyCommands:    p.DenyCommands,
+		ProtectPaths:    p.ProtectPaths,
+		GrantScopeTools: p.GrantScopeTools,
 	}
 }
 
 // validated 校验规则:空规则、非法 glob 显式报错——半残规则绝不静默失效。
 func (p permissionsSpec) validated() (permission.Rules, error) {
 	for name, list := range map[string][]string{
-		"allow_commands": p.AllowCommands,
-		"deny_commands":  p.DenyCommands,
+		"allow_commands":    p.AllowCommands,
+		"deny_commands":     p.DenyCommands,
+		"grant_scope_tools": p.GrantScopeTools,
 	} {
 		for _, r := range list {
 			if strings.TrimSpace(r) == "" {
@@ -376,7 +381,7 @@ func loadFile() (fileConfig, error) {
 		}
 		if len(keys) > 0 {
 			return fileConfig{}, fmt.Errorf(
-				"%s: 未知配置字段: %s(合法字段: default_provider / provider.<name>.protocol|base_url_env|api_key_env|model / permissions.allow_commands|deny_commands|protect_paths / agent.command_timeout_ms|todo_tool|instructions_budget|project_instructions|custom_commands|interactive_extra_commands|max_turns|api_retries|tool_output_max_lines|tool_output_max_chars|background_notify|loop_detection|turn_compaction / theme / themes.<name> 的 base|light|colors.*|banner|banner_gradient|prompt|answer|exit_line|input_frame|placeholder|input_label|tool_line|turn_line|status_segments|status_sep|status_label_color|status_value_color|diff_add|diff_del|diff_context|diff_hunk|diff_lineno|diff_linenoe|syntax_keyword|syntax_string|syntax_comment|selection|cursor / keys.<action> / ui.context_window|resize_debounce_ms|exit_guard_ms|paste_fold_min_lines|show_key_hints|at_attach_max_bytes|bang_shell|set_title|bell|hyperlinks|task_progress|esc_esc_undo|theme_auto / attachments.enabled|max_bytes|max_edge|jpeg_quality|auto_resize|svg_to_png|formats)",
+				"%s: 未知配置字段: %s(合法字段: default_provider / provider.<name>.protocol|base_url_env|api_key_env|model / permissions.allow_commands|deny_commands|protect_paths|grant_scope_tools / agent.command_timeout_ms|todo_tool|instructions_budget|project_instructions|custom_commands|interactive_extra_commands|max_turns|api_retries|tool_output_max_lines|tool_output_max_chars|background_notify|loop_detection|turn_compaction / theme / themes.<name> 的 base|light|colors.*|banner|banner_gradient|prompt|answer|exit_line|input_frame|placeholder|input_label|tool_line|turn_line|status_segments|status_sep|status_label_color|status_value_color|diff_add|diff_del|diff_context|diff_hunk|diff_lineno|diff_linenoe|syntax_keyword|syntax_string|syntax_comment|selection|cursor / keys.<action> / ui.context_window|resize_debounce_ms|exit_guard_ms|paste_fold_min_lines|show_key_hints|at_attach_max_bytes|bang_shell|set_title|bell|hyperlinks|task_progress|esc_esc_undo|theme_auto / attachments.enabled|max_bytes|max_edge|jpeg_quality|auto_resize|svg_to_png|formats)",
 				ConfigPath(), strings.Join(keys, ", "))
 		}
 	}

@@ -58,16 +58,20 @@ func TestGateDefaultAlwaysSessionOnlyNoPersist(t *testing.T) {
 	if len(persisted) != 0 {
 		t.Fatalf("default 档 a 不得写配置, got %v", persisted)
 	}
-	// 近似命令不沾光:会话 grant 按整条命令全文为身份,不是前缀
-	if d, _ := g.Check(Request{Tool: "run_command", Action: ActionExecute, Command: "go test ./pkg/..."}); d != Ask {
-		t.Fatalf("不同命令仍应问, got %s", d)
+	// 近似命令不沾光:身份按「工具+子命令」归一,参数不同(go test)同身份免问,
+	// 子命令不同(go build)才是另一个身份
+	if d, _ := g.Check(Request{Tool: "run_command", Action: ActionExecute, Command: "go test ./pkg/..."}); d != Allow {
+		t.Fatalf("同子命令不同参数应同身份免问, got %s", d)
+	}
+	if d, _ := g.Check(Request{Tool: "run_command", Action: ActionExecute, Command: "go build ./..."}); d != Ask {
+		t.Fatalf("不同子命令仍应问, got %s", d)
 	}
 	// 对照:work 档同一操作落配置
 	gw := NewGate(ModeWork, Rules{}, func(Request, string) (bool, bool) { return true, true }, persist)
 	if !gw.Prompt(req, "测试") {
 		t.Fatal("work 档 Prompt 应放行")
 	}
-	if len(persisted) != 1 || !reflect.DeepEqual(persisted[0], []string{"go test ./..."}) {
+	if len(persisted) != 1 || !reflect.DeepEqual(persisted[0], []string{"go test"}) {
 		t.Fatalf("work 档 a 应逐段持久化, got %v", persisted)
 	}
 }
@@ -126,8 +130,8 @@ func TestGatePersistCommandSegments(t *testing.T) {
 	if !g.Prompt(req, "测试") {
 		t.Fatalf("Prompt 应放行")
 	}
-	if len(got) != 1 || !reflect.DeepEqual(got[0], []string{"ls", "go test ./..."}) {
-		t.Fatalf("应逐段持久化 [ls, go test ./...], got %v", got)
+	if len(got) != 1 || !reflect.DeepEqual(got[0], []string{"ls", "go test"}) {
+		t.Fatalf("应逐段持久化并按子命令归一 [ls, go test], got %v", got)
 	}
 	// 重定向段不进规则(重定向命令永远问)
 	g2 := NewGate(ModeWork, Rules{}, func(Request, string) (bool, bool) {
