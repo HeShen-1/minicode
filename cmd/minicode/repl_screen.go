@@ -245,6 +245,11 @@ func (r *replScreen) resumeViewer() {
 		fmt.Fprint(r.scr.writer(), at(r.alt.regionTop(), 1))
 		r.trans.repaint(r.src.Width())
 	}
+	if r.alt != nil && r.bx != nil {
+		// 查看器的 EndFullscreen 也重发了 DECSTBM;同 Ctrl-L 让缓存失效,
+		// 由 drawAlt 按控件顶行重新下发/重排(#65 N2)。
+		r.bx.ResetBodyBottom(r.alt.bodyBottom())
+	}
 	r.src.ReDrawCurrent()
 }
 
@@ -286,6 +291,11 @@ func (r *replScreen) redraw() {
 		// line-mode 没有固定滚动区:整屏清空后把输入提示接回来(transcript 数据仍在)。
 		fmt.Fprint(r.scr.writer(), "\x1b[2J\x1b[H")
 	}
+	if r.alt != nil && r.bx != nil {
+		// Ctrl-L 重发了 DECSTBM,输入框缓存的收缩底边已失效;否则控件在场时
+		// drawAlt 以为几何没变、不再下发,正文与终端边界分叉(#65 N2)。
+		r.bx.ResetBodyBottom(r.alt.bodyBottom())
+	}
 	r.src.ReDrawCurrent()
 }
 
@@ -298,6 +308,9 @@ func (r *replScreen) reprintTheme(info theme.BannerInfo) {
 	if r.alt != nil {
 		r.scr.BeginFrame()
 		fmt.Fprint(r.scr.writer(), r.alt.setup()+at(r.alt.regionTop(), 1))
+		if r.bx != nil {
+			r.bx.ResetBodyBottom(r.alt.bodyBottom()) // setup() 重发了 DECSTBM
+		}
 		r.drawHeader()
 		if r.trans != nil {
 			r.trans.reset()

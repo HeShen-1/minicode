@@ -546,9 +546,16 @@ func (b *inputBox) drawAlt(rows []string, curRow, curCol int) {
 			desired = b.alt.regionTop()
 		}
 		if b.bodyBottom != desired {
+			oldBottom := b.bodyBottom
 			fmt.Fprintf(b.out, "\x1b[%d;%dr", b.alt.regionTop(), desired)
 			b.trans.reflow(b.termWidth(), b.alt.regionTop(), desired)
 			b.bodyBottom = desired
+			// 底边变小后第一帧就按新视图重排正文,不等下一次流式折行自愈:
+			// 否则账本末行仍画在旧位置、被随后写入的控件行覆盖(#65 N1)。
+			// 只在收缩时重画;恢复紧凑态由下面的 restoreBodyLocked 复原。
+			if oldBottom > desired {
+				b.trans.repaint(b.termWidth())
+			}
 		}
 	}
 	// 先还原正文:窗口从扩展态收起(顶行号变大)时,被盖住的行按账本重画。
