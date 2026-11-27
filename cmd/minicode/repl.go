@@ -342,6 +342,21 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	}
 	customCmdWarned := false
 
+	// #65 组合:`[` 灌回 scrollback 时的终端几何。SIGWINCH 只是「去查尺寸」的
+	// 提示:迟到的同批通知若查回来还是这个尺寸,不该把行式会话重画回固定布局;
+	// 尺寸真的变了才按原契约重排。不靠延时,也不吞掉通知。
+	var scrollbackSize struct{ w, h int }
+	hasScrollbackSize := false
+	// `[` 刚灌回全文的那一轮不画输入框:任何框/状态行都会盖住刚灌回来的
+	// 尾部(下一按键自然会重画,行式输入照常用)。
+	skipPromptOnce := false
+	markScrollback := func() {
+		if w, h, err := src.Size(); err == nil {
+			scrollbackSize.w, scrollbackSize.h = w, h
+			hasScrollbackSize = true
+		}
+	}
+
 	// 会话级命令挂载(#59 拆到 slash.go:mountSessionCmds)。
 	rwc := mountSessionCmds(slash, ag, todoStore)
 
@@ -376,7 +391,9 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			// 走 DrawPromptBox(自带主题快照与光标控制,写经单一 Screen,#37);
 			// 行形态的主题化提示词也经 Screen:非 TTY 剥色,
 			// plain 本就无色、逐字节不变。
-			if src.UseBox() {
+			if skipPromptOnce { // `[` 之后这一轮不画框,保住刚灌回的全文尾部
+				skipPromptOnce = false
+			} else if src.UseBox() {
 				// Fresh placement \n handled inside DrawPrompt (only when box not on screen):
 				// 新落位的换行收进 DrawPrompt(仅框不在屏时);shift+tab 回环是纯重画,
 				// 在这里补换行会每按一次把整框下推一行、顶边框叠一层(实机截图 9)
@@ -422,6 +439,12 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				exitWithTasks()
 				return nil
 			case <-resized: // 改窗:重算几何/滚动区/折行/输入框(#35)
+				if hasScrollbackSize { // #65:同一尺寸的迟到通知不算新缩放
+					if w, h, err := src.Size(); err == nil && w == scrollbackSize.w && h == scrollbackSize.h {
+						continue
+					}
+					hasScrollbackSize = false // 尺寸真的变了:以下照常按新几何重排
+				}
 				rs.resize()
 				continue
 			case <-src.Exits(): // #41:两段式 Ctrl-C 二次确认;统一收尾走 defer scr.Teardown
@@ -444,17 +467,17 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 					runTranscriptViewer(scr, src, rs.trans, rs.tool)
 					select {
 					case <-src.Scrollbacks(): // `[`:全文已灌回主屏,别再补画固定布局
+						markScrollback()
+						skipPromptOnce = true
 						rs.leaveAlt()
-						// 查看器开着时的缩放通知可能还有一枚挂着;不取走的话主循环
-						// 下一轮就按它重进固定布局,把刚灌回 scrollback 的正文再画一遍。
-						// 之后真正的新缩放仍照常重进(既有行为)。
-						src.TakeResize()
 					default:
 						rs.resumeViewer()
 					}
 				}
 				continue
 			case <-src.Scrollbacks(): // #43:[ 之后会话转 line-mode
+				markScrollback()
+				skipPromptOnce = true
 				rs.leaveAlt()
 				continue
 			case <-src.Editors(): // #45:Ctrl-G 外部编辑器改写缓冲

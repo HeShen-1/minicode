@@ -1141,7 +1141,7 @@ river@host · main · ctx 0 · default</pre>
     <ul class="notes">
       <li><b>回看键位</b>:<code>↑↓/PgUp/PgDn/Home/End</code> 滚动、<code>/</code> 输入查询、<code>n/N</code> 跳命中、<code>v</code> 导出编辑、<code>[</code> 灌回主屏 scrollback；按 <code>[</code> 之后不再往主屏重复画固定布局。</li>
       <li><b>实测口径</b>:80×24 紧凑正文 19 行；64×18 正文 13 行、60×20 正文 15 行；diff 查看器随窗口缩放，退出后可继续打字。</li>
-      <li><b>字节契约</b>:plain / 非 TTY 输出与基线逐字节一致；本页所有变化只在交互式 TTY + 非 plain 主题生效。</li>
+      <li><b>字节契约</b>:plain / 非 TTY 输出与基线逐字节一致；即使管道里用 <code>--theme spectrum</code> 或 TOML 指定主题，也保留原有工具行文本（不拼真实输出、不把非零退出改画成失败字形）。本页所有变化只在交互式 TTY + 非 plain 主题生效。</li>
     </ul>
   </div>
 </section>

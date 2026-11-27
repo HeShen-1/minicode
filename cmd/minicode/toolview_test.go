@@ -336,3 +336,27 @@ func TestToolViewHyperlinksKeepRawInput(t *testing.T) {
 		t.Fatalf("完成行 path 应包 OSC 8, got %q", tr.lines[0])
 	}
 }
+
+// #65 组合:真实输出短预览只在交互 TTY 的 toolView 完成行拼装;主题层与
+// 显式主题的管道仍用 firstLine("exit N"),不能把所有管道都改成带输出。
+func TestTTYToolPreviewScope(t *testing.T) {
+	withTheme(t, theme.Spectrum())
+	cmd := &liveTool{name: "run_command", preview: "[exit 0]\nhello\nworld"}
+	if got := ttyToolPreview(cmd); got != "exit 0 · hello" {
+		t.Fatalf("命令应拼首条真实输出: %q", got)
+	}
+	empty := &liveTool{name: "run_command", preview: "[exit 0]\n"}
+	if got := ttyToolPreview(empty); got != "exit 0" {
+		t.Fatalf("空输出不该拼悬空预览: %q", got)
+	}
+	read := &liveTool{name: "read_file", preview: "line1\nline2"}
+	if got := ttyToolPreview(read); got != read.preview {
+		t.Fatalf("非命令工具维持原预览: %q", got)
+	}
+	// 主题层(含显式主题的管道路径)只取首行,不带真实输出。
+	pipe := ansiStrip(statusTheme.RenderToolLine("run_command",
+		map[string]any{"command": "python3 greet.py"}, "[exit 0]\nhello", false, time.Millisecond))
+	if !strings.Contains(pipe, "exit 0") || strings.Contains(pipe, "hello") {
+		t.Fatalf("管道工具行不该带真实输出预览: %q", pipe)
+	}
+}

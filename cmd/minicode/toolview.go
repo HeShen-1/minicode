@@ -86,6 +86,31 @@ func newToolView(trans *transcript, width func() int, base string) *toolView {
 	return &toolView{trans: trans, width: width, base: base, tasks: newTaskProgressView(true)}
 }
 
+// ttyToolPreview 只给交互 TTY 的完成行用(#65 组合):run_command 的结果首行
+// "[exit N]" 只是状态,真实输出在后面。把第一条非空输出行接到状态后面,
+// 让完成行自带电脑实际说的话,而不是模型转述;空输出/拒绝文案原样。
+// 只在 toolView(alt-screen + 非 plain + TTY)的渲染边界调用——主题层的
+// prettyTool 保持 firstLine 口径,显式主题的管道文本逐字节不变。
+func ttyToolPreview(cur *liveTool) string {
+	if cur == nil || cur.name != "run_command" {
+		if cur == nil {
+			return ""
+		}
+		return cur.preview
+	}
+	head, tail, ok := strings.Cut(cur.preview, "\n")
+	if !ok {
+		return cur.preview
+	}
+	head = strings.Trim(head, "[]")
+	for _, line := range strings.Split(tail, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			return head + " · " + line
+		}
+	}
+	return head
+}
+
 // SetTaskProgress 设置 [ui].task_progress(#49):false → 不写实时明细。
 func (tv *toolView) SetTaskProgress(on bool) {
 	if tv == nil || tv.tasks == nil {
@@ -360,7 +385,7 @@ func (tv *toolView) Finish(name string, input map[string]any, preview string, is
 	// 共用同一份;只有真的有明细才挂箭头/进历史。即使布局不在也要记账,
 	// 之后回看才不会少一条。
 	details := tv.detailsLocked(tv.cur)
-	base := statusTheme.RenderToolLine(tv.cur.name, linkToolInput(tv.cur.input), linkifyPaths(tv.cur.preview), tv.cur.isErr, tv.cur.duration) // #46
+	base := statusTheme.RenderToolLine(tv.cur.name, linkToolInput(tv.cur.input), linkifyPaths(ttyToolPreview(tv.cur)), tv.cur.isErr, tv.cur.duration) // #46
 	tv.rememberLocked(tv.cur, base, details)
 	if !tv.enabledLocked() {
 		// 固定布局不在(比如授权期间缩到 line-mode):完成态已记在 cur/history,
@@ -502,7 +527,7 @@ func (tv *toolView) renderLocked(cur *liveTool) string {
 	case cur.duration == 0:
 		return statusTheme.RenderToolRunning(cur.name, linkToolInput(cur.input))
 	}
-	line := statusTheme.RenderToolLine(cur.name, linkToolInput(cur.input), linkifyPaths(cur.preview), cur.isErr, cur.duration) // #46
+	line := statusTheme.RenderToolLine(cur.name, linkToolInput(cur.input), linkifyPaths(ttyToolPreview(cur)), cur.isErr, cur.duration) // #46
 	if tv.hasDetailsLocked(cur) {
 		line = statusTheme.DecorateToolRow(line, cur.expanded)
 	}
