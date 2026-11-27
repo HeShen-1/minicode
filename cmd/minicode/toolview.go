@@ -61,6 +61,15 @@ type liveTool struct {
 	expanded  bool
 	oldText   string // write/edit:执行前快照,diff 的左侧
 	curText   string // write/edit:执行后内容,diff 的右侧
+	oldKnown  bool   // 执行前快照可信(空文件/新建也算);false = 超限或读失败
+	newKnown  bool   // 执行后内容可信(读回或由入参推演);false = 未取得
+}
+
+// diffReady 报告 write/edit 的两侧快照都可信,可以给出真实 diff。
+// 超过 toolSnapshotMax 的文件不会采样旧内容,此时绝不能把 "" 当成
+// 空文件——否则一次改一行会被渲染成整文件新增(#65 复核)。
+func (t *liveTool) diffReady() bool {
+	return t != nil && t.oldKnown && t.newKnown
 }
 
 func newToolView(trans *transcript, width func() int, base string) *toolView {
@@ -143,6 +152,11 @@ type toolBlockInfo struct {
 	Path    string // #65:diff 查看器按扩展名着色
 	base    string // 不加展开箭头的完成行;淘汰时用它收回行尾箭头
 	size    int    // 本条在历史预算里的近似字节数
+
+	// #65 复核:DiffAvailable 才允许 d 打开全屏 diff;DiffNote 是
+	// 「只有明细/预览」时给查看器的可识别降级说明。
+	DiffAvailable bool
+	DiffNote      string
 }
 
 // ToolBlocks 返回当前所有完成工具行的快照(#43,#65):viewer 按 ID 找到
@@ -217,10 +231,11 @@ func (tv *toolView) Start(name string, input map[string]any) bool {
 	line := statusTheme.RenderToolRunning(name, linkToolInput(input))
 	id := tv.trans.addLine(line, tv.termWidth())
 	old := ""
+	oldKnown := false
 	if name == "write_file" || name == "edit_file" {
-		old = tv.snapshot(input)
+		old, oldKnown = tv.snapshot(input)
 	}
-	tv.cur = &liveTool{id: id, name: name, input: input, oldText: old}
+	tv.cur = &liveTool{id: id, name: name, input: input, oldText: old, oldKnown: oldKnown}
 	return true
 }
 
@@ -328,15 +343,31 @@ func (tv *toolView) rememberLocked(cur *liveTool, base string, details []string)
 		return
 	}
 	details = trimHistoryLines(details)
-	oldText, newText := cur.oldText, cur.curText
-	if len(oldText)+len(newText) > toolHistorySnapshot {
-		oldText, newText = "", "" // 大文件只保留截断明细,不把原文常驻内存
+	// 只有两侧快照都可信才保存 diff 原文;超预算/未采样时如实降级,
+	// 不能让查看器把「未取得旧内容」误读成空文件(#65 复核)。
+	ready := cur.diffReady() && !cur.isErr
+	oldText, newText := "", ""
+	if ready {
+		oldText, newText = cur.oldText, cur.curText
+	}
+	diffAvailable := ready && len(oldText)+len(newText) <= toolHistorySnapshot
+	diffNote := ""
+	if (cur.name == "write_file" || cur.name == "edit_file") && !cur.isErr && !diffAvailable {
+		if !ready {
+			diffNote = "仅预览,无完整 diff(编辑前快照不可用)"
+		} else {
+			diffNote = "仅明细,无全屏 diff(快照超出回看预算)"
+		}
+	}
+	if !diffAvailable {
+		oldText, newText = "", ""
 	}
 	info := toolBlockInfo{
 		ID: cur.id, Name: cur.name, Details: details,
 		OldText: oldText, NewText: newText, Path: inputPath(cur.input), base: base,
+		DiffAvailable: diffAvailable, DiffNote: diffNote,
 	}
-	info.size = len(base) + len(info.Path) + len(oldText) + len(newText)
+	info.size = len(base) + len(info.Path) + len(oldText) + len(newText) + len(diffNote)
 	for _, l := range details {
 		info.size += len(l)
 	}
@@ -430,14 +461,27 @@ func (tv *toolView) renderLocked(cur *liveTool) string {
 
 func (tv *toolView) hasDetailsLocked(cur *liveTool) bool {
 	if cur.name == "write_file" || cur.name == "edit_file" {
+		if cur.isErr {
+			return false // 失败/拒绝:文件没变,不提供会误导的 diff
+		}
+		if !cur.diffReady() {
+			return true // 降级说明本身也是可展开明细
+		}
 		return cur.oldText != cur.curText
 	}
 	return strings.TrimSpace(cur.output) != ""
 }
 
 // detailsLocked 展开明细:write/edit 走统一 diff,其余显示完整输出。
+// 未取得旧快照时只给一句降级说明,绝不把空串当旧内容做整文件 diff。
 func (tv *toolView) detailsLocked(cur *liveTool) []string {
 	if cur.name == "write_file" || cur.name == "edit_file" {
+		if cur.isErr {
+			return nil
+		}
+		if !cur.diffReady() {
+			return []string{dimStyle().Render("  └─ 仅预览:文件过大,未生成 diff")}
+		}
 		p, _ := cur.input["path"].(string)
 		return tv.diffDetails(cur.oldText, cur.curText, p) // #56:按扩展名着色
 	}
@@ -491,33 +535,47 @@ func (tv *toolView) outputDetails(output string) []string {
 	return out
 }
 
-// snapshot 执行前读旧文件(write/edit),超过上限就放弃 diff 预览。
-func (tv *toolView) snapshot(input map[string]any) string {
+// snapshot 执行前读旧文件(write/edit)。ok 表示内容可信:
+// 文件不存在按空文件处理(新建),空文件读回 "" 也可信;超过上限或
+// 读失败则 ok=false——调用方不得把 "" 当成空文件做 diff。
+func (tv *toolView) snapshot(input map[string]any) (string, bool) {
 	path := inputPath(input)
 	if path == "" {
-		return ""
+		return "", false
 	}
 	abs := path
 	if !filepath.IsAbs(abs) {
 		abs = filepath.Join(tv.base, path)
 	}
 	info, err := os.Stat(abs)
-	if err != nil || info.Size() > toolSnapshotMax {
-		return ""
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", true // 新建文件:旧内容确为空
+		}
+		return "", false
+	}
+	if info.Size() > toolSnapshotMax {
+		return "", false // 大文件不采样:没有可信旧内容,也就没有 diff
 	}
 	data, err := os.ReadFile(abs)
 	if err != nil {
-		return ""
+		return "", false
 	}
-	return string(data)
+	return string(data), true
 }
 
 // captureNewLocked 取执行后的内容:write 用入参,edit 读回文件(读不到
 // 就在旧内容上按 old/new 推演,保证模态/展开仍有预览)。
+// 旧快照不可信时直接放弃:不读回可能很大的整文件,也不伪造 diff。
 func (tv *toolView) captureNewLocked(cur *liveTool) {
+	if !cur.oldKnown {
+		cur.curText, cur.newKnown = "", false
+		return
+	}
 	switch cur.name {
 	case "write_file":
 		cur.curText, _ = cur.input["content"].(string)
+		cur.newKnown = true
 	case "edit_file":
 		path := inputPath(cur.input)
 		if path != "" {
@@ -527,6 +585,7 @@ func (tv *toolView) captureNewLocked(cur *liveTool) {
 			}
 			if data, err := os.ReadFile(abs); err == nil {
 				cur.curText = string(data)
+				cur.newKnown = true
 				return
 			}
 		}
@@ -539,6 +598,7 @@ func (tv *toolView) captureNewLocked(cur *liveTool) {
 		}
 		if old != "" {
 			cur.curText = strings.Replace(cur.oldText, old, newText, count)
+			cur.newKnown = true
 		}
 	}
 }

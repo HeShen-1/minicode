@@ -210,7 +210,7 @@ func TestToolViewHistoryEvictsOldestAndDropsArrow(t *testing.T) {
 	}
 }
 
-// 大文件快照超预算时丢原文保明细:查看器仍可展开,d 不再承诺全屏 diff。
+// 大文件快照超历史预算时丢原文保明细:查看器仍可展开,但 d 要如实降级。
 func TestToolViewHistoryDropsOversizeSnapshot(t *testing.T) {
 	withTheme(t, theme.Spectrum())
 	var buf bytes.Buffer
@@ -218,7 +218,7 @@ func TestToolViewHistoryDropsOversizeSnapshot(t *testing.T) {
 	tv := newToolView(tr, func() int { return 80 }, t.TempDir())
 
 	big := strings.Repeat("x", toolHistorySnapshot)
-	cur := &liveTool{id: 7, name: "edit_file", oldText: big, curText: big}
+	cur := &liveTool{id: 7, name: "edit_file", oldText: big, curText: big, oldKnown: true, newKnown: true}
 	tv.rememberLocked(cur, "  ✔ edit_file(a.txt)", []string{"  └─ -old", "     +new"})
 	blocks := tv.ToolBlocks()
 	if len(blocks) != 1 {
@@ -227,8 +227,104 @@ func TestToolViewHistoryDropsOversizeSnapshot(t *testing.T) {
 	if blocks[0].OldText != "" || blocks[0].NewText != "" {
 		t.Fatal("超预算快照应丢弃,不该常驻原文")
 	}
+	if blocks[0].DiffAvailable || !strings.Contains(blocks[0].DiffNote, "回看预算") {
+		t.Fatalf("超预算快照应标记无全屏 diff, got %+v", blocks[0])
+	}
 	if len(blocks[0].Details) == 0 {
 		t.Fatal("快照丢弃后仍应保留可展开明细")
+	}
+}
+
+// #65 复核:已有文件超过 toolSnapshotMax 时旧内容根本没采样,不能把 ""
+// 当空文件,否则一次改一行会被渲染成整文件新增。此时不读回整文件,
+// 只给可识别的降级说明。
+func TestToolViewLargeExistingFileEditDegradesWithoutWholeFileDiff(t *testing.T) {
+	withTheme(t, theme.Spectrum())
+	base := t.TempDir()
+	path := filepath.Join(base, "big.txt")
+	oldContent := "needle\n" + strings.Repeat("x", toolSnapshotMax)
+	if err := os.WriteFile(path, []byte(oldContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 21)
+	tv := newToolView(tr, func() int { return 80 }, base)
+
+	input := map[string]any{"path": "big.txt", "old_string": "needle", "new_string": "thread"}
+	if !tv.Start("edit_file", input) {
+		t.Fatal("edit_file 应启用实时行")
+	}
+	if tv.cur.oldKnown {
+		t.Fatal("超过快照上限的文件不应取得旧内容")
+	}
+	if err := os.WriteFile(path, []byte("thread\n"+strings.Repeat("x", toolSnapshotMax)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !tv.Finish("edit_file", input, "已编辑 big.txt:替换 1 处。", false, time.Millisecond) {
+		t.Fatal("应命中原行")
+	}
+	if tv.cur.curText != "" {
+		t.Fatal("旧快照不可信时不该读回整文件")
+	}
+	line := ansiStrip(tr.lines[0])
+	if !strings.Contains(line, "▸") {
+		t.Fatalf("降级说明可展开,行尾应保留箭头, got %q", line)
+	}
+	tv.Toggle()
+	joined := ansiStrip(strings.Join(tr.lines, "\n"))
+	if !strings.Contains(joined, "仅预览") {
+		t.Fatalf("展开应是降级说明, got %q", joined)
+	}
+	if strings.Contains(joined, "thread") || strings.Contains(joined, "+xxxx") {
+		t.Fatalf("未取得旧快照时不能伪造整文件新增 diff, got %q", joined)
+	}
+	blocks := tv.ToolBlocks()
+	if len(blocks) != 1 {
+		t.Fatalf("应留一条历史, got %d", len(blocks))
+	}
+	if blocks[0].DiffAvailable || blocks[0].OldText != "" || blocks[0].NewText != "" {
+		t.Fatalf("不可信快照不该进入 diff 历史: %+v", blocks[0])
+	}
+	if !strings.Contains(blocks[0].DiffNote, "编辑前快照不可用") {
+		t.Fatalf("历史应带降级原因, got %q", blocks[0].DiffNote)
+	}
+}
+
+// 真实空文件/新建文件的写入仍应有可信 diff(空 → 内容),不能被降级逻辑误伤。
+func TestToolViewEmptyAndNewFileStillDiff(t *testing.T) {
+	withTheme(t, theme.Spectrum())
+	base := t.TempDir()
+	if err := os.WriteFile(filepath.Join(base, "empty.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"empty.txt", "new.txt"} {
+		t.Run(path, func(t *testing.T) {
+			var buf bytes.Buffer
+			tr := newTranscript(&buf, 2, 21)
+			tv := newToolView(tr, func() int { return 80 }, base)
+			input := map[string]any{"path": path, "content": "hello\n"}
+			if !tv.Start("write_file", input) {
+				t.Fatal("write_file 应启用实时行")
+			}
+			if !tv.cur.oldKnown {
+				t.Fatal("空文件/新建文件应视为可信的空旧内容")
+			}
+			if !tv.Finish("write_file", input, "已写入", false, time.Millisecond) {
+				t.Fatal("应命中原行")
+			}
+			blocks := tv.ToolBlocks()
+			if len(blocks) != 1 || !blocks[0].DiffAvailable {
+				t.Fatalf("空文件/新建文件应可全屏 diff, got %+v", blocks)
+			}
+			if blocks[0].OldText != "" || blocks[0].NewText != "hello\n" {
+				t.Fatalf("diff 两侧应是空 → 内容, got old=%q new=%q", blocks[0].OldText, blocks[0].NewText)
+			}
+			tv.Toggle()
+			joined := ansiStrip(strings.Join(tr.lines, "\n"))
+			if !strings.Contains(joined, "+hello") {
+				t.Fatalf("展开应显示新增行, got %q", joined)
+			}
+		})
 	}
 }
 

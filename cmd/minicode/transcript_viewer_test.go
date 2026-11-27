@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -124,6 +125,149 @@ func TestTranscriptCursorValidity(t *testing.T) {
 	rows := []transcriptRow{{text: "a", block: 4}, {text: "b", block: 9}}
 	if hasBlock(rows, 9) != true || hasBlock(rows, 5) != false {
 		t.Fatal("hasBlock 判据错误")
+	}
+}
+
+// #65 复核:展开多行明细搜索靠后行,接受查询后收起该块,旧命中行号必须
+// 随 st.rows 一起作废——n/N 不能越界,也不能把焦点放到错误的块;重新
+// 展开后命中应恢复。
+func TestTranscriptSearchHitsFollowCollapseAndExpand(t *testing.T) {
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 20)
+	id := tr.addLine("  ✔ bash(./out) → exit 0 · 1ms ▸", 80)
+	details := make([]string, 40)
+	for i := range details {
+		details[i] = fmt.Sprintf("     line %02d", i)
+	}
+	details[35] = "     needle here"
+	tools := []toolBlockInfo{{ID: id, Name: "run_command", Details: details}}
+
+	st := &transcriptViewState{
+		expanded: map[blockID]bool{id: true},
+		cursor:   id,
+		hitIdx:   -1,
+	}
+	rebuildTranscriptView(st, tr, tools, 80)
+	st.query = "needle"
+	st.syncHits(-1)
+	if len(st.hits) != 1 {
+		t.Fatalf("展开态应命中靠后明细, got %v", st.hits)
+	}
+	if !strings.Contains(st.rows[st.hits[0]].text, "needle") {
+		t.Fatalf("命中行应含搜索词, got %q", st.rows[st.hits[0]].text)
+	}
+
+	// 收起:唯一命中随明细消失。旧实现仍拿旧行号,n/N 会越界。
+	st.expanded[id] = false
+	rebuildTranscriptView(st, tr, tools, 80)
+	if len(st.hits) != 0 {
+		t.Fatalf("明细收起后命中应清空, got %v", st.hits)
+	}
+	if st.jumpHit(1) {
+		t.Fatal("无命中时 n 应无操作")
+	}
+	_ = renderTranscriptView(st, 80, 24, theme.Plain(), "") // 不得因陈旧 hits 越界
+
+	// 重新展开:命中应恢复,n/N 继续可用。
+	st.expanded[id] = true
+	rebuildTranscriptView(st, tr, tools, 80)
+	if len(st.hits) != 1 || !st.jumpHit(1) {
+		t.Fatalf("重新展开后命中应恢复, got hits=%v idx=%d", st.hits, st.hitIdx)
+	}
+	if !strings.Contains(st.rows[st.hits[st.hitIdx]].text, "needle") {
+		t.Fatalf("n 应停在有效命中行, got %q", st.rows[st.hits[st.hitIdx]].text)
+	}
+}
+
+// #65 复核:收起只抹掉一部分命中时,剩余命中仍可 n/N,且不会访问旧行号。
+func TestTranscriptSearchHitsSurvivePartialCollapse(t *testing.T) {
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 20)
+	first := tr.addLine("  ✔ bash(./a) → exit 0 ▸", 80)
+	second := tr.addLine("  ✔ bash(./b) → exit 0 ▸", 80)
+	firstDetails := make([]string, 30)
+	for i := range firstDetails {
+		firstDetails[i] = fmt.Sprintf("     line %02d", i)
+	}
+	firstDetails[25] = "     needle one"
+	tools := []toolBlockInfo{
+		{ID: first, Name: "run_command", Details: firstDetails},
+		{ID: second, Name: "run_command", Details: []string{"     needle two"}},
+	}
+	st := &transcriptViewState{
+		expanded: map[blockID]bool{first: true, second: true},
+		cursor:   first,
+		hitIdx:   -1,
+	}
+	rebuildTranscriptView(st, tr, tools, 80)
+	st.query = "needle"
+	st.syncHits(-1)
+	if len(st.hits) != 2 {
+		t.Fatalf("应命中两条明细, got %v", st.hits)
+	}
+
+	st.expanded[first] = false
+	rebuildTranscriptView(st, tr, tools, 80)
+	if len(st.hits) != 1 {
+		t.Fatalf("收起一块后应剩另一条命中, got %v", st.hits)
+	}
+	if !st.jumpHit(1) {
+		t.Fatal("剩余命中应可 n/N")
+	}
+	if st.rows[st.hits[st.hitIdx]].block != second {
+		t.Fatalf("焦点应落到仍可见的命中块, got block %v", st.rows[st.hits[st.hitIdx]].block)
+	}
+	_ = renderTranscriptView(st, 80, 24, theme.Plain(), "")
+}
+
+// 陈旧行号兜底:即使外部塞进越界 hits,jumpHit 也应先重算而不是 panic。
+func TestTranscriptJumpHitResyncsStaleIndex(t *testing.T) {
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 20)
+	id := tr.addLine("  ✔ grep(x) → hit ▸", 80)
+	st := &transcriptViewState{
+		rows:     buildTranscriptRows(tr, []toolBlockInfo{{ID: id, Details: []string{"     needle"}}}, map[blockID]bool{id: true}, 80),
+		query:    "needle",
+		hits:     []int{9999},
+		hitIdx:   0,
+		expanded: map[blockID]bool{id: true},
+		cursor:   id,
+	}
+	if !st.jumpHit(1) {
+		t.Fatal("越界命中应重算后继续")
+	}
+	if st.hits[st.hitIdx] >= len(st.rows) {
+		t.Fatalf("重算后仍是越界行号: %v", st.hits)
+	}
+}
+
+// 选中 write/edit 块时给出 d 提示;没有可信快照时给可识别的降级说明,
+// 普通命令块不加提示。
+func TestRenderTranscriptViewDiffHint(t *testing.T) {
+	withTheme(t, theme.Plain())
+	id := blockID(7)
+	st := &transcriptViewState{
+		rows:     []transcriptRow{{text: "edit row", block: id}},
+		expanded: map[blockID]bool{},
+		cursor:   id,
+		tools:    []toolBlockInfo{{ID: id, Name: "edit_file", DiffAvailable: true}},
+	}
+	out := ansi.Strip(renderTranscriptView(st, 80, 10, statusTheme, ""))
+	if !strings.Contains(out, "d 全屏 diff") {
+		t.Fatalf("有完整 diff 时应提示 d, got %q", out)
+	}
+
+	st.tools[0].DiffAvailable = false
+	st.tools[0].DiffNote = "仅预览,无完整 diff(编辑前快照不可用)"
+	out = ansi.Strip(renderTranscriptView(st, 80, 10, statusTheme, ""))
+	if !strings.Contains(out, "仅预览") {
+		t.Fatalf("只有预览时应显示降级说明, got %q", out)
+	}
+
+	st.tools[0] = toolBlockInfo{ID: id, Name: "run_command", Details: []string{"out"}}
+	out = ansi.Strip(renderTranscriptView(st, 80, 10, statusTheme, ""))
+	if strings.Contains(out, "全屏 diff") || strings.Contains(out, "仅预览") {
+		t.Fatalf("普通命令块不该有 diff 提示, got %q", out)
 	}
 }
 

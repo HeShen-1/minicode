@@ -140,7 +140,100 @@ type transcriptViewState struct {
 	hitIdx    int
 	searching bool
 	expanded  map[blockID]bool
-	cursor    blockID // 当前选中的块(Enter/Space 展开)
+	cursor    blockID         // 当前选中的块(Enter/Space 展开)
+	tools     []toolBlockInfo // 打开时的工具快照:渲染上下文提示用
+}
+
+// hitBlock 返回当前命中行所属块;索引失效时返回 -1。
+func (st *transcriptViewState) hitBlock() blockID {
+	if len(st.hits) == 0 {
+		return -1
+	}
+	i := st.hitIdx
+	if i < 0 || i >= len(st.hits) {
+		i = 0
+	}
+	r := st.hits[i]
+	if r < 0 || r >= len(st.rows) {
+		return -1
+	}
+	return st.rows[r].block
+}
+
+// syncHits 用当前可见行重算命中(#65 复核):展开/收起会替换 st.rows,
+// 旧行号必须立即作废,否则 n/N 会越界或把焦点放到错误的块。
+// anchor 是重建前的命中块,尽量把当前命中留在同一块;找不到就回到
+// 第一条命中;全部命中随折叠消失时清空,n/N 变成无操作。
+func (st *transcriptViewState) syncHits(anchor blockID) {
+	if st.query == "" {
+		st.hits, st.hitIdx = nil, 0
+		return
+	}
+	st.hits = searchTranscriptRows(st.rows, st.query)
+	if len(st.hits) == 0 {
+		st.hitIdx = 0
+		return
+	}
+	st.hitIdx = 0
+	if anchor >= 0 {
+		for j, r := range st.hits {
+			if st.rows[r].block == anchor {
+				st.hitIdx = j
+				break
+			}
+		}
+	}
+	st.offset = st.hits[st.hitIdx]
+}
+
+// jumpHit 在 n/N 间移动;越界/陈旧命中先重算,绝不直接索引 st.rows。
+func (st *transcriptViewState) jumpHit(d int) bool {
+	if len(st.hits) == 0 {
+		return false
+	}
+	if st.hitIdx < 0 || st.hitIdx >= len(st.hits) || st.hits[st.hitIdx] >= len(st.rows) {
+		st.syncHits(st.cursor)
+		if len(st.hits) == 0 {
+			return false
+		}
+	}
+	st.hitIdx = (st.hitIdx + d + len(st.hits)) % len(st.hits)
+	st.offset = st.hits[st.hitIdx]
+	st.cursor = st.rows[st.hits[st.hitIdx]].block
+	return true
+}
+
+// diffActionHint 给选中的 write/edit 块一句上下文提示:有可信快照时
+// 说明 d 可用;只有明细/预览时如实说明缺什么,避免用户按 d 无反应。
+func diffActionHint(st *transcriptViewState) string {
+	for _, t := range st.tools {
+		if t.ID != st.cursor {
+			continue
+		}
+		if t.Name != "write_file" && t.Name != "edit_file" {
+			return ""
+		}
+		if t.DiffAvailable {
+			return "d 全屏 diff"
+		}
+		return t.DiffNote
+	}
+	return ""
+}
+
+// rebuildTranscriptView 按展开态重铺行,并把搜索命中/当前焦点同步到
+// 新行表;展开/收起、初始铺行都走这一条路径。
+func rebuildTranscriptView(st *transcriptViewState, trans *transcript, tools []toolBlockInfo, width int) {
+	anchor := st.hitBlock()
+	if anchor < 0 {
+		anchor = st.cursor
+	}
+	st.tools = tools
+	st.rows = buildTranscriptRows(trans, tools, st.expanded, width)
+	if len(st.rows) > 0 && !hasBlock(st.rows, st.cursor) {
+		st.cursor = st.rows[0].block
+	}
+	st.syncHits(anchor)
 }
 
 // renderTranscriptView 渲染一屏:顶部警示行 + 可选搜索行 + 内容窗口 + 底部键位行。
@@ -172,6 +265,11 @@ func renderTranscriptView(st *transcriptViewState, width, height int, th theme.T
 		}
 		top = append(top, cap.Render("/ ")+dim.Render(strings.TrimPrefix(searchLine, "  /")))
 	}
+	// 选中 write/edit 块时才提示 d;无完整快照时给可识别的降级说明。
+	// 放上下文行而不是加长底部图例:80 列下底栏已经贴边,再长会挤正文。
+	if hint := diffActionHint(st); hint != "" {
+		top = append(top, dim.Render("  "+hint))
+	}
 	legend := cap.Render("↑↓/PgUp/PgDn/Home/End") + dim.Render(" 滚动 · ") +
 		cap.Render("Enter/Space") + dim.Render(" 展开 · ") +
 		cap.Render("/ n/N") + dim.Render(" 搜索 · ") +
@@ -199,6 +297,16 @@ func renderTranscriptView(st *transcriptViewState, width, height int, th theme.T
 		end = len(st.rows)
 	}
 	cursorRow := rowOfBlock(st.rows, st.cursor)
+	hitRow := -1
+	if len(st.hits) > 0 {
+		idx := st.hitIdx
+		if idx < 0 || idx >= len(st.hits) {
+			idx = 0
+		}
+		if st.hits[idx] >= 0 && st.hits[idx] < len(st.rows) {
+			hitRow = st.hits[idx]
+		}
+	}
 	for i := st.offset; i < end; i++ {
 		r := st.rows[i]
 		selected := i == cursorRow && r.block == st.cursor
@@ -208,7 +316,7 @@ func renderTranscriptView(st *transcriptViewState, width, height int, th theme.T
 			// 所以选中行不再叠命中色,反色本身就是焦点提示。
 			text = highlightMatch(text, st.query, th)
 		}
-		if len(st.hits) > 0 && st.hits[st.hitIdx] == i &&
+		if hitRow == i &&
 			!strings.HasPrefix(r.text, "▸ ") && !strings.HasPrefix(r.text, "▾ ") {
 			text = "▸ " + text // 工具行已有展开箭头,搜索命中不再叠一个
 		}
@@ -294,18 +402,15 @@ func runTranscriptViewer(s *screen, src *lineSource, trans *transcript, tool *to
 	}()
 
 	w, h := src.Width(), src.Height()
+	// 工具明细是查看器打开时的快照:展开/搜索只改本地状态,不反复复制历史。
+	toolBlocks := tool.ToolBlocks()
 	st := &transcriptViewState{
 		expanded: make(map[blockID]bool),
 		cursor:   -1,
+		tools:    toolBlocks,
 	}
-	// 工具明细是查看器打开时的快照:展开/搜索只改本地状态,不反复复制历史。
-	toolBlocks := tool.ToolBlocks()
 	rebuild := func() {
-		rows := buildTranscriptRows(trans, toolBlocks, st.expanded, w-2)
-		st.rows = rows
-		if len(rows) > 0 && !hasBlock(rows, st.cursor) {
-			st.cursor = rows[0].block
-		}
+		rebuildTranscriptView(st, trans, toolBlocks, w-2)
 	}
 	rebuild()
 	draw := func() {
@@ -318,21 +423,12 @@ func runTranscriptViewer(s *screen, src *lineSource, trans *transcript, tool *to
 
 	search := func(q string) {
 		st.query = q
-		st.hits = searchTranscriptRows(st.rows, q)
-		st.hitIdx = 0
+		st.syncHits(-1)
 		if len(st.hits) > 0 {
-			st.offset = st.hits[0]
 			st.cursor = st.rows[st.hits[0]].block // 搜到即可直接 Enter 展开
 		}
 	}
-	jump := func(d int) {
-		if len(st.hits) == 0 {
-			return
-		}
-		st.hitIdx = (st.hitIdx + d + len(st.hits)) % len(st.hits)
-		st.offset = st.hits[st.hitIdx]
-		st.cursor = st.rows[st.hits[st.hitIdx]].block
-	}
+	jump := func(d int) { st.jumpHit(d) }
 	toggle := func() {
 		for _, t := range toolBlocks {
 			if t.ID == st.cursor && len(t.Details) > 0 {
@@ -383,8 +479,8 @@ func runTranscriptViewer(s *screen, src *lineSource, trans *transcript, tool *to
 			case "d", "D": // #50:write/edit 块 → 全屏 diff 查看器
 				for _, t := range toolBlocks {
 					if t.ID == st.cursor && (t.Name == "write_file" || t.Name == "edit_file") {
-						if t.OldText == "" && t.NewText == "" {
-							break // 大文件快照已按内存预算丢弃,明细仍可展开
+						if !t.DiffAvailable {
+							break // 只有明细/预览:上下文提示已说明降级
 						}
 						runDiffViewer(s, src, t.OldText, t.NewText, t.Path)
 						draw()
