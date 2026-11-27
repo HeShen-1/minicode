@@ -49,18 +49,15 @@ func (s *lineSource) dispatchLine(e inputEvent) {
 		if name, ok := s.box.TakeSelected(e.Text); ok {
 			text, display = name, name
 		}
-		// 用户 2026-11-24 定:alt-screen 下提交不收框——agent 干活期间
-		// 输入框留在底部,可预打字(Claude Code 同形态);line-mode 维持 Collapse。
-		if s.box.InAlt() {
-			s.box.KeepBox(display) // 回显折叠为 chip(#40);落盘/模型仍拿完整原文
-		} else {
-			s.box.Collapse(display)
-		}
 	}
 	s.history.add(text)
 	s.histIdx = s.history.len()
 	s.histDraft = ""
-	if s.EnqueueIfRunning(text) { // #44C:忙时 Enter = 入队(不 steering),输入行清空
+	if s.IsRunning() && s.EnqueueIfRunning(text) { // #44C:忙时 Enter = 入队(不 steering),输入行清空
+		// #65:入队不回显。消息还没发给模型,当场回显会插在上一问的回答中间,
+		// 读起来像已经问过;它只出现在队列行里,真正发出去时才按普通提交回显
+		// (见 repl 的 EchoQueued)。EnqueueIfRunning 在锁内复核 running:回合
+		// 恰好在此刻收口就落空,下面照普通提交走。
 		if s.box != nil && s.box.IsActive() {
 			// 框常驻(用户 2026-11-24):入队后缓冲已清,重画空框
 			s.box.Redraw("", 0)
@@ -68,6 +65,15 @@ func (s *lineSource) dispatchLine(e inputEvent) {
 			s.box.ClearDraft()
 		}
 		return
+	}
+	if s.box != nil && s.box.IsActive() {
+		// 用户 2026-11-24 定:alt-screen 下提交不收框——agent 干活期间
+		// 输入框留在底部,可预打字(Claude Code 同形态);line-mode 维持 Collapse。
+		if s.box.InAlt() {
+			s.box.KeepBox(display) // 回显折叠为 chip(#40);落盘/模型仍拿完整原文
+		} else {
+			s.box.Collapse(display)
+		}
 	}
 	s.lines <- text
 }

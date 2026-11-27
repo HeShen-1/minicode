@@ -1,0 +1,90 @@
+// toolview_lifecycle.go — 工具行的生命周期(#65):同一行准确表达
+// 「等你确认 → 获批后执行 → 完成 / 失败 / 未执行」。
+//
+// agent 在工具真正执行前就落下运行行;而 run_command 的执行里包含权限问询,
+// 模态弹出来的那几秒,工具行却写着「运行中…」(issue #65 的第二个问题)。
+// 这里让权限问询把当前工具行切到「等待确认」,落槌后切回「执行中」;拒绝的
+// 那一次收口成「未执行」(不是执行失败,也没有耗时)。耗时只算真正执行的
+// 时间,等人做决定的那段不计入。
+//
+// 权限边界不动:问询、判定、会话授权、持久化全在 Gate 里,这里只读它的
+// 结果来画。
+package main
+
+import (
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/HeShen-1/minicode/internal/permission"
+)
+
+// permissionObserver 权限问询的生命周期观察口(#65),由 replChrome 实现:
+// 问询端(askDecision)在挂起与落槌时各调一次,工具行据此换状态。
+type permissionObserver interface {
+	PermissionAsked(req permission.Request)
+	PermissionResolved(allow bool)
+}
+
+// PermissionAsked 工具停在权限问询上:当前运行行改画成「等待确认」。
+// 只认当前正在跑的那一次工具——子代理冒泡上来的问询不算在主工具
+// (task)头上,那一行是真的在跑。
+func (tv *toolView) PermissionAsked(req permission.Request) {
+	if tv == nil {
+		return
+	}
+	tv.mu.Lock()
+	defer tv.mu.Unlock()
+	cur := tv.cur
+	if !tv.enabledLocked() || cur == nil || cur.duration != 0 || cur.awaiting || cur.name != req.Tool {
+		return
+	}
+	cur.awaiting, cur.waitStart = true, time.Now()
+	tv.trans.updateBlockLocked(cur.id, statusTheme.RenderToolWaiting(cur.name, linkToolInput(cur.input)), tv.termWidth())
+}
+
+// PermissionResolved 落槌(或被 Esc/Ctrl-C 打断按拒绝):批准 → 回到「执行中」,
+// 这才真的开始跑;拒绝 → 记为未执行,随后 Finish 收口成未执行行。
+func (tv *toolView) PermissionResolved(allow bool) {
+	if tv == nil {
+		return
+	}
+	tv.mu.Lock()
+	defer tv.mu.Unlock()
+	cur := tv.cur
+	if cur == nil || !cur.awaiting {
+		return
+	}
+	cur.awaiting = false
+	cur.waited += time.Since(cur.waitStart)
+	if !allow {
+		cur.denied = true
+	}
+	tv.trans.updateBlockLocked(cur.id, tv.renderLocked(cur), tv.termWidth())
+}
+
+// commandFailed #65:run_command 的非零退出码在工具层不是错误(结果照常回传
+// 模型),但工具行必须显示失败态——「✔ … → exit 3」读起来像成功。
+// preview 是工具输出(截到 60 字),形如 "[exit 3]\n…"。
+func commandFailed(name, preview string) bool {
+	if name != "run_command" {
+		return false
+	}
+	code, ok := strings.CutPrefix(preview, "[exit ")
+	if !ok {
+		return false
+	}
+	code, _, _ = strings.Cut(code, "]")
+	n, err := strconv.Atoi(strings.TrimSpace(code))
+	return err == nil && n != 0
+}
+
+// isDenial #65:工具根本没跑——人工拒绝,或权限规则直接拒绝(工具层的固定文案)。
+func isDenial(preview string) bool {
+	for _, prefix := range []string{"用户拒绝", "错误: 权限拒绝", "错误: MCP 工具未获批准", "错误: MCP 工具被权限拒绝"} {
+		if strings.HasPrefix(preview, prefix) {
+			return true
+		}
+	}
+	return false
+}

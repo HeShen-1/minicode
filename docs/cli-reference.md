@@ -69,7 +69,7 @@ deny_commands = ["git push --force"]
 protect_paths = ["*.env", ".git/**"]
 ```
 
-收到确认时，`y` 允许一次，`a` 请求记住授权，`N` 拒绝。命令授权在 `work` 档会写入项目的允许规则，**该规则只在 `work` 档参与自动放行**；`default` 档保持逐条确认，`a` 只在本会话内记住同一条命令，不写入配置（模态与提示行会说明）。危险名单中的命令每次单独确认。 [命令判定顺序](../internal/permission/execute.go) · [授权处理](../internal/permission/gate.go)
+收到确认时，`y` 允许一次，`a` 请求记住授权，`N` 拒绝。命令授权在 `work` 档会写入项目的允许规则，**该规则只在 `work` 档参与自动放行**；`default` 档保持逐条确认，`a` 只在本会话内记住同一条命令，不写入配置。危险名单中的命令每次单独确认。全屏模式下，确认框的「总是允许」选项会标明这次授权的范围（仅本会话、写入配置或仅此一次）；命令等待确认、执行中和被拒绝时，工具行分别写「等待确认」「运行中」和拒绝原因，耗时只计实际执行的时间。 [命令判定顺序](../internal/permission/execute.go) · [授权处理](../internal/permission/gate.go)
 
 内置 `glob`、`grep` 用于搜索，`read_file`、`write_file` 和 `edit_file` 处理工作目录内的文件。`edit_file` 需要先读取目标文件，再按原文做精确替换。`run_command` 运行非交互 Shell 命令，`/tasks` 可查看转入后台的任务；模型侧用 `list_background_tasks` 查状态、`task_output` 读回完整输出。`task` 可委派隔离的子任务并把报告交回主会话，子任务仅使用其可用的工具集，委派深度为一层。
 
@@ -184,7 +184,7 @@ cursor = "▮ #FFD166"          # 输入光标:字形 [+ 颜色];不写则用主
 accent = "#FF60FF"
 ```
 
-工具行模板支持 `{status}` 和 `{duration}`，`tool_glyph_run` 可更换运行中的标记。`input_frame`、`placeholder` 可改输入框，`status_segments` 可调状态行顺序。diff 颜色由 `diff_add`、`diff_del`、`diff_context`、`diff_hunk`、`diff_lineno` 控制，`diff_linenoe` 是行号颜色的兼容拼写。`cursor` 定制全屏模式下的输入光标（`"█"` 或 `"█ #FF60FF"`；缺省自动取主题的 selection/accent 色，plain 用反色块），全屏模式下所有主题都会显示光标，行模式沿用终端光标。 [主题字段](../internal/config/theme.go) · [TUI 外观规格](../.claude/tui-preview.html)
+工具行模板支持 `{status}` 和 `{duration}`，`tool_glyph_run` 可更换运行中与等待确认的标记，`tool_glyph_err` 同时用于执行失败和未执行（拒绝）。`input_frame`、`placeholder` 可改输入框，`status_segments` 可调状态行顺序。diff 颜色由 `diff_add`、`diff_del`、`diff_context`、`diff_hunk`、`diff_lineno` 控制，`diff_linenoe` 是行号颜色的兼容拼写。`cursor` 定制全屏模式下的输入光标（`"█"` 或 `"█ #FF60FF"`；缺省自动取主题的 selection/accent 色，plain 用反色块），全屏模式下所有主题都会显示光标，行模式沿用终端光标。 [主题字段](../internal/config/theme.go) · [TUI 外观规格](../.claude/tui-preview.html)
 
 开发主题时，可在修改前后分别设置 `MINICODE_CAPTURE=before`、`MINICODE_CAPTURE=after`，运行 `go test -count=1 -run TestCaptureSnapshots ./cmd/minicode`。两次的 ANSI 样本按阶段和主题名保存在 `test/results/` 下。
 

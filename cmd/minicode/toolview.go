@@ -45,8 +45,12 @@ type liveTool struct {
 	isErr     bool
 	duration  time.Duration // 0 = 运行中
 	expanded  bool
-	oldText   string // write/edit:执行前快照,diff 的左侧
-	curText   string // write/edit:执行后内容,diff 的右侧
+	awaiting  bool          // #65:停在权限问询上(等人授权,尚未执行)
+	denied    bool          // #65:未执行(人工拒绝 / 权限规则拒绝)
+	waited    time.Duration // #65:等用户授权的累计时长(不计入耗时)
+	waitStart time.Time     // 本次问询挂起的时刻
+	oldText   string        // write/edit:执行前快照,diff 的左侧
+	curText   string        // write/edit:执行后内容,diff 的右侧
 }
 
 func newToolView(trans *transcript, width func() int, base string) *toolView {
@@ -269,14 +273,17 @@ func (tv *toolView) Finish(name string, input map[string]any, preview string, is
 	if tv.cur == nil || tv.cur.name != name || tv.cur.duration != 0 {
 		return false
 	}
-	tv.cur.preview, tv.cur.isErr, tv.cur.duration = preview, isErr, duration
-	if !isErr && strings.HasPrefix(preview, "用户拒绝") {
-		isErr = true // 拒绝不是硬错误,但工具行必须显示失败态,不能伪装成功
-		tv.cur.isErr = true
+	// #65:耗时只算真正执行的时间——等用户授权的那段不是工具在跑。
+	if duration -= tv.cur.waited; duration < 0 {
+		duration = 0
 	}
-	if isErr {
+	tv.cur.preview, tv.cur.duration = preview, duration
+	denied := tv.cur.denied || isDenial(preview) // 未执行:拒绝必须显示失败态,不能伪装成功
+	failed := isErr || denied || commandFailed(name, preview)
+	tv.cur.isErr, tv.cur.denied = failed, denied
+	if failed {
 		tv.cur.curText = tv.cur.oldText // 失败/拒绝:文件没变,别给出会误导的 diff
-		if strings.HasPrefix(preview, "用户拒绝") {
+		if denied && strings.HasPrefix(preview, "用户拒绝") {
 			tv.cur.output = "" // 拒绝说明已在行内,展开没有更多信息
 		}
 	} else {
@@ -330,6 +337,14 @@ func (tv *toolView) collapseLocked() {
 // renderLocked 工具行 = 主题完成行 + 可展开箭头。不再按宽度截断(#34):
 // 原文(连同 ▸/▾)整块存下,渲染时按显示宽度折行,超宽也能回看全量。
 func (tv *toolView) renderLocked(cur *liveTool) string {
+	switch { // #65 生命周期:等待确认 → 执行中 → 完成/失败/未执行
+	case cur.awaiting:
+		return statusTheme.RenderToolWaiting(cur.name, linkToolInput(cur.input))
+	case cur.denied:
+		return statusTheme.RenderToolDenied(cur.name, linkToolInput(cur.input), linkifyPaths(cur.preview))
+	case cur.duration == 0:
+		return statusTheme.RenderToolRunning(cur.name, linkToolInput(cur.input))
+	}
 	line := statusTheme.RenderToolLine(cur.name, linkToolInput(cur.input), linkifyPaths(cur.preview), cur.isErr, cur.duration) // #46
 	if tv.hasDetailsLocked(cur) {
 		line = statusTheme.DecorateToolRow(line, cur.expanded)

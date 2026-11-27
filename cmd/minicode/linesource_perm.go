@@ -59,7 +59,7 @@ func (s *lineSource) AskPermission(req permission.Request, reason string) (bool,
 	s.parser.SetModal(true)
 	modal := false
 	if s.box != nil {
-		s.box.SetPermissionSessionOnlyAlways(s.permMode != nil && s.permMode() == permission.ModeDefault)
+		s.box.SetPermissionScope(s.grantScopeOf(req), s.permScopeInDefault(req)) // #65:落槌前先说清「总是允许」批到哪
 		modal = s.box.OpenPermission(req, reason)
 	}
 	s.mu.Unlock()
@@ -99,6 +99,28 @@ func (s *lineSource) permViewReq() permission.Request {
 		return permission.Request{}
 	}
 	return s.perm.req
+}
+
+// grantScopeOf 「总是允许」在这条请求上的生效范围(档位取挂起那一刻的值)。
+func (s *lineSource) grantScopeOf(req permission.Request) permission.GrantScope {
+	return permission.GrantScopeOf(s.currentMode(), req)
+}
+
+// permScopeInDefault 模态按键「切档可写入配置」的提示只在该切的时候给:
+// 当前是 default 档,且这次的「总是允许」切到别的档真能写入配置——撞上
+// 危险黑名单的命令任何档位都恒问,劝人切档是白劝。请求由调用方传入:
+// AskPermission 持着 s.mu 调用它,这里不能再进 permViewReq 取锁。
+func (s *lineSource) permScopeInDefault(req permission.Request) bool {
+	mode := s.currentMode()
+	return mode == permission.ModeDefault && permission.GrantScopeOf(mode, req) != permission.GrantOnce
+}
+
+// currentMode 问询端看到的权限档位;没注入读取器时视为 default。
+func (s *lineSource) currentMode() permission.Mode {
+	if s.permMode == nil {
+		return permission.ModeDefault
+	}
+	return s.permMode()
 }
 
 // stopPermBell #46:落槌/打断即取消挂起的权限等待铃,允许下次再响。
@@ -230,7 +252,8 @@ func (s *lineSource) RefreshPermission() {
 		return
 	}
 	if s.box != nil {
-		s.box.SetPermissionSessionOnlyAlways(s.permMode != nil && s.permMode() == permission.ModeDefault)
+		req := s.permViewReq()
+		s.box.SetPermissionScope(s.grantScopeOf(req), s.permScopeInDefault(req)) // 换档后范围跟着变
 		s.box.RedrawPermission()
 	}
 }
@@ -238,10 +261,25 @@ func (s *lineSource) RefreshPermission() {
 // setPermMode 注入档位读取器(askDecision 构造时调一次;之后只读)。
 func (s *lineSource) setPermMode(fn func() permission.Mode) { s.permMode = fn }
 
-// say 往 transcript 出口打一行系统提示(问询端降级等一次性告知;与文本
-// 三段式同一出口,经 s.outLock 串行化,不与渲染并发写)。
+// say 打一行系统提示(问询端的一次性告知)。固定布局下经 transcript 落在
+// 正文流里(记账 + 锚定):以前顺着光标写,而落槌后光标停在输入框内,这行
+// 「只在本会话生效」写进了输入行,下一次框重画就没了(#65)。line-mode 保持
+// 直写屏幕的历史行为。
 func (s *lineSource) say(msg string) {
+	if w := s.box.transcriptOut(); w != nil {
+		fmt.Fprintln(w, statusTheme.RenderWhisper("  "+msg))
+		return
+	}
 	fmt.Fprintf(s.outLock(), "  %s\n", msg)
+}
+
+// lateGateMode 给问询端一个「调用时才读门」的档位读取器。门在问询端之后才
+// 构造,所以传的是门的指针的指针。#65 修掉的坑:这里以前写 gate.Mode(方法
+// 值),方法值在创建那一刻就把(nil 的)接收者存了下来,问询端从此永远读到
+// default 档——work/yolo 下按 a 也打「只在本会话生效」,模态上的授权范围
+// 一律标成本会话。
+func lateGateMode(gate **permission.Gate) func() permission.Mode {
+	return func() permission.Mode { return (*gate).Mode() }
 }
 
 // askDecision 权限问询端构造(REPL 主门与 task 子代理共用):TTY 走行源的
@@ -257,9 +295,17 @@ func askDecision(src *lineSource, lines <-chan string, mode func() permission.Mo
 	inDefault := func() bool { return mode == nil || mode() == permission.ModeDefault }
 	return func(req permission.Request, reason string) (bool, bool) {
 		if src.IsTTY() {
+			obs := src.permObs // #65:工具行跟着问询换状态(等你确认 → 获批后执行)
+			if obs != nil {
+				obs.PermissionAsked(req)
+			}
 			allow, always := src.AskPermission(req, reason)
+			if obs != nil {
+				obs.PermissionResolved(allow)
+			}
 			if allow && always && inDefault() {
-				src.say("[提示] default 档「总是允许」只在本会话生效,不写入配置;要写进 allow_commands 请切到 work 档。")
+				// 固定布局下这行进正文流(#65),控制在一行内(80 列)免得折行。
+				src.say("[提示] default 档「总是允许」只在本会话生效,不写入配置;要写入请切 work 档")
 			}
 			return allow, always
 		}

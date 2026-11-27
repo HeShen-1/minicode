@@ -102,6 +102,9 @@ func (r *replScreen) drawHeader() {
 
 // publish 把当前布局同时发布给所有读者(跨 goroutine 快照 + 输入框/工具行)。
 func (r *replScreen) publish() {
+	if r.trans != nil { // #65:固定布局下追加按账本定位,line-mode 沿光标
+		r.trans.setAnchored(r.alt != nil)
+	}
 	if r.bx != nil {
 		vis := r.src.Height()
 		if r.alt != nil {
@@ -200,6 +203,9 @@ func (r *replScreen) leaveAlt() {
 	}
 	r.scr.ForceExitAlt()
 	r.alt = nil
+	if r.trans != nil { // 还有人持着它的 writer(本轮出口快照):此后沿光标写
+		r.trans.setAnchored(false)
+	}
 	r.trans = nil
 	if r.tool != nil {
 		r.tool.SetTranscript(nil)

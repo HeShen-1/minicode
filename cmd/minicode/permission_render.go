@@ -18,10 +18,50 @@ import (
 // 权限模态最多占用的底部行数(altFooterRows=9):顶/底边 + 7 行内容。
 const permModalRows = 9
 
-// renderPermission 生成权限模态的行。sel:0 允许一次 / 1 总是允许 / 2 拒绝。
-// sessionOnlyAlways:当前档位不持久化「总是允许」(default):a 只落会话 grant,
-// 键位提示行改为事先说明生效范围。
-func renderPermission(th theme.Theme, width int, req permission.Request, reason string, sel int, sessionOnlyAlways bool) []string {
+// permAlwaysLabel 「总是允许」选项带上生效范围(#65):同一个 a,在 default 档
+// 只在本会话免问、在 work 档写进项目配置、撞上危险黑名单只放行这一次——
+// 落槌之前就得知道自己在批什么。
+func permAlwaysLabel(scope permission.GrantScope) string {
+	switch scope {
+	case permission.GrantConfig:
+		return "总是允许 · 写入配置"
+	case permission.GrantOnce:
+		return "总是允许 · 仅此一次"
+	default:
+		return "总是允许 · 仅本会话"
+	}
+}
+
+// permModalInfo 权限模态要展示的一次问询:请求、原因,以及「总是允许」的
+// 生效范围(随档位与请求变化,Shift+Tab 换档时重算)。
+type permModalInfo struct {
+	req    permission.Request
+	reason string
+	scope  permission.GrantScope
+	// inDefault:当前是 default 档,键位提示顺手指路「切档可写入配置」。
+	inDefault bool
+}
+
+// permHintRow 键位提示。default 档补一句指路:以前这句话把整行键位提示
+// 顶掉了,80 列下还被掐掉开头(#65)。
+func permHintRow(info permModalInfo) string {
+	hint := "↑↓ 选择 · ⏎ 确认 · y/a/N 直按 · Esc 拒绝"
+	if info.inDefault {
+		hint += " · Shift+Tab 切档可写入配置"
+	}
+	return hint
+}
+
+// renderPermission 生成权限模态的行(最多 maxRows 行,≤0 = permModalRows)。
+// sel:0 允许一次 / 1 总是允许 / 2 拒绝(/ 3 查看完整 diff)。
+//
+// 行预算不够时按重要性让位:diff 先缩,再是原因,最后键位提示;标题、目标、
+// 选项、底边永远在——它们才是做决定要看的。
+func renderPermission(th theme.Theme, width int, info permModalInfo, sel int, maxRows int) []string {
+	req, reason, scope := info.req, info.reason, info.scope
+	if maxRows <= 0 {
+		maxRows = permModalRows
+	}
 	cs := roundFrame
 	if th.InputFrame == "double" {
 		cs = doubleFrame
@@ -58,20 +98,18 @@ func renderPermission(th theme.Theme, width int, req permission.Request, reason 
 		}
 		glyph = "✎ "
 	}
+	target := ""
 	if detail != "" {
 		head := "  " + glyph
-		line := fgStyle(th.Colors.Accent).Render(head) + " " + fitHead(detail, inner-uniseg.StringWidth(head)-2)
-		rows = append(rows, modalRow(th, line, inner))
+		target = fgStyle(th.Colors.Accent).Render(head) + " " + fitHead(detail, inner-uniseg.StringWidth(head)-2)
 	}
+	why := ""
 	if reason != "" {
-		rows = append(rows, modalRow(th, dim(th).Render("  "+fitHead(reason, inner-4)), inner))
+		why = dim(th).Render("  " + fitHead(reason, inner-4))
 	}
-
-	// diff:第一处变更前后各带一点上下文,最多 3 行。
-	rows = append(rows, permissionDiffRows(th, req.Diff, inner, 3)...)
 
 	// 选项:三枚 + 有 diff 时追加「查看完整 diff」(#50),选中反色 + 语义色。
-	labels := []string{"允许一次", "总是允许", "拒绝"}
+	labels := []string{"允许一次", permAlwaysLabel(scope), "拒绝"}
 	colors := []string{th.Colors.Ok, th.Colors.Warn, th.Colors.Err}
 	if req.Diff != "" {
 		labels = append(labels, "查看完整 diff")
@@ -88,24 +126,39 @@ func renderPermission(th theme.Theme, width int, req permission.Request, reason 
 		}
 		segs = append(segs, st.Render(" "+label+" "))
 	}
-	optRow := centeredJoin(segs, "  ", inner)
-	rows = append(rows, modalRow(th, optRow, inner))
+	options := modalRow(th, centeredJoin(segs, "  ", inner), inner)
 
-	hint := dim(th).Render("↑↓ 选择 · ⏎ 确认 · y/a/N 直按 · Esc 拒绝")
-	if sessionOnlyAlways {
-		// default 档不持久化授权:a 只落会话 grant(见 Gate.grant / askDecision),
-		// 事先说清生效范围,免得用户以为写进了配置。
-		hint = warnStyle(th).Render("default 档「总是允许」仅本会话生效 · Shift+Tab 切 work 可写入配置 · Esc 拒绝")
+	// 行预算(#65):顶边、目标、选项、底边是做决定必看的,永远在。余下的行
+	// 按重要性分给原因(为什么问)、键位提示、diff(最多 3 行);底栏再矮也
+	// 不会像以前那样把标题和命令整行掐掉。
+	budget := maxRows - 3 // 顶边 + 选项 + 底边
+	if target != "" {
+		budget--
 	}
-	rows = append(rows, modalRow(th, centerRow(hint, inner), inner))
-
-	// 结构上限 9 行:目标/原因/diff 都各占一行,天然放得下;内容行
-	// 再多也只在极窄屏发生,保留顶/底边与选项优先。
-	if len(rows) >= permModalRows {
-		rows = append(rows[:permModalRows-1], border.Render(cs.botL+strings.Repeat(cs.h, inner+2)+cs.botR))
-		return rows
+	showReason := why != "" && budget >= 1
+	if showReason {
+		budget--
+	}
+	showHint := budget >= 1
+	if showHint {
+		budget--
+	}
+	diffMax := 0
+	if req.Diff != "" && budget > 0 {
+		diffMax = min(3, budget)
 	}
 
+	if target != "" {
+		rows = append(rows, modalRow(th, target, inner))
+	}
+	if showReason {
+		rows = append(rows, modalRow(th, why, inner))
+	}
+	rows = append(rows, permissionDiffRows(th, req.Diff, inner, diffMax)...)
+	rows = append(rows, options)
+	if showHint {
+		rows = append(rows, modalRow(th, fitHead(permHintRow(info), inner), inner))
+	}
 	botFill := inner + 2
 	rows = append(rows, border.Render(cs.botL+strings.Repeat(cs.h, botFill)+cs.botR))
 	return rows

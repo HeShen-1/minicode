@@ -68,20 +68,23 @@ func (b *inputBox) ShowQueue(items []string, sel int) {
 	fmt.Fprint(b.out, clearRow(row)+at(row, 1)+fitHeadANSI(text, b.termWidth()-1))
 }
 
-// queueText 队列预览行文本(调用方持锁):最多 2 条 + "+N",选中项 ▸ 标记。
+// queueText 队列预览行文本(调用方持锁):先把语义说清——已排队、本轮结束后
+// 按序发送(#65,以前只有一个「队列」)——再列最多 2 条 + "+N";选中项 ▸
+// 标记(↑↓ 移动,Del 删除)。80 列下整行放得下。
 func (b *inputBox) queueText() string {
+	head := fmt.Sprintf("已排队 %d 条 · 本轮结束后按序发送", len(b.queueItems))
 	parts := make([]string, 0, 3)
 	for i := 0; i < len(b.queueItems) && i < 2; i++ {
 		mark := " "
 		if i == b.queueSel {
 			mark = "▸"
 		}
-		parts = append(parts, fmt.Sprintf("%s[%d] %s", mark, i+1, fitHead(b.queueItems[i], 20)))
+		parts = append(parts, fmt.Sprintf("%s[%d] %s", mark, i+1, fitHead(b.queueItems[i], 16)))
 	}
 	if len(b.queueItems) > 2 {
 		parts = append(parts, fmt.Sprintf("+%d", len(b.queueItems)-2))
 	}
-	return fitHeadANSI("队列 "+strings.Join(parts, "  "), b.termWidth()-1)
+	return fitHeadANSI(head+"  "+strings.Join(parts, "  "), b.termWidth()-1)
 }
 
 // ClearDraft 收掉预打字草稿行(回合结束时;缓冲本身不动)。
