@@ -66,11 +66,7 @@ func (s *lineSource) AskPermission(req permission.Request, reason string) (bool,
 	if !modal {
 		// 行模式(paperwhite/无框):退回文本三段式,按键仍由读循环
 		// 的 modal 路由收,不抢 stdin。非 TTY 不会走到这里(main 仍走行通道)。
-		target := req.Command
-		if target == "" {
-			target = req.RelPath
-		}
-		fmt.Fprintf(s.outLock(), "  [确认] 要执行: %s\n         原因: %s\n         允许吗? [y=一次/a=总是允许/N=拒绝] ", target, reason)
+		fmt.Fprint(s.outLock(), permPromptText(req, reason))
 	}
 	// #50:权限模态里选中「查看完整 diff」→ agent goroutine 在这里开全屏查看器
 	// (reader goroutine 不能开 overlay,否则事件没人转发会死锁)。模态不落槌,

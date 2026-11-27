@@ -62,6 +62,29 @@ func (t *transcript) appendLiveLocked(s string) blockID {
 	return id
 }
 
+// has 报告块是否还在账本里(被撤掉 / 清屏之后就不在)。
+func (t *transcript) has(id blockID) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.blockByID(id) != nil
+}
+
+// dropBlock 只把一个块从账本里撤掉,不写屏:给「布局不在时收口的工具行」用。
+// 那时历史行已经由调用方打进同一个 transcript,原来的块再留着就是两行;
+// transcript 此刻不在屏上,无需重画(布局回来时整体重画)。
+func (t *transcript) dropBlock(id blockID) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	idx := t.blockIndex(id)
+	if idx < 0 {
+		return
+	}
+	t.blocks = append(t.blocks[:idx], t.blocks[idx+1:]...)
+	t.lines = append(t.lines[:idx], t.lines[idx+1:]...)
+	t.open = false // 末块可能被撤:下一段输出从新块起,别粘到别的块尾
+	t.moveRowLocked()
+}
+
 // streamStart 开一个流式段落(#65 流式首段):rows 追加成块,返回首块 ID 与行数。
 func (t *transcript) streamStart(rows []string, width int) (blockID, int) {
 	t.mu.Lock()

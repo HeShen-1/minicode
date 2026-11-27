@@ -47,6 +47,7 @@ type liveTool struct {
 	expanded  bool
 	awaiting  bool          // #65:停在权限问询上(等人授权,尚未执行)
 	awaitTool string        // #65:挂起的问询属于哪个工具(子代理冒泡上来的是它调的工具,不是 task)
+	trans     *transcript   // #65:这条工具行所在的 transcript(布局不在时收口,据此撤块)
 	denied    bool          // #65:未执行(人工拒绝 / 权限规则拒绝)
 	waited    time.Duration // #65:等用户授权的累计时长(不计入耗时)
 	waitStart time.Time     // 本次问询挂起的时刻
@@ -144,7 +145,7 @@ func (tv *toolView) ToolBlocks() []toolBlockInfo {
 	var out []toolBlockInfo
 	// cur 之外还有旧工具行也留在 transcript 里;它们的明细已随 collapseLocked
 	// 收起,这里只对 cur 给出可展开明细(与 Ctrl-O 的历史语义一致)。
-	if tv.cur != nil && tv.cur.duration != 0 {
+	if tv.cur != nil && tv.cur.duration != 0 && tv.trans != nil && tv.trans.has(tv.cur.id) {
 		out = append(out, toolBlockInfo{
 			ID: tv.cur.id, Name: tv.cur.name, Details: tv.detailsLocked(tv.cur),
 			OldText: tv.cur.oldText, NewText: tv.cur.curText,
@@ -158,12 +159,20 @@ func (tv *toolView) ToolBlocks() []toolBlockInfo {
 
 // SetTranscript 改窗时整体替换 transcript 快照(#35):nil = 退出固定布局,
 // 实时行停走;agent goroutine 的 Start/Finish 都在锁内读,无竞态。
+//
+// #65:摘掉布局期间问询可能已经落槌、工具可能已经跑完,而这些变化当时画
+// 不出来(见 toolview_lifecycle.go 的 redrawLocked)。布局一回来就按工具的
+// 最新状态补画一次,不让「等待确认」「运行中」留在屏上撒谎;块已不在新
+// transcript 里时(清屏之后)updateBlock 是 no-op。
 func (tv *toolView) SetTranscript(trans *transcript) {
 	if tv == nil {
 		return
 	}
 	tv.mu.Lock()
 	tv.trans = trans
+	if tv.cur != nil {
+		tv.redrawLocked(tv.cur)
+	}
 	tv.mu.Unlock()
 }
 
@@ -200,7 +209,7 @@ func (tv *toolView) Start(name string, input map[string]any) bool {
 	if name == "write_file" || name == "edit_file" {
 		old = tv.snapshot(input)
 	}
-	tv.cur = &liveTool{id: id, name: name, input: input, oldText: old}
+	tv.cur = &liveTool{id: id, name: name, input: input, oldText: old, trans: tv.trans}
 	return true
 }
 
@@ -268,9 +277,6 @@ func (tv *toolView) Output(name string, output string) {
 func (tv *toolView) Finish(name string, input map[string]any, preview string, isErr bool, duration time.Duration) bool {
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
-	if !tv.enabledLocked() {
-		return false
-	}
 	if tv.cur == nil || tv.cur.name != name || tv.cur.duration != 0 {
 		return false
 	}
@@ -290,8 +296,16 @@ func (tv *toolView) Finish(name string, input map[string]any, preview string, is
 	} else {
 		tv.captureNewLocked(tv.cur)
 	}
-	line := tv.renderLocked(tv.cur)
-	tv.trans.updateBlock(tv.cur.id, line, tv.termWidth())
+	if !tv.enabledLocked() {
+		// 固定布局不在(比如授权期间缩到 line-mode):完成态已记在 cur 上,由
+		// 调用方打历史行。工具开跑时落下的那个块还在原来的 transcript 里,布局
+		// 回来会和历史行画成两行——先只从账本里撤掉(不在屏上,不写屏)。
+		if c := tv.cur; c.trans != nil {
+			c.trans.dropBlock(c.id)
+		}
+		return false
+	}
+	tv.trans.updateBlock(tv.cur.id, tv.renderLocked(tv.cur), tv.termWidth())
 	return true
 }
 
@@ -303,7 +317,7 @@ func (tv *toolView) Toggle() {
 		return
 	}
 	cur := tv.cur
-	if cur == nil || cur.duration == 0 { // 运行中/不存在:没东西可展开
+	if cur == nil || cur.duration == 0 || !tv.trans.has(cur.id) { // 运行中/不存在:没东西可展开
 		return
 	}
 	width := tv.termWidth()

@@ -24,6 +24,19 @@ import (
 func (b *inputBox) SetLayout(alt *altLayout, trans *transcript, vis int) {
 	b.mu.Lock()
 	b.alt, b.trans, b.vis = alt, trans, vis
+	if b.permOpen { // #65:问询挂着时布局变了,模态与文本三段式互换,问询不断
+		switch {
+		case alt == nil && !b.permText:
+			// 模态随 alt-screen 一起消失。按键仍由权限路由收,但得让人看见
+			// 该答什么:补出文本三段式。
+			b.permText = true
+			fmt.Fprint(b.out, permPromptText(b.permReq, b.permReason))
+		case alt != nil && b.permText:
+			// 布局回来(或 line-mode 期间长出固定布局):文本形态换成模态。
+			b.permText = false
+			b.drawPermissionLocked()
+		}
+	}
 	b.mu.Unlock()
 }
 
@@ -90,6 +103,9 @@ type inputBox struct {
 	// (#65),模态的选项与键位提示据此措辞;开模态/换档时刷新。
 	permScope     permission.GrantScope
 	permInDefault bool
+	// permText:挂起的问询此刻以文本三段式示人(没有固定布局,或模态开着时
+	// 布局没了)。permOpen 只表示「问询挂着」,不表示模态在屏上(#65)。
+	permText bool
 }
 
 func newInputBox(out io.Writer, width func() int) *inputBox {

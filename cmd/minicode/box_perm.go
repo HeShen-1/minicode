@@ -13,14 +13,12 @@ import (
 func (b *inputBox) OpenPermission(req permission.Request, reason string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.alt == nil {
-		return false // line-mode 走文本三段式,不弹模态
-	}
-	b.permOpen = true
-	b.permSel = 0
-	b.permReq = req
-	b.permReason = reason
+	b.permOpen, b.permSel, b.permReq, b.permReason = true, 0, req, reason
 	b.permWasActive = b.active
+	b.permText = b.alt == nil
+	if b.alt == nil {
+		return false // line-mode 走文本三段式(由问询端打印);布局出现时 SetLayout 换成模态
+	}
 	b.drawPermissionLocked()
 	return true
 }
@@ -82,12 +80,22 @@ func (b *inputBox) PermissionPickEx() (allow, always, view bool) {
 	return false, false, false
 }
 
-// PermissionActive 报告模态是否真的画在屏上(无 alt-screen 时 OpenPermission
-// 直接 no-op,按键走文本模式)。
+// PermissionActive 报告模态是否真的画在屏上:问询挂着且不在文本形态
+// (无 alt-screen,或模态开着时布局没了)。文本形态下 ⏎ = 允许一次,
+// 落槌后要补一个换行——都按「不是模态」处理。
 func (b *inputBox) PermissionActive() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.permOpen
+	return b.permOpen && !b.permText
+}
+
+// permPromptText 文本三段式的问句(问询端首次打印、布局消失时补打,同一份)。
+func permPromptText(req permission.Request, reason string) string {
+	target := req.Command
+	if target == "" {
+		target = req.RelPath
+	}
+	return fmt.Sprintf("  [确认] 要执行: %s\n         原因: %s\n         允许吗? [y=一次/a=总是允许/N=拒绝] ", target, reason)
 }
 
 // PermissionPick 取当前选中项:0 允许一次 / 1 总是允许 / 2 拒绝。
@@ -114,11 +122,20 @@ func (b *inputBox) ClosePermission() {
 	if !b.permOpen {
 		return
 	}
-	b.permOpen = false
+	text := b.permText
+	b.permOpen, b.permText = false, false
 	// 显光标在 alt==nil 判断之前:模态期间 drawFooterRows 发了 ?25l,
 	// 若开模态后窗口缩到 line-mode(alt 被置空),原先的提前 return 会让
 	// ?25h 永远发不出去,光标就此消失。
 	fmt.Fprint(b.out, "\x1b[?25h")
+	if text {
+		// 文本形态收尾(#65):屏上没有模态可收,输入框也不在场;不按上一次
+		// 固定布局留下的行数去重画(那是相对光标的序列,会把刚打的问句盖掉),
+		// 留到下一次 DrawPrompt 重新落位。
+		b.permWasActive = false
+		b.height, b.active = 0, false
+		return
+	}
 	if b.alt == nil {
 		return
 	}

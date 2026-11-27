@@ -9,6 +9,11 @@ package main
 // 滚动区、自动换行、宽字符),把输出真正渲染成一张屏再断言。
 //
 // 不追求完整:OSC(标题、超链接)、SGR、私有序列(?2026/?1049/?25)一律忽略。
+//
+// LF 按真实 pty 的默认行规程(ONLCR)处理:换行同时回到列首。minicode 只写
+// \n,靠终端补 CR;单元测试里接的是 bytes.Buffer,没有这层翻译,不补的话
+// 接在半行后面的输出会错位到同一列。录下来的 pty 字节已经是 CRLF,再归位
+// 一次结果不变。
 
 import (
 	"strconv"
@@ -133,6 +138,7 @@ func (v *vtScreen) feed(s string) {
 			case "\r":
 				v.curCol, v.wrapPending = 0, false
 			case "\n", "\x0b", "\x0c":
+				v.curCol = 0
 				v.lineFeed()
 			case "\a":
 			default:

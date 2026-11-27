@@ -36,11 +36,11 @@ func (tv *toolView) PermissionAsked(req permission.Request) {
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
 	cur := tv.cur
-	if !tv.enabledLocked() || cur == nil || cur.duration != 0 || cur.awaiting || !cur.waitsOn(req) {
+	if cur == nil || cur.duration != 0 || cur.awaiting || !cur.waitsOn(req) {
 		return
 	}
 	cur.awaiting, cur.waitStart, cur.awaitTool = true, time.Now(), req.Tool
-	tv.trans.updateBlockLocked(cur.id, statusTheme.RenderToolWaiting(cur.name, linkToolInput(cur.input)), tv.termWidth())
+	tv.redrawLocked(cur)
 }
 
 // waitsOn 这次问询是否卡住了当前工具:就是它自己的权限,或者它是 task、
@@ -67,7 +67,22 @@ func (tv *toolView) PermissionResolved(allow bool) {
 	if !allow && cur.awaitTool == cur.name {
 		cur.denied = true
 	}
-	tv.trans.updateBlockLocked(cur.id, tv.renderLocked(cur), tv.termWidth())
+	tv.redrawLocked(cur)
+}
+
+// redrawLocked 把工具行的当前状态画进它所在的 transcript。调用方持 tv.mu。
+//
+// 固定布局不在(改窗缩到 line-mode,transcript 已被摘掉)时只改状态、不画:
+// 画不了,也不该解引用空指针;布局回来时由 SetTranscript 按最新状态补画。
+// 在的时候经 transcript 的有锁入口进入——transcript 有自己的锁(写行、改窗
+// 重排都在用),这里不能调要求持 transcript.mu 的 *Locked 版本。锁序恒为
+// tv.mu → transcript.mu,与 Start / Finish / StreamAt 相同;transcript 从不
+// 回调 toolView,没有反向路径。
+func (tv *toolView) redrawLocked(cur *liveTool) {
+	if !tv.enabledLocked() {
+		return
+	}
+	tv.trans.updateBlock(cur.id, tv.renderLocked(cur), tv.termWidth())
 }
 
 // commandFailed #65:run_command 的非零退出码在工具层不是错误(结果照常回传
