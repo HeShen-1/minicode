@@ -27,8 +27,8 @@ type permissionObserver interface {
 }
 
 // PermissionAsked 工具停在权限问询上:当前运行行改画成「等待确认」。
-// 只认当前正在跑的那一次工具——子代理冒泡上来的问询不算在主工具
-// (task)头上,那一行是真的在跑。
+// 只认当前正在跑的那一次工具。子代理(task)里冒泡上来的问询也算:那一刻
+// task 同样卡在等人确认,写「运行中」与模态自相矛盾。
 func (tv *toolView) PermissionAsked(req permission.Request) {
 	if tv == nil {
 		return
@@ -36,15 +36,22 @@ func (tv *toolView) PermissionAsked(req permission.Request) {
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
 	cur := tv.cur
-	if !tv.enabledLocked() || cur == nil || cur.duration != 0 || cur.awaiting || cur.name != req.Tool {
+	if cur == nil || cur.duration != 0 || cur.awaiting || !cur.waitsOn(req) {
 		return
 	}
-	cur.awaiting, cur.waitStart = true, time.Now()
-	tv.trans.updateBlockLocked(cur.id, statusTheme.RenderToolWaiting(cur.name, linkToolInput(cur.input)), tv.termWidth())
+	cur.awaiting, cur.waitStart, cur.awaitTool = true, time.Now(), req.Tool
+	tv.redrawLocked(cur)
+}
+
+// waitsOn 这次问询是否卡住了当前工具:就是它自己的权限,或者它是 task、
+// 问询来自它派生的子代理。调用方持 tv.mu。
+func (t *liveTool) waitsOn(req permission.Request) bool {
+	return t.name == req.Tool || t.name == "task"
 }
 
 // PermissionResolved 落槌(或被 Esc/Ctrl-C 打断按拒绝):批准 → 回到「执行中」,
-// 这才真的开始跑;拒绝 → 记为未执行,随后 Finish 收口成未执行行。
+// 这才真的开始跑;拒绝 → 记为未执行,随后 Finish 收口成未执行行。子代理里的
+// 命令被拒不等于 task 被拒——task 照常跑完并回报,那一行不留未执行态。
 func (tv *toolView) PermissionResolved(allow bool) {
 	if tv == nil {
 		return
@@ -57,10 +64,25 @@ func (tv *toolView) PermissionResolved(allow bool) {
 	}
 	cur.awaiting = false
 	cur.waited += time.Since(cur.waitStart)
-	if !allow {
+	if !allow && cur.awaitTool == cur.name {
 		cur.denied = true
 	}
-	tv.trans.updateBlockLocked(cur.id, tv.renderLocked(cur), tv.termWidth())
+	tv.redrawLocked(cur)
+}
+
+// redrawLocked 把工具行的当前状态画进它所在的 transcript。调用方持 tv.mu。
+//
+// 固定布局不在(改窗缩到 line-mode,transcript 已被摘掉)时只改状态、不画:
+// 画不了,也不该解引用空指针;布局回来时由 SetTranscript 按最新状态补画。
+// 在的时候经 transcript 的有锁入口进入——transcript 有自己的锁(写行、改窗
+// 重排都在用),这里不能调要求持 transcript.mu 的 *Locked 版本。锁序恒为
+// tv.mu → transcript.mu,与 Start / Finish / StreamAt 相同;transcript 从不
+// 回调 toolView,没有反向路径。
+func (tv *toolView) redrawLocked(cur *liveTool) {
+	if !tv.enabledLocked() {
+		return
+	}
+	tv.trans.updateBlock(cur.id, tv.renderLocked(cur), tv.termWidth())
 }
 
 // commandFailed #65:run_command 的非零退出码在工具层不是错误(结果照常回传

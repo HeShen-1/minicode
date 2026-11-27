@@ -62,6 +62,8 @@ type liveTool struct {
 
 	// #65:真实执行生命周期(权限问询/拒绝/耗时只算执行)。
 	awaiting  bool          // 停在权限问询上(等人授权,尚未执行)
+	awaitTool string        // 挂起的问询属于哪个工具(子代理冒泡上来的不是 task)
+	trans     *transcript   // 这条工具行所在的 transcript(布局不在时收口,据此撤块)
 	denied    bool          // 未执行(人工拒绝 / 权限规则拒绝)
 	waited    time.Duration // 等用户授权的累计时长(不计入耗时)
 	waitStart time.Time     // 本次问询挂起的时刻
@@ -177,9 +179,23 @@ func (tv *toolView) ToolBlocks() []toolBlockInfo {
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
 	out := make([]toolBlockInfo, 0, len(tv.history)+8)
+	seen := make(map[blockID]bool, len(tv.history)+1)
 	for _, h := range tv.history {
 		h.Details = append([]string(nil), h.Details...) // 不把内部切片交给调用方
 		out = append(out, h)
+		seen[h.ID] = true
+	}
+	// 布局在问询期间被摘掉时 Finish 不写屏,但状态仍记在 cur 上;布局回来后
+	// 这行若仍在 transcript 里且没进历史,补一条给它(与 Ctrl-O 历史语义一致)。
+	if tv.cur != nil && tv.cur.duration != 0 && !seen[tv.cur.id] &&
+		tv.trans != nil && tv.trans.has(tv.cur.id) {
+		details := tv.detailsLocked(tv.cur)
+		if len(details) > 0 { // 空输出/拒绝没有可展开明细,不凭工具行本身造一条
+			out = append(out, toolBlockInfo{
+				ID: tv.cur.id, Name: tv.cur.name, Details: details,
+				OldText: tv.cur.oldText, NewText: tv.cur.curText,
+			})
+		}
 	}
 	if tv.tasks != nil { // #49:子代理进度块也能在 Ctrl+O 查看器里展开
 		out = append(out, tv.tasks.blocksLocked()...)
@@ -202,12 +218,20 @@ func (tv *toolView) ResetHistory() {
 
 // SetTranscript 改窗时整体替换 transcript 快照(#35):nil = 退出固定布局,
 // 实时行停走;agent goroutine 的 Start/Finish 都在锁内读,无竞态。
+//
+// #65:摘掉布局期间问询可能已经落槌、工具可能已经跑完,而这些变化当时画
+// 不出来(见 toolview_lifecycle.go 的 redrawLocked)。布局一回来就按工具的
+// 最新状态补画一次,不让「等待确认」「运行中」留在屏上撒谎;块已不在新
+// transcript 里时(清屏之后)updateBlock 是 no-op。
 func (tv *toolView) SetTranscript(trans *transcript) {
 	if tv == nil {
 		return
 	}
 	tv.mu.Lock()
 	tv.trans = trans
+	if tv.cur != nil {
+		tv.redrawLocked(tv.cur)
+	}
 	tv.mu.Unlock()
 }
 
@@ -245,7 +269,7 @@ func (tv *toolView) Start(name string, input map[string]any) bool {
 	if name == "write_file" || name == "edit_file" {
 		old, oldKnown = tv.snapshot(input)
 	}
-	tv.cur = &liveTool{id: id, name: name, input: input, oldText: old, oldKnown: oldKnown}
+	tv.cur = &liveTool{id: id, name: name, input: input, oldText: old, oldKnown: oldKnown, trans: tv.trans}
 	return true
 }
 
@@ -313,9 +337,6 @@ func (tv *toolView) Output(name string, output string) {
 func (tv *toolView) Finish(name string, input map[string]any, preview string, isErr bool, duration time.Duration) bool {
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
-	if !tv.enabledLocked() {
-		return false
-	}
 	if tv.cur == nil || tv.cur.name != name || tv.cur.duration != 0 {
 		return false
 	}
@@ -336,13 +357,23 @@ func (tv *toolView) Finish(name string, input map[string]any, preview string, is
 		tv.captureNewLocked(tv.cur)
 	}
 	// #65:明细在完成这一刻定稿(编辑的快照就是当时那份),历史与 Ctrl-O
-	// 共用同一份;只有真的有明细才挂箭头/进历史。
-	// 完成行统一走 renderLocked:生命周期态(等待/拒绝/未执行)由它选字形与
-	// 配色,避免把「拒绝」按完成态画成带耗时的成功行(#65 状态支)。
+	// 共用同一份;只有真的有明细才挂箭头/进历史。即使布局不在也要记账,
+	// 之后回看才不会少一条。
 	details := tv.detailsLocked(tv.cur)
 	base := statusTheme.RenderToolLine(tv.cur.name, linkToolInput(tv.cur.input), linkifyPaths(tv.cur.preview), tv.cur.isErr, tv.cur.duration) // #46
-	tv.trans.updateBlock(tv.cur.id, tv.renderLocked(tv.cur), tv.termWidth())
 	tv.rememberLocked(tv.cur, base, details)
+	if !tv.enabledLocked() {
+		// 固定布局不在(比如授权期间缩到 line-mode):完成态已记在 cur/history,
+		// 由调用方打历史行。开跑时落下的块还在旧 transcript 里,布局回来会和
+		// 历史行画成两行——只从账本撤掉(不在屏上,不写屏)。
+		if c := tv.cur; c.trans != nil {
+			c.trans.dropBlock(c.id)
+		}
+		return false
+	}
+	// 完成行统一走 renderLocked:生命周期态(等待/拒绝/未执行)由它选字形与
+	// 配色,避免把「拒绝」按完成态画成带耗时的成功行(#65 状态支)。
+	tv.trans.updateBlock(tv.cur.id, tv.renderLocked(tv.cur), tv.termWidth())
 	return true
 }
 
@@ -428,7 +459,7 @@ func (tv *toolView) Toggle() {
 		return
 	}
 	cur := tv.cur
-	if cur == nil || cur.duration == 0 { // 运行中/不存在:没东西可展开
+	if cur == nil || cur.duration == 0 || !tv.trans.has(cur.id) { // 运行中/不存在:没东西可展开
 		return
 	}
 	width := tv.termWidth()

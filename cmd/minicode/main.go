@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"charm.land/lipgloss/v2"
@@ -87,6 +88,14 @@ type replChrome struct {
 	tool  *toolView    // alt-screen 实时工具行(v3);nil = 历史路径
 	flow  *turnFlow    // 工具行 → 正文的分块状态(可 nil)
 	flush func()       // #65:进度输出/工具行落屏前先冲出流式正文(repl 每轮注入,可 nil)
+	clock *permClock   // #65:等用户授权的计时;nil = 不计(零值兜底/测试)
+}
+
+// permClock 记录工具卡在权限问询上的时长(#65):since 是当前问询挂起的起点,
+// wait 是自上一次工具行以来的累计(纳秒)。replChrome 按值传递方法,所以挂在
+// 指针上;子代理的问询从别的 goroutine 冒泡上来,用原子量。
+type permClock struct {
+	since, wait atomic.Int64
 }
 
 // flushText #65:工具行与进度行落屏前,先把流式正文里已到齐的段落冲出。
@@ -102,15 +111,33 @@ func (c replChrome) flushText() {
 // 挂起/落槌时让当前工具行换状态。permissionObserver 接口定义在
 // toolview_lifecycle.go。
 func (c replChrome) PermissionAsked(req permission.Request) {
+	if c.clock != nil {
+		c.clock.since.Store(time.Now().UnixNano())
+	}
 	if c.tool != nil {
 		c.tool.PermissionAsked(req)
 	}
 }
 
 func (c replChrome) PermissionResolved(allow bool) {
+	if c.clock != nil {
+		if start := c.clock.since.Swap(0); start != 0 {
+			c.clock.wait.Add(time.Now().UnixNano() - start)
+		}
+	}
 	if c.tool != nil {
 		c.tool.PermissionResolved(allow)
 	}
+}
+
+// waitedForPermission 取走「自上一次工具行以来等用户授权」的时长。固定布局下
+// 工具行自己已经扣过(toolView),这里只是清账;line-mode 只在完成时打一行,
+// 由这里扣。
+func (c replChrome) waitedForPermission() time.Duration {
+	if c.clock == nil {
+		return 0
+	}
+	return time.Duration(c.clock.wait.Swap(0))
 }
 
 // resumeBusy #65:工具批次收口后静默片刻再把转轮起回来。模型拿到工具结果到
@@ -158,16 +185,34 @@ func (c replChrome) ToolCalled(name string, input map[string]any, preview string
 		c.busy.Stop()
 	}
 	if c.tool != nil && c.tool.Finish(name, input, preview, isErr, duration) {
+		c.waitedForPermission() // 工具行已自行扣除等待,这里只清账
 		if c.flow != nil {
 			c.flow.toolSinceText = true
 		}
 		c.resumeBusy()
 		return // 实时行已原地收口,不再补打一行
 	}
-	if commandFailed(name, preview) {
-		isErr = true // #65:非零退出码不是工具层错误,但工具行不能画成成功
+	// 历史路径(plain / line-mode)只在交互 TTY 上对齐这几条口径;非 TTY(管道、
+	// 评测,哪怕显式指定了个性主题)保持历史渲染,一个字节都不动。
+	if !statusTTY {
+		line := statusTheme.RenderToolLine(name, linkToolInput(input), linkifyPaths(preview), isErr, duration) // #46
+		fmt.Fprintln(c.out(), line)
+		c.resumeBusy()
+		return
 	}
-	line := statusTheme.RenderToolLine(name, linkToolInput(input), linkifyPaths(preview), isErr, duration) // #46
+	if waited := c.waitedForPermission(); waited > 0 && duration > waited { // #65:耗时不含等人授权
+		duration -= waited
+	}
+	var line string
+	switch {
+	case isDenial(preview) && statusTheme.Name != "plain": // 未执行:不给「执行了多久」的耗时
+		line = statusTheme.RenderToolDenied(name, linkToolInput(input), linkifyPaths(preview))
+	default:
+		if commandFailed(name, preview) {
+			isErr = true // #65:非零退出码不是工具层错误,但工具行不能画成成功
+		}
+		line = statusTheme.RenderToolLine(name, linkToolInput(input), linkifyPaths(preview), isErr, duration) // #46
+	}
 	fmt.Fprintln(c.out(), line)
 	c.resumeBusy()
 }
