@@ -320,8 +320,11 @@ func openTranscriptEditor(rows []transcriptRow, s *screen, out string) string {
 }
 
 // runTranscriptViewer 全场查看器主循环(#43):overlay 路由 + 全屏进出复用查看器机制。
+// 主循环阻塞在这里期间终端改窗,通知由查看器自己接(linesource_resize.go):
+// 不等按键就按新尺寸重画,退出时 REPL 再按当前尺寸重排(#65)。
 func runTranscriptViewer(s *screen, src *lineSource, trans *transcript, tool *toolView) {
 	events := src.BeginOverlay()
+	resizes := src.ResizeEvents() // 非 TTY 为 nil:select 里永不就绪
 	defer src.EndOverlay()
 	s.BeginFullscreen()
 	skipEnd := false // [ 路径自己收全屏(顺序敏感),跳过 defer 的重复收尾
@@ -342,8 +345,20 @@ func runTranscriptViewer(s *screen, src *lineSource, trans *transcript, tool *to
 	rebuild := func() {
 		rebuildTranscriptView(st, trans, toolBlocks, w-2)
 	}
+	// 终端尺寸和上次铺行时不一样就按新尺寸重铺(#65)。改窗通知可能是这里
+	// 消费的,也可能是嵌套的 diff 消费的,或发生在 $EDITOR 期间——不管哪条路,
+	// 出帧前都对齐一次:选中块、查询词、展开态和当前命中按块 ID 保留,视口
+	// 锚在原顶部那一行所在的块。
+	syncSize := func() {
+		nw, nh := src.Width(), src.Height()
+		if nw != w || nh != h {
+			w, h = nw, nh
+			reflowTranscriptView(st, trans, toolBlocks, w-2)
+		}
+	}
 	rebuild()
 	draw := func() {
+		syncSize()
 		s.BeginFrame()
 		defer s.EndFrame()
 		fmt.Fprint(s.writer(), viewerFrame(renderTranscriptView(st, w, h, statusTheme,
@@ -363,7 +378,18 @@ func runTranscriptViewer(s *screen, src *lineSource, trans *transcript, tool *to
 		}
 	}
 
-	for ev := range events {
+	for {
+		ev, ok := inputEvent{}, false
+		select {
+		case ev, ok = <-events:
+			if !ok {
+				return
+			}
+		case <-resizes:
+			// 改窗(#65):不等按键就按当前终端尺寸重铺重画。
+			draw()
+			continue
+		}
 		if st.searching {
 			switch ev.Kind {
 			case evEcho:
@@ -408,8 +434,9 @@ func runTranscriptViewer(s *screen, src *lineSource, trans *transcript, tool *to
 						}
 						// 沿用本查看器的事件通道与全屏状态:再套一层 overlay /
 						// fullscreen 会关掉这里的按键路由并复位 REPL 滚动区,
-						// 返回后查看器只剩画面(#65 复核实测)。
-						runDiffViewerLoop(s, src, events, t.OldText, t.NewText, t.Path)
+						// 返回后查看器只剩画面(#65 复核实测)。改窗通知同样
+						// 接着往下传,diff 开着时缩窗也不用等按键。
+						runDiffViewerLoop(s, src, events, resizes, t.OldText, t.NewText, t.Path)
 						draw()
 						break
 					}
@@ -441,6 +468,7 @@ func runTranscriptViewer(s *screen, src *lineSource, trans *transcript, tool *to
 				src.SuspendReader() // 编辑器独占 stdin(评审 P1),退出后收回
 				// 协议让位同 Ctrl-G(评审修复):编辑器自发关 paste,回来要重开。
 				src.proto.Disable()
+				syncSize() // $EDITOR 期间可能缩过窗
 				openTranscriptEditor(st.rows, s, renderTranscriptView(st, w, h, statusTheme, ""))
 				src.proto.Enable()
 				src.ResumeReader()

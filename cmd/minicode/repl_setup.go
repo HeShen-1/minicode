@@ -142,6 +142,9 @@ func setupReplFrontendBody(themeFlag string) (*replFrontend, error) {
 	if fe.src.IsTTY() {
 		rz := newResizer(time.Duration(uiCfg.ResizeDebounce)*time.Millisecond, syscall.SIGWINCH)
 		fe.resized = rz.Events()
+		// #65:全屏查看器开着时由查看器自己接改窗通知;它退出后 REPL 靠
+		// 「几何是否落后于终端」补做重排(replScreen.resumeViewer)。
+		fe.src.rz = rz
 		fe.cleanups = append(fe.cleanups, rz.Close)
 	}
 	// 边框输入框(#31):真终端 + 主题带框才装配;管道/评测/测试路径

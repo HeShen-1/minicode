@@ -200,3 +200,45 @@ func (st *transcriptViewState) settleViewport(toggled blockID) {
 		st.offset = h
 	}
 }
+
+// reflowTranscriptView 终端改窗后按新宽度重铺行(#65)。选中的块、查询词、
+// 展开态和当前命中都按块 ID 记,重铺后原样保留;视口锚在重铺前顶部那一行
+// 所在的块及其块内行序——宽度一变折行数就变,沿用旧 offset 会指到别处。
+func reflowTranscriptView(st *transcriptViewState, trans *transcript, tools []toolBlockInfo, width int) {
+	top, nth := st.topAnchor()
+	rebuildTranscriptView(st, trans, tools, width)
+	if !hasBlock(st.rows, top) {
+		return
+	}
+	start, rows := rowOfBlock(st.rows, top), 0
+	for _, r := range st.rows[start:] {
+		if r.block != top {
+			break
+		}
+		rows++
+	}
+	if nth >= rows {
+		nth = rows - 1
+	}
+	st.offset = start + nth
+}
+
+// topAnchor 视口顶部那一行所在的块,以及它是该块的第几行(从 0 数)。
+func (st *transcriptViewState) topAnchor() (blockID, int) {
+	if len(st.rows) == 0 {
+		return -1, 0
+	}
+	i := st.offset
+	if i < 0 {
+		i = 0
+	}
+	if i >= len(st.rows) {
+		i = len(st.rows) - 1
+	}
+	top := st.rows[i].block
+	nth := 0
+	for j := i - 1; j >= 0 && st.rows[j].block == top; j-- {
+		nth++
+	}
+	return top, nth
+}
