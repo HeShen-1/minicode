@@ -15,9 +15,8 @@ import (
 	"io"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
-
-	"github.com/charmbracelet/x/term"
 
 	"github.com/HeShen-1/minicode/internal/permission"
 )
@@ -49,6 +48,9 @@ type lineSource struct {
 	gate        *readerGate              // 读循环让位闸(#45/#43 评审 P1):$EDITOR 独占 stdin 期间不再抢键
 	box         *inputBox                // TTY 且主题带框时的输入框渲染器(#31);nil = 传统行回显
 	notify      *notifier                // #46:权限等待 BEL(TTY 专属,非 TTY nil)
+	rz          *resizer                 // #65:改窗通知的来源;全屏查看器开着时由查看器接(TTY 专属,见 linesource_resize.go)
+
+	fixedW, fixedH atomic.Int32 // 测试缝:钉住的终端尺寸,0 = 走 term.GetSize 探测
 
 	permBellKey   string      // #46:本次权限等待的去重 key
 	permBellTimer *time.Timer // #46:等待超 2s 才响,落槌即取消
@@ -238,7 +240,7 @@ func (s *lineSource) OverlayActive() bool {
 
 // Height 终端高探测(#33 菜单/子框窗口预算):失败给 24。
 func (s *lineSource) Height() int {
-	if _, h, err := term.GetSize(s.in.Fd()); err == nil && h > 0 {
+	if _, h, err := s.Size(); err == nil && h > 0 {
 		return h
 	}
 	return 24
@@ -246,7 +248,7 @@ func (s *lineSource) Height() int {
 
 // Width 终端宽探测:失败给 80(框宽的保守兜底)。
 func (s *lineSource) Width() int {
-	if w, _, err := term.GetSize(s.in.Fd()); err == nil && w > 0 {
+	if w, _, err := s.Size(); err == nil && w > 0 {
 		return w
 	}
 	return 80

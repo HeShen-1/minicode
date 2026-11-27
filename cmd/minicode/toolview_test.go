@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,6 +83,167 @@ func TestToolViewWriteDiff(t *testing.T) {
 	}
 }
 
+// 没有可展开内容(空输出/拒绝)就不进历史、不挂箭头;查看器不能给假提示。
+func TestToolViewEmptyOutputHasNoHistory(t *testing.T) {
+	withTheme(t, theme.Spectrum())
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 21)
+	tv := newToolView(tr, func() int { return 80 }, t.TempDir())
+
+	tv.Start("grep", map[string]any{"pattern": "x"})
+	tv.Finish("grep", map[string]any{"pattern": "x"}, "", false, time.Millisecond)
+	if strings.Contains(ansiStrip(tr.lines[0]), "▸") {
+		t.Fatalf("空输出不该有展开箭头, got %q", ansiStrip(tr.lines[0]))
+	}
+	if got := tv.ToolBlocks(); len(got) != 0 {
+		t.Fatalf("空输出不该进历史, got %d", len(got))
+	}
+}
+
+// 超长输出只留明细上限,避免一次工具把查看器刷爆。
+func TestToolViewLongOutputIsCapped(t *testing.T) {
+	withTheme(t, theme.Spectrum())
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 21)
+	tv := newToolView(tr, func() int { return 80 }, t.TempDir())
+
+	var out strings.Builder
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&out, "line %d\n", i)
+	}
+	tv.Start("grep", map[string]any{"pattern": "x"})
+	tv.Output("grep", out.String())
+	tv.Finish("grep", map[string]any{"pattern": "x"}, "line 0", false, time.Millisecond)
+
+	blocks := tv.ToolBlocks()
+	if len(blocks) != 1 {
+		t.Fatalf("应留一条历史, got %d", len(blocks))
+	}
+	if len(blocks[0].Details) != toolDetailMaxLines+1 {
+		t.Fatalf("明细应截到 %d 行 + 省略号, got %d", toolDetailMaxLines, len(blocks[0].Details))
+	}
+	if !strings.Contains(ansiStrip(blocks[0].Details[len(blocks[0].Details)-1]), "…") {
+		t.Fatalf("末行应是省略号, got %q", ansiStrip(blocks[0].Details[len(blocks[0].Details)-1]))
+	}
+}
+
+// 内存边界:历史条数封顶,被淘汰的旧行同时收回行尾箭头。
+func TestToolViewHistoryEvictsOldestAndDropsArrow(t *testing.T) {
+	withTheme(t, theme.Spectrum())
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 21)
+	tv := newToolView(tr, func() int { return 80 }, t.TempDir())
+
+	for i := 0; i < toolHistoryMax+3; i++ {
+		input := map[string]any{"pattern": fmt.Sprintf("p%d", i)}
+		tv.Start("grep", input)
+		tv.Output("grep", fmt.Sprintf("hit-%d\n", i))
+		tv.Finish("grep", input, fmt.Sprintf("hit-%d", i), false, time.Millisecond)
+	}
+	blocks := tv.ToolBlocks()
+	if len(blocks) != toolHistoryMax {
+		t.Fatalf("历史应封顶 %d, got %d", toolHistoryMax, len(blocks))
+	}
+	if blocks[0].Name != "grep" || !strings.Contains(ansiStrip(strings.Join(blocks[0].Details, "")), "hit-3") {
+		t.Fatalf("应淘汰最旧三条, got first=%+v", blocks[0])
+	}
+	if strings.Contains(ansiStrip(tr.lines[0]), "▸") {
+		t.Fatalf("被淘汰的旧行不该还挂箭头, got %q", ansiStrip(tr.lines[0]))
+	}
+	if !strings.Contains(ansiStrip(tr.lines[len(tr.lines)-1]), "▸") {
+		t.Fatalf("仍在历史里的新行应保留箭头, got %q", ansiStrip(tr.lines[len(tr.lines)-1]))
+	}
+}
+
+// 大文件快照超历史预算时丢原文保明细:查看器仍可展开,但 d 要如实降级。
+func TestToolViewHistoryDropsOversizeSnapshot(t *testing.T) {
+	withTheme(t, theme.Spectrum())
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 21)
+	tv := newToolView(tr, func() int { return 80 }, t.TempDir())
+
+	big := strings.Repeat("x", toolHistorySnapshot)
+	cur := &liveTool{id: 7, name: "edit_file", oldText: big, curText: big, oldKnown: true, newKnown: true}
+	tv.rememberLocked(cur, "  ✔ edit_file(a.txt)", []string{"  └─ -old", "     +new"})
+	blocks := tv.ToolBlocks()
+	if len(blocks) != 1 {
+		t.Fatalf("明细应留史, got %d", len(blocks))
+	}
+	if blocks[0].OldText != "" || blocks[0].NewText != "" {
+		t.Fatal("超预算快照应丢弃,不该常驻原文")
+	}
+	if blocks[0].DiffAvailable || !strings.Contains(blocks[0].DiffNote, "回看预算") {
+		t.Fatalf("超预算快照应标记无全屏 diff, got %+v", blocks[0])
+	}
+	if len(blocks[0].Details) == 0 {
+		t.Fatal("快照丢弃后仍应保留可展开明细")
+	}
+}
+
+// #65 复核(白盒):已有文件超过 toolSnapshotMax 时不采样旧内容、不读回
+// 整文件,历史条目如实标记「无完整 diff」。对外行为见
+// TestToolViewOversizeEditDoesNotFabricateWholeFileDiff。
+func TestToolViewOversizeEditSkipsSnapshotAndReadBack(t *testing.T) {
+	withTheme(t, theme.Spectrum())
+	base := t.TempDir()
+	path := filepath.Join(base, "big.txt")
+	if err := os.WriteFile(path, []byte("needle\n"+strings.Repeat("x", toolSnapshotMax)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 21)
+	tv := newToolView(tr, func() int { return 80 }, base)
+
+	input := map[string]any{"path": "big.txt", "old_string": "needle", "new_string": "thread"}
+	if !tv.Start("edit_file", input) {
+		t.Fatal("edit_file 应启用实时行")
+	}
+	if tv.cur.oldKnown {
+		t.Fatal("超过快照上限的文件不应取得旧内容")
+	}
+	if err := os.WriteFile(path, []byte("thread\n"+strings.Repeat("x", toolSnapshotMax)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !tv.Finish("edit_file", input, "已编辑 big.txt:替换 1 处。", false, time.Millisecond) {
+		t.Fatal("应命中原行")
+	}
+	if tv.cur.curText != "" || tv.cur.newKnown {
+		t.Fatalf("旧快照不可信时不该读回整文件: curText=%d 字节 newKnown=%v", len(tv.cur.curText), tv.cur.newKnown)
+	}
+	blocks := tv.ToolBlocks()
+	if len(blocks) != 1 {
+		t.Fatalf("应留一条历史, got %d", len(blocks))
+	}
+	if blocks[0].DiffAvailable || !strings.Contains(blocks[0].DiffNote, "编辑前快照不可用") {
+		t.Fatalf("历史应带降级原因, got %+v", blocks[0])
+	}
+}
+
+// 失败命令仍保留真实退出码与 stderr/stdout 供回看,但行是失败字形。
+func TestToolViewFailedCommandKeepsOutput(t *testing.T) {
+	withTheme(t, theme.Spectrum())
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 21)
+	tv := newToolView(tr, func() int { return 80 }, t.TempDir())
+	input := map[string]any{"command": "python3 greet.py"}
+	out := "[exit 2]\nTraceback\n[stderr]\nboom\n"
+	tv.Start("run_command", input)
+	tv.Output("run_command", out)
+	tv.Finish("run_command", input, out, true, time.Millisecond)
+
+	if !strings.Contains(ansiStrip(tr.lines[0]), statusTheme.ToolGlyphErr) {
+		t.Fatalf("失败命令应是失败字形, got %q", ansiStrip(tr.lines[0]))
+	}
+	blocks := tv.ToolBlocks()
+	if len(blocks) != 1 {
+		t.Fatalf("失败命令的明细也应留史, got %d", len(blocks))
+	}
+	joined := ansiStrip(strings.Join(blocks[0].Details, "\n"))
+	if !strings.Contains(joined, "[exit 2]") || !strings.Contains(joined, "boom") {
+		t.Fatalf("失败命令明细应保留真实输出, got %q", joined)
+	}
+}
+
 func TestToolViewDisabledForPlain(t *testing.T) {
 	withTheme(t, theme.Plain())
 	var buf bytes.Buffer
@@ -115,6 +277,9 @@ func TestToolViewDeniedWriteHasNoDiff(t *testing.T) {
 	}
 	if !strings.Contains(line, statusTheme.ToolGlyphErr) {
 		t.Fatalf("拒绝应显示失败字形, got %q", line)
+	}
+	if got := tv.ToolBlocks(); len(got) != 0 {
+		t.Fatalf("拒绝没有可展开明细,不该进历史, got %d", len(got))
 	}
 }
 

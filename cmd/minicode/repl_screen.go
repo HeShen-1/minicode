@@ -183,11 +183,30 @@ func (r *replScreen) resize() {
 	r.src.ReDrawCurrent() // 输入框按新宽/新高度重画(缓冲/光标不变)
 }
 
+// staleSize 报告固定布局的几何是否已落后于终端(#65):全场 transcript 查看器
+// 开着时它自己消费了改窗通知,主循环的 resized 分支不会再触发,退出后靠这里
+// 发现。不在固定布局或尺寸探测失败时为 false(交给常规路径)。
+func (r *replScreen) staleSize() bool {
+	if r.alt == nil {
+		return false
+	}
+	w, h, err := r.src.Size()
+	return err == nil && (w != r.alt.width || h != r.alt.height)
+}
+
 // resumeViewer 全屏查看器关闭后重绘 REPL:EndFullscreen 已清屏并重设滚动区,
 // 这里补身份栏/滚动区/输入框。
+//
+// 查看器开着时改过窗就先重排(#65):全屏期间 REPL 的几何还是旧的,直接补画
+// 会在新尺寸的屏幕上画出旧布局(滚动区、输入框位置都不对)。别的全屏面板
+// 没有消费通知,通知还挂在通道里,这里取走后主循环的 resized 分支不会再
+// 重复一次。resize() 提前返回的路径(尺寸探测失败等)由下面的补画兜底。
 func (r *replScreen) resumeViewer() {
 	if !r.src.IsTTY() {
 		return
+	}
+	if r.src.TakeResize() || r.staleSize() {
+		r.resize()
 	}
 	if r.alt != nil && r.trans != nil {
 		r.drawHeader()
@@ -208,6 +227,7 @@ func (r *replScreen) leaveAlt() {
 	r.trans = nil
 	if r.tool != nil {
 		r.tool.SetTranscript(nil)
+		r.tool.ResetHistory() // 转 line-mode 后旧块不再可回看
 	}
 	r.state.set(nil)
 	r.publish()
@@ -247,6 +267,9 @@ func (r *replScreen) reprintTheme(info theme.BannerInfo) {
 		if r.trans != nil {
 			r.trans.reset()
 		}
+		if r.tool != nil {
+			r.tool.ResetHistory() // transcript 已重建,旧工具明细一并丢弃
+		}
 		if r.trans != nil {
 			r.trans.writeLines(statusTheme.BannerLines(info))
 		} else {
@@ -258,6 +281,9 @@ func (r *replScreen) reprintTheme(info theme.BannerInfo) {
 	fmt.Fprint(r.scr.writer(), "\x1b[2J\x1b[H")
 	if r.trans != nil {
 		r.trans.reset()
+		if r.tool != nil {
+			r.tool.ResetHistory()
+		}
 		r.trans.writeLines(statusTheme.BannerLines(info))
 	} else {
 		statusTheme.WriteBanner(r.scr.writer(), info)
