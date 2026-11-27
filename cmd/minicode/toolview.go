@@ -272,6 +272,20 @@ func (tv *toolView) enabled() bool {
 }
 
 // enabledLocked 持锁版:调用方必须已持 tv.mu。
+// PendingLine 当前工具行的渲染文本(只在固定布局 + 非 plain 有值)。
+// 供布局把「等待确认」行画到权限模态上方,不动 transcript 账本(#65)。
+func (tv *toolView) PendingLine() string {
+	if tv == nil {
+		return ""
+	}
+	tv.mu.Lock()
+	defer tv.mu.Unlock()
+	if !tv.enabledLocked() || tv.cur == nil {
+		return ""
+	}
+	return tv.renderLocked(tv.cur)
+}
+
 func (tv *toolView) enabledLocked() bool {
 	return tv.trans != nil && statusTheme.Name != "plain"
 }

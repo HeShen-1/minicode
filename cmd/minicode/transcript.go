@@ -330,6 +330,40 @@ func (t *transcript) repaint(width int) {
 	t.repaintLocked(width)
 }
 
+// repaintAbove 只重画当前视图中模态之上的那一段(#65):权限模态占住底栏
+// 上方若干行时,正文的下面几行不画,免得最后一条工具行被模态盖住。
+// 视图窗口/offset/账本都不变——只截断这一帧写出的行,之后正常 repaint 复原。
+func (t *transcript) repaintAbove(width, bottom int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if bottom <= t.top || bottom >= t.bottom {
+		return
+	}
+	if t.frame != nil {
+		t.frame.BeginFrame()
+		defer t.frame.EndFrame()
+	}
+	if width > 0 {
+		t.width = width
+	}
+	var sb strings.Builder
+	view := t.viewLocked(width)
+	for i, r := range view {
+		if t.top+i > bottom {
+			break
+		}
+		sb.WriteString(clearRow(t.top + i))
+		sb.WriteString(r)
+	}
+	row := t.row
+	if row > bottom {
+		row = bottom
+	}
+	sb.WriteString(at(row, 1))
+	fmt.Fprint(t.out, sb.String())
+	t.pending = false
+}
+
 // repaintLocked 持锁版:清整个滚动区再画当前视图,顺带把光标归位到下一段
 // 输出行。锁序恒为 trans.mu → screen.mu(帧),与 writer 路径一致。
 func (t *transcript) repaintLocked(width int) {

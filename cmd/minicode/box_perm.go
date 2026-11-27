@@ -83,6 +83,17 @@ func (b *inputBox) PermissionPickEx() (allow, always, view bool) {
 // PermissionActive 报告模态是否真的画在屏上:问询挂着且不在文本形态
 // (无 alt-screen,或模态开着时布局没了)。文本形态下 ⏎ = 允许一次,
 // 落槌后要补一个换行——都按「不是模态」处理。
+// PermissionTopRow 返回模态当前顶行(未画在屏上返回 0),供正文把挂起的
+// 工具行挪到模态上方一行(#65 组合)。
+func (b *inputBox) PermissionTopRow() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.permOpen || b.permText {
+		return 0
+	}
+	return b.topRow
+}
+
 func (b *inputBox) PermissionActive() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -176,6 +187,10 @@ func (b *inputBox) drawFooterRows(rows []string) {
 	top := b.alt.height - len(rows) + 1
 	if min := b.alt.regionTop() + 1; top < min {
 		top = min
+	}
+	// 正文先只画到模态之上,最后一条工具行(等待确认)才能留在屏上(#65)。
+	if b.trans != nil && top > b.alt.regionTop()+1 {
+		b.trans.repaintAbove(b.termWidth(), top-1)
 	}
 	var sb strings.Builder
 	sb.WriteString("\x1b[?25l") // 模态期间隐藏光标,避免停在选项行尾

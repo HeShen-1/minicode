@@ -125,6 +125,15 @@ func (r *replScreen) publish() {
 		// SetLayout 最后画:挂着的权限问询会在布局回来时重画模态。
 		r.bx.SetLayout(r.alt, r.trans, vis)
 	}
+	// 模态占住底栏上方几行时,把挂起的「等待确认」工具行挪到模态上方一行,
+	// 否则最后一条工具行会被模态盖住(#65 组合)。
+	if r.bx != nil && r.tool != nil {
+		if top := r.bx.PermissionTopRow(); top > 0 {
+			if line := r.tool.PendingLine(); line != "" {
+				fmt.Fprint(r.scr.writer(), clearRow(top-1)+at(top-1, 1)+line)
+			}
+		}
+	}
 	r.state.set(r.trans)
 }
 
