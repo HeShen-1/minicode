@@ -2,7 +2,12 @@
 // 不落盘(崩溃即弃)。非 TTY 管道从不构造队列,逐行照读行为不变。
 package main
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/rivo/uniseg"
+)
 
 // messageQueue 是「忙时 Enter 入队、回合结束按序消费」的队列。
 type messageQueue struct {
@@ -82,10 +87,19 @@ func (s *lineSource) EnqueueIfRunning(text string) bool {
 	s.queue.Push(text)
 	items, sel := s.queue.Snapshot()
 	s.mu.Unlock()
-	if s.box != nil {
+	if s.box != nil && s.box.InAlt() {
 		s.box.ShowQueue(items, sel)
+	} else {
+		// 不在固定布局(无框主题、矮屏的 line-mode)没有队列行:预打的字裸回显在
+		// 光标行,回车后另起一行留一句状态,说清它排上了、何时发送(#65)。
+		fmt.Fprintf(s.out, "\n%s\n", statusTheme.RenderWhisper("  "+queueNote(len(items))))
 	}
 	return true
+}
+
+// queueNote 队列状态的文字(alt 的队列行与 line-mode 的状态行同一说法)。
+func queueNote(n int) string {
+	return fmt.Sprintf("已排队 %d 条 · 本轮结束后按序发送", n)
 }
 
 // QueueLen #44C:队列长度(忙时 ↑↓/Del 是否归队列用)。
@@ -139,11 +153,18 @@ func (s *lineSource) ClearQueue() {
 	}
 }
 
-// EchoQueued #65:排队消息真正发出去时按普通提交的形态回显(只在固定布局;
-// line-mode 没有常驻框,维持不回显的历史行为)。由主循环消费队头时调用。
+// EchoQueued #65:排队消息真正发出去时按普通提交的形态回显——固定布局进
+// transcript(输入框不动),line-mode 留一行「提示符 + 原文」。入队时不回显
+// (见 dispatchLine)。由主循环消费队头时调用;只在 TTY(队列仅 TTY 使用)。
 func (s *lineSource) EchoQueued(text string) {
-	if strings.TrimSpace(text) == "" || s.box == nil || !s.box.InAlt() {
+	if strings.TrimSpace(text) == "" {
 		return // 空行入队(忙时直接按 Enter):发送时不回显,与空闲时一致
 	}
-	s.box.Echo(text)
+	if s.box != nil && s.box.InAlt() {
+		s.box.Echo(text)
+		return
+	}
+	prompt := statusTheme.RenderPrompt()
+	indent := strings.Repeat(" ", uniseg.StringWidth(ansiStrip(prompt)))
+	fmt.Fprintf(s.out, "\n%s%s\n", prompt, strings.ReplaceAll(text, "\n", "\n"+indent))
 }

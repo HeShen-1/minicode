@@ -624,6 +624,10 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		if rs.inAlt() { // #65 流式首段:固定布局下正文边到边画,不等整段到齐
 			printer.trans, printer.fixed, printer.width = rs.trans, rs.inAlt, src.Width
 		}
+		if !rs.inAlt() {
+			// line-mode 的预打字是裸回显,就落在转轮那一行;用户一打字转轮让位。
+			busy.hold = func() bool { return src.Current() != "" }
+		}
 		chrome.flush = printer.Flush // 进度行/工具行落屏前先冲出正文(#65)
 		busy.Start()                 // 提交即给反馈,别让 GLM 的首次沉默像卡死
 		src.ResetPermissionAbort()   // 新一轮解封权限问询(上轮 Esc 取消过也恢复)

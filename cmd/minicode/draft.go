@@ -78,7 +78,7 @@ func (b *inputBox) ShowQueue(items []string, sel int) {
 // 按序发送(#65,以前只有一个「队列」)——再列最多 2 条 + "+N";选中项 ▸
 // 标记(↑↓ 移动,Del 删除)。80 列下整行放得下。
 func (b *inputBox) queueText() string {
-	head := fmt.Sprintf("已排队 %d 条 · 本轮结束后按序发送", len(b.queueItems))
+	head := queueNote(len(b.queueItems))
 	parts := make([]string, 0, 3)
 	for i := 0; i < len(b.queueItems) && i < 2; i++ {
 		mark := " "

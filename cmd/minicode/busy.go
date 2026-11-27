@@ -24,6 +24,7 @@ type busySpinner struct {
 	stop     chan struct{}
 	done     chan struct{}
 	label    string      // line-mode 转轮文案(思考中 / 生成中)
+	hold     func() bool // #65:line-mode 让位条件(用户在光标行预打字):真时不画,免得盖掉回显
 	sched    *time.Timer // #65:静默后起转的定时器;nil = 没排
 	epoch    int         // Stop 递增;过期的定时器回调据此作废
 }
@@ -78,8 +79,11 @@ func (b *busySpinner) startLocked() {
 				return
 			case <-tk.C:
 				b.mu.Lock()
-				label := b.label
-				b.mu.Unlock()
+				label, hold := b.label, b.hold
+				b.mu.Unlock() // hold 会去读输入缓冲(另一把锁),不持 b.mu 调用
+				if hold != nil && hold() {
+					continue // 光标行上是用户预打的字:这一帧不画
+				}
 				fmt.Fprintf(b.w, "\r\x1b[2K%s %s", frames[i%len(frames)], label)
 				i++
 			}
