@@ -49,6 +49,9 @@ func (s *lineSource) dispatchLine(e inputEvent) {
 		if name, ok := s.box.TakeSelected(e.Text); ok {
 			text, display = name, name
 		}
+		// #65:首问提交即收起欢迎字标,把正文行还给滚动区。
+		// line-mode / 无字标时 no-op,plain 字节契约不动。
+		s.box.CollapseBanner()
 		// 用户 2026-11-24 定:alt-screen 下提交不收框——agent 干活期间
 		// 输入框留在底部,可预打字(Claude Code 同形态);line-mode 维持 Collapse。
 		if s.box.InAlt() {

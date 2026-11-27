@@ -68,9 +68,9 @@ func (r *replScreen) start() {
 		return
 	}
 	if usableAlt(r.src.Height()) {
-		alt := layoutFor(r.src.Width(), r.src.Height())
+		alt := wideBodyLayout(r.src.Width(), r.src.Height())
 		r.alt = &alt
-		r.trans = newTranscript(r.scr.writer(), alt.regionTop(), alt.regionBottom())
+		r.trans = newTranscript(r.scr.writer(), alt.regionTop(), alt.bodyBottom())
 	} else {
 		h := r.src.Height()
 		if h < 1 {
@@ -81,7 +81,7 @@ func (r *replScreen) start() {
 	r.trans.SetFrame(r.scr)
 	r.publish()
 	if r.alt != nil {
-		r.scr.EnterAlt(r.alt.regionTop(), r.alt.regionBottom())
+		r.scr.EnterAlt(r.alt.regionTop(), r.alt.bodyBottom())
 		fmt.Fprint(r.scr.writer(), at(r.alt.regionTop(), 1))
 		r.drawHeader()
 	}
@@ -102,6 +102,9 @@ func (r *replScreen) drawHeader() {
 
 // publish 把当前布局同时发布给所有读者(跨 goroutine 快照 + 输入框/工具行)。
 func (r *replScreen) publish() {
+	// #65:工作态顶栏已显示目录/模型,底栏状态行不再重复这两段。
+	// 只在 TTY + alt 置位,line-mode / 管道零字节变化。
+	SetIdentityInHeader(r.alt != nil)
 	if r.bx != nil {
 		vis := r.src.Height()
 		if r.alt != nil {
@@ -140,14 +143,14 @@ func (r *replScreen) resize() {
 		if !usableAlt(h) {
 			return
 		}
-		next := layoutFor(w, h)
+		next := wideBodyLayout(w, h)
 		r.alt = &next
-		r.scr.EnterAlt(next.regionTop(), next.regionBottom())
+		r.scr.EnterAlt(next.regionTop(), next.bodyBottom())
 		if r.trans == nil {
-			r.trans = newTranscript(r.scr.writer(), next.regionTop(), next.regionBottom())
+			r.trans = newTranscript(r.scr.writer(), next.regionTop(), next.bodyBottom())
 			r.trans.SetFrame(r.scr)
 		}
-		r.trans.reflow(w, next.regionTop(), next.regionBottom())
+		r.trans.reflow(w, next.regionTop(), next.bodyBottom())
 		r.publish()
 		fmt.Fprint(r.scr.writer(), at(next.regionTop(), 1))
 		r.drawHeader()
@@ -155,7 +158,7 @@ func (r *replScreen) resize() {
 		r.src.ReDrawCurrent()
 		return
 	}
-	next := layoutFor(w, h)
+	next := wideBodyLayout(w, h)
 	if !usableAlt(next.height) { // 太矮:安全退回 line-mode,transcript 保留可重放
 		r.scr.ExitAlt()
 		r.alt = nil
@@ -165,10 +168,12 @@ func (r *replScreen) resize() {
 	}
 	r.alt = &next // 换新指针,不原地改字段:其他 goroutine 可能持有旧快照
 	if r.trans != nil {
-		r.trans.reflow(w, next.regionTop(), next.regionBottom())
+		r.trans.reflow(w, next.regionTop(), next.bodyBottom())
 	}
 	r.publish()
 	r.scr.BeginFrame()
+	// 更新查看器退出后要恢复的滚动区几何(EnterAlt 在 alt 内幂等,不写字节)。
+	r.scr.EnterAlt(next.regionTop(), next.bodyBottom())
 	fmt.Fprint(r.scr.writer(), next.setup())
 	r.drawHeader()
 	if r.trans != nil {

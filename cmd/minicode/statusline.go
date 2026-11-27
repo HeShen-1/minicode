@@ -38,6 +38,14 @@ var statusTTY bool
 // 独立 printStatus 静默(paperwhite 无框与管道路径保持打印)。
 var statusInBox bool
 
+// identityInHeader 固定布局顶栏已显示目录/模型(#65):底栏状态行跳过这两段,
+// 同一信息在屏幕上一问只出现一次。仅 TTY + alt 置位;line-mode / 非 TTY
+// 恒 false,plain 管道/评测字节不变。
+var identityInHeader bool
+
+// SetIdentityInHeader 由 replScreen 在几何切换时发布(主 goroutine)。
+func SetIdentityInHeader(on bool) { identityInHeader = on }
+
 // effortTick 当前的动效帧号(ticker 递增;渲染层只读)。
 var effortTick int
 
@@ -242,6 +250,11 @@ func renderStatusLineW(s statusState, w int) string {
 	}
 	segs := make([]string, 0, len(t.StatusSegments))
 	for _, name := range t.StatusSegments {
+		// #65:顶栏已经给出同一个目录与模型,底栏不再重复;只在 TTY alt 生效,
+		// 非交互路径的段序与字节完全不动。
+		if identityInHeader && statusTTY && (name == "cwd" || name == "model") {
+			continue
+		}
 		if r := chipSeg(name, s, seg); r != "" {
 			segs = append(segs, r)
 		}

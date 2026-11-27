@@ -132,6 +132,8 @@ func (b *inputBox) ClosePermission() {
 	}
 	b.permWasActive = false
 	fmt.Fprint(b.out, b.clearFooter())
+	// 模态顶行若落在正文区,清行后再按账本还原,逐行复原被盖住的内容。
+	b.restoreBodyLocked()
 	b.height, b.active = 0, false
 }
 
@@ -144,16 +146,21 @@ func (b *inputBox) drawPermissionLocked() {
 	b.drawFooterRows(rows)
 }
 
-// drawFooterRows 清空底部保留区并把 rows 底对齐画进去(模态用;光标隐藏)。
+// drawFooterRows 把模态底对齐画进底栏(光标隐藏)。
+// #65:只清模态实际占用的行,不再无条件清空 9 行底栏上限——模态上方的
+// 正文行必须留着,收起时由 transcript 账本还原。
 func (b *inputBox) drawFooterRows(rows []string) {
 	footer := b.alt.height - b.alt.regionBottom()
 	if len(rows) > footer {
 		rows = rows[len(rows)-footer:]
 	}
 	top := b.alt.height - len(rows) + 1
+	if min := b.alt.regionTop() + 1; top < min {
+		top = min
+	}
 	var sb strings.Builder
 	sb.WriteString("\x1b[?25l") // 模态期间隐藏光标,避免停在选项行尾
-	for r := b.alt.regionBottom() + 1; r <= b.alt.height; r++ {
+	for r := top; r <= b.alt.height; r++ {
 		sb.WriteString(clearRow(r))
 	}
 	for i, r := range rows {
@@ -161,5 +168,6 @@ func (b *inputBox) drawFooterRows(rows []string) {
 		sb.WriteString(r)
 	}
 	fmt.Fprint(b.out, sb.String())
-	b.height, b.topRow = len(rows), top
+	// 记下实际顶行:收起时据此判断是否需要还原被临时盖住的正文。
+	b.height, b.topRow, b.drawnTop = len(rows), top, top
 }
