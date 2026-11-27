@@ -108,19 +108,22 @@ func (r *replScreen) publish() {
 	if r.trans != nil { // #65:固定布局下追加按账本定位,line-mode 沿光标
 		r.trans.setAnchored(r.alt != nil)
 	}
-	if r.bx != nil {
-		vis := r.src.Height()
-		if r.alt != nil {
-			vis = altFooterRows - 2 // 菜单/子框预算压到底部保留区内
-		}
-		r.bx.SetLayout(r.alt, r.trans, vis)
-	}
 	if r.tool != nil {
 		var trans *transcript
 		if r.alt != nil {
 			trans = r.trans
 		}
+		// 先补画工具行:SetTranscript 会 repaint 滚动区,若排在权限模态之后
+		// 会把紧凑底栏里模态的顶行覆盖掉(#65 布局 + 状态组合)。
 		r.tool.SetTranscript(trans)
+	}
+	if r.bx != nil {
+		vis := r.src.Height()
+		if r.alt != nil {
+			vis = altFooterRows - 2 // 菜单/子框预算压到底部保留区内
+		}
+		// SetLayout 最后画:挂着的权限问询会在布局回来时重画模态。
+		r.bx.SetLayout(r.alt, r.trans, vis)
 	}
 	r.state.set(r.trans)
 }
@@ -156,12 +159,13 @@ func (r *replScreen) resize() {
 		r.scr.BeginFrame()
 		r.scr.EnterAlt(next.regionTop(), next.bodyBottom())
 		fmt.Fprint(r.scr.writer(), next.setup())
-		// publish 会经 SetTranscript 补画工具行:必须在几何/滚动区就位之后、
-		// 且在同一帧里,否则旧几何的补画会漏到新滚动区设置之前(#65)。
-		r.publish()
 		fmt.Fprint(r.scr.writer(), at(next.regionTop(), 1))
 		r.drawHeader()
 		r.trans.repaint(w)
+		// publish 会经 SetTranscript 补画工具行、经 SetLayout 重画挂起的权限
+		// 模态:必须在几何/滚动区与正文重画都就位之后、同一帧里最后画,
+		// 否则旧几何的补画会漏到 region 之前,模态也会被正文覆盖(#65)。
+		r.publish()
 		r.scr.EndFrame()
 		r.src.ReDrawCurrent()
 		return
