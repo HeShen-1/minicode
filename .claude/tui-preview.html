@@ -808,7 +808,7 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
   <pre class="term" style="margin:0 0 18px">❯ 告诉我当前项目最近改动了什么
 
   ✦ 思考中…
-  ✔ bash(git log --oneline -10) → exit 0 · 6.9s ▸
+  ✔ bash(git log --oneline -10) → exit 0 · a1b2c3d fix(tui)… · 6.9s ▸
   ✔ glob(AGENTS.md) → AGENTS.md · 35ms ▸
   ✔ read_file(AGENTS.md) → # AGENTS.md · 1ms ▸
 
@@ -995,7 +995,7 @@ river@host · main · ctx 0 · default                 ← 底栏:不再重复�
   <pre class="term" style="margin:0 0 18px">minicode · demo-model · ~/demo
 ❯ 修正 greet.py 的拼写并运行验证
   ✔ read_file(greet.py) → print("helo") · &lt;1ms ▸
-  ✔ bash(python3 greet.py) → exit 0 · 87ms ▸
+  ✔ bash(python3 greet.py) → exit 0 · hello · 87ms ▸
 
 已将输出从 helo 修正为 hello。
 
@@ -1050,22 +1050,103 @@ river@host · main · ctx 0 · default</pre>
 
   <div class="after">
     <div>
-      <p class="state-label">协调状态 · 另两项预期状态(规格统一,实现分属其他分支)</p>
+      <p class="state-label">与工具历史 / 授权 / 流式态共存</p>
       <ul class="notes">
-        <li><b>工具历史态</b>(历史分支实现):Ctrl-O 展开最近工具、PageUp 回看,展开块写进 transcript;本分支只保证展开时有 19 行正文区、收起后行号按块还原,不实现展开逻辑。</li>
-        <li><b>授权 / 流式态</b>(状态分支实现):权限模态占 9 行上限临时扩展、思考/流式行落在正文区、状态行 token/turn 去重后仍有位置;本分支只给几何与尾部保留,不实现流式或授权状态。</li>
-        <li><b>diff 交互</b>:权限模态 ≤3 行摘要、<code>z</code> 折叠、<code>⏎</code> 进全屏查看器沿用既有 diff 令牌;紧凑底栏不改变 diff 渲染,查看器退出后按新几何恢复滚动区。</li>
+        <li><b>工具历史态</b>:Ctrl-O 查看器展开工具块时，正文仍有 19 行可用；展开块写进 transcript，收起后行号按块还原。</li>
+        <li><b>授权 / 流式态</b>:权限模态最多临时占满 9 行底栏，思考 / 流式行落在正文区，顶栏去重后的状态行仍在底栏保留位置。</li>
+        <li><b>diff 交互</b>:权限模态 ≤3 行摘要、<code>z</code> 折叠、<code>⏎</code> 进全屏查看器沿用既有 diff 令牌；紧凑底栏不改变 diff 渲染，查看器退出后按新几何恢复滚动区。</li>
       </ul>
     </div>
     <ul class="notes">
-      <li><b>实测口径</b>:80×24 用 PTY 前后帧核对——旧几何正文 2..15(14 行),新几何 2..20(19 行),欢迎帧可见 5 行字标,首问提交后字标消失。</li>
-      <li><b>字节契约</b>:plain / 管道 / 评测路径没有字标收起、没有身份去重、没有几何变化;与既有 plain 基线断言逐字节一致。</li>
-      <li><b>不引入</b>:本分支不实现工具历史、授权作用域或流式状态逻辑,也不携带 45300f6 / 764e1a5 / fd62ecd 三个提交;几何口径与它们兼容。</li>
+      <li><b>实测口径</b>:80×24 用 PTY 前后帧核对——旧几何正文 2..15(14 行)，新几何 2..20(19 行)，欢迎帧可见 5 行字标，首问提交后字标消失；64×18 正文 13 行、60×20 正文 15 行。</li>
+      <li><b>字节契约</b>:plain / 管道 / 评测路径没有字标收起、没有身份去重、没有几何变化；与既有 plain 基线断言逐字节一致。</li>
+      <li><b>兼容性</b>:几何口径与本地 main 上的滚动区 / 状态行修正兼容；组合后的完整交互见「交互 #65 · 组合交付」一节。</li>
     </ul>
   </div>
 </section>
 
-<footer class="colophon">规格均为设计推演值,选定方向后按本页色板/字符/动效表出实现票;终端字形以等宽字体渲染为准。v2 增量结构见「v2 精致行式规范」一节,v3 交互增量见「输入编辑器 · 工具实时行 · 权限模态」一节,v3.1 排版见「滚动区排版:回合块」一节,diff 令牌见「diff 令牌规范」一节,syntax/selection 与键位/亮暗探测见「syntax / selection 令牌 + 键位配置 + 亮暗探测」一节,输入光标见「输入光标令牌 cursor」一节,布局 #65 见「布局 #65 · 欢迎字标 → 工作态」一节。</footer>
+<!-- ============================================================ COMBINED #65 -->
+<section class="vs" id="combined65">
+  <h2 class="vs-h">交互 #65 · 组合交付(2026-11-27 决策落地)</h2>
+  <p class="tagline">布局、工具历史 / 缩放、执行状态三条支线合并后的<strong>用户可见界面</strong>：同一问题从读到改、到待授权、到执行、到一问结束，屏幕上的信息都来自真实工具与真实输出，不靠模型转述。只作用于交互 TTY；plain / 管道 / 评测路径逐字节不变。</p>
+  <div class="chips">
+    <span class="chip">生命周期 <b>等待确认 → 运行中 → 完成 / 未执行</b></span>
+    <span class="chip">结果行 <b>真实输出短预览</b></span>
+    <span class="chip">回看 <b>Ctrl-O 全场查看器 + 历史 + diff</b></span>
+    <span class="chip">缩放 <b>查看器 / diff 跟随新尺寸</b></span>
+    <span class="chip">忙时输入 <b>入队不回显,发送时补回显</b></span>
+  </div>
+
+  <p class="state-label">80×24 · 一问到底(读 → 改 → 待授权 → 运行 → 结束)</p>
+  <pre class="term" style="margin:0 0 18px">minicode · demo-model · ~/demo
+❯ 修正 greet.py 的拼写并验证
+  ✔ read_file(greet.py) → print("helo") · &lt;1ms ▸
+  ✔ edit_file(greet.py) → 已编辑 greet.py:替换 1 处。 · &lt;1ms ▸
+  ◐ bash(python3 greet.py) → 等待确认(尚未执行)…
+
+   （授权框弹出：命令 + 「允许一次 / 总是允许 · 仅本会话 / 拒绝」）
+   （批准后才变成「运行中…」；按 n 拒绝则显示拒绝原因、没有耗时）
+  ✔ bash(python3 greet.py) → exit 0 · hello · 87ms ▸
+
+ 已修正拼写,并运行脚本验证,输出 hello。
+   ✦ turn 3 · in 0 out 0
+╭──────────────────────────────────────────────────╮
+│ ❯ █ 想做什么?                                    │
+╰──────────────────────────────────────────────────╯
+river@host · main · ctx 0 · default</pre>
+
+  <div class="matrix" style="margin-top:14px">
+    <table>
+      <tr><th>区</th><th>规则</th><th>用户看到什么</th><th>降级 / 边界</th></tr>
+      <tr>
+        <td><b>执行生命周期</b></td>
+        <td>工具行跟随真实状态：问询时「等待确认(尚未执行)」、批准后「运行中…」、完成才落成败字形；拒绝画成未执行，非零退出画成失败。</td>
+        <td>耗时只算真正执行的时长，等待用户授权的时间不计入；拒绝行不显示耗时。</td>
+        <td>default 档「总是允许」仅本会话生效；work 档写入允许规则；yolo 档仅此一次——模态直接标明范围。</td>
+      </tr>
+      <tr>
+        <td><b>结果行预览</b></td>
+        <td>命令结果首行 <code>[exit N]</code> 是状态，其后第一条非空输出行拼到状态后面。</td>
+        <td>例如 <code>exit 0 · hello</code>：用户不必展开就能看到电脑实际说的话；失败时也直接看到错误首行。</td>
+        <td>无输出只留退出码；拒绝文案原样显示；plain / 管道仍走历史带引号的完整预览，字节不变。</td>
+      </tr>
+      <tr>
+        <td><b>流式首段</b></td>
+        <td>固定布局下第一段文字到达即上屏，段落原地增长（40ms 合并）；最终文本与缓冲版逐行一致。工具批次后、模型沉默期间转轮继续。</td>
+        <td>首段可见、无重复；工具调用前的正文先落屏再出工具行；中途 Esc 打断保留已出文本。</td>
+        <td>line-mode 维持段落缓冲，转轮写「生成中…」。</td>
+      </tr>
+      <tr>
+        <td><b>忙时输入</b></td>
+        <td>忙碌时 Enter 入队而不立即回显；消息真正发出时才按顺序补回显。</td>
+        <td>队列独占输入行上方一行：<code>已排队 N 条 · 本轮结束后按序发送</code>，选中项 <code>▸[i]</code>；打字重画不覆盖它。</td>
+        <td>草稿、光标、转轮各自完整；default / work 授权范围不变。</td>
+      </tr>
+      <tr>
+        <td><b>全场查看器</b></td>
+        <td><code>Ctrl+O</code> 打开，含全部工具历史快照；选中 write/edit 块时顶部给一行上下文提示，<code>Enter/Space</code> 展开明细。</td>
+        <td><code>d 全屏 diff</code>：快照可信时按 d 进全屏 diff；<code>/ n/N</code> 搜索命中；<code>[</code> 灌回 scrollback 并转行模式；<code>q/Esc</code> 退出。</td>
+        <td>图例宽 100 列，80 列下折两行，警示行让位（警示行与图例合计不超过两行）；≤79 列时正文多一行。超限快照显示「仅预览，无完整 diff(编辑前快照不可用)」或「仅明细，无全屏 diff(快照超出回看预算)」；超过 2 MiB 的编辑展开为「仅预览:文件过大,未生成 diff」，不伪造整文件 diff。</td>
+      </tr>
+      <tr>
+        <td><b>缩放跟随</b></td>
+        <td>查看器与嵌套 diff 直接消费改窗通知，按新宽度重排；退出后主循环补齐几何，中间不补画旧布局。</td>
+        <td>60×20 / 64×18 / 80×24 的帧与原生尺寸直画一致；退出查看器后滚动区、输入框、目录仍正常，可继续输入。</td>
+        <td>尺寸探测失败时保留旧几何；矮屏退回 line-mode，transcript 保留可重放。</td>
+      </tr>
+    </table>
+  </div>
+
+  <div class="after">
+    <ul class="notes">
+      <li><b>回看键位</b>:<code>↑↓/PgUp/PgDn/Home/End</code> 滚动、<code>/</code> 输入查询、<code>n/N</code> 跳命中、<code>v</code> 导出编辑、<code>[</code> 灌回主屏 scrollback；按 <code>[</code> 之后不再往主屏重复画固定布局。</li>
+      <li><b>实测口径</b>:80×24 紧凑正文 19 行；64×18 正文 13 行、60×20 正文 15 行；diff 查看器随窗口缩放，退出后可继续打字。</li>
+      <li><b>字节契约</b>:plain / 非 TTY 输出与基线逐字节一致；本页所有变化只在交互式 TTY + 非 plain 主题生效。</li>
+    </ul>
+  </div>
+</section>
+
+<footer class="colophon">规格均为设计推演值,选定方向后按本页色板/字符/动效表出实现票;终端字形以等宽字体渲染为准。v2 增量结构见「v2 精致行式规范」一节,v3 交互增量见「输入编辑器 · 工具实时行 · 权限模态」一节,v3.1 排版见「滚动区排版:回合块」一节,diff 令牌见「diff 令牌规范」一节,syntax/selection 与键位/亮暗探测见「syntax / selection 令牌 + 键位配置 + 亮暗探测」一节,输入光标见「输入光标令牌 cursor」一节,布局 #65 见「布局 #65 · 欢迎字标 → 工作态」一节,组合交互见「交互 #65 · 组合交付」一节。</footer>
 
 </body>
 </html>
