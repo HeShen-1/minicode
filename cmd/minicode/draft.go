@@ -23,7 +23,7 @@ func (b *inputBox) Draft(buffer string, cursor int) bool {
 		b.frame.BeginFrame()
 		defer b.frame.EndFrame()
 	}
-	row := b.alt.regionBottom() + 1
+	row := b.alt.bodyBottom() + 1 // #65:紧凑底栏首行,不压正文
 	prompt := displayPrompt(b.th)
 	width := b.termWidth() - 1
 	text := fitHead(prompt+buffer, width)
@@ -91,6 +91,6 @@ func (b *inputBox) ClearDraft() {
 	if b.alt == nil || !b.draftOn {
 		return
 	}
-	fmt.Fprint(b.out, clearRow(b.alt.regionBottom()+1))
+	fmt.Fprint(b.out, clearRow(b.alt.bodyBottom()+1))
 	b.draftOn = false
 }

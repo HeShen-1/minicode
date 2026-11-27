@@ -27,6 +27,27 @@ func (b *inputBox) SetLayout(alt *altLayout, trans *transcript, vis int) {
 	b.mu.Unlock()
 }
 
+// SetBanner 记下欢迎字标占用的块(#65):横幅只在欢迎态展示,首问提交即收起。
+func (b *inputBox) SetBanner(ids []blockID) {
+	b.mu.Lock()
+	b.bannerIDs = ids
+	b.mu.Unlock()
+}
+
+// CollapseBanner 首问提交后删掉字标块(#65)。removeBlocks 会在实时态重画
+// 滚动区;回看中只改账本(offset>0 的既有保护),回实时自然不见字标。
+// line-mode 字标是直接打到屏幕的历史字节,这里 no-op,plain 契约不动。
+func (b *inputBox) CollapseBanner() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.alt == nil || b.trans == nil || len(b.bannerIDs) == 0 {
+		return
+	}
+	ids := b.bannerIDs
+	b.bannerIDs = nil
+	b.trans.removeBlocks(ids)
+}
+
 // inputBox 有状态壳:记住屏上物理行数,串行化读/主两个 goroutine 的画框动作。
 type inputBox struct {
 	mu            sync.Mutex
@@ -57,7 +78,9 @@ type inputBox struct {
 	// 底部保留区,输出走滚动区;nil = 老 line-mode 相对光标序列。
 	alt     *altLayout
 	topRow  int         // alt 模式下框顶的绝对行号(1 基)
+	drawnTop int        // 最近一次实际画到的最顶行(#65):收起时据此清理/还原正文
 	trans   *transcript // 下一段输出该落的行(alt 模式)
+	bannerIDs []blockID // #65 欢迎字标块;首问提交后收起
 	frame   *screen     // 单一输出管线的帧同步(#37);回看整屏重绘时加帧
 	draftOn bool        // 底部是否已有预打字草稿行(#38)
 	busy    bool        // agent 忙(#42):原驱动框底键位行切打断键;键位行已移除,字段保留供状态查询
@@ -431,10 +454,15 @@ func (b *inputBox) paintScrollLocked(buffer string, cursor int) {
 }
 
 // clearFooter 清空整个底部保留区(框 + 状态行):重绘、收框、退出都用它,
-// 防止菜单从 5 行缩到 1 行时残留旧行。
+// 防止菜单从 5 行缩到 1 行时残留旧行。#65:紧凑底栏只有 4 行,但临时扩展
+// 曾盖住正文尾部,那些行也一并清掉(随后由 transcript 重画还原)。
 func (b *inputBox) clearFooter() string {
 	var sb strings.Builder
-	for r := b.alt.regionBottom() + 1; r <= b.alt.height; r++ {
+	from := b.alt.bodyBottom() + 1
+	if b.drawnTop > 0 && b.drawnTop < from {
+		from = b.drawnTop
+	}
+	for r := from; r <= b.alt.height; r++ {
 		sb.WriteString(clearRow(r))
 	}
 	return sb.String()
@@ -444,15 +472,44 @@ func (b *inputBox) clearFooter() string {
 // 每次都重画全部行,光标最后落在布局给出的内容行打字点;滚动区里的
 // transcript 不受影响。
 func (b *inputBox) drawAlt(rows []string, curRow, curCol int) {
+	bottom := b.alt.bodyBottom() // 紧凑底栏上沿(#65)
 	top := b.alt.height - len(rows) + 1 // 底对齐:框底贴终端最后一行
-	if top <= b.alt.regionBottom() {
-		top = b.alt.regionBottom() + 1 // 框太高时不许压进滚动区
+	// 单行输入只占 4 行;长稿/菜单/模态临时向上扩展盖住正文尾部,
+	// 但绝不盖住顶栏身份行。
+	if min := b.alt.regionTop() + 1; top < min {
+		top = min
+	}
+	// 超预算兜底:底对齐本身保证最后一行正好贴屏底,只有顶行被顶栏下限
+	// 抬高时才可能越界。此时截中间行、保住尾部状态/提示(与 fd62ecd 同口径)。
+	if excess := top + len(rows) - 1 - b.alt.height; excess > 0 {
+		keep := b.footerExtra()
+		cut := len(rows) - keep - excess
+		if cut < 0 {
+			cut = 0
+		}
+		rows = append(rows[:cut], rows[len(rows)-keep:]...)
+		if curRow >= len(rows)-1 {
+			curRow = len(rows) - 2
+		}
+		if curRow < 0 {
+			curRow = 0
+		}
+	}
+	// 清理范围:紧凑底栏 + 本次画的行 + 上次临时扩展盖住的行。
+	from := bottom + 1
+	if top < from {
+		from = top
+	}
+	if b.drawnTop > 0 && b.drawnTop < from {
+		from = b.drawnTop
 	}
 	var sb strings.Builder
-	// 先清整个底部保留区:上一次菜单/子框更高时,多出的行必须抹掉,
-	// 否则删掉 "/" 收起菜单后会留下 /compact 之类的残影。
-	for r := b.alt.regionBottom() + 1; r <= b.alt.height; r++ {
+	for r := from; r <= b.alt.height; r++ {
 		sb.WriteString(clearRow(r))
+	}
+	// 框从扩展态收起(顶行号变大):被盖住的正文行按账本重画,回看锚点不动。
+	if b.drawnTop > 0 && b.drawnTop < top && b.trans != nil {
+		b.trans.repaint(b.termWidth())
 	}
 	for i, r := range rows {
 		sb.WriteString(at(top+i, 1))
@@ -463,11 +520,15 @@ func (b *inputBox) drawAlt(rows []string, curRow, curCol int) {
 	// 框常驻后(用户 2026-11-24)队列预览行(#44C)会被上面的整区清行抹掉,
 	// 框在场时随框重画——否则入队后敲一个字队列行就消失。
 	if b.queueOn && len(b.queueItems) > 0 {
-		sb.WriteString(clearRow(b.alt.regionBottom() + 2))
-		sb.WriteString(at(b.alt.regionBottom()+2, 1) + b.queueText())
+		qRow := bottom + 2
+		if qRow > b.alt.height-1 {
+			qRow = b.alt.height - 1
+		}
+		sb.WriteString(clearRow(qRow))
+		sb.WriteString(at(qRow, 1) + b.queueText())
 	}
 	fmt.Fprint(b.out, sb.String())
-	b.height, b.topRow = len(rows), top
+	b.height, b.topRow, b.drawnTop = len(rows), top, top
 }
 
 // menuWindow 滚动窗口(菜单与子框共用,#33):选中行尽量居中,按总数与

@@ -161,5 +161,7 @@ func (b *inputBox) drawFooterRows(rows []string) {
 		sb.WriteString(r)
 	}
 	fmt.Fprint(b.out, sb.String())
-	b.height, b.topRow = len(rows), top
+	// #65:模态临时盖住正文尾部,记下顶行让收起时的 clearFooter/drawAlt
+	// 把这些行清掉并交还 transcript 重画。
+	b.height, b.topRow, b.drawnTop = len(rows), top, top
 }

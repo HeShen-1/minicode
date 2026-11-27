@@ -100,6 +100,24 @@ func (t *transcript) blockByID(id blockID) *tblock {
 	return nil
 }
 
+// lastIDs 取末尾 n 个块的 ID(#65 欢迎字标):横幅写进 transcript 后记下,
+// 首问提交时按 ID 收起,后续块的 ID 不受影响。
+func (t *transcript) lastIDs(n int) []blockID {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if n <= 0 || n > len(t.blocks) {
+		n = len(t.blocks)
+		if n < 0 {
+			n = 0
+		}
+	}
+	ids := make([]blockID, 0, n)
+	for _, b := range t.blocks[len(t.blocks)-n:] {
+		ids = append(ids, b.id)
+	}
+	return ids
+}
+
 // totalRowsLocked 当前宽度下所有块的视觉行总数。调用方持锁。
 func (t *transcript) totalRowsLocked() int {
 	n := 0

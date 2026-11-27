@@ -213,7 +213,13 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	nt.SetTitle(bannerInfo.Model, bannerInfo.DirShort) // #46:启动设标题
 	rs.start()
 	if rs.trans != nil {
-		rs.trans.writeLines(statusTheme.BannerLines(bannerInfo))
+		// #65:字标只在欢迎态展示;记下块 ID,首问提交后从正文收起,
+		// 把行还给滚动区。line-mode 仍直接写屏,历史字节不变。
+		banner := statusTheme.BannerLines(bannerInfo)
+		rs.trans.writeLines(banner)
+		if bx != nil {
+			bx.SetBanner(rs.trans.lastIDs(len(banner)))
+		}
 	} else {
 		statusTheme.WriteBanner(scr.writer(), bannerInfo)
 	}
@@ -277,7 +283,8 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	quit := false
 	if resumeID != "" {
 		// --resume(#19):只重建对话,不重跑工具副作用(与 /resume 同一条语义)。
-		if err := resumeInto(scr.writer(), &messages, reads, base, resumeID); err != nil {
+		// #65:经 transcript 出口写,恢复提示才能在字标收起/改窗重画后保留。
+		if err := resumeInto(rs.out(), &messages, reads, base, resumeID); err != nil {
 			return err
 		}
 		// #53 A:续写原会话文件——新事件追加进去,真相不分裂成两个 JSONL;
@@ -292,7 +299,8 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	}
 
 	// 内置斜杠命令(#25):指针直通 repl 的活局部量,/new 在提问入口就地复位。
-	cmdOut := io.Writer(scr.writer()) // 斜杠命令输出并入单一管线(#37)
+	// #65:走动态出口(alt 下经 transcript 记账),字标收起/改窗重画不丢提示。
+	cmdOut := io.Writer(rs.out()) // 斜杠命令输出并入单一管线(#37)
 	// slashState 构造与热切闭包(#59 拆到 slash.go:newSessionSlashState)。
 	slash := newSessionSlashState(slashDeps{
 		messages:  &messages,
