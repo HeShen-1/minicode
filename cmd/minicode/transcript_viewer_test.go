@@ -2,10 +2,13 @@ package main
 
 import (
 	"bytes"
-	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/HeShen-1/minicode/internal/theme"
@@ -128,119 +131,6 @@ func TestTranscriptCursorValidity(t *testing.T) {
 	}
 }
 
-// #65 复核:展开多行明细搜索靠后行,接受查询后收起该块,旧命中行号必须
-// 随 st.rows 一起作废——n/N 不能越界,也不能把焦点放到错误的块;重新
-// 展开后命中应恢复。
-func TestTranscriptSearchHitsFollowCollapseAndExpand(t *testing.T) {
-	var buf bytes.Buffer
-	tr := newTranscript(&buf, 2, 20)
-	id := tr.addLine("  ✔ bash(./out) → exit 0 · 1ms ▸", 80)
-	details := make([]string, 40)
-	for i := range details {
-		details[i] = fmt.Sprintf("     line %02d", i)
-	}
-	details[35] = "     needle here"
-	tools := []toolBlockInfo{{ID: id, Name: "run_command", Details: details}}
-
-	st := &transcriptViewState{
-		expanded: map[blockID]bool{id: true},
-		cursor:   id,
-		hitIdx:   -1,
-	}
-	rebuildTranscriptView(st, tr, tools, 80)
-	st.query = "needle"
-	st.syncHits(-1)
-	if len(st.hits) != 1 {
-		t.Fatalf("展开态应命中靠后明细, got %v", st.hits)
-	}
-	if !strings.Contains(st.rows[st.hits[0]].text, "needle") {
-		t.Fatalf("命中行应含搜索词, got %q", st.rows[st.hits[0]].text)
-	}
-
-	// 收起:唯一命中随明细消失。旧实现仍拿旧行号,n/N 会越界。
-	st.expanded[id] = false
-	rebuildTranscriptView(st, tr, tools, 80)
-	if len(st.hits) != 0 {
-		t.Fatalf("明细收起后命中应清空, got %v", st.hits)
-	}
-	if st.jumpHit(1) {
-		t.Fatal("无命中时 n 应无操作")
-	}
-	_ = renderTranscriptView(st, 80, 24, theme.Plain(), "") // 不得因陈旧 hits 越界
-
-	// 重新展开:命中应恢复,n/N 继续可用。
-	st.expanded[id] = true
-	rebuildTranscriptView(st, tr, tools, 80)
-	if len(st.hits) != 1 || !st.jumpHit(1) {
-		t.Fatalf("重新展开后命中应恢复, got hits=%v idx=%d", st.hits, st.hitIdx)
-	}
-	if !strings.Contains(st.rows[st.hits[st.hitIdx]].text, "needle") {
-		t.Fatalf("n 应停在有效命中行, got %q", st.rows[st.hits[st.hitIdx]].text)
-	}
-}
-
-// #65 复核:收起只抹掉一部分命中时,剩余命中仍可 n/N,且不会访问旧行号。
-func TestTranscriptSearchHitsSurvivePartialCollapse(t *testing.T) {
-	var buf bytes.Buffer
-	tr := newTranscript(&buf, 2, 20)
-	first := tr.addLine("  ✔ bash(./a) → exit 0 ▸", 80)
-	second := tr.addLine("  ✔ bash(./b) → exit 0 ▸", 80)
-	firstDetails := make([]string, 30)
-	for i := range firstDetails {
-		firstDetails[i] = fmt.Sprintf("     line %02d", i)
-	}
-	firstDetails[25] = "     needle one"
-	tools := []toolBlockInfo{
-		{ID: first, Name: "run_command", Details: firstDetails},
-		{ID: second, Name: "run_command", Details: []string{"     needle two"}},
-	}
-	st := &transcriptViewState{
-		expanded: map[blockID]bool{first: true, second: true},
-		cursor:   first,
-		hitIdx:   -1,
-	}
-	rebuildTranscriptView(st, tr, tools, 80)
-	st.query = "needle"
-	st.syncHits(-1)
-	if len(st.hits) != 2 {
-		t.Fatalf("应命中两条明细, got %v", st.hits)
-	}
-
-	st.expanded[first] = false
-	rebuildTranscriptView(st, tr, tools, 80)
-	if len(st.hits) != 1 {
-		t.Fatalf("收起一块后应剩另一条命中, got %v", st.hits)
-	}
-	if !st.jumpHit(1) {
-		t.Fatal("剩余命中应可 n/N")
-	}
-	if st.rows[st.hits[st.hitIdx]].block != second {
-		t.Fatalf("焦点应落到仍可见的命中块, got block %v", st.rows[st.hits[st.hitIdx]].block)
-	}
-	_ = renderTranscriptView(st, 80, 24, theme.Plain(), "")
-}
-
-// 陈旧行号兜底:即使外部塞进越界 hits,jumpHit 也应先重算而不是 panic。
-func TestTranscriptJumpHitResyncsStaleIndex(t *testing.T) {
-	var buf bytes.Buffer
-	tr := newTranscript(&buf, 2, 20)
-	id := tr.addLine("  ✔ grep(x) → hit ▸", 80)
-	st := &transcriptViewState{
-		rows:     buildTranscriptRows(tr, []toolBlockInfo{{ID: id, Details: []string{"     needle"}}}, map[blockID]bool{id: true}, 80),
-		query:    "needle",
-		hits:     []int{9999},
-		hitIdx:   0,
-		expanded: map[blockID]bool{id: true},
-		cursor:   id,
-	}
-	if !st.jumpHit(1) {
-		t.Fatal("越界命中应重算后继续")
-	}
-	if st.hits[st.hitIdx] >= len(st.rows) {
-		t.Fatalf("重算后仍是越界行号: %v", st.hits)
-	}
-}
-
 // 选中 write/edit 块时给出 d 提示;没有可信快照时给可识别的降级说明,
 // 普通命令块不加提示。
 func TestRenderTranscriptViewDiffHint(t *testing.T) {
@@ -271,27 +161,6 @@ func TestRenderTranscriptViewDiffHint(t *testing.T) {
 	}
 }
 
-func TestSearchTranscriptRowsAndHighlight(t *testing.T) {
-	rows := []transcriptRow{
-		{text: "Hello World"},
-		{text: "你好 世界"},
-		{text: "hello again"},
-	}
-	hits := searchTranscriptRows(rows, "HELLO")
-	if len(hits) != 2 || hits[0] != 0 || hits[1] != 2 {
-		t.Fatalf("大小写不敏感命中, got %v", hits)
-	}
-	if got := searchTranscriptRows(rows, "世界"); len(got) != 1 || got[0] != 1 {
-		t.Fatalf("中文命中, got %v", got)
-	}
-
-	withTheme(t, theme.Spectrum())
-	hi := highlightMatch("say hello now", "hello", statusTheme)
-	if !strings.Contains(hi, "92;224;255") || ansi.Strip(hi) != "say hello now" {
-		t.Fatalf("命中应 Accent 高亮且文本不变, got %q", hi)
-	}
-}
-
 // [ 的字节契约(#43 评审 P0 修正):退出序列(?1049l)由调用方先经
 // ExitAlt 写出,内容必须落在它之后才会进原生 scrollback —— 本函数只出
 // 滚动区复位 + 剥 SGR 全文,自身不得再含 ?1049l(顺序就是语义)。
@@ -317,7 +186,8 @@ func TestScrollbackDumpSeq(t *testing.T) {
 	}
 }
 
-// 查看器一屏渲染:警示行、键位行、滚动窗口(#43)。
+// 查看器一屏渲染:警示行、键位行、滚动窗口(#43)。警示行只在图例不折行
+// 的宽度下出现(见图 viewer_frame_test.go),所以这里用 120 列。
 func TestRenderTranscriptView(t *testing.T) {
 	withTheme(t, theme.Plain())
 	st := &transcriptViewState{
@@ -325,7 +195,7 @@ func TestRenderTranscriptView(t *testing.T) {
 		expanded: map[blockID]bool{},
 		cursor:   -1,
 	}
-	s := renderTranscriptView(st, 60, 8, statusTheme, "灌回 scrollback 警告")
+	s := renderTranscriptView(st, 120, 8, statusTheme, "灌回 scrollback 警告")
 	plain := ansi.Strip(s)
 	if !strings.Contains(plain, "灌回 scrollback 警告") || !strings.Contains(plain, "q/Esc") {
 		t.Fatalf("警示行与键位行, got %q", plain)
@@ -365,5 +235,114 @@ func TestDispatchCtrlOIdleVsRunning(t *testing.T) {
 	case <-src2.Viewers():
 		t.Fatal("运行中 Ctrl-O 不该开全场查看器")
 	default:
+	}
+}
+
+// 上下文提示与搜索行、警示行共存时帧仍恰好一屏:80×24 下降级说明在首行
+// 可见(以前整帧多一行,首行正是被终端挤出屏幕的那一行)。
+func TestRenderTranscriptViewDiffHintStaysOnScreen(t *testing.T) {
+	withTheme(t, theme.Plain())
+	id := blockID(7)
+	st := &transcriptViewState{
+		rows:     []transcriptRow{{text: "edit row", block: id}},
+		expanded: map[blockID]bool{},
+		cursor:   id,
+		tools: []toolBlockInfo{{ID: id, Name: "edit_file",
+			DiffNote: "仅预览,无完整 diff(编辑前快照不可用)"}},
+	}
+	out := renderTranscriptView(st, 80, 24, statusTheme, viewerTip)
+	if got := framePhysicalRows(out, 80); got != 24 {
+		t.Fatalf("80×24 帧应恰好 24 行, got %d", got)
+	}
+	if !strings.HasPrefix(firstLines(out, 1), "  仅预览") {
+		t.Fatalf("降级说明应在首行可见, got %q", firstLines(out, 1))
+	}
+
+	st.query, st.hits, st.hitIdx = "edit", []int{0}, 0 // 查询与提示同在
+	out = renderTranscriptView(st, 80, 24, statusTheme, viewerTip)
+	if got := framePhysicalRows(out, 80); got != 24 {
+		t.Fatalf("80×24 帧应恰好 24 行, got %d", got)
+	}
+	if top := firstLines(out, 2); !strings.Contains(top, "/ edit") || !strings.Contains(top, "仅预览") {
+		t.Fatalf("搜索行与降级说明都应在屏幕内, got %q", top)
+	}
+	out = renderTranscriptView(st, 100, 24, statusTheme, viewerTip)
+	if got := framePhysicalRows(out, 100); got != 24 {
+		t.Fatalf("100×24 帧应恰好 24 行, got %d", got)
+	}
+	if top := firstLines(out, 3); strings.Count(top, "⏎") != 2 || !strings.Contains(top, "键会") {
+		t.Fatalf("宽屏下警示行、搜索行、降级说明三行都在, got %q", top)
+	}
+	// 极小窗口:提示行让位,正文至少留一行,帧仍不超高。
+	out = renderTranscriptView(st, 20, 6, statusTheme, viewerTip)
+	if strings.Contains(ansi.Strip(out), "仅预览") {
+		t.Fatalf("放不下时先舍上下文提示, got %q", ansi.Strip(out))
+	}
+}
+
+// d 打开全屏 diff、q 退回之后,查看器必须照常响应按键。以前 diff 查看器
+// 在里面又套了一层 overlay,它退出时把这里的按键路由一并关掉:之后按键
+// 全漏进输入框,查看器只剩画面(事件循环永远等不到退出)。
+func TestTranscriptViewerSurvivesFullDiff(t *testing.T) {
+	withTheme(t, theme.Spectrum())
+	base := t.TempDir()
+	if err := os.WriteFile(filepath.Join(base, "a.txt"), []byte("old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	scr := newScreenProfile(&buf, colorprofile.TrueColor)
+	tr := newTranscript(scr.writer(), 2, 21)
+	tv := newToolView(tr, func() int { return 80 }, base)
+	write := map[string]any{"path": "a.txt", "content": "new\n"}
+	tv.Start("write_file", write)
+	tv.Finish("write_file", write, "已写入", false, time.Millisecond)
+	grep := map[string]any{"pattern": "x"}
+	tv.Start("grep", grep)
+	tv.Output("grep", "hit")
+	tv.Finish("grep", grep, "hit", false, time.Millisecond)
+
+	src := newDispatchSrc()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runTranscriptViewer(scr, src, tr, tv)
+	}()
+	defer src.EndOverlay() // 失败路径上别把 overlay 留给后面的测试
+	output := func() string {
+		scr.mu.Lock()
+		defer scr.mu.Unlock()
+		return ansiStrip(buf.String())
+	}
+	waitLegend := func(n int) bool {
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if strings.Count(output(), "灌回 scrollback") >= n {
+				return true
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		return false
+	}
+	if !waitLegend(1) {
+		t.Fatal("查看器没有打开")
+	}
+	src.dispatch([]inputEvent{{Kind: evEcho, Text: "d"}}) // 选中块是 write_file
+	deadline := time.Now().Add(3 * time.Second)
+	for !strings.Contains(output(), "diff ±3 上下文") {
+		if time.Now().After(deadline) {
+			t.Fatalf("d 应打开全屏 diff, got %q", output())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	src.dispatch([]inputEvent{{Kind: evEcho, Text: "q"}}) // 退出全屏 diff
+	if !waitLegend(2) {
+		t.Fatalf("退回后查看器应重画, got %q", output())
+	}
+	src.dispatch([]inputEvent{{Kind: evDown}})
+	src.dispatch([]inputEvent{{Kind: evEcho, Text: "q"}}) // 必须仍由查看器接住
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("退出全屏 diff 后按键不再到达查看器:路由被内层 overlay 关掉了")
 	}
 }

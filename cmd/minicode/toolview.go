@@ -181,12 +181,14 @@ func (tv *toolView) ToolBlocks() []toolBlockInfo {
 
 // ResetHistory 丢弃工具历史(/new 清屏、主题重印会整体重建 transcript):
 // 旧块已经不在屏幕/账本里,留着只会占内存,也会让查看器指向不存在的块。
+// 最近一次工具一并放掉:它的快照文本同样不再可展开;若它还在跑,收口时
+// Finish 找不到运行行而返回 false,调用方补打历史行——账本里那行不会再丢。
 func (tv *toolView) ResetHistory() {
 	if tv == nil {
 		return
 	}
 	tv.mu.Lock()
-	tv.history, tv.histBytes = nil, 0
+	tv.history, tv.histBytes, tv.cur = nil, 0, nil
 	tv.mu.Unlock()
 }
 

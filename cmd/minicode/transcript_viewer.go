@@ -1,7 +1,8 @@
 // transcript_viewer.go — Ctrl-O 全场 transcript 查看器(#43,#34/#37 之上)。
 //
 // alt-screen 下终端原生 scrollback 与 Cmd+F 都不可用。这个查看器把 transcript
-// 的全部逻辑块铺成可滚动视图:工具块默认收起、Enter/Space 展开,`/` 搜索,
+// 的全部逻辑块铺成可滚动视图:工具块默认收起、Enter/Space 展开,`/` 搜索
+// (命中导航见 transcript_search.go),选中 write/edit 块时 `d` 看全屏 diff,
 // `[` 退出 alt-screen 把剥 SGR 的全文灌回原生 scrollback,`v` 导出到临时 md
 // 交给 $EDITOR。进出全屏走 screen.BeginFullscreen/EndFullscreen(#37 同一出口)。
 package main
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/rivo/uniseg"
 
 	"github.com/HeShen-1/minicode/internal/theme"
 )
@@ -80,163 +82,61 @@ func stripToolMark(s string) string {
 	return s
 }
 
-// searchTranscriptRows 大小写不敏感子串匹配(中文可用):返回命中行下标。
-func searchTranscriptRows(rows []transcriptRow, q string) []int {
-	if q == "" {
-		return nil
-	}
-	needle := strings.ToLower(q)
-	var hits []int
-	for i, r := range rows {
-		if strings.Contains(strings.ToLower(r.text), needle) {
-			hits = append(hits, i)
-		}
-	}
-	return hits
-}
-
-// highlightMatch 把行内命中子串用 Accent 高亮(纯函数,rune 安全)。
-func highlightMatch(text, q string, th theme.Theme) string {
-	if q == "" {
-		return text
-	}
-	lower := []rune(strings.ToLower(text))
-	needle := []rune(strings.ToLower(q))
-	if len(needle) == 0 {
-		return text
-	}
-	st := lipgloss.NewStyle()
-	if th.Colors.Accent != "" {
-		st = st.Foreground(lipgloss.Color(th.Colors.Accent))
-	} else {
-		st = st.Reverse(true) // plain 无色:反色高亮
-	}
-	runes := []rune(text)
-	var b strings.Builder
-	i := 0
-	for i+len(needle) <= len(lower) {
-		j := 0
-		for j < len(needle) && lower[i+j] == needle[j] {
-			j++
-		}
-		if j == len(needle) {
-			b.WriteString(st.Render(string(runes[i : i+len(needle)])))
-			i += len(needle)
-			continue
-		}
-		b.WriteRune(runes[i])
-		i++
-	}
-	b.WriteString(string(runes[i:]))
-	return b.String()
-}
-
 // transcriptViewState 查看器的交互态(纯数据,事件循环改它,渲染函数只读)。
+// 搜索相关的字段与方法见 transcript_search.go。
 type transcriptViewState struct {
 	rows      []transcriptRow
 	offset    int
 	query     string
-	hits      []int
-	hitIdx    int
+	hits      []int     // 当前命中在 rows 里的下标,随 rows 一起重建
+	hitIdx    int       // 当前命中在 hits 里的下标
+	anchor    hitAnchor // 当前命中的身份:命中清空后仍保留,重新展开时回到同一条
 	searching bool
 	expanded  map[blockID]bool
 	cursor    blockID         // 当前选中的块(Enter/Space 展开)
 	tools     []toolBlockInfo // 打开时的工具快照:渲染上下文提示用
 }
 
-// hitBlock 返回当前命中行所属块;索引失效时返回 -1。
-func (st *transcriptViewState) hitBlock() blockID {
-	if len(st.hits) == 0 {
-		return -1
-	}
-	i := st.hitIdx
-	if i < 0 || i >= len(st.hits) {
-		i = 0
-	}
-	r := st.hits[i]
-	if r < 0 || r >= len(st.rows) {
-		return -1
-	}
-	return st.rows[r].block
-}
-
-// syncHits 用当前可见行重算命中(#65 复核):展开/收起会替换 st.rows,
-// 旧行号必须立即作废,否则 n/N 会越界或把焦点放到错误的块。
-// anchor 是重建前的命中块,尽量把当前命中留在同一块;找不到就回到
-// 第一条命中;全部命中随折叠消失时清空,n/N 变成无操作。
-func (st *transcriptViewState) syncHits(anchor blockID) {
-	if st.query == "" {
-		st.hits, st.hitIdx = nil, 0
-		return
-	}
-	st.hits = searchTranscriptRows(st.rows, st.query)
-	if len(st.hits) == 0 {
-		st.hitIdx = 0
-		return
-	}
-	st.hitIdx = 0
-	if anchor >= 0 {
-		for j, r := range st.hits {
-			if st.rows[r].block == anchor {
-				st.hitIdx = j
-				break
-			}
-		}
-	}
-	st.offset = st.hits[st.hitIdx]
-}
-
-// jumpHit 在 n/N 间移动;越界/陈旧命中先重算,绝不直接索引 st.rows。
-func (st *transcriptViewState) jumpHit(d int) bool {
-	if len(st.hits) == 0 {
-		return false
-	}
-	if st.hitIdx < 0 || st.hitIdx >= len(st.hits) || st.hits[st.hitIdx] >= len(st.rows) {
-		st.syncHits(st.cursor)
-		if len(st.hits) == 0 {
-			return false
-		}
-	}
-	st.hitIdx = (st.hitIdx + d + len(st.hits)) % len(st.hits)
-	st.offset = st.hits[st.hitIdx]
-	st.cursor = st.rows[st.hits[st.hitIdx]].block
-	return true
-}
-
-// diffActionHint 给选中的 write/edit 块一句上下文提示:有可信快照时
-// 说明 d 可用;只有明细/预览时如实说明缺什么,避免用户按 d 无反应。
-func diffActionHint(st *transcriptViewState) string {
+// diffActionHint 给选中的 write/edit 块一句上下文提示:有可信快照时返回
+// 可按的键(d)与说明;只有明细/预览时如实说明缺什么(key 为空),避免用户
+// 按 d 没反应却不知道为什么。
+func diffActionHint(st *transcriptViewState) (key, text string) {
 	for _, t := range st.tools {
 		if t.ID != st.cursor {
 			continue
 		}
 		if t.Name != "write_file" && t.Name != "edit_file" {
-			return ""
+			return "", ""
 		}
 		if t.DiffAvailable {
-			return "d 全屏 diff"
+			return "d", "全屏 diff"
 		}
-		return t.DiffNote
+		return "", t.DiffNote
 	}
-	return ""
+	return "", ""
 }
 
-// rebuildTranscriptView 按展开态重铺行,并把搜索命中/当前焦点同步到
-// 新行表;展开/收起、初始铺行都走这一条路径。
-func rebuildTranscriptView(st *transcriptViewState, trans *transcript, tools []toolBlockInfo, width int) {
-	anchor := st.hitBlock()
-	if anchor < 0 {
-		anchor = st.cursor
+const (
+	// viewerChromeRows 是 [ 键警示行与底部图例合计的行数预算。图例有 100 列
+	// 宽,80 列终端里会折成两行;折行多占的那一行从警示行里出,正文行数与
+	// 图例不折行时持平。
+	viewerChromeRows = 2
+	// viewerMinBodyRows 是取舍顶部可选行时给正文保底的最少行数。
+	viewerMinBodyRows = 3
+)
+
+// wrappedRows 一行文本在终端里实际占的物理行数:超过屏宽由终端自动折行。
+func wrappedRows(text string, width int) int {
+	if w := uniseg.StringWidth(ansiStrip(text)); w > 0 && width > 0 {
+		return (w-1)/width + 1
 	}
-	st.tools = tools
-	st.rows = buildTranscriptRows(trans, tools, st.expanded, width)
-	if len(st.rows) > 0 && !hasBlock(st.rows, st.cursor) {
-		st.cursor = st.rows[0].block
-	}
-	st.syncHits(anchor)
+	return 1
 }
 
-// renderTranscriptView 渲染一屏:顶部警示行 + 可选搜索行 + 内容窗口 + 底部键位行。
+// renderTranscriptView 渲染一屏:可选搜索行/上下文提示/警示行 + 内容窗口
+// + 底部键位行。帧的物理高度恒等于 height:以前按「键位一行」算正文,图例
+// 折行后整帧多出一行,靠终端滚动把首行挤出屏幕——那正是 [ 键的警示行;
+// 而 alt 布局设了滚动区之后,超出的行不再被滚走,直接叠成残帧。
 func renderTranscriptView(st *transcriptViewState, width, height int, th theme.Theme, tip string) string {
 	if width < 20 {
 		width = 20
@@ -252,23 +152,20 @@ func renderTranscriptView(st *transcriptViewState, width, height int, th theme.T
 	}
 	cap := keycapStyle(th)
 
-	var top []string
-	if tip != "" {
-		top = append(top, dim.Render("  "+tip))
-	}
+	searchLine := ""
 	if st.searching || st.query != "" {
-		searchLine := "  /" + st.query
+		counter := ""
 		if len(st.hits) > 0 {
-			searchLine += fmt.Sprintf("  (%d/%d)", st.hitIdx+1, len(st.hits))
+			counter = fmt.Sprintf("  (%d/%d)", st.hitIdx+1, len(st.hits))
 		} else if st.query != "" {
-			searchLine += "  (无匹配)"
+			counter = "  (无匹配)"
 		}
-		top = append(top, cap.Render("/ ")+dim.Render(strings.TrimPrefix(searchLine, "  /")))
-	}
-	// 选中 write/edit 块时才提示 d;无完整快照时给可识别的降级说明。
-	// 放上下文行而不是加长底部图例:80 列下底栏已经贴边,再长会挤正文。
-	if hint := diffActionHint(st); hint != "" {
-		top = append(top, dim.Render("  "+hint))
+		text := st.query + counter
+		if uniseg.StringWidth(text)+3 > width {
+			// 查询词比一行还长:计数挪到前面,不被截断吃掉(命中数比长词尾更要紧)。
+			text = strings.TrimSpace(counter) + " " + st.query
+		}
+		searchLine = cap.Render("/ ") + dim.Render(text)
 	}
 	legend := cap.Render("↑↓/PgUp/PgDn/Home/End") + dim.Render(" 滚动 · ") +
 		cap.Render("Enter/Space") + dim.Render(" 展开 · ") +
@@ -276,8 +173,41 @@ func renderTranscriptView(st *transcriptViewState, width, height int, th theme.T
 		cap.Render("[") + dim.Render(" 灌回 scrollback · ") +
 		cap.Render("v") + dim.Render(" 编辑 · ") +
 		cap.Render("q/Esc") + dim.Render(" 退出")
+	legendRows := wrappedRows(legend, width)
 
-	vis := height - len(top) - 1 // 顶部行 + 底部键位行
+	// 顶部可选行按重要性取舍,至少给正文留 viewerMinBodyRows 行:搜索行(用户
+	// 正在输入的查询词)必留;diff 上下文提示次之——选中 write/edit 块时才出,
+	// 无完整快照时是可识别的降级说明,放这里而不是加长底部图例,80 列下图例
+	// 已经贴边;[ 键警示行最次要,图例折行多占一行时让出自己那一行。
+	var ctx []string
+	if key, text := diffActionHint(st); text != "" {
+		hint := dim.Render("  " + text)
+		if key != "" {
+			hint = dim.Render("  ") + cap.Render(key) + dim.Render(" "+text) // 键位与图例同色
+		}
+		ctx = append(ctx, hint)
+	}
+	if tip != "" && legendRows < viewerChromeRows {
+		ctx = append(ctx, dim.Render("  "+tip))
+	}
+	for len(ctx) > height-legendRows-viewerMinBodyRows && len(ctx) > 0 {
+		ctx = ctx[:len(ctx)-1]
+	}
+	var top []string
+	if len(ctx) == 2 {
+		top = append(top, ctx[1])
+	}
+	if searchLine != "" {
+		top = append(top, searchLine)
+	}
+	if len(ctx) > 0 {
+		top = append(top, ctx[0])
+	}
+	for i := range top { // 顶部行各占一屏宽:超宽截断,不靠终端折行
+		top[i] = fitHeadANSI(top[i], width)
+	}
+
+	vis := height - len(top) - legendRows
 	if vis < 1 {
 		vis = 1
 	}
@@ -327,7 +257,7 @@ func renderTranscriptView(st *transcriptViewState, width, height int, th theme.T
 		}
 		lines = append(lines, fitHeadANSI(text, width))
 	}
-	for len(lines) < height-1 {
+	for len(lines) < height-legendRows { // 补空行到图例之上:图例自己占的行数已算进 vis
 		lines = append(lines, "")
 	}
 	lines = append(lines, legend)
@@ -421,13 +351,7 @@ func runTranscriptViewer(s *screen, src *lineSource, trans *transcript, tool *to
 	}
 	draw()
 
-	search := func(q string) {
-		st.query = q
-		st.syncHits(-1)
-		if len(st.hits) > 0 {
-			st.cursor = st.rows[st.hits[0]].block // 搜到即可直接 Enter 展开
-		}
-	}
+	search := func(q string) { st.search(q) }
 	jump := func(d int) { st.jumpHit(d) }
 	toggle := func() {
 		for _, t := range toolBlocks {
@@ -482,7 +406,10 @@ func runTranscriptViewer(s *screen, src *lineSource, trans *transcript, tool *to
 						if !t.DiffAvailable {
 							break // 只有明细/预览:上下文提示已说明降级
 						}
-						runDiffViewer(s, src, t.OldText, t.NewText, t.Path)
+						// 沿用本查看器的事件通道与全屏状态:再套一层 overlay /
+						// fullscreen 会关掉这里的按键路由并复位 REPL 滚动区,
+						// 返回后查看器只剩画面(#65 复核实测)。
+						runDiffViewerLoop(s, src, events, t.OldText, t.NewText, t.Path)
 						draw()
 						break
 					}

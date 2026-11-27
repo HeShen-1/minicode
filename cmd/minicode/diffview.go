@@ -152,6 +152,19 @@ func parseHunkHeader(raw string) (oldNo, newNo int, ok bool) {
 // runDiffViewer 全屏 diff 查看器(#50):↑↓ 滚动,z 折叠/展开全部,q/Esc/⏎ 退出。
 // 大 diff 的虚拟滚动由 renderViewer 的 offset 窗口天然支持——只画可见行。
 func runDiffViewer(s *screen, src *lineSource, oldText, newText string, path ...string) {
+	events := src.BeginOverlay()
+	defer src.EndOverlay()
+	s.BeginFullscreen()
+	defer s.EndFullscreen()
+	runDiffViewerLoop(s, src, events, oldText, newText, path...)
+}
+
+// runDiffViewerLoop 是查看器本体:事件来自调用方给的通道,全屏进出也归
+// 调用方。overlay 与 fullscreen 都不是栈——全场 transcript 查看器的 d 若再
+// 套一层 runDiffViewer,内层 EndOverlay 会关掉外层的按键路由,EndFullscreen
+// 还会把 REPL 滚动区设回来;回来后按键全漏进输入框,查看器只剩画面(#65
+// 复核实测)。已持有两者的调用方直接调这一层。
+func runDiffViewerLoop(s *screen, src *lineSource, events <-chan inputEvent, oldText, newText string, path ...string) {
 	prevLang := diffSyntaxLang
 	if len(path) > 0 {
 		diffSyntaxLang = syntax.Lang(path[0])
@@ -159,11 +172,7 @@ func runDiffViewer(s *screen, src *lineSource, oldText, newText string, path ...
 		diffSyntaxLang = ""
 	}
 	defer func() { diffSyntaxLang = prevLang }()
-	events := src.BeginOverlay()
-	defer src.EndOverlay()
 	out := s.writer()
-	s.BeginFullscreen()
-	defer s.EndFullscreen()
 
 	expand := false
 	offset := 0
