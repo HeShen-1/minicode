@@ -330,4 +330,15 @@ func TestLineModeQueueStatusAndEcho(t *testing.T) {
 	if strings.Index(got, "▏ later question") > strings.Index(got, "▏ second one") {
 		t.Fatalf("按入队顺序回显, got %q", got)
 	}
+
+	// 矮屏的 line-mode(有输入框对象但不在固定布局):同样没有队列行,同样留状态。
+	var bout syncBuf
+	box := newInputBox(&bout, func() int { return 80 })
+	src = &lineSource{out: &bout, box: box, parser: newInputParser()}
+	src.history = newPromptHistory()
+	src.SetRunning(true)
+	src.dispatch([]inputEvent{{Kind: evLine, Text: "later question"}})
+	if got := ansiStrip(bout.String()); !strings.Contains(got, "已排队 1 条 · 本轮结束后按序发送") {
+		t.Fatalf("line-mode(有框对象)入队后也应留一句状态, got %q", got)
+	}
 }

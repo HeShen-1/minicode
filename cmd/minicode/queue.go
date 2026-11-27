@@ -87,11 +87,11 @@ func (s *lineSource) EnqueueIfRunning(text string) bool {
 	s.queue.Push(text)
 	items, sel := s.queue.Snapshot()
 	s.mu.Unlock()
-	if s.box != nil {
+	if s.box != nil && s.box.InAlt() {
 		s.box.ShowQueue(items, sel)
 	} else {
-		// 无框主题 / line-mode(paperwhite)没有队列行:预打的字裸回显在光标行,
-		// 回车后另起一行留一句状态,说清它排上了、何时发送(#65)。
+		// 不在固定布局(无框主题、矮屏的 line-mode)没有队列行:预打的字裸回显在
+		// 光标行,回车后另起一行留一句状态,说清它排上了、何时发送(#65)。
 		fmt.Fprintf(s.out, "\n%s\n", statusTheme.RenderWhisper("  "+queueNote(len(items))))
 	}
 	return true
