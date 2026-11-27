@@ -23,6 +23,8 @@ type transcript struct {
 	nextID      blockID   // 自增块 ID,删除/插入后依旧唯一
 	width       int       // 最近一次渲染宽度;折行与 row 估算都用它
 	open        bool      // 末行尚未收到 \n(下一段要接在它后面)
+	pending     bool      // 屏上 row 这一行是上次追加留下的空行(#65 锚定,见 transcript_anchor.go)
+	anchored    bool      // 固定布局:追加按账本绝对定位;line-mode 沿光标写(屏上还有不经账本的输出)
 	offset      int       // 0 = 实时;>0 = 向上回看的「视觉行」数
 	frame       *screen   // 单一输出管线的帧同步(#37);nil = 不加帧
 }
@@ -44,15 +46,20 @@ func (t *transcript) writer() io.Writer { return transWriter{t} }
 type transWriter struct{ t *transcript }
 
 func (w transWriter) Write(p []byte) (int, error) {
-	w.t.mu.Lock()
-	defer w.t.mu.Unlock()
-	if w.t.offset > 0 { // 回看中:只记账不写屏(同 addLine / updateBlock 的保护)
-		w.t.recordLocked(string(p))
+	t := w.t
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.offset > 0 { // 回看中:只记账不写屏,免得新输出糊在历史视图上;回实时时按账本重画
+		t.recordLocked(string(p))
 		return len(p), nil
 	}
-	written, err := w.t.out.Write(p)
+	if pre := t.anchorLocked(); pre != "" { // #65:追加前锚定,不依赖光标停在哪
+		fmt.Fprint(t.out, pre)
+	}
+	written, err := t.out.Write(p)
 	if written > 0 {
-		w.t.recordLocked(string(p[:written]))
+		t.recordLocked(string(p[:written]))
+		t.pending = !t.open
 	}
 	return written, err
 }
@@ -102,6 +109,24 @@ func (t *transcript) blockByID(id blockID) *tblock {
 		return t.blocks[i]
 	}
 	return nil
+}
+
+// lastIDs 取末尾 n 个块的 ID(#65 欢迎字标):横幅写进 transcript 后记下,
+// 首问提交时按 ID 收起,后续块的 ID 不受影响。
+func (t *transcript) lastIDs(n int) []blockID {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if n <= 0 || n > len(t.blocks) {
+		n = len(t.blocks)
+		if n < 0 {
+			n = 0
+		}
+	}
+	ids := make([]blockID, 0, n)
+	for _, b := range t.blocks[len(t.blocks)-n:] {
+		ids = append(ids, b.id)
+	}
+	return ids
 }
 
 // totalRowsLocked 当前宽度下所有块的视觉行总数。调用方持锁。
@@ -156,10 +181,14 @@ func (t *transcript) gap() {
 	if len(t.blocks) == 0 || strings.TrimSpace(ansiStrip(t.blocks[len(t.blocks)-1].raw)) == "" {
 		return
 	}
-	if t.offset == 0 { // 回看中不写屏,只记账
+	if t.offset == 0 { // 回看中不写屏,只记账(#65;光标可能被底栏画走,先归位)
+		if t.anchored && !t.open {
+			fmt.Fprint(t.out, at(t.row, 1))
+		}
 		fmt.Fprint(t.out, "\n")
 	}
 	t.recordLocked("\n")
+	t.pending = true
 }
 
 // addLine 追加一整块并返回块 ID(v3 工具实时行:先落后改)。
@@ -170,19 +199,7 @@ func (t *transcript) addLine(s string, width int) blockID {
 	if width > 0 {
 		t.width = width
 	}
-	if t.offset > 0 { // 回看中:只记账不写屏,免得新输出糊在历史视图上;回实时时按账本重画
-		id := t.newBlockLocked(s)
-		t.moveRowLocked()
-		return id
-	}
-	if t.open { // 末行是半截输出:先换行,别把工具行粘上去
-		fmt.Fprint(t.out, "\n")
-		t.open = false
-	}
-	fmt.Fprintln(t.out, s)
-	id := t.newBlockLocked(s)
-	t.moveRowLocked()
-	return id
+	return t.appendLiveLocked(s) // #65:回看中只记账;在屏上先锚定再写
 }
 
 // updateBlock 按块 ID 原地改写文本;屏上可见时重画该块的视觉行,不可见就等回看。
@@ -191,6 +208,11 @@ func (t *transcript) addLine(s string, width int) blockID {
 func (t *transcript) updateBlock(id blockID, s string, width int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.updateBlockLocked(id, s, width)
+}
+
+// updateBlockLocked 持锁本体(流式正文也走这里,#65)。调用方持锁。
+func (t *transcript) updateBlockLocked(id blockID, s string, width int) {
 	b := t.blockByID(id)
 	if b == nil {
 		return
@@ -211,22 +233,27 @@ func (t *transcript) updateBlock(id blockID, s string, width int) {
 		t.repaintLocked(t.width)
 		return
 	}
+	// #65:刚追加过(底行还是空行)时账本行在屏上整体上移一行,不能按贴满一屏算。
+	shown := t.visible()
+	if t.pending && t.totalRowsLocked() >= shown {
+		shown--
+	}
 	// 坐标换算:blockStartRow 是「全部视觉行」中的内容下标,贴底实时视图只显示
 	// 末尾 visible 行——先减去被顶出屏幕的行数才是屏幕行(与 reflow 的 topIdx
 	// 同一公式)。评审修复:此前拿内容下标当屏幕行,溢出一屏后收口 0 字节写出、
 	// running 行永久滞留,顶部块还会盖掉实时视图。
-	start := t.blockStartRow(id) - max(0, t.totalRowsLocked()-t.visible())
+	start := t.blockStartRow(id) - max(0, t.totalRowsLocked()-shown)
 	if start < 0 {
 		// 块头在视口上方(超长块跨视口):局部改写无从下手,整区重画保真。
 		t.repaintLocked(t.width)
 		return
 	}
-	if start >= t.visible() {
+	if start >= shown {
 		return // 整块在视口下方(非贴底态):不可见,等重画
 	}
 	for i, r := range b.rows(t.width) {
 		rr := start + i
-		if rr >= t.visible() {
+		if rr >= shown {
 			break
 		}
 		fmt.Fprint(t.out, clearRow(t.top+rr)+r)
@@ -303,6 +330,40 @@ func (t *transcript) repaint(width int) {
 	t.repaintLocked(width)
 }
 
+// repaintAbove 只重画当前视图中模态之上的那一段(#65):权限模态占住底栏
+// 上方若干行时,正文的下面几行不画,免得最后一条工具行被模态盖住。
+// 视图窗口/offset/账本都不变——只截断这一帧写出的行,之后正常 repaint 复原。
+func (t *transcript) repaintAbove(width, bottom int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if bottom <= t.top || bottom >= t.bottom {
+		return
+	}
+	if t.frame != nil {
+		t.frame.BeginFrame()
+		defer t.frame.EndFrame()
+	}
+	if width > 0 {
+		t.width = width
+	}
+	var sb strings.Builder
+	view := t.viewLocked(width)
+	for i, r := range view {
+		if t.top+i > bottom {
+			break
+		}
+		sb.WriteString(clearRow(t.top + i))
+		sb.WriteString(r)
+	}
+	row := t.row
+	if row > bottom {
+		row = bottom
+	}
+	sb.WriteString(at(row, 1))
+	fmt.Fprint(t.out, sb.String())
+	t.pending = false
+}
+
 // repaintLocked 持锁版:清整个滚动区再画当前视图,顺带把光标归位到下一段
 // 输出行。锁序恒为 trans.mu → screen.mu(帧),与 writer 路径一致。
 func (t *transcript) repaintLocked(width int) {
@@ -320,6 +381,7 @@ func (t *transcript) repaintLocked(width int) {
 	}
 	sb.WriteString(at(t.row, 1))
 	fmt.Fprint(t.out, sb.String())
+	t.pending = false // 整区按账本重画:底行(若贴底)显示的是最后一个块
 }
 
 func (t *transcript) advance(n int) {
@@ -342,7 +404,7 @@ func (t *transcript) seek() string {
 func (t *transcript) reset() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.row, t.blocks, t.lines, t.open, t.offset = t.top, nil, nil, false, 0
+	t.row, t.blocks, t.lines, t.open, t.offset, t.pending = t.top, nil, nil, false, 0, false
 }
 
 // reflow 改窗后的重折(#35):换宽重折 + 换区几何一步到位。回看中
@@ -421,6 +483,7 @@ func (t *transcript) scrollBy(delta int) {
 	if t.offset > max {
 		t.offset = max
 	}
+	t.pending = false // 回看视图随后由调用方整区重画
 }
 
 // scrollLines 按视觉行滚动(鼠标滚轮):lines<0 上翻(offset 增),>0 下翻,
@@ -439,6 +502,7 @@ func (t *transcript) scrollLines(lines int) {
 	if t.offset > max {
 		t.offset = max
 	}
+	t.pending = false // 回看视图随后由调用方整区重画
 }
 
 // live 回到底部(一打字就调用)。
@@ -446,6 +510,7 @@ func (t *transcript) live() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.offset = 0
+	t.pending = false // 回到实时随后由调用方整区重画
 }
 
 // view 当前应显示在滚动区的视觉行(不足补空)。

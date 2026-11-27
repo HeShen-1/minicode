@@ -68,9 +68,9 @@ func (r *replScreen) start() {
 		return
 	}
 	if usableAlt(r.src.Height()) {
-		alt := layoutFor(r.src.Width(), r.src.Height())
+		alt := wideBodyLayout(r.src.Width(), r.src.Height())
 		r.alt = &alt
-		r.trans = newTranscript(r.scr.writer(), alt.regionTop(), alt.regionBottom())
+		r.trans = newTranscript(r.scr.writer(), alt.regionTop(), alt.bodyBottom())
 	} else {
 		h := r.src.Height()
 		if h < 1 {
@@ -81,7 +81,7 @@ func (r *replScreen) start() {
 	r.trans.SetFrame(r.scr)
 	r.publish()
 	if r.alt != nil {
-		r.scr.EnterAlt(r.alt.regionTop(), r.alt.regionBottom())
+		r.scr.EnterAlt(r.alt.regionTop(), r.alt.bodyBottom())
 		fmt.Fprint(r.scr.writer(), at(r.alt.regionTop(), 1))
 		r.drawHeader()
 	}
@@ -102,19 +102,37 @@ func (r *replScreen) drawHeader() {
 
 // publish 把当前布局同时发布给所有读者(跨 goroutine 快照 + 输入框/工具行)。
 func (r *replScreen) publish() {
-	if r.bx != nil {
-		vis := r.src.Height()
-		if r.alt != nil {
-			vis = altFooterRows - 2 // 菜单/子框预算压到底部保留区内
-		}
-		r.bx.SetLayout(r.alt, r.trans, vis)
+	// #65:工作态顶栏已显示目录/模型,底栏状态行不再重复这两段。
+	// 只在 TTY + alt 置位,line-mode / 管道零字节变化。
+	SetIdentityInHeader(r.alt != nil)
+	if r.trans != nil { // #65:固定布局下追加按账本定位,line-mode 沿光标
+		r.trans.setAnchored(r.alt != nil)
 	}
 	if r.tool != nil {
 		var trans *transcript
 		if r.alt != nil {
 			trans = r.trans
 		}
+		// 先补画工具行:SetTranscript 会 repaint 滚动区,若排在权限模态之后
+		// 会把紧凑底栏里模态的顶行覆盖掉(#65 布局 + 状态组合)。
 		r.tool.SetTranscript(trans)
+	}
+	if r.bx != nil {
+		vis := r.src.Height()
+		if r.alt != nil {
+			vis = altFooterRows - 2 // 菜单/子框预算压到底部保留区内
+		}
+		// SetLayout 最后画:挂着的权限问询会在布局回来时重画模态。
+		r.bx.SetLayout(r.alt, r.trans, vis)
+	}
+	// 模态占住底栏上方几行时,把挂起的「等待确认」工具行挪到模态上方一行,
+	// 否则最后一条工具行会被模态盖住(#65 组合)。
+	if r.bx != nil && r.tool != nil {
+		if top := r.bx.PermissionTopRow(); top > 0 {
+			if line := r.tool.PendingLine(); line != "" {
+				fmt.Fprint(r.scr.writer(), clearRow(top-1)+at(top-1, 1)+line)
+			}
+		}
 	}
 	r.state.set(r.trans)
 }
@@ -140,22 +158,34 @@ func (r *replScreen) resize() {
 		if !usableAlt(h) {
 			return
 		}
-		next := layoutFor(w, h)
+		next := wideBodyLayout(w, h)
+		if r.bx != nil {
+			r.bx.ResetBodyBottom(next.regionTop(), next.bodyBottom())
+		}
 		r.alt = &next
-		r.scr.EnterAlt(next.regionTop(), next.regionBottom())
 		if r.trans == nil {
-			r.trans = newTranscript(r.scr.writer(), next.regionTop(), next.regionBottom())
+			r.trans = newTranscript(r.scr.writer(), next.regionTop(), next.bodyBottom())
 			r.trans.SetFrame(r.scr)
 		}
-		r.trans.reflow(w, next.regionTop(), next.regionBottom())
-		r.publish()
+		r.trans.reflow(w, next.regionTop(), next.bodyBottom())
+		r.scr.BeginFrame()
+		r.scr.EnterAlt(next.regionTop(), next.bodyBottom())
+		fmt.Fprint(r.scr.writer(), next.setup())
 		fmt.Fprint(r.scr.writer(), at(next.regionTop(), 1))
 		r.drawHeader()
 		r.trans.repaint(w)
+		// publish 会经 SetTranscript 补画工具行、经 SetLayout 重画挂起的权限
+		// 模态:必须在几何/滚动区与正文重画都就位之后、同一帧里最后画,
+		// 否则旧几何的补画会漏到 region 之前,模态也会被正文覆盖(#65)。
+		r.publish()
+		r.scr.EndFrame()
 		r.src.ReDrawCurrent()
 		return
 	}
-	next := layoutFor(w, h)
+	next := wideBodyLayout(w, h)
+	if r.bx != nil {
+		r.bx.ResetBodyBottom(next.regionTop(), next.bodyBottom())
+	}
 	if !usableAlt(next.height) { // 太矮:安全退回 line-mode,transcript 保留可重放
 		r.scr.ExitAlt()
 		r.alt = nil
@@ -165,24 +195,55 @@ func (r *replScreen) resize() {
 	}
 	r.alt = &next // 换新指针,不原地改字段:其他 goroutine 可能持有旧快照
 	if r.trans != nil {
-		r.trans.reflow(w, next.regionTop(), next.regionBottom())
+		r.trans.reflow(w, next.regionTop(), next.bodyBottom())
 	}
-	r.publish()
 	r.scr.BeginFrame()
+	// 更新查看器退出后要恢复的滚动区几何(EnterAlt 在 alt 内幂等,不写字节)。
+	r.scr.EnterAlt(next.regionTop(), next.bodyBottom())
 	fmt.Fprint(r.scr.writer(), next.setup())
 	r.drawHeader()
 	if r.trans != nil {
 		r.trans.repaint(w) // 保留回看锚点,不跳底
 	}
+	// publish 最后画:SetTranscript 补工具行、SetLayout 重画挂起的模态,
+	// 排在正文 repaint 之后才不会被正文抹掉(#65 R3b)。
+	r.publish()
+	// alt→alt 缩放时模态仍在场但 SetLayout 的形态没变,不会重画;显式补一次,
+	// 否则问询还挂着而命令/标题/选择全被清掉(#65 R3b)。
+	r.src.RefreshPermission()
 	r.scr.EndFrame()
 	r.src.ReDrawCurrent() // 输入框按新宽/新高度重画(缓冲/光标不变)
 }
 
+// staleSize 报告固定布局的几何是否已落后于终端(#65):全场 transcript 查看器
+// 开着时它自己消费了改窗通知,主循环的 resized 分支不会再触发,退出后靠这里
+// 发现。不在固定布局或尺寸探测失败时为 false(交给常规路径)。
+func (r *replScreen) staleSize() bool {
+	if r.alt == nil {
+		return false
+	}
+	w, h, err := r.src.Size()
+	return err == nil && (w != r.alt.width || h != r.alt.height)
+}
+
 // resumeViewer 全屏查看器关闭后重绘 REPL:EndFullscreen 已清屏并重设滚动区,
 // 这里补身份栏/滚动区/输入框。
+//
+// 查看器开着时改过窗就先重排(#65):全屏期间 REPL 的几何还是旧的,直接补画
+// 会在新尺寸的屏幕上画出旧布局(滚动区、输入框位置都不对)。别的全屏面板
+// 没有消费通知,通知还挂在通道里,这里取走后主循环的 resized 分支不会再
+// 重复一次。resize() 提前返回的路径(尺寸探测失败等)由下面的补画兜底。
 func (r *replScreen) resumeViewer() {
 	if !r.src.IsTTY() {
 		return
+	}
+	if r.src.TakeResize() || r.staleSize() {
+		r.resize()
+	}
+	if r.alt != nil && r.bx != nil {
+		// EndFullscreen 重发了 DECSTBM:先把账本底边同步回完整几何,再按
+		// 当前视图重画正文。控件已在查看器里消失时也不会停在收缩底边(#65 N3)。
+		r.bx.ResetBodyBottom(r.alt.regionTop(), r.alt.bodyBottom())
 	}
 	if r.alt != nil && r.trans != nil {
 		r.drawHeader()
@@ -200,9 +261,13 @@ func (r *replScreen) leaveAlt() {
 	}
 	r.scr.ForceExitAlt()
 	r.alt = nil
+	if r.trans != nil { // 还有人持着它的 writer(本轮出口快照):此后沿光标写
+		r.trans.setAnchored(false)
+	}
 	r.trans = nil
 	if r.tool != nil {
 		r.tool.SetTranscript(nil)
+		r.tool.ResetHistory() // 转 line-mode 后旧块不再可回看
 	}
 	r.state.set(nil)
 	r.publish()
@@ -218,8 +283,13 @@ func (r *replScreen) redraw() {
 	r.scr.BeginFrame()
 	defer r.scr.EndFrame()
 	if r.alt != nil && r.trans != nil {
-		// 清屏归位并重置滚动区(header/footer 不随输出滚),随后按当前视图重画。
+		// 清屏归位并重置滚动区(header/footer 不随输出滚)。
 		fmt.Fprint(r.scr.writer(), r.alt.setup()+at(r.alt.regionTop(), 1))
+		// setup() 重发了 DECSTBM:先让账本底边跟随,再重画正文——控件若已在
+		// 此时消失,drawAlt 不会再补 reflow(#65 N3)。
+		if r.bx != nil {
+			r.bx.ResetBodyBottom(r.alt.regionTop(), r.alt.bodyBottom())
+		}
 		r.drawHeader()
 		r.trans.repaint(r.src.Width())
 	} else {
@@ -238,12 +308,22 @@ func (r *replScreen) reprintTheme(info theme.BannerInfo) {
 	if r.alt != nil {
 		r.scr.BeginFrame()
 		fmt.Fprint(r.scr.writer(), r.alt.setup()+at(r.alt.regionTop(), 1))
+		if r.bx != nil {
+			r.bx.ResetBodyBottom(r.alt.regionTop(), r.alt.bodyBottom()) // setup() 重发了 DECSTBM
+		}
 		r.drawHeader()
 		if r.trans != nil {
 			r.trans.reset()
 		}
+		if r.tool != nil {
+			r.tool.ResetHistory() // transcript 已重建,旧工具明细一并丢弃
+		}
 		if r.trans != nil {
-			r.trans.writeLines(statusTheme.BannerLines(info))
+			banner := statusTheme.BannerLines(info)
+			r.trans.writeLines(banner)
+			if r.bx != nil {
+				r.bx.SetBanner(r.trans.lastIDs(len(banner))) // 重印后下一问仍要收起字标(#65 R5)
+			}
 		} else {
 			statusTheme.WriteBanner(r.scr.writer(), info)
 		}
@@ -253,7 +333,14 @@ func (r *replScreen) reprintTheme(info theme.BannerInfo) {
 	fmt.Fprint(r.scr.writer(), "\x1b[2J\x1b[H")
 	if r.trans != nil {
 		r.trans.reset()
-		r.trans.writeLines(statusTheme.BannerLines(info))
+		if r.tool != nil {
+			r.tool.ResetHistory()
+		}
+		banner := statusTheme.BannerLines(info)
+		r.trans.writeLines(banner)
+		if r.bx != nil {
+			r.bx.SetBanner(r.trans.lastIDs(len(banner))) // line-mode 重印也一样
+		}
 	} else {
 		statusTheme.WriteBanner(r.scr.writer(), info)
 	}

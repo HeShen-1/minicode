@@ -485,7 +485,8 @@ func mountSessionCmds(st *slashState, ag *agent.Agent, todoStore *todos.Store) *
 		if id == "" {
 			return "没有可续的会话。"
 		}
-		if err := resumeInto(st.scr.writer(), st.messages, st.reads, st.base, id); err != nil {
+		// #65:经 repl 动态出口写,alt 下恢复提示进 transcript 账本,重画不丢。
+		if err := resumeInto(st.out, st.messages, st.reads, st.base, id); err != nil {
 			return "续聊失败: " + err.Error()
 		}
 		rwc.reset()

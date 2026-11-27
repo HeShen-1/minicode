@@ -69,7 +69,7 @@ deny_commands = ["git push --force"]
 protect_paths = ["*.env", ".git/**"]
 ```
 
-收到确认时，`y` 允许一次，`a` 请求记住授权，`N` 拒绝。命令授权在 `work` 档会写入项目的允许规则，**该规则只在 `work` 档参与自动放行**；`default` 档保持逐条确认，`a` 只在本会话内记住同一条命令，不写入配置（模态与提示行会说明）。危险名单中的命令每次单独确认。 [命令判定顺序](../internal/permission/execute.go) · [授权处理](../internal/permission/gate.go)
+收到确认时，`y` 允许一次，`a` 请求记住授权，`N` 拒绝。命令授权在 `work` 档会写入项目的允许规则，**该规则只在 `work` 档参与自动放行**；`default` 档保持逐条确认，`a` 只在本会话内记住同一条命令，不写入配置。危险名单中的命令每次单独确认。子任务（`task`）的授权按启动时的 `--mode` 判定，不随 `Shift+Tab` 变化；它的确认框同样按该档位标明范围，并且不提示切档，`default` 档下的「总是允许」只在这一次子任务内生效。全屏模式下，确认框的「总是允许」选项会标明这次授权的范围（仅本会话、写入配置或仅此一次）；命令等待确认、执行中和被拒绝时，工具行分别写「等待确认」「运行中」和拒绝原因，耗时只计实际执行的时间。命令完成的工具行会把退出码之后的第一条真实输出拼在状态后面（例如 `exit 0 · hello`），不必展开就能看到实际结果。**这些生命周期字形与真实输出预览只在交互 TTY 的固定布局（非 plain 主题）里出现**；管道 / 非 TTY 即使显式 `--theme spectrum` 或用 TOML 指定主题，也保持原有工具行文本（如 `exit 0 · 10ms`、非零退出仍显示退出码），plain 输出逐字节不变。 [命令判定顺序](../internal/permission/execute.go) · [授权处理](../internal/permission/gate.go)
 
 内置 `glob`、`grep` 用于搜索，`read_file`、`write_file` 和 `edit_file` 处理工作目录内的文件。`edit_file` 需要先读取目标文件，再按原文做精确替换。`run_command` 运行非交互 Shell 命令，`/tasks` 可查看转入后台的任务；模型侧用 `list_background_tasks` 查状态、`task_output` 读回完整输出。`task` 可委派隔离的子任务并把报告交回主会话，子任务仅使用其可用的工具集，委派深度为一层。
 
@@ -121,7 +121,7 @@ protect_paths = ["*.env", ".git/**"]
 
 ## 终端与键位
 
-Linux 终端支持逐键编辑。终端高度足够且主题带输入框时，顶部显示状态，中部滚动，底部保留输入框。较矮的窗口退回行式布局。管道和缺少逐键支持的终端按行读取。
+Linux 终端支持逐键编辑。终端高度足够且主题带输入框时，顶部显示身份栏，中部滚动（80×24 下紧凑底栏留出 19 行正文），底部保留输入框；窗口缩放时滚动区与输入框按新尺寸重排。较矮的窗口退回行式布局。管道和缺少逐键支持的终端按行读取。
 
 | 操作 | 默认键位或输入 |
 | --- | --- |
@@ -129,7 +129,8 @@ Linux 终端支持逐键编辑。终端高度足够且主题带输入框时，�
 | 编辑输入 | `Home` / `Ctrl+A` 到行首，`End` / `Ctrl+E` 到行尾，`Delete` 删除光标处的字符。`Ctrl+W` 删前一词，`Ctrl+U` 删到行首，`Ctrl+K` 删到行尾 |
 | 找回输入 | ↑ / ↓ 浏览历史，`Ctrl+R` 反向搜索。输入历史保存在 `~/.minicode/history.jsonl` |
 | 回看输出 | 固定布局里用 `PageUp` / `PageDown` 翻页，开始输入会回到底部 |
-| 检查工具结果 | 富主题固定布局里用 `Ctrl+O` 查看工具详情，写入和编辑操作可以查看 diff |
+| 检查工具结果 | 富主题固定布局里用 `Ctrl+O` 打开全场查看器：可回看本轮所有工具历史，`↑↓` / `PgUp` / `PgDn` / `Home` / `End` 滚动，`Enter` / `Space` 展开明细，`/` 输入查询后用 `n` / `N` 跳命中；选中写入 / 编辑块且快照可信时按 `d` 打开全屏 diff，`v` 导出编辑，`[` 把全文灌回终端 scrollback 并转行模式，`q` / `Esc` 退出。查看器和 diff 都跟随窗口缩放 |
+| 忙时排队 | 模型工作中按 `Enter` 把消息入队（不会立刻回显），输入框上方显示「已排队 N 条 · 本轮结束后按序发送」；真正发送时按顺序补回显，仍可继续预打草稿 |
 | 打断或撤销 | 工作中可用 `Esc` 或 `Ctrl+C` 中断当前任务。空闲且输入为空时连续按两次 `Esc` 可撤销最近一次提问 |
 | 引用文件 | 在提问中输入 `@path` 或 `@path#L20-45`，把文件或指定行段附到本次请求 |
 | 让模型看图 | `@shot.png`，或让它 `read_file` 一个图片文件（png / jpg / jpeg / gif / webp / svg）。模型收到的是图片本身，不是文本 |
@@ -184,7 +185,7 @@ cursor = "▮ #FFD166"          # 输入光标:字形 [+ 颜色];不写则用主
 accent = "#FF60FF"
 ```
 
-工具行模板支持 `{status}` 和 `{duration}`，`tool_glyph_run` 可更换运行中的标记。`input_frame`、`placeholder` 可改输入框，`status_segments` 可调状态行顺序。diff 颜色由 `diff_add`、`diff_del`、`diff_context`、`diff_hunk`、`diff_lineno` 控制，`diff_linenoe` 是行号颜色的兼容拼写。`cursor` 定制全屏模式下的输入光标（`"█"` 或 `"█ #FF60FF"`；缺省自动取主题的 selection/accent 色，plain 用反色块），全屏模式下所有主题都会显示光标，行模式沿用终端光标。 [主题字段](../internal/config/theme.go) · [TUI 外观规格](../.claude/tui-preview.html)
+工具行模板支持 `{status}` 和 `{duration}`，`tool_glyph_run` 可更换运行中与等待确认的标记，`tool_glyph_err` 同时用于执行失败和未执行（拒绝）。`input_frame`、`placeholder` 可改输入框，`status_segments` 可调状态行顺序。diff 颜色由 `diff_add`、`diff_del`、`diff_context`、`diff_hunk`、`diff_lineno` 控制，`diff_linenoe` 是行号颜色的兼容拼写。`cursor` 定制全屏模式下的输入光标（`"█"` 或 `"█ #FF60FF"`；缺省自动取主题的 selection/accent 色，plain 用反色块），全屏模式下所有主题都会显示光标，行模式沿用终端光标。 [主题字段](../internal/config/theme.go) · [TUI 外观规格](../.claude/tui-preview.html)
 
 开发主题时，可在修改前后分别设置 `MINICODE_CAPTURE=before`、`MINICODE_CAPTURE=after`，运行 `go test -count=1 -run TestCaptureSnapshots ./cmd/minicode`。两次的 ANSI 样本按阶段和主题名保存在 `test/results/` 下。
 

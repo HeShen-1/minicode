@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"charm.land/lipgloss/v2"
@@ -16,10 +17,8 @@ import (
 	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/eval"
 	"github.com/HeShen-1/minicode/internal/llm"
-	"github.com/HeShen-1/minicode/internal/mdrender"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/sessions"
-	"github.com/HeShen-1/minicode/internal/theme"
 	"github.com/HeShen-1/minicode/internal/todos"
 	"github.com/HeShen-1/minicode/internal/tools"
 )
@@ -79,124 +78,78 @@ func main() {
 	}
 }
 
-// streamPrinter 是 REPL 的打字机渲染口(#23 + 实机反馈"markdown 未渲染"):
-// TTY 路径按段落缓冲,整段经 mdrender 渲染后落屏(标题/列表/行内码有形态,
-// 又不重排已流出屏幕的行——行式终端收不回);管道路径原文直通,逐字节
-// 保持历史行为。thinking 一段只渲染一次暗色占位行,内容不展开。
-type streamPrinter struct {
-	w         io.Writer
-	wroteText bool            // 本轮是否已流出正文(REPL 据此决定状态文案前是否补换行)
-	inThink   bool            // 当前思考段占位是否已渲染(每段一次,正文到来复位)
-	tty       bool            // TTY:段落缓冲 + markdown 渲染;管道:直通
-	th        theme.Theme     // 本轮主题快照(热切在下一轮生效)
-	pend      []string        // 已完整的段落行
-	cur       strings.Builder // 当前未完行
-	inFence   bool            // 围栏码块内:空行是内容不是段落边界
-	busy      *busySpinner    // 首段内容到来时收掉"思考中"转轮(可 nil:管道/测试)
-	rich      bool            // alt-screen + 非 plain:工具批次后与正文之间留空行
-	flow      *turnFlow       // 与工具行共享的回合流状态(可 nil)
-}
-
-// turnFlow 记录同一回合里「工具行之后还没出现过正文」,供 streamPrinter
-// 在正文/思考行前补分块空行。ToolStarted/ToolCalled 与流式打印都在 agent
-// 同一条流式 goroutine 里串行调用,标志只做一次性分块判断。
-type turnFlow struct {
-	toolSinceText bool
-}
-
-func (p *streamPrinter) gapAfterTools() {
-	if !p.rich || p.flow == nil || !p.flow.toolSinceText {
-		return
-	}
-	p.flow.toolSinceText = false
-	fmt.Fprintln(p.w)
-}
-
-func (p *streamPrinter) stopBusy() {
-	if p.busy != nil {
-		p.busy.Stop()
-	}
-}
-
-func (p *streamPrinter) TextDelta(s string) {
-	p.stopBusy()
-	p.wroteText = true
-	p.inThink = false
-	if !p.tty {
-		fmt.Fprint(p.w, s)
-		return
-	}
-	p.gapAfterTools() // 工具批次结束后的第一段正文另起一块(富主题)
-	p.cur.WriteString(s)
-	for {
-		str := p.cur.String()
-		nl := strings.IndexByte(str, '\n')
-		if nl < 0 {
-			break
-		}
-		line := str[:nl]
-		p.cur.Reset()
-		p.cur.WriteString(str[nl+1:])
-		p.lineDone(line)
-	}
-}
-
-// lineDone 一行到齐:码块内累积;空行冲段落;其余入段落缓冲。
-func (p *streamPrinter) lineDone(line string) {
-	trimmed := strings.TrimSpace(line)
-	if strings.HasPrefix(trimmed, "```") {
-		p.inFence = !p.inFence
-		p.pend = append(p.pend, line)
-		return
-	}
-	if p.inFence || trimmed != "" {
-		p.pend = append(p.pend, line)
-		return
-	}
-	p.flushPara()
-}
-
-// flushPara 把缓冲中的整段渲染落屏(空缓冲 = no-op)。
-func (p *streamPrinter) flushPara() {
-	if len(p.pend) == 0 {
-		return
-	}
-	block := strings.Join(p.pend, "\n")
-	p.pend = nil
-	fmt.Fprintln(p.w, mdrender.Render(block, p.th))
-}
-
-// Flush 收尾:流完/中断后冲出未完的段与半行。幂等;管道路径恒 no-op。
-func (p *streamPrinter) Flush() {
-	if !p.tty {
-		return
-	}
-	p.flushPara()
-	if rest := p.cur.String(); rest != "" {
-		p.cur.Reset()
-		fmt.Fprintln(p.w, mdrender.Render(rest, p.th))
-	}
-}
-
-func (p *streamPrinter) ThinkingDelta(string) {
-	p.stopBusy()
-	if p.inThink {
-		return
-	}
-	p.inThink = true
-	p.gapAfterTools() // 工具结果后的思考行也另起一块
-	fmt.Fprint(p.w, p.th.RenderThinking()+"\n")
-}
-
 // replChrome 是 agent 进度行的主题渲染器(主题系统):工具/回合行按当前
 // 主题着色。w 是动态出口(经 Screen 的 colorprofile 降级,固定布局下再套
 // transcript 记账,#37/#38)。热切主题(/theme)后无需通知:每次渲染都读
 // statusTheme 当下值。w 为 nil 是零值兜底(测试/历史路径),生产恒注入。
 type replChrome struct {
-	w    io.Writer
-	busy *busySpinner // 工具行落到前收掉转轮(可 nil)
-	tool *toolView    // alt-screen 实时工具行(v3);nil = 历史路径
-	flow *turnFlow    // 工具行 → 正文的分块状态(可 nil)
+	w     io.Writer
+	busy  *busySpinner // 工具行落到前收掉转轮(可 nil)
+	tool  *toolView    // alt-screen 实时工具行(v3);nil = 历史路径
+	flow  *turnFlow    // 工具行 → 正文的分块状态(可 nil)
+	flush func()       // #65:进度输出/工具行落屏前先冲出流式正文(repl 每轮注入,可 nil)
+	clock *permClock   // #65:等用户授权的计时;nil = 不计(零值兜底/测试)
+}
+
+// permClock 记录工具卡在权限问询上的时长(#65):since 是当前问询挂起的起点,
+// wait 是自上一次工具行以来的累计(纳秒)。replChrome 按值传递方法,所以挂在
+// 指针上;子代理的问询从别的 goroutine 冒泡上来,用原子量。
+type permClock struct {
+	since, wait atomic.Int64
+}
+
+// flushText #65:工具行与进度行落屏前,先把流式正文里已到齐的段落冲出。
+// 模型常在一段说明文字之后直接调工具(「我先读一下文件」+ tool_call);正文
+// 按段落缓冲,不冲出的话这句话排在工具行后面才出现。
+func (c replChrome) flushText() {
+	if c.flush != nil {
+		c.flush()
+	}
+}
+
+// PermissionAsked / PermissionResolved 实现 permissionObserver(#65):权限问询
+// 挂起/落槌时让当前工具行换状态。permissionObserver 接口定义在
+// toolview_lifecycle.go。
+func (c replChrome) PermissionAsked(req permission.Request) {
+	if c.busy != nil {
+		c.busy.Stop() // 问询挂起期间不让转轮转:line-mode 下它每帧清行,会把文本问句的「允许吗?」盖掉
+	}
+	if c.clock != nil {
+		c.clock.since.Store(time.Now().UnixNano())
+	}
+	if c.tool != nil {
+		c.tool.PermissionAsked(req)
+	}
+}
+
+func (c replChrome) PermissionResolved(allow bool) {
+	if c.clock != nil {
+		if start := c.clock.since.Swap(0); start != 0 {
+			c.clock.wait.Add(time.Now().UnixNano() - start)
+		}
+	}
+	if c.tool != nil {
+		c.tool.PermissionResolved(allow)
+	}
+}
+
+// waitedForPermission 取走「自上一次工具行以来等用户授权」的时长。固定布局下
+// 工具行自己已经扣过(toolView),这里只是清账;line-mode 只在完成时打一行,
+// 由这里扣。
+func (c replChrome) waitedForPermission() time.Duration {
+	if c.clock == nil {
+		return 0
+	}
+	return time.Duration(c.clock.wait.Swap(0))
+}
+
+// resumeBusy #65:工具批次收口后静默片刻再把转轮起回来。模型拿到工具结果到
+// 下一段输出之间常有好几秒,这段时间界面不该像空闲;同一批次里相邻两次
+// 工具调用只隔几毫秒,下一条工具行/正文一到就会取消它,不会闪。
+func (c replChrome) resumeBusy() {
+	if c.busy != nil {
+		c.busy.Schedule(busyResumeDelay)
+	}
 }
 
 func (c replChrome) out() io.Writer {
@@ -211,6 +164,7 @@ func (c replChrome) out() io.Writer {
 // OSC 8 链接化只在渲染边界做(toolview 内部),入参 map 保持原样——
 // snapshot 要拿原始 path 做 os.Stat,diff 数据链不能被转义序列污染(评审修复)。
 func (c replChrome) ToolStarted(name string, input map[string]any) {
+	c.flushText()
 	if c.tool != nil && c.tool.Start(name, input) {
 		if c.flow != nil {
 			c.flow.toolSinceText = true
@@ -229,17 +183,41 @@ func (c replChrome) ToolOutput(name, output string) {
 }
 
 func (c replChrome) ToolCalled(name string, input map[string]any, preview string, isErr bool, duration time.Duration) {
+	c.flushText()
 	if c.busy != nil {
 		c.busy.Stop()
 	}
 	if c.tool != nil && c.tool.Finish(name, input, preview, isErr, duration) {
+		c.waitedForPermission() // 工具行已自行扣除等待,这里只清账
 		if c.flow != nil {
 			c.flow.toolSinceText = true
 		}
+		c.resumeBusy()
 		return // 实时行已原地收口,不再补打一行
 	}
-	line := statusTheme.RenderToolLine(name, linkToolInput(input), linkifyPaths(preview), isErr, duration) // #46
+	// 历史路径(plain / line-mode)只在交互 TTY 上对齐这几条口径;非 TTY(管道、
+	// 评测,哪怕显式指定了个性主题)保持历史渲染,一个字节都不动。
+	if !statusTTY {
+		line := statusTheme.RenderToolLine(name, linkToolInput(input), linkifyPaths(preview), isErr, duration) // #46
+		fmt.Fprintln(c.out(), line)
+		c.resumeBusy()
+		return
+	}
+	if waited := c.waitedForPermission(); waited > 0 && duration > waited { // #65:耗时不含等人授权
+		duration -= waited
+	}
+	var line string
+	switch {
+	case isDenial(preview) && statusTheme.Name != "plain": // 未执行:不给「执行了多久」的耗时
+		line = statusTheme.RenderToolDenied(name, linkToolInput(input), linkifyPaths(preview))
+	default:
+		if commandFailed(name, preview) {
+			isErr = true // #65:非零退出码不是工具层错误,但工具行不能画成成功
+		}
+		line = statusTheme.RenderToolLine(name, linkToolInput(input), linkifyPaths(preview), isErr, duration) // #46
+	}
 	fmt.Fprintln(c.out(), line)
+	c.resumeBusy()
 }
 
 // TurnStats 回合统计。富主题(alt-screen + 非 plain)不在每个模型轮次里插一行,

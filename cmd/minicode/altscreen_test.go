@@ -150,17 +150,18 @@ func TestAltQueueSurvivesRedraw(t *testing.T) {
 	b.DrawPrompt(theme.Plain(), "")
 	buf.Reset()
 	b.ShowQueue([]string{"first", "second"}, 0)
-	if !strings.Contains(ansi.Strip(buf.String()), "队列") {
-		t.Fatalf("队列行应显示: %q", buf.String())
+	// #65:队列行把语义说清——已排队、本轮结束后按序发送。
+	if got := ansi.Strip(buf.String()); !strings.Contains(got, "已排队 2 条") || !strings.Contains(got, "本轮结束后按序发送") {
+		t.Fatalf("队列行应显示并说明何时发送: %q", got)
 	}
 	buf.Reset()
 	b.Redraw("typing", 6)
-	if !strings.Contains(ansi.Strip(buf.String()), "队列") {
+	if !strings.Contains(ansi.Strip(buf.String()), "已排队") {
 		t.Fatalf("重画框后队列行不应消失: %q", buf.String())
 	}
 	buf.Reset()
 	b.ShowQueue(nil, 0)
-	if strings.Contains(ansi.Strip(buf.String()), "队列") {
+	if strings.Contains(ansi.Strip(buf.String()), "已排队") {
 		t.Fatalf("清队列后不该残留: %q", buf.String())
 	}
 }

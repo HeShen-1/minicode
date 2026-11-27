@@ -15,9 +15,8 @@ import (
 	"io"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
-
-	"github.com/charmbracelet/x/term"
 
 	"github.com/HeShen-1/minicode/internal/permission"
 )
@@ -43,12 +42,16 @@ type lineSource struct {
 	diffViewReq chan permission.Request  // #50:权限模态「查看完整 diff」请求(agent goroutine 消费)
 	diffViewer  func(permission.Request) // #50:全屏 diff 查看器回调(由 repl 注入,持有 screen)
 	permMode    func() permission.Mode   // 落槌时档位;default 时模态提示「a 仅本次」(nil = 非 default)
+	permObs     permissionObserver       // #65:问询挂起/落槌时同步工具行(repl 注入,可 nil)
 	pickerType  func(string)             // #52:子框内打字即时过滤(/resume),由 repl 注入
 	restore     func()                   // TTY 时还原 termios;非 TTY(或 cbreak 失败)为 nil → Scanner 路径
 	proto       *terminalProtocol        // TTY 时开启/关闭 bracketed paste 与增强键盘协议(#36)
 	gate        *readerGate              // 读循环让位闸(#45/#43 评审 P1):$EDITOR 独占 stdin 期间不再抢键
 	box         *inputBox                // TTY 且主题带框时的输入框渲染器(#31);nil = 传统行回显
 	notify      *notifier                // #46:权限等待 BEL(TTY 专属,非 TTY nil)
+	rz          *resizer                 // #65:改窗通知的来源;全屏查看器开着时由查看器接(TTY 专属,见 linesource_resize.go)
+
+	fixedW, fixedH atomic.Int32 // 测试缝:钉住的终端尺寸,0 = 走 term.GetSize 探测
 
 	permBellKey   string      // #46:本次权限等待的去重 key
 	permBellTimer *time.Timer // #46:等待超 2s 才响,落槌即取消
@@ -238,7 +241,7 @@ func (s *lineSource) OverlayActive() bool {
 
 // Height 终端高探测(#33 菜单/子框窗口预算):失败给 24。
 func (s *lineSource) Height() int {
-	if _, h, err := term.GetSize(s.in.Fd()); err == nil && h > 0 {
+	if _, h, err := s.Size(); err == nil && h > 0 {
 		return h
 	}
 	return 24
@@ -246,7 +249,7 @@ func (s *lineSource) Height() int {
 
 // Width 终端宽探测:失败给 80(框宽的保守兜底)。
 func (s *lineSource) Width() int {
-	if w, _, err := term.GetSize(s.in.Fd()); err == nil && w > 0 {
+	if w, _, err := s.Size(); err == nil && w > 0 {
 		return w
 	}
 	return 80

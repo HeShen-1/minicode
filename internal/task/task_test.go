@@ -550,9 +550,11 @@ func TestTaskChildAskBubblesToSharedAsker(t *testing.T) {
 	deps := testDeps(model)
 	deps.Mode = permission.ModeDefault // default 档:命令类逐条问
 	var asked []string
-	deps.Ask = func(req permission.Request, _ string) (bool, bool) {
-		asked = append(asked, req.Tool)
-		return true, false
+	deps.AskForGate = func(func() permission.Mode) permission.AskFunc {
+		return func(req permission.Request, _ string) (bool, bool) {
+			asked = append(asked, req.Tool)
+			return true, false
+		}
 	}
 	deps.Toolset = func(gate *permission.Gate) []tools.Tool {
 		return []tools.Tool{{
@@ -591,7 +593,9 @@ func TestTaskChildPermissionAuditLandsInChildTranscript(t *testing.T) {
 	deps.Mode = permission.ModeDefault // default 档:命令类逐条问
 	deps.SessionsRoot = t.TempDir()
 	deps.ParentID = func() string { return "parent-abc" }
-	deps.Ask = func(permission.Request, string) (bool, bool) { return true, false } // 答 y
+	deps.AskForGate = func(func() permission.Mode) permission.AskFunc {
+		return func(permission.Request, string) (bool, bool) { return true, false } // 答 y
+	}
 	deps.Toolset = func(gate *permission.Gate) []tools.Tool {
 		return []tools.Tool{{
 			Name:   "flaky",

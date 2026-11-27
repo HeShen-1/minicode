@@ -48,8 +48,9 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	if err != nil {
 		return fmt.Errorf("permissions 配置: %w", err)
 	}
-	var gate *permission.Gate                 // 先声明:ask 闭包要读 gate.Mode(),声明后才能被引用
-	ask := askDecision(src, lines, gate.Mode) // TTY 走模态;管道/评测读行,EOF = 拒绝;default 档 a 只记会话并打提示
+	var gate *permission.Gate // 先声明:问询端要读 gate 的档位,构造后才能被引用
+	// #65:必须经 lateGateMode(调用时才读门),不能写 gate.Mode 方法值——原因见其注释。
+	ask := askDecision(src, lines, lateGateMode(&gate)) // TTY 走模态;管道/评测读行,EOF = 拒绝
 	gate = permission.NewGate(mode, rules, ask, config.AppendAllowCommands)
 	// read-before-edit 登记簿(#20):活会话由 read_file 喂,resume 时从
 	// 事件流继承(feedReads);edit_file 动手前查同一本簿。
@@ -61,7 +62,8 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	// 否则 Started 回调拿不到刚落下的运行行。
 	toolView := newToolView(nil, src.Width, base)
 	toolView.SetTaskProgress(uiCfg.TaskProgress) // #49:[ui].task_progress
-	chrome := &replChrome{w: dynamicWriter{get: rs.out}, tool: toolView}
+	chrome := &replChrome{w: dynamicWriter{get: rs.out}, tool: toolView, clock: &permClock{}}
+	src.permObs = chrome // #65:权限问询挂起/落槌 → 工具行换状态
 	flow := &turnFlow{}
 	chrome.flow = flow
 	rs.tool = toolView
@@ -101,6 +103,12 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	// 主会话与子代理两端同享(子代理侧 task 已剔除,禁止嵌套 spawn)。
 	toolset := func(gate *permission.Gate) []tools.Tool {
 		return toolsetList(base, gate, reads, cmdRunner)
+	}
+	// #65:子代理的权限门停在启动档位,主门被 Shift+Tab 切走后两扇门档位不同。
+	// 子门的问询按子门自己的档位标注「总是允许」的范围——落授权的是子门。
+	// 行源与行通道仍和主门共用:子代理的 Ask 照旧冒泡到同一个模态。
+	askForChild := func(mode func() permission.Mode) permission.AskFunc {
+		return askDecisionFor(src, lines, mode)
 	}
 	// #64:图片附件。read_file 遇图走注入的读取器(占位文本 + image 块),
 	// @ 引用遇图由 expandAtMessage 展开成 image 块;[attachments] 配置口
@@ -147,7 +155,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		Base:             base,
 		Mode:             mode,
 		Rules:            rules,
-		Ask:              ask,
+		AskForGate:       askForChild,
 		Persist:          config.AppendAllowCommands,
 		Toolset:          toolset,
 		MainModelGet:     func() llm.LanguageModel { return agRef.Model }, // /model 热切跟随(评审 #2)
@@ -178,7 +186,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		Tools:         reg,
 		MaxTurns:      agentCfg.MaxTurns,                              // [agent].max_turns:缺省 0 = 不限轮;正数 = 到顶后收尾轮总结
 		LoopDetection: agentCfg.LoopDetection,                         // #61:重复工具调用检测,缺省开
-		Out:           dynamicWriter{get: rs.out},                     // 状态/中断文案进 transcript 块(#38),不直写 stdout
+		Out:           progressOut{chrome: chrome, get: rs.out},       // 状态/中断文案进 transcript 块(#38);进度前先冲出正文(#65)
 		Events:        rec,                                            // agent loop 的 turn/message 事件走同一记录器
 		TurnCompactor: turnCompactorFor(agentCfg.TurnCompaction, rec), // #62:轮边界压缩;false 时为 nil
 		Opts:          config.GenerateOpts(),                          // #18 + #33:[effort] 键/env 兜底;nil = thinking 关
@@ -213,7 +221,13 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	nt.SetTitle(bannerInfo.Model, bannerInfo.DirShort) // #46:启动设标题
 	rs.start()
 	if rs.trans != nil {
-		rs.trans.writeLines(statusTheme.BannerLines(bannerInfo))
+		// #65:字标只在欢迎态展示;记下块 ID,首问提交后从正文收起,
+		// 把行还给滚动区。line-mode 仍直接写屏,历史字节不变。
+		banner := statusTheme.BannerLines(bannerInfo)
+		rs.trans.writeLines(banner)
+		if bx != nil {
+			bx.SetBanner(rs.trans.lastIDs(len(banner)))
+		}
 	} else {
 		statusTheme.WriteBanner(scr.writer(), bannerInfo)
 	}
@@ -277,7 +291,9 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	quit := false
 	if resumeID != "" {
 		// --resume(#19):只重建对话,不重跑工具副作用(与 /resume 同一条语义)。
-		if err := resumeInto(scr.writer(), &messages, reads, base, resumeID); err != nil {
+		// #65:经动态出口写(每次 Write 重新解析),恢复提示在字标收起、
+		// 改窗、Ctrl+O / [ 切到 line-mode 后都落当前出口。
+		if err := resumeInto(rs.dynamicOut(), &messages, reads, base, resumeID); err != nil {
 			return err
 		}
 		// #53 A:续写原会话文件——新事件追加进去,真相不分裂成两个 JSONL;
@@ -292,7 +308,10 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	}
 
 	// 内置斜杠命令(#25):指针直通 repl 的活局部量,/new 在提问入口就地复位。
-	cmdOut := io.Writer(scr.writer()) // 斜杠命令输出并入单一管线(#37)
+	// #65:rs.out() 只是启动瞬间快照;斜杠命令是长寿命 writer,必须走
+	// dynamicOut() 每写一次重新解析,否则 [ / Ctrl+O 转 line-mode 后
+	// /help、/resume 仍往旧 transcript 输出。
+	cmdOut := io.Writer(rs.dynamicOut()) // 斜杠命令输出并入单一管线(#37)
 	// slashState 构造与热切闭包(#59 拆到 slash.go:newSessionSlashState)。
 	slash := newSessionSlashState(slashDeps{
 		messages:  &messages,
@@ -329,6 +348,21 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	}
 	customCmdWarned := false
 
+	// #65 组合:`[` 灌回 scrollback 时的终端几何。SIGWINCH 只是「去查尺寸」的
+	// 提示:迟到的同批通知若查回来还是这个尺寸,不该把行式会话重画回固定布局;
+	// 尺寸真的变了才按原契约重排。不靠延时,也不吞掉通知。
+	var scrollbackSize struct{ w, h int }
+	hasScrollbackSize := false
+	// `[` 刚灌回全文的那一轮不画输入框:任何框/状态行都会盖住刚灌回来的
+	// 尾部(下一按键自然会重画,行式输入照常用)。
+	skipPromptOnce := false
+	markScrollback := func() {
+		if w, h, err := src.Size(); err == nil {
+			scrollbackSize.w, scrollbackSize.h = w, h
+			hasScrollbackSize = true
+		}
+	}
+
 	// 会话级命令挂载(#59 拆到 slash.go:mountSessionCmds)。
 	rwc := mountSessionCmds(slash, ag, todoStore)
 
@@ -357,12 +391,15 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			line, bgPending, injected = bgPending, "", true
 		} else if pending != "" { // #44C:回合结束自动取队头作为下一问,跳过等输入
 			line, pending = pending, ""
+			src.EchoQueued(line) // #65:发出去的这一刻才回显(入队时不回显,免得排在上一问的回答中间)
 		} else {
 			// 回到等输入态只从这一个出口重绘(Review #12/#13)。框形态(#31)
 			// 走 DrawPromptBox(自带主题快照与光标控制,写经单一 Screen,#37);
 			// 行形态的主题化提示词也经 Screen:非 TTY 剥色,
 			// plain 本就无色、逐字节不变。
-			if src.UseBox() {
+			if skipPromptOnce { // `[` 之后这一轮不画框,保住刚灌回的全文尾部
+				skipPromptOnce = false
+			} else if src.UseBox() {
 				// Fresh placement \n handled inside DrawPrompt (only when box not on screen):
 				// 新落位的换行收进 DrawPrompt(仅框不在屏时);shift+tab 回环是纯重画,
 				// 在这里补换行会每按一次把整框下推一行、顶边框叠一层(实机截图 9)
@@ -408,6 +445,12 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				exitWithTasks()
 				return nil
 			case <-resized: // 改窗:重算几何/滚动区/折行/输入框(#35)
+				if hasScrollbackSize { // #65:同一尺寸的迟到通知不算新缩放
+					if w, h, err := src.Size(); err == nil && w == scrollbackSize.w && h == scrollbackSize.h {
+						continue
+					}
+					hasScrollbackSize = false // 尺寸真的变了:以下照常按新几何重排
+				}
 				rs.resize()
 				continue
 			case <-src.Exits(): // #41:两段式 Ctrl-C 二次确认;统一收尾走 defer scr.Teardown
@@ -428,10 +471,19 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			case <-src.Viewers(): // #43:空闲 Ctrl-O 全场 transcript 查看器
 				if rs.inAlt() {
 					runTranscriptViewer(scr, src, rs.trans, rs.tool)
-					rs.resumeViewer()
+					select {
+					case <-src.Scrollbacks(): // `[`:全文已灌回主屏,别再补画固定布局
+						markScrollback()
+						skipPromptOnce = true
+						rs.leaveAlt()
+					default:
+						rs.resumeViewer()
+					}
 				}
 				continue
 			case <-src.Scrollbacks(): // #43:[ 之后会话转 line-mode
+				markScrollback()
+				skipPromptOnce = true
 				rs.leaveAlt()
 				continue
 			case <-src.Editors(): // #45:Ctrl-G 外部编辑器改写缓冲
@@ -538,7 +590,9 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		rec.Message(userMsg) // IR 消息原样内嵌进事件行
 
 		// 对话边界压缩:动手前先瘦身(切点安全,见 history.MaybeCompact)
-		history.MaybeCompact(context.Background(), ag.Model, &messages, scr.writer(), rec) // /model 热切跟随(评审 #2)
+		// 压缩提示走 transcript 的动态出口(#65):直写屏幕会顺着光标落进输入框,
+		// 下一次框重画就没了,回看里也找不到。非 TTY 的出口仍是屏幕,字节不变。
+		history.MaybeCompact(context.Background(), ag.Model, &messages, rs.dynamicOut(), rec) // /model 热切跟随(评审 #2)
 		// #53 B:压缩后不再 realign 栈顶快照——undo/redo 落 restore 事件(整段
 		// 直存),条数跨压缩的错位根源已除;快照保持「提问前」原貌,undo 连同
 		// 本问触发的压缩一起回到提问前,语义更真。
@@ -573,9 +627,17 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			w: ttyOut, tty: src.IsTTY(), th: statusTheme, busy: busy,
 			rich: toolView.enabled(), flow: flow,
 		}
-		busy.Start()               // 提交即给反馈,别让 GLM 的首次沉默像卡死
-		src.ResetPermissionAbort() // 新一轮解封权限问询(上轮 Esc 取消过也恢复)
-		src.SetRunning(true)       // 此刻起 Esc = 打断本回合
+		if rs.inAlt() { // #65 流式首段:固定布局下正文边到边画,不等整段到齐
+			printer.trans, printer.fixed, printer.width = rs.trans, rs.inAlt, src.Width
+		}
+		if !rs.inAlt() {
+			// line-mode 的预打字是裸回显,就落在转轮那一行;用户一打字转轮让位。
+			busy.hold = func() bool { return src.Current() != "" }
+		}
+		chrome.flush = printer.Flush // 进度行/工具行落屏前先冲出正文(#65)
+		busy.Start()                 // 提交即给反馈,别让 GLM 的首次沉默像卡死
+		src.ResetPermissionAbort()   // 新一轮解封权限问询(上轮 Esc 取消过也恢复)
+		src.SetRunning(true)         // 此刻起 Esc = 打断本回合
 		done := make(chan agent.RunResult, 1)
 		nt.ClearBell("turn") // #46:新一轮允许完成铃
 		go func() { done <- ag.RunStream(runCtx, &messages, printer) }()
@@ -591,6 +653,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				cancel()
 				res = <-done
 				interrupted = true
+				printer.Flush() // #65:已到的那半段先落屏,中断提示排在它后面
 				busy.Stop()
 				fmt.Fprintln(ttyOut, "\n(本轮已中断,可继续提问)")
 				finished = true
@@ -603,6 +666,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				cancel()
 				res = <-done
 				interrupted = true
+				printer.Flush() // #65:同上,半段在前、提示在后
 				busy.Stop()
 				fmt.Fprintln(ttyOut, "\n(本轮已中断,可继续提问)")
 				finished = true
@@ -625,6 +689,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			}
 		}
 		src.SetRunning(false) // 本轮收口:Esc 回到普通编辑语义
+		chrome.flush = nil    // agent goroutine 已退出;本轮的 printer 不再被进度出口引用
 		// #65:回合最后一刻到达的完成信号(收口 select 已退出)在此兑现。
 		if bgPending == "" {
 			if msg, ok := bgn.take(); ok {
@@ -638,8 +703,9 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		busy.Stop()     // 一轮没出任何内容也别留转轮
 		printer.Flush() // 冲出最后一段(中断/失败也冲,已渲染的部分不留半截)
 		if !interrupted {
-			if res.Streamed && !strings.HasSuffix(res.Answer, "\n") {
-				fmt.Fprintln(ttyOut) // 正文已流完,收尾换行
+			if res.Streamed && !strings.HasSuffix(res.Answer, "\n") && !src.IsTTY() {
+				fmt.Fprintln(ttyOut) // 管道:正文流完的收尾换行。TTY 下 agent 的回合分隔
+				// 已经落在冲出的正文之后(progressOut,#65),再补就成了两个空行
 			}
 			if !res.Streamed {
 				if printer.wroteText {
