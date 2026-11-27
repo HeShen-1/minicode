@@ -574,3 +574,75 @@ func TestPermissionObserverNoopWithoutLiveToolLine(t *testing.T) {
 	none.PermissionAsked(permission.Request{})
 	none.PermissionResolved(false)
 }
+
+// line-mode / plain 的历史路径(完成后才打一行)与固定布局同一口径:拒绝是
+// 未执行(不带「执行了多久」的耗时),耗时不含等人授权;非零退出码是失败。
+func TestLegacyToolLineDenialAndWaitingTime(t *testing.T) {
+	oldTTY := statusTTY
+	statusTTY = true // 历史路径的新口径只在交互 TTY 上生效
+	t.Cleanup(func() { statusTTY = oldTTY })
+	for name, th := range map[string]theme.Theme{"paperwhite": theme.Paperwhite(), "phosphor": theme.Phosphor()} {
+		withTheme(t, th)
+		var buf bytes.Buffer
+		c := replChrome{w: &buf, clock: &permClock{}}
+		in := map[string]any{"command": "make check"}
+		req := permission.Request{Tool: "run_command", Action: permission.ActionExecute, Command: "make check"}
+
+		c.PermissionAsked(req)
+		c.PermissionResolved(false)
+		c.ToolCalled("run_command", in, "用户拒绝执行该命令。", false, 90*time.Second)
+		line := strings.TrimSpace(ansiStrip(buf.String()))
+		if !strings.Contains(line, th.ToolGlyphErr) || !strings.Contains(line, "用户拒绝执行该命令。") {
+			t.Errorf("%s: 拒绝行 %q", name, line)
+		}
+		if strings.Contains(line, "90") {
+			t.Errorf("%s: 拒绝行不该带耗时 %q", name, line)
+		}
+
+		buf.Reset()
+		c.PermissionAsked(req)
+		c.clock.since.Store(time.Now().Add(-8 * time.Second).UnixNano()) // 用户想了 8 秒才按 y
+		c.PermissionResolved(true)
+		c.ToolCalled("run_command", in, "[exit 0]\nok", false, 9*time.Second)
+		// 9s − 8s ≈ 1s:取整边界随耗时落在 999ms / 1.0s 之间。
+		if line := strings.TrimSpace(ansiStrip(buf.String())); !strings.Contains(line, "exit 0") ||
+			!(strings.Contains(line, "1.0s") || strings.Contains(line, "999ms")) {
+			t.Errorf("%s: 耗时应扣掉等待 %q", name, line)
+		}
+
+		buf.Reset()
+		c.ToolCalled("run_command", in, "[exit 2]\n", false, 3*time.Millisecond)
+		if line := strings.TrimSpace(ansiStrip(buf.String())); !strings.Contains(line, th.ToolGlyphErr) || !strings.Contains(line, "exit 2") {
+			t.Errorf("%s: 非零退出码应显示失败字形 %q", name, line)
+		}
+	}
+	// plain 的历史格式没有状态字形与耗时占位:同一模板原样输出(字节契约)。
+	withTheme(t, theme.Plain())
+	var buf bytes.Buffer
+	c := replChrome{w: &buf, clock: &permClock{}}
+	c.PermissionAsked(permission.Request{Tool: "run_command"})
+	c.PermissionResolved(false)
+	c.ToolCalled("run_command", map[string]any{"command": "ls"}, "用户拒绝执行该命令。", false, time.Second)
+	if buf.String() != "  [tool] run_command(map[command:ls]) → \"用户拒绝执行该命令。\"\n" {
+		t.Fatalf("plain 工具行字节不变, got %q", buf.String())
+	}
+
+	// 非 TTY(管道/评测)即便显式选了个性主题,也保持历史渲染:失败字形照旧由
+	// 工具层的 isErr 决定,耗时原样,拒绝行不换样式。
+	withTheme(t, theme.Paperwhite())
+	statusTTY = false
+	buf.Reset()
+	c = replChrome{w: &buf, clock: &permClock{}}
+	c.PermissionAsked(permission.Request{Tool: "run_command"})
+	c.clock.since.Store(time.Now().Add(-8 * time.Second).UnixNano())
+	c.PermissionResolved(false)
+	c.ToolCalled("run_command", map[string]any{"command": "ls"}, "用户拒绝执行该命令。", false, 9*time.Second)
+	if got := ansiStrip(buf.String()); !strings.Contains(got, "· 9.0s") {
+		t.Fatalf("非 TTY 的历史路径不扣等待时间, got %q", got)
+	}
+	buf.Reset()
+	c.ToolCalled("run_command", map[string]any{"command": "ls"}, "[exit 3]\n", false, time.Second)
+	if got := ansiStrip(buf.String()); !strings.Contains(got, theme.Paperwhite().ToolGlyphOk) {
+		t.Fatalf("非 TTY 的历史路径不按退出码改失败字形, got %q", got)
+	}
+}

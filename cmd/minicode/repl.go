@@ -62,7 +62,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	// 否则 Started 回调拿不到刚落下的运行行。
 	toolView := newToolView(nil, src.Width, base)
 	toolView.SetTaskProgress(uiCfg.TaskProgress) // #49:[ui].task_progress
-	chrome := &replChrome{w: dynamicWriter{get: rs.out}, tool: toolView}
+	chrome := &replChrome{w: dynamicWriter{get: rs.out}, tool: toolView, clock: &permClock{}}
 	src.permObs = chrome // #65:权限问询挂起/落槌 → 工具行换状态
 	flow := &turnFlow{}
 	chrome.flow = flow
