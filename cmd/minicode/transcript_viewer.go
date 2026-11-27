@@ -42,11 +42,19 @@ func buildTranscriptRows(trans *transcript, tools []toolBlockInfo, expanded map[
 	var rows []transcriptRow
 	for _, b := range blocks {
 		if d, ok := details[b.id]; ok {
+			// 行内已经带着主题的展开箭头(task 标题还有前导 ▸);查看器自己
+			// 用左侧标记表达同一件事,先剥掉旧标记,避免「▸ … ▸」双箭头。
+			text := stripToolMark(ansiStrip(b.raw))
+			if len(d) == 0 {
+				// 没有明细的工具块按普通行显示,不能留着旧箭头假装可展开。
+				rows = append(rows, transcriptRow{text, b.id})
+				continue
+			}
 			mark := "▸"
 			if expanded[b.id] {
 				mark = "▾"
 			}
-			rows = append(rows, transcriptRow{mark + " " + ansiStrip(b.raw), b.id})
+			rows = append(rows, transcriptRow{mark + " " + text, b.id})
 			if expanded[b.id] {
 				for _, line := range d {
 					rows = append(rows, transcriptRow{"    " + ansiStrip(line), b.id})
@@ -59,6 +67,17 @@ func buildTranscriptRows(trans *transcript, tools []toolBlockInfo, expanded map[
 		}
 	}
 	return rows
+}
+
+// stripToolMark 去掉工具行自身的展开标记:行尾 ▸/▾ 与 task 标题的前导 ▸。
+// 只对确实可展开的工具块调用,普通正文不会经过这里。
+func stripToolMark(s string) string {
+	s = strings.TrimRight(s, " ")
+	s = strings.TrimSuffix(s, "▸")
+	s = strings.TrimSuffix(s, "▾")
+	s = strings.TrimRight(s, " ")
+	s = strings.TrimPrefix(s, "▸ ")
+	return s
 }
 
 // searchTranscriptRows 大小写不敏感子串匹配(中文可用):返回命中行下标。
@@ -179,11 +198,24 @@ func renderTranscriptView(st *transcriptViewState, width, height int, th theme.T
 	if end > len(st.rows) {
 		end = len(st.rows)
 	}
+	cursorRow := rowOfBlock(st.rows, st.cursor)
 	for i := st.offset; i < end; i++ {
 		r := st.rows[i]
-		text := highlightMatch(r.text, st.query, th)
-		if len(st.hits) > 0 && st.hits[st.hitIdx] == i {
-			text = "▸ " + text
+		selected := i == cursorRow && r.block == st.cursor
+		text := r.text
+		if !selected {
+			// 选中行整行反色;若先叠搜索高亮,内层 SGR 复位会截断反色,
+			// 所以选中行不再叠命中色,反色本身就是焦点提示。
+			text = highlightMatch(text, st.query, th)
+		}
+		if len(st.hits) > 0 && st.hits[st.hitIdx] == i &&
+			!strings.HasPrefix(r.text, "▸ ") && !strings.HasPrefix(r.text, "▾ ") {
+			text = "▸ " + text // 工具行已有展开箭头,搜索命中不再叠一个
+		}
+		if selected {
+			// 选中块的第一行反色(Selection 令牌优先,plain 退反色):
+			// 键盘浏览时用户要能一眼看出 Enter/Space 会作用在哪一块。
+			text = reverseStyle(th).Render(text)
 		}
 		lines = append(lines, fitHeadANSI(text, width))
 	}
@@ -266,10 +298,12 @@ func runTranscriptViewer(s *screen, src *lineSource, trans *transcript, tool *to
 		expanded: make(map[blockID]bool),
 		cursor:   -1,
 	}
+	// 工具明细是查看器打开时的快照:展开/搜索只改本地状态,不反复复制历史。
+	toolBlocks := tool.ToolBlocks()
 	rebuild := func() {
-		rows := buildTranscriptRows(trans, tool.ToolBlocks(), st.expanded, w-2)
+		rows := buildTranscriptRows(trans, toolBlocks, st.expanded, w-2)
 		st.rows = rows
-		if len(rows) > 0 && (st.cursor < 0 || st.cursor > blockID(len(rows)-1)) {
+		if len(rows) > 0 && !hasBlock(rows, st.cursor) {
 			st.cursor = rows[0].block
 		}
 	}
@@ -288,6 +322,7 @@ func runTranscriptViewer(s *screen, src *lineSource, trans *transcript, tool *to
 		st.hitIdx = 0
 		if len(st.hits) > 0 {
 			st.offset = st.hits[0]
+			st.cursor = st.rows[st.hits[0]].block // 搜到即可直接 Enter 展开
 		}
 	}
 	jump := func(d int) {
@@ -296,10 +331,11 @@ func runTranscriptViewer(s *screen, src *lineSource, trans *transcript, tool *to
 		}
 		st.hitIdx = (st.hitIdx + d + len(st.hits)) % len(st.hits)
 		st.offset = st.hits[st.hitIdx]
+		st.cursor = st.rows[st.hits[st.hitIdx]].block
 	}
 	toggle := func() {
-		for _, r := range st.rows {
-			if r.block == st.cursor {
+		for _, t := range toolBlocks {
+			if t.ID == st.cursor && len(t.Details) > 0 {
 				st.expanded[st.cursor] = !st.expanded[st.cursor]
 				rebuild()
 				return
@@ -345,9 +381,12 @@ func runTranscriptViewer(s *screen, src *lineSource, trans *transcript, tool *to
 				toggle()
 				draw()
 			case "d", "D": // #50:write/edit 块 → 全屏 diff 查看器
-				for _, t := range tool.ToolBlocks() {
+				for _, t := range toolBlocks {
 					if t.ID == st.cursor && (t.Name == "write_file" || t.Name == "edit_file") {
-						runDiffViewer(s, src, t.OldText, t.NewText)
+						if t.OldText == "" && t.NewText == "" {
+							break // 大文件快照已按内存预算丢弃,明细仍可展开
+						}
+						runDiffViewer(s, src, t.OldText, t.NewText, t.Path)
 						draw()
 						break
 					}
@@ -449,4 +488,14 @@ func rowOfBlock(rows []transcriptRow, id blockID) int {
 		}
 	}
 	return 0
+}
+
+// hasBlock 报告选中块是否还在当前行表里(展开/搜索重建后可能已消失)。
+func hasBlock(rows []transcriptRow, id blockID) bool {
+	for _, r := range rows {
+		if r.block == id {
+			return true
+		}
+	}
+	return false
 }

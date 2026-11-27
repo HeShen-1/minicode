@@ -43,7 +43,90 @@ func rowTexts(rows []transcriptRow) []string {
 	return out
 }
 
-// 搜索:大小写不敏感子串、中文可用,n/N 由 searchTranscriptRows 提供命中表(#43)。
+// #65:查看器只给真正可展开的工具块左侧箭头;行内旧箭头先剥掉,避免
+// 「▸ … ▸」双提示。没有明细的块按普通行显示。
+func TestBuildTranscriptRowsOnlyExpandableHaveArrow(t *testing.T) {
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 20)
+	editID := tr.addLine("  ✔ edit_file(greet.py) → 已编辑 · 1ms ▸", 80)
+	cmdID := tr.addLine("  ✔ bash(python3 greet.py) → exit 0 · 98ms ▸", 80)
+	emptyID := tr.addLine("  ✔ grep(x) → exit 0 · 1ms", 80)
+	tools := []toolBlockInfo{
+		{ID: editID, Name: "edit_file", Details: []string{"  └─ -helo", "     +hello"}},
+		{ID: cmdID, Name: "run_command", Details: []string{"  └─ [exit 0]", "     hello"}},
+		{ID: emptyID, Name: "grep"}, // 无明细:不进可展开集合
+	}
+
+	rows := buildTranscriptRows(tr, tools, nil, 80)
+	var editRow, cmdRow, emptyRow string
+	for _, r := range rows {
+		switch r.block {
+		case editID:
+			editRow = r.text
+		case cmdID:
+			cmdRow = r.text
+		case emptyID:
+			emptyRow = r.text
+		}
+	}
+	for name, row := range map[string]string{"edit": editRow, "cmd": cmdRow} {
+		if strings.Count(row, "▸") != 1 || !strings.HasPrefix(row, "▸ ") {
+			t.Fatalf("%s 行应只有一个前导展开箭头, got %q", name, row)
+		}
+	}
+	if strings.Contains(emptyRow, "▸") {
+		t.Fatalf("无明细的块不该有箭头, got %q", emptyRow)
+	}
+
+	rows = buildTranscriptRows(tr, tools, map[blockID]bool{editID: true}, 80)
+	joined := strings.Join(rowTexts(rows), "\n")
+	if !strings.Contains(joined, "▾") || !strings.Contains(joined, "+hello") {
+		t.Fatalf("历史编辑应可展开并显示 diff, got %q", joined)
+	}
+}
+
+// 查看器当前选中块的第一行要有可见强调(plain 用反色),键盘浏览才知道
+// Enter/Space 会作用在哪一块。
+func TestRenderTranscriptViewHighlightsSelection(t *testing.T) {
+	withTheme(t, theme.Plain())
+	st := &transcriptViewState{
+		rows: []transcriptRow{
+			{text: "first", block: 1},
+			{text: "selected", block: 2},
+			{text: "last", block: 3},
+		},
+		expanded: map[blockID]bool{},
+		cursor:   2,
+	}
+	out := renderTranscriptView(st, 60, 8, statusTheme, "")
+	var selectedLine, firstLine string
+	for _, ln := range strings.Split(out, "\n") {
+		if strings.Contains(ln, "selected") {
+			selectedLine = ln
+		}
+		if strings.Contains(ln, "first") {
+			firstLine = ln
+		}
+	}
+	if !strings.Contains(selectedLine, "\x1b[7m") {
+		t.Fatalf("选中行应有反色强调, got %q", selectedLine)
+	}
+	if strings.Contains(firstLine, "\x1b[7m") {
+		t.Fatalf("未选中行不该反色, got %q", firstLine)
+	}
+	if ansi.Strip(selectedLine) != "selected" {
+		t.Fatalf("选中行文本被破坏, got %q", ansi.Strip(selectedLine))
+	}
+}
+
+// 选中块被重建掉时,rebuild 应把 cursor 拉回现有块;hasBlock 是同一判据。
+func TestTranscriptCursorValidity(t *testing.T) {
+	rows := []transcriptRow{{text: "a", block: 4}, {text: "b", block: 9}}
+	if hasBlock(rows, 9) != true || hasBlock(rows, 5) != false {
+		t.Fatal("hasBlock 判据错误")
+	}
+}
+
 func TestSearchTranscriptRowsAndHighlight(t *testing.T) {
 	rows := []transcriptRow{
 		{text: "Hello World"},

@@ -203,6 +203,7 @@ func (r *replScreen) leaveAlt() {
 	r.trans = nil
 	if r.tool != nil {
 		r.tool.SetTranscript(nil)
+		r.tool.ResetHistory() // 转 line-mode 后旧块不再可回看
 	}
 	r.state.set(nil)
 	r.publish()
@@ -242,6 +243,9 @@ func (r *replScreen) reprintTheme(info theme.BannerInfo) {
 		if r.trans != nil {
 			r.trans.reset()
 		}
+		if r.tool != nil {
+			r.tool.ResetHistory() // transcript 已重建,旧工具明细一并丢弃
+		}
 		if r.trans != nil {
 			r.trans.writeLines(statusTheme.BannerLines(info))
 		} else {
@@ -253,6 +257,9 @@ func (r *replScreen) reprintTheme(info theme.BannerInfo) {
 	fmt.Fprint(r.scr.writer(), "\x1b[2J\x1b[H")
 	if r.trans != nil {
 		r.trans.reset()
+		if r.tool != nil {
+			r.tool.ResetHistory()
+		}
 		r.trans.writeLines(statusTheme.BannerLines(info))
 	} else {
 		statusTheme.WriteBanner(r.scr.writer(), info)

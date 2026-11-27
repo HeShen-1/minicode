@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,6 +83,199 @@ func TestToolViewWriteDiff(t *testing.T) {
 	}
 }
 
+// #65:完成工具的明细要按块 ID 留史,后面的调用不能把前面编辑的 diff
+// 顶掉;多次编辑各存各的当时快照,命令保留真实退出码与 stdout。
+func TestToolViewHistoryRetainsEachSnapshot(t *testing.T) {
+	withTheme(t, theme.Spectrum())
+	base := t.TempDir()
+	path := filepath.Join(base, "greet.py")
+	if err := os.WriteFile(path, []byte("print(\"helo\")\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 21)
+	tv := newToolView(tr, func() int { return 80 }, base)
+
+	edit1 := map[string]any{"path": "greet.py", "old_string": "helo", "new_string": "hello"}
+	tv.Start("edit_file", edit1)
+	if err := os.WriteFile(path, []byte("print(\"hello\")\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tv.Finish("edit_file", edit1, "已编辑 greet.py:替换 1 处。", false, time.Millisecond)
+
+	edit2 := map[string]any{"path": "greet.py", "old_string": "hello", "new_string": "hello!"}
+	tv.Start("edit_file", edit2)
+	if err := os.WriteFile(path, []byte("print(\"hello!\")\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tv.Finish("edit_file", edit2, "已编辑 greet.py:替换 1 处。", false, time.Millisecond)
+
+	cmd := map[string]any{"command": "python3 greet.py"}
+	out := "[exit 0]\nhello!\n"
+	tv.Start("run_command", cmd)
+	tv.Output("run_command", out)
+	tv.Finish("run_command", cmd, out, false, time.Millisecond)
+
+	blocks := tv.ToolBlocks()
+	if len(blocks) != 3 {
+		t.Fatalf("三次工具都应留史, got %d", len(blocks))
+	}
+	if blocks[0].OldText != "print(\"helo\")\n" || blocks[0].NewText != "print(\"hello\")\n" {
+		t.Fatalf("第一次编辑应保留当时快照, got old=%q new=%q", blocks[0].OldText, blocks[0].NewText)
+	}
+	if blocks[1].OldText != "print(\"hello\")\n" || blocks[1].NewText != "print(\"hello!\")\n" {
+		t.Fatalf("第二次编辑应接上一次快照, got old=%q new=%q", blocks[1].OldText, blocks[1].NewText)
+	}
+	if blocks[2].Path != "" || blocks[2].Name != "run_command" {
+		t.Fatalf("命令块信息错误: %+v", blocks[2])
+	}
+	cmdDetail := ansiStrip(strings.Join(blocks[2].Details, "\n"))
+	if !strings.Contains(cmdDetail, "[exit 0]") || !strings.Contains(cmdDetail, "hello!") {
+		t.Fatalf("命令明细应含退出码与真实 stdout, got %q", cmdDetail)
+	}
+	if !strings.Contains(ansiStrip(tr.lines[2]), "exit 0") {
+		t.Fatalf("命令完成行应显示真实退出码, got %q", ansiStrip(tr.lines[2]))
+	}
+}
+
+// 没有可展开内容(空输出/拒绝)就不进历史、不挂箭头;查看器不能给假提示。
+func TestToolViewEmptyOutputHasNoHistory(t *testing.T) {
+	withTheme(t, theme.Spectrum())
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 21)
+	tv := newToolView(tr, func() int { return 80 }, t.TempDir())
+
+	tv.Start("grep", map[string]any{"pattern": "x"})
+	tv.Finish("grep", map[string]any{"pattern": "x"}, "", false, time.Millisecond)
+	if strings.Contains(ansiStrip(tr.lines[0]), "▸") {
+		t.Fatalf("空输出不该有展开箭头, got %q", ansiStrip(tr.lines[0]))
+	}
+	if got := tv.ToolBlocks(); len(got) != 0 {
+		t.Fatalf("空输出不该进历史, got %d", len(got))
+	}
+}
+
+// 超长输出只留明细上限,避免一次工具把查看器刷爆。
+func TestToolViewLongOutputIsCapped(t *testing.T) {
+	withTheme(t, theme.Spectrum())
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 21)
+	tv := newToolView(tr, func() int { return 80 }, t.TempDir())
+
+	var out strings.Builder
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&out, "line %d\n", i)
+	}
+	tv.Start("grep", map[string]any{"pattern": "x"})
+	tv.Output("grep", out.String())
+	tv.Finish("grep", map[string]any{"pattern": "x"}, "line 0", false, time.Millisecond)
+
+	blocks := tv.ToolBlocks()
+	if len(blocks) != 1 {
+		t.Fatalf("应留一条历史, got %d", len(blocks))
+	}
+	if len(blocks[0].Details) != toolDetailMaxLines+1 {
+		t.Fatalf("明细应截到 %d 行 + 省略号, got %d", toolDetailMaxLines, len(blocks[0].Details))
+	}
+	if !strings.Contains(ansiStrip(blocks[0].Details[len(blocks[0].Details)-1]), "…") {
+		t.Fatalf("末行应是省略号, got %q", ansiStrip(blocks[0].Details[len(blocks[0].Details)-1]))
+	}
+}
+
+// 内存边界:历史条数封顶,被淘汰的旧行同时收回行尾箭头。
+func TestToolViewHistoryEvictsOldestAndDropsArrow(t *testing.T) {
+	withTheme(t, theme.Spectrum())
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 21)
+	tv := newToolView(tr, func() int { return 80 }, t.TempDir())
+
+	for i := 0; i < toolHistoryMax+3; i++ {
+		input := map[string]any{"pattern": fmt.Sprintf("p%d", i)}
+		tv.Start("grep", input)
+		tv.Output("grep", fmt.Sprintf("hit-%d\n", i))
+		tv.Finish("grep", input, fmt.Sprintf("hit-%d", i), false, time.Millisecond)
+	}
+	blocks := tv.ToolBlocks()
+	if len(blocks) != toolHistoryMax {
+		t.Fatalf("历史应封顶 %d, got %d", toolHistoryMax, len(blocks))
+	}
+	if blocks[0].Name != "grep" || !strings.Contains(ansiStrip(strings.Join(blocks[0].Details, "")), "hit-3") {
+		t.Fatalf("应淘汰最旧三条, got first=%+v", blocks[0])
+	}
+	if strings.Contains(ansiStrip(tr.lines[0]), "▸") {
+		t.Fatalf("被淘汰的旧行不该还挂箭头, got %q", ansiStrip(tr.lines[0]))
+	}
+	if !strings.Contains(ansiStrip(tr.lines[len(tr.lines)-1]), "▸") {
+		t.Fatalf("仍在历史里的新行应保留箭头, got %q", ansiStrip(tr.lines[len(tr.lines)-1]))
+	}
+}
+
+// 大文件快照超预算时丢原文保明细:查看器仍可展开,d 不再承诺全屏 diff。
+func TestToolViewHistoryDropsOversizeSnapshot(t *testing.T) {
+	withTheme(t, theme.Spectrum())
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 21)
+	tv := newToolView(tr, func() int { return 80 }, t.TempDir())
+
+	big := strings.Repeat("x", toolHistorySnapshot)
+	cur := &liveTool{id: 7, name: "edit_file", oldText: big, curText: big}
+	tv.rememberLocked(cur, "  ✔ edit_file(a.txt)", []string{"  └─ -old", "     +new"})
+	blocks := tv.ToolBlocks()
+	if len(blocks) != 1 {
+		t.Fatalf("明细应留史, got %d", len(blocks))
+	}
+	if blocks[0].OldText != "" || blocks[0].NewText != "" {
+		t.Fatal("超预算快照应丢弃,不该常驻原文")
+	}
+	if len(blocks[0].Details) == 0 {
+		t.Fatal("快照丢弃后仍应保留可展开明细")
+	}
+}
+
+// /new 或主题重印会重建 transcript:历史必须同步清空,不能指向不存在的块。
+func TestToolViewResetHistory(t *testing.T) {
+	withTheme(t, theme.Spectrum())
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 21)
+	tv := newToolView(tr, func() int { return 80 }, t.TempDir())
+	input := map[string]any{"pattern": "x"}
+	tv.Start("grep", input)
+	tv.Output("grep", "hit")
+	tv.Finish("grep", input, "hit", false, time.Millisecond)
+	if len(tv.ToolBlocks()) != 1 {
+		t.Fatal("准备条件:应有一条历史")
+	}
+	tv.ResetHistory()
+	if got := tv.ToolBlocks(); len(got) != 0 {
+		t.Fatalf("ResetHistory 后不应再有历史, got %d", len(got))
+	}
+}
+
+// 失败命令仍保留真实退出码与 stderr/stdout 供回看,但行是失败字形。
+func TestToolViewFailedCommandKeepsOutput(t *testing.T) {
+	withTheme(t, theme.Spectrum())
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 21)
+	tv := newToolView(tr, func() int { return 80 }, t.TempDir())
+	input := map[string]any{"command": "python3 greet.py"}
+	out := "[exit 2]\nTraceback\n[stderr]\nboom\n"
+	tv.Start("run_command", input)
+	tv.Output("run_command", out)
+	tv.Finish("run_command", input, out, true, time.Millisecond)
+
+	if !strings.Contains(ansiStrip(tr.lines[0]), statusTheme.ToolGlyphErr) {
+		t.Fatalf("失败命令应是失败字形, got %q", ansiStrip(tr.lines[0]))
+	}
+	blocks := tv.ToolBlocks()
+	if len(blocks) != 1 {
+		t.Fatalf("失败命令的明细也应留史, got %d", len(blocks))
+	}
+	joined := ansiStrip(strings.Join(blocks[0].Details, "\n"))
+	if !strings.Contains(joined, "[exit 2]") || !strings.Contains(joined, "boom") {
+		t.Fatalf("失败命令明细应保留真实输出, got %q", joined)
+	}
+}
+
 func TestToolViewDisabledForPlain(t *testing.T) {
 	withTheme(t, theme.Plain())
 	var buf bytes.Buffer
@@ -115,6 +309,9 @@ func TestToolViewDeniedWriteHasNoDiff(t *testing.T) {
 	}
 	if !strings.Contains(line, statusTheme.ToolGlyphErr) {
 		t.Fatalf("拒绝应显示失败字形, got %q", line)
+	}
+	if got := tv.ToolBlocks(); len(got) != 0 {
+		t.Fatalf("拒绝没有可展开明细,不该进历史, got %d", len(got))
 	}
 }
 

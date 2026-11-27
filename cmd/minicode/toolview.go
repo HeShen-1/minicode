@@ -14,11 +14,20 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+
+	"github.com/HeShen-1/minicode/internal/textcut"
 )
 
 const (
 	toolDetailMaxLines = 30 // 展开明细上限:再长就截断,不让一次工具刷满屏
 	toolSnapshotMax    = 2 << 20
+
+	// #65:查看器要回看本轮所有工具,不能只留 cur。历史按块 ID 存,
+	// 但会话可以很长:条数与字节都设上限,淘汰最旧的明细。
+	toolHistoryMax      = 64
+	toolHistoryBytes    = 8 << 20
+	toolHistorySnapshot = 512 << 10 // 单条历史快照(old+new)上限,超了只留明细
+	toolHistoryLineMax  = 4096      // 单条明细行上限,防一行 minified 内容撑爆预算
 )
 
 // toolView 持有最近一次工具行;读循环的 Ctrl-O 与 agent goroutine 的
@@ -31,6 +40,11 @@ type toolView struct {
 	mu    sync.Mutex
 	cur   *liveTool
 	tasks *taskProgressView // #49:子代理嵌套进度块(与工具行共用 tv.mu)
+
+	// #65:完成工具的明细快照(按块 ID,先进先出淘汰)。Ctrl-O 全场查看器
+	// 回看历史编辑/命令时从这里取,而不是只认 cur。
+	history   []toolBlockInfo
+	histBytes int
 }
 
 // liveTool 是一次工具执行的展示态:id 是块 ID(行号会随折行漂移,#34);
@@ -126,29 +140,40 @@ type toolBlockInfo struct {
 	Details []string // 展开明细(已截断);空 = 无明细
 	OldText string   // #50:write/edit 的 diff 两侧,供查看器 d 打开全屏
 	NewText string
+	Path    string // #65:diff 查看器按扩展名着色
+	base    string // 不加展开箭头的完成行;淘汰时用它收回行尾箭头
+	size    int    // 本条在历史预算里的近似字节数
 }
 
-// ToolBlocks 返回当前所有完成工具行的快照(#43):viewer 按 ID 找到工具块,
-// 默认收起、Enter/Space 展开。持 tv.mu 取,不暴露内部指针。
+// ToolBlocks 返回当前所有完成工具行的快照(#43,#65):viewer 按 ID 找到
+// 工具块,默认收起、Enter/Space 展开。历史明细与当前 cur 走同一份记录,
+// 旧工具不会因为下一次调用开始就失去 diff/输出。
 func (tv *toolView) ToolBlocks() []toolBlockInfo {
 	if tv == nil {
 		return nil
 	}
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
-	var out []toolBlockInfo
-	// cur 之外还有旧工具行也留在 transcript 里;它们的明细已随 collapseLocked
-	// 收起,这里只对 cur 给出可展开明细(与 Ctrl-O 的历史语义一致)。
-	if tv.cur != nil && tv.cur.duration != 0 {
-		out = append(out, toolBlockInfo{
-			ID: tv.cur.id, Name: tv.cur.name, Details: tv.detailsLocked(tv.cur),
-			OldText: tv.cur.oldText, NewText: tv.cur.curText,
-		})
+	out := make([]toolBlockInfo, 0, len(tv.history)+8)
+	for _, h := range tv.history {
+		h.Details = append([]string(nil), h.Details...) // 不把内部切片交给调用方
+		out = append(out, h)
 	}
 	if tv.tasks != nil { // #49:子代理进度块也能在 Ctrl+O 查看器里展开
 		out = append(out, tv.tasks.blocksLocked()...)
 	}
 	return out
+}
+
+// ResetHistory 丢弃工具历史(/new 清屏、主题重印会整体重建 transcript):
+// 旧块已经不在屏幕/账本里,留着只会占内存,也会让查看器指向不存在的块。
+func (tv *toolView) ResetHistory() {
+	if tv == nil {
+		return
+	}
+	tv.mu.Lock()
+	tv.history, tv.histBytes = nil, 0
+	tv.mu.Unlock()
 }
 
 // SetTranscript 改窗时整体替换 transcript 快照(#35):nil = 退出固定布局,
@@ -282,9 +307,75 @@ func (tv *toolView) Finish(name string, input map[string]any, preview string, is
 	} else {
 		tv.captureNewLocked(tv.cur)
 	}
-	line := tv.renderLocked(tv.cur)
+	// #65:明细在完成这一刻定稿(编辑的快照就是当时那份),历史与 Ctrl-O
+	// 共用同一份;只有真的有明细才挂箭头/进历史。
+	details := tv.detailsLocked(tv.cur)
+	base := statusTheme.RenderToolLine(tv.cur.name, linkToolInput(tv.cur.input), linkifyPaths(tv.cur.preview), tv.cur.isErr, tv.cur.duration) // #46
+	line := base
+	if len(details) > 0 {
+		line = statusTheme.DecorateToolRow(line, tv.cur.expanded)
+	}
 	tv.trans.updateBlock(tv.cur.id, line, tv.termWidth())
+	tv.rememberLocked(tv.cur, base, details)
 	return true
+}
+
+// rememberLocked 把完成工具的明细快照进历史(#65)。details 为空 = 没有
+// 可展开内容,不存也不挂箭头。快照按条数与字节双重封顶,淘汰最旧的块,
+// 并把被淘汰块的行尾箭头收回,避免「有箭头却打不开」。
+func (tv *toolView) rememberLocked(cur *liveTool, base string, details []string) {
+	if len(details) == 0 {
+		return
+	}
+	details = trimHistoryLines(details)
+	oldText, newText := cur.oldText, cur.curText
+	if len(oldText)+len(newText) > toolHistorySnapshot {
+		oldText, newText = "", "" // 大文件只保留截断明细,不把原文常驻内存
+	}
+	info := toolBlockInfo{
+		ID: cur.id, Name: cur.name, Details: details,
+		OldText: oldText, NewText: newText, Path: inputPath(cur.input), base: base,
+	}
+	info.size = len(base) + len(info.Path) + len(oldText) + len(newText)
+	for _, l := range details {
+		info.size += len(l)
+	}
+	tv.history = append(tv.history, info)
+	tv.histBytes += info.size
+	tv.evictLocked()
+}
+
+// trimHistoryLines 单条明细行封顶:diff/输出里的一行也可能极长,查看器
+// 本来就会按宽度截断显示,历史里没必要常驻全文。
+func trimHistoryLines(lines []string) []string {
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		if len(l) > toolHistoryLineMax {
+			l = textcut.Cut(l, toolHistoryLineMax) + "…"
+		}
+		out[i] = l
+	}
+	return out
+}
+
+func (tv *toolView) evictLocked() {
+	for len(tv.history) > toolHistoryMax {
+		tv.dropOldestLocked()
+	}
+	for tv.histBytes > toolHistoryBytes && len(tv.history) > 1 {
+		tv.dropOldestLocked()
+	}
+}
+
+func (tv *toolView) dropOldestLocked() {
+	old := tv.history[0]
+	tv.history = tv.history[1:]
+	tv.histBytes -= old.size
+	if old.base != "" && tv.trans != nil {
+		// 明细已不在,行尾箭头也必须消失;否则查看器里又是一条「有箭头
+		// 打不开」的假提示。updateBlock 在回看中只改账本,不抢屏。
+		tv.trans.updateBlock(old.ID, old.base, tv.termWidth())
+	}
 }
 
 // Toggle 展开/收起最近一次工具的输出(Ctrl-O)。
