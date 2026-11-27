@@ -104,6 +104,12 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	toolset := func(gate *permission.Gate) []tools.Tool {
 		return toolsetList(base, gate, reads, cmdRunner)
 	}
+	// #65:子代理的权限门停在启动档位,主门被 Shift+Tab 切走后两扇门档位不同。
+	// 子门的问询按子门自己的档位标注「总是允许」的范围——落授权的是子门。
+	// 行源与行通道仍和主门共用:子代理的 Ask 照旧冒泡到同一个模态。
+	askForChild := func(mode func() permission.Mode) permission.AskFunc {
+		return askDecisionFor(src, lines, mode)
+	}
 	// #64:图片附件。read_file 遇图走注入的读取器(占位文本 + image 块),
 	// @ 引用遇图由 expandAtMessage 展开成 image 块;[attachments] 配置口
 	// 非法即启动失败(配置即产品,不静默吞)。
@@ -149,7 +155,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		Base:             base,
 		Mode:             mode,
 		Rules:            rules,
-		Ask:              ask,
+		AskForGate:       askForChild,
 		Persist:          config.AppendAllowCommands,
 		Toolset:          toolset,
 		MainModelGet:     func() llm.LanguageModel { return agRef.Model }, // /model 热切跟随(评审 #2)

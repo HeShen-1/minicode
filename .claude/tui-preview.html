@@ -736,7 +736,7 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
         <td><b>权限模态</b></td>
         <td>alt-screen 底部保留区弹出确认框:↑↓ 选择、⏎ 确认、<code>y/a/N</code> 直按、<b>Esc = 拒绝</b>;默认选中「允许一次」。agent 干活时 <b>Esc = 打断本回合</b>(Ctrl-C 语义不变)。</td>
         <td>顶边嵌标题 <code>⚠ 需要确认 · 工具名</code>;命令/路径一行、原因一行、diff 最多三行(<code>+</code> ok / <code>-</code> err / 上下文 dim);选项三枚,选中反色 + 语义色;底行键位提示。default 档键位提示改为「default 档「总是允许」仅本会话生效 · Shift+Tab 切 work 可写入配置 · Esc 拒绝」(这档 <code>a</code> 只落会话授权,不写配置)。</td>
-        <td>line-mode 退回文本三段式(<code>[确认] … 原因 … [y/a/N]</code>),提示仍打印(diff 只在 alt-screen 模态展示);非 TTY 仍从 stdin 读 <code>y/a/N</code>,EOF = 拒绝(fail-safe)。</td>
+        <td>line-mode 退回文本三段式(<code>[确认] … 原因 … [y/a/N]</code>),提示仍打印(diff 只在 alt-screen 模态展示);非 TTY 仍从 stdin 读 <code>y/a/N</code>,EOF = 拒绝(fail-safe)。子代理(<code>task</code>)的确认框按子代理的启动档位标明范围(子代理不随 Shift+Tab 换档),键位提示不带切档指路;default 档按 <code>a</code> 后写「[提示] 子代理(启动档位 default):「总是允许」只对本次子代理生效,不写入配置」。</td>
       </tr>
     </table>
   </div>
