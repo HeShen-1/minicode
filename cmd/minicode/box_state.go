@@ -40,12 +40,18 @@ func (b *inputBox) SetLayout(alt *altLayout, trans *transcript, vis int) {
 	b.mu.Unlock()
 }
 
-// ResetBodyBottom 几何变更后更新缓存的滚动区底边(#65 R1):下一次 drawAlt
-// 按控件顶行算出真正底边,不会在 resize 的 region 设置之间补写一次。
-func (b *inputBox) ResetBodyBottom(bottom int) {
+// ResetBodyBottom 别处重发 DECSTBM 后同步缓存与正文账本的滚动区底边(#65 N2/N3)。
+// 只改缓存不够:控件若在重画框之前已经消失(查看器/面板退出、候选框收起),
+// drawAlt 会因 desired==cache 不再下发也不再 reflow,账本就停在收缩值,
+// 而终端已恢复整段正文——之后每轮输出都写在同一行。这里按同一几何一并 reflow,
+// 锁序仍是 inputBox.mu → transcript.mu,与 drawAlt 一致。
+func (b *inputBox) ResetBodyBottom(top, bottom int) {
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	b.bodyBottom = bottom
-	b.mu.Unlock()
+	if b.trans != nil && top > 0 && bottom >= top {
+		b.trans.reflow(b.termWidth(), top, bottom)
+	}
 }
 
 // SetBanner 记下欢迎字标占用的块(#65):横幅只在欢迎态展示,首问提交即收起。

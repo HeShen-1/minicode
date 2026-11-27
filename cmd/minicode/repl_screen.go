@@ -160,7 +160,7 @@ func (r *replScreen) resize() {
 		}
 		next := wideBodyLayout(w, h)
 		if r.bx != nil {
-			r.bx.ResetBodyBottom(next.bodyBottom())
+			r.bx.ResetBodyBottom(next.regionTop(), next.bodyBottom())
 		}
 		r.alt = &next
 		if r.trans == nil {
@@ -184,7 +184,7 @@ func (r *replScreen) resize() {
 	}
 	next := wideBodyLayout(w, h)
 	if r.bx != nil {
-		r.bx.ResetBodyBottom(next.bodyBottom())
+		r.bx.ResetBodyBottom(next.regionTop(), next.bodyBottom())
 	}
 	if !usableAlt(next.height) { // 太矮:安全退回 line-mode,transcript 保留可重放
 		r.scr.ExitAlt()
@@ -240,15 +240,15 @@ func (r *replScreen) resumeViewer() {
 	if r.src.TakeResize() || r.staleSize() {
 		r.resize()
 	}
+	if r.alt != nil && r.bx != nil {
+		// EndFullscreen 重发了 DECSTBM:先把账本底边同步回完整几何,再按
+		// 当前视图重画正文。控件已在查看器里消失时也不会停在收缩底边(#65 N3)。
+		r.bx.ResetBodyBottom(r.alt.regionTop(), r.alt.bodyBottom())
+	}
 	if r.alt != nil && r.trans != nil {
 		r.drawHeader()
 		fmt.Fprint(r.scr.writer(), at(r.alt.regionTop(), 1))
 		r.trans.repaint(r.src.Width())
-	}
-	if r.alt != nil && r.bx != nil {
-		// 查看器的 EndFullscreen 也重发了 DECSTBM;同 Ctrl-L 让缓存失效,
-		// 由 drawAlt 按控件顶行重新下发/重排(#65 N2)。
-		r.bx.ResetBodyBottom(r.alt.bodyBottom())
 	}
 	r.src.ReDrawCurrent()
 }
@@ -283,18 +283,18 @@ func (r *replScreen) redraw() {
 	r.scr.BeginFrame()
 	defer r.scr.EndFrame()
 	if r.alt != nil && r.trans != nil {
-		// 清屏归位并重置滚动区(header/footer 不随输出滚),随后按当前视图重画。
+		// 清屏归位并重置滚动区(header/footer 不随输出滚)。
 		fmt.Fprint(r.scr.writer(), r.alt.setup()+at(r.alt.regionTop(), 1))
+		// setup() 重发了 DECSTBM:先让账本底边跟随,再重画正文——控件若已在
+		// 此时消失,drawAlt 不会再补 reflow(#65 N3)。
+		if r.bx != nil {
+			r.bx.ResetBodyBottom(r.alt.regionTop(), r.alt.bodyBottom())
+		}
 		r.drawHeader()
 		r.trans.repaint(r.src.Width())
 	} else {
 		// line-mode 没有固定滚动区:整屏清空后把输入提示接回来(transcript 数据仍在)。
 		fmt.Fprint(r.scr.writer(), "\x1b[2J\x1b[H")
-	}
-	if r.alt != nil && r.bx != nil {
-		// Ctrl-L 重发了 DECSTBM,输入框缓存的收缩底边已失效;否则控件在场时
-		// drawAlt 以为几何没变、不再下发,正文与终端边界分叉(#65 N2)。
-		r.bx.ResetBodyBottom(r.alt.bodyBottom())
 	}
 	r.src.ReDrawCurrent()
 }
@@ -309,7 +309,7 @@ func (r *replScreen) reprintTheme(info theme.BannerInfo) {
 		r.scr.BeginFrame()
 		fmt.Fprint(r.scr.writer(), r.alt.setup()+at(r.alt.regionTop(), 1))
 		if r.bx != nil {
-			r.bx.ResetBodyBottom(r.alt.bodyBottom()) // setup() 重发了 DECSTBM
+			r.bx.ResetBodyBottom(r.alt.regionTop(), r.alt.bodyBottom()) // setup() 重发了 DECSTBM
 		}
 		r.drawHeader()
 		if r.trans != nil {

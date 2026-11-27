@@ -84,6 +84,58 @@ func TestRegionShrinkFirstFrameKeepsLedgerAndBox(t *testing.T) {
 	}
 }
 
+// 查看器/面板退出时让控件变高的草稿先被清掉，重画框之前只剩完整几何：
+// 恢复路径必须把账本底边一起还原，之后长输出的末行与下一问仍可见(#65 N3)。
+func TestViewerExitRestoresLedgerBottomWhenDraftGone(t *testing.T) {
+	out := &syncBuf{}
+	vt := newVT(80, 24)
+	rs, src := newScrollRepl(t, out)
+	src.SetFixedSize(80, 24)
+	rs.start()
+	src.box.SetStatusText("status-row")
+	src.DrawPromptBox()
+	src.box.Redraw(strings.Repeat("x", 100)) // 两行草稿：滚动区收缩
+	vt.feed(out.String())
+	out.Reset()
+	rs.trans.mu.Lock()
+	shrunk := rs.trans.bottom
+	rs.trans.mu.Unlock()
+	if shrunk >= rs.alt.bodyBottom() || vt.bottom+1 != shrunk {
+		t.Fatalf("草稿在场时滚动区未收缩：region=2..%d bottom=%d", vt.bottom+1, shrunk)
+	}
+
+	// 模拟 EndOverlay/候选框收起：控件状态没了，但还没重画输入框。
+	src.mu.Lock()
+	src.parser.ClearBuffer()
+	src.mu.Unlock()
+
+	rs.redraw() // Ctrl-L / resumeViewer 共用的恢复路径
+	vt.feed(out.String())
+	out.Reset()
+	rows := vt.text()
+	rs.trans.mu.Lock()
+	bottom := rs.trans.bottom
+	rs.trans.mu.Unlock()
+	if vt.bottom+1 != bottom || boxTopRow(rows) <= 0 {
+		t.Fatalf("控件消失后终端/账本/框边界不一致：region=2..%d bottom=%d boxTop=%d",
+			vt.bottom+1, bottom, boxTopRow(rows))
+	}
+	for i := 1; i <= 60; i++ {
+		rs.trans.writeLines([]string{fmt.Sprintf("第 %d 行", i)})
+	}
+	vt.feed(out.String())
+	out.Reset()
+	rows = vt.text()
+	if vt.find("第 60 行") < 0 {
+		t.Fatalf("长输出末行不可见：%q", rows[14:])
+	}
+	rs.trans.writeLines([]string{"❯ 下一问", "回答"})
+	vt.feed(out.String())
+	if vt.find("❯ 下一问") < 0 || vt.find("回答") < 0 {
+		t.Fatalf("下一问回显/回答不可见：%q", vt.text()[14:])
+	}
+}
+
 // newScrollRepl 只留 N2 需要的最小夹具：TTY REPL + 满账本 + 队列行。
 func newScrollRepl(t *testing.T, out *syncBuf) (*replScreen, *lineSource) {
 	t.Helper()
