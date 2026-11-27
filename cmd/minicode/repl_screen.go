@@ -148,16 +148,21 @@ func (r *replScreen) resize() {
 		}
 		next := wideBodyLayout(w, h)
 		r.alt = &next
-		r.scr.EnterAlt(next.regionTop(), next.bodyBottom())
 		if r.trans == nil {
 			r.trans = newTranscript(r.scr.writer(), next.regionTop(), next.bodyBottom())
 			r.trans.SetFrame(r.scr)
 		}
 		r.trans.reflow(w, next.regionTop(), next.bodyBottom())
+		r.scr.BeginFrame()
+		r.scr.EnterAlt(next.regionTop(), next.bodyBottom())
+		fmt.Fprint(r.scr.writer(), next.setup())
+		// publish 会经 SetTranscript 补画工具行:必须在几何/滚动区就位之后、
+		// 且在同一帧里,否则旧几何的补画会漏到新滚动区设置之前(#65)。
 		r.publish()
 		fmt.Fprint(r.scr.writer(), at(next.regionTop(), 1))
 		r.drawHeader()
 		r.trans.repaint(w)
+		r.scr.EndFrame()
 		r.src.ReDrawCurrent()
 		return
 	}
@@ -173,11 +178,12 @@ func (r *replScreen) resize() {
 	if r.trans != nil {
 		r.trans.reflow(w, next.regionTop(), next.bodyBottom())
 	}
-	r.publish()
 	r.scr.BeginFrame()
 	// 更新查看器退出后要恢复的滚动区几何(EnterAlt 在 alt 内幂等,不写字节)。
 	r.scr.EnterAlt(next.regionTop(), next.bodyBottom())
 	fmt.Fprint(r.scr.writer(), next.setup())
+	// publish 里的 SetTranscript 会补画工具行:必须在新几何/滚动区之后、同一帧内。
+	r.publish()
 	r.drawHeader()
 	if r.trans != nil {
 		r.trans.repaint(w) // 保留回看锚点,不跳底
