@@ -40,6 +40,14 @@ func (b *inputBox) SetLayout(alt *altLayout, trans *transcript, vis int) {
 	b.mu.Unlock()
 }
 
+// ResetBodyBottom 几何变更后更新缓存的滚动区底边(#65 R1):下一次 drawAlt
+// 按控件顶行算出真正底边,不会在 resize 的 region 设置之间补写一次。
+func (b *inputBox) ResetBodyBottom(bottom int) {
+	b.mu.Lock()
+	b.bodyBottom = bottom
+	b.mu.Unlock()
+}
+
 // SetBanner 记下欢迎字标占用的块(#65):横幅只在欢迎态展示,首问提交即收起。
 func (b *inputBox) SetBanner(ids []blockID) {
 	b.mu.Lock()
@@ -92,8 +100,9 @@ type inputBox struct {
 	alt       *altLayout
 	topRow    int         // alt 模式下框顶的绝对行号(1 基)
 	drawnTop  int         // 最近一次实际画到的最顶行(#65):收起时据此清理/还原正文
-	trans     *transcript // 下一段输出该落的行(alt 模式)
-	bannerIDs []blockID   // #65 欢迎字标块;首问提交后收起
+	trans      *transcript // 下一段输出该落的行(alt 模式)
+	bannerIDs  []blockID   // #65 欢迎字标块;首问提交后收起
+	bodyBottom int         // 当前实际下发的滚动区下边界(#65 控件占正文时收缩)
 	frame     *screen     // 单一输出管线的帧同步(#37);回看整屏重绘时加帧
 	draftOn   bool        // 底部是否已有预打字草稿行(#38)
 	busy      bool        // agent 忙(#42):原驱动框底键位行切打断键;键位行已移除,字段保留供状态查询
@@ -523,6 +532,23 @@ func (b *inputBox) drawAlt(rows []string, curRow, curCol int) {
 		}
 		if curRow < 0 {
 			curRow = 0
+		}
+	}
+	// 控件顶行落进正文区(队列行/多行草稿/菜单/模态)时把滚动区收缩到
+	// 顶行之上,并让 transcript 按新底边重折——这样流式追加、repaint、
+	// 回看都碰不到控件行(#65)。控件收回紧凑态时恢复原底边。
+	if b.trans != nil && b.alt != nil {
+		desired := b.alt.bodyBottom()
+		if top <= desired {
+			desired = top - 1
+		}
+		if desired < b.alt.regionTop() {
+			desired = b.alt.regionTop()
+		}
+		if b.bodyBottom != desired {
+			fmt.Fprintf(b.out, "\x1b[%d;%dr", b.alt.regionTop(), desired)
+			b.trans.reflow(b.termWidth(), b.alt.regionTop(), desired)
+			b.bodyBottom = desired
 		}
 	}
 	// 先还原正文:窗口从扩展态收起(顶行号变大)时,被盖住的行按账本重画。

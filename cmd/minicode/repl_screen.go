@@ -159,6 +159,9 @@ func (r *replScreen) resize() {
 			return
 		}
 		next := wideBodyLayout(w, h)
+		if r.bx != nil {
+			r.bx.ResetBodyBottom(next.bodyBottom())
+		}
 		r.alt = &next
 		if r.trans == nil {
 			r.trans = newTranscript(r.scr.writer(), next.regionTop(), next.bodyBottom())
@@ -180,6 +183,9 @@ func (r *replScreen) resize() {
 		return
 	}
 	next := wideBodyLayout(w, h)
+	if r.bx != nil {
+		r.bx.ResetBodyBottom(next.bodyBottom())
+	}
 	if !usableAlt(next.height) { // 太矮:安全退回 line-mode,transcript 保留可重放
 		r.scr.ExitAlt()
 		r.alt = nil
@@ -195,12 +201,16 @@ func (r *replScreen) resize() {
 	// 更新查看器退出后要恢复的滚动区几何(EnterAlt 在 alt 内幂等,不写字节)。
 	r.scr.EnterAlt(next.regionTop(), next.bodyBottom())
 	fmt.Fprint(r.scr.writer(), next.setup())
-	// publish 里的 SetTranscript 会补画工具行:必须在新几何/滚动区之后、同一帧内。
-	r.publish()
 	r.drawHeader()
 	if r.trans != nil {
 		r.trans.repaint(w) // 保留回看锚点,不跳底
 	}
+	// publish 最后画:SetTranscript 补工具行、SetLayout 重画挂起的模态,
+	// 排在正文 repaint 之后才不会被正文抹掉(#65 R3b)。
+	r.publish()
+	// alt→alt 缩放时模态仍在场但 SetLayout 的形态没变,不会重画;显式补一次,
+	// 否则问询还挂着而命令/标题/选择全被清掉(#65 R3b)。
+	r.src.RefreshPermission()
 	r.scr.EndFrame()
 	r.src.ReDrawCurrent() // 输入框按新宽/新高度重画(缓冲/光标不变)
 }
@@ -296,7 +306,11 @@ func (r *replScreen) reprintTheme(info theme.BannerInfo) {
 			r.tool.ResetHistory() // transcript 已重建,旧工具明细一并丢弃
 		}
 		if r.trans != nil {
-			r.trans.writeLines(statusTheme.BannerLines(info))
+			banner := statusTheme.BannerLines(info)
+			r.trans.writeLines(banner)
+			if r.bx != nil {
+				r.bx.SetBanner(r.trans.lastIDs(len(banner))) // 重印后下一问仍要收起字标(#65 R5)
+			}
 		} else {
 			statusTheme.WriteBanner(r.scr.writer(), info)
 		}
@@ -309,7 +323,11 @@ func (r *replScreen) reprintTheme(info theme.BannerInfo) {
 		if r.tool != nil {
 			r.tool.ResetHistory()
 		}
-		r.trans.writeLines(statusTheme.BannerLines(info))
+		banner := statusTheme.BannerLines(info)
+		r.trans.writeLines(banner)
+		if r.bx != nil {
+			r.bx.SetBanner(r.trans.lastIDs(len(banner))) // line-mode 重印也一样
+		}
 	} else {
 		statusTheme.WriteBanner(r.scr.writer(), info)
 	}
