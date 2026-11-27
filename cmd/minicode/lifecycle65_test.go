@@ -241,13 +241,21 @@ func TestAskDecisionNotifiesPermissionObserver(t *testing.T) {
 		t.Fatalf("批准后工具行回到运行中, got %q", line)
 	}
 
-	// 子代理的问询(工具名不是当前工具):通知到了,但主工具行不动
+	// 子代理里冒泡上来的问询:task 那一行同样写「等待确认」;子代理的命令被拒
+	// 不等于 task 被拒——它继续跑,那一行不留未执行态。
 	tv.Finish("run_command", map[string]any{"command": "ls"}, "a.txt", false, time.Millisecond)
 	tv.Start("task", map[string]any{"prompt": "sub"})
 	tv.PermissionAsked(permission.Request{Tool: "run_command", Action: permission.ActionExecute, Command: "ls"})
+	if line := lastLine(f.tr); !strings.Contains(line, "等待确认") {
+		t.Fatalf("子代理等授权时 task 行也应写等待确认, got %q", line)
+	}
 	tv.PermissionResolved(false)
-	if line := lastLine(f.tr); strings.Contains(line, "等待确认") || strings.Contains(line, "✖") {
-		t.Fatalf("子代理的问询不该改写 task 行, got %q", line)
+	if line := lastLine(f.tr); !strings.Contains(line, "运行中…") || strings.Contains(line, "✖") {
+		t.Fatalf("子代理的命令被拒后 task 应回到运行中, got %q", line)
+	}
+	tv.Finish("task", map[string]any{"prompt": "sub"}, "子代理完成", false, time.Second)
+	if line := strings.TrimSpace(lastLine(f.tr)); !strings.HasPrefix(line, "✔") {
+		t.Fatalf("task 行应收口为完成, got %q", line)
 	}
 }
 

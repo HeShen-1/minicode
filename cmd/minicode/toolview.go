@@ -46,6 +46,7 @@ type liveTool struct {
 	duration  time.Duration // 0 = 运行中
 	expanded  bool
 	awaiting  bool          // #65:停在权限问询上(等人授权,尚未执行)
+	awaitTool string        // #65:挂起的问询属于哪个工具(子代理冒泡上来的是它调的工具,不是 task)
 	denied    bool          // #65:未执行(人工拒绝 / 权限规则拒绝)
 	waited    time.Duration // #65:等用户授权的累计时长(不计入耗时)
 	waitStart time.Time     // 本次问询挂起的时刻
