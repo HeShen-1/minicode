@@ -23,7 +23,7 @@ func (b *inputBox) Draft(buffer string, cursor int) bool {
 		b.frame.BeginFrame()
 		defer b.frame.EndFrame()
 	}
-	row := b.alt.regionBottom() + 1
+	row := b.alt.bodyBottom() + 1 // #65:紧凑底栏首行,不压正文
 	prompt := displayPrompt(b.th)
 	width := b.termWidth() - 1
 	text := fitHead(prompt+buffer, width)
@@ -50,38 +50,47 @@ func (b *inputBox) Draft(buffer string, cursor int) bool {
 
 // ShowQueue 底部保留区的队列预览(#44C):最多 2 条 + "+N";选中项 ▸ 标记。
 // 空队列清掉该行。仅 alt-screen 有此行,line-mode no-op。
-// 状态存进 queueItems/queueSel(锁内),框常驻时随框重画(见 drawAlt)。
+//
+// #65:队列位置不再由本函数硬编码(旧实现写 regionBottom()+2 落进正文,
+// drawAlt 又画在 bodyBottom()+2 的输入行上)。状态存进 queueItems/queueSel
+// 后走同一条 draw → drawAlt 路径排版:队列独占框下方一行,顶行随之上移,
+// 编辑行不被覆盖;清队列时框回到 4 行,被盖住的正文按账本还原。
 func (b *inputBox) ShowQueue(items []string, sel int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.alt == nil {
 		return
 	}
-	row := b.alt.regionBottom() + 2
 	if len(items) == 0 {
 		b.queueItems, b.queueSel, b.queueOn = nil, 0, false
-		fmt.Fprint(b.out, clearRow(row))
-		return
+	} else {
+		b.queueItems = append([]string(nil), items...)
+		b.queueSel, b.queueOn = sel, true
 	}
-	b.queueItems, b.queueSel, b.queueOn = append([]string(nil), items...), sel, true
-	text := b.queueText()
-	fmt.Fprint(b.out, clearRow(row)+at(row, 1)+fitHeadANSI(text, b.termWidth()-1))
+	if b.frame != nil {
+		b.frame.BeginFrame()
+		defer b.frame.EndFrame()
+	}
+	b.draw(b.lastBuffer, b.lastCursor)
 }
 
-// queueText 队列预览行文本(调用方持锁):最多 2 条 + "+N",选中项 ▸ 标记。
+// queueText 队列预览行文本(调用方持锁):先把语义说清——已排队、本轮结束后
+// 按序发送(#65,以前只有一个「队列」)——再列最多 2 条 + "+N";选中项 ▸
+// 标记(↑↓ 移动,Del 删除)。80 列下整行放得下。
 func (b *inputBox) queueText() string {
+	head := queueNote(len(b.queueItems))
 	parts := make([]string, 0, 3)
 	for i := 0; i < len(b.queueItems) && i < 2; i++ {
 		mark := " "
 		if i == b.queueSel {
 			mark = "▸"
 		}
-		parts = append(parts, fmt.Sprintf("%s[%d] %s", mark, i+1, fitHead(b.queueItems[i], 20)))
+		parts = append(parts, fmt.Sprintf("%s[%d] %s", mark, i+1, fitHead(b.queueItems[i], 16)))
 	}
 	if len(b.queueItems) > 2 {
 		parts = append(parts, fmt.Sprintf("+%d", len(b.queueItems)-2))
 	}
-	return fitHeadANSI("队列 "+strings.Join(parts, "  "), b.termWidth()-1)
+	return fitHeadANSI(head+"  "+strings.Join(parts, "  "), b.termWidth()-1)
 }
 
 // ClearDraft 收掉预打字草稿行(回合结束时;缓冲本身不动)。
@@ -91,6 +100,6 @@ func (b *inputBox) ClearDraft() {
 	if b.alt == nil || !b.draftOn {
 		return
 	}
-	fmt.Fprint(b.out, clearRow(b.alt.regionBottom()+1))
+	fmt.Fprint(b.out, clearRow(b.alt.bodyBottom()+1))
 	b.draftOn = false
 }

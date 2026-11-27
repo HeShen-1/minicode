@@ -210,7 +210,7 @@ func TestAskDecisionAlwaysSessionOnlyInDefault(t *testing.T) {
 	})
 }
 
-// TTY 模态路径(default 档):按 a → 模态提示行含「仅本会话生效」,落槌为总是允许
+// TTY 模态路径(default 档):按 a → 模态选项标「仅本会话」,落槌为总是允许
 // (会话 grant,Gate 在这档不持久化),transcript 出口多一行 [提示]。模态走
 // OpenPermission,需 box.alt 在场。
 func TestAskPermissionDefaultAModalHint(t *testing.T) {
@@ -231,8 +231,10 @@ func TestAskPermissionDefaultAModalHint(t *testing.T) {
 		got <- permDecision{allow: a, always: al}
 	}()
 	waitFor(t, "权限问询挂起", src.permissionPending)
-	if !strings.Contains(out.String(), "仅本会话生效") {
-		t.Fatalf("default 档模态提示缺失: %q", ansiStrip(out.String()))
+	// #65:范围标在选项上(default 档只落会话授权);键位提示仍完整可见。
+	modal := ansiStrip(out.String())
+	if !strings.Contains(modal, "总是允许 · 仅本会话") || !strings.Contains(modal, "y/a/N 直按") {
+		t.Fatalf("default 档模态应标明「总是允许」仅本会话且键位提示完整: %q", modal)
 	}
 	src.dispatch([]inputEvent{{Kind: evKey, Text: "a"}})
 	select {
