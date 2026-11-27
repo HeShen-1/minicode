@@ -111,6 +111,9 @@ func (c replChrome) flushText() {
 // 挂起/落槌时让当前工具行换状态。permissionObserver 接口定义在
 // toolview_lifecycle.go。
 func (c replChrome) PermissionAsked(req permission.Request) {
+	if c.busy != nil {
+		c.busy.Stop() // 问询挂起期间不让转轮转:line-mode 下它每帧清行,会把文本问句的「允许吗?」盖掉
+	}
 	if c.clock != nil {
 		c.clock.since.Store(time.Now().UnixNano())
 	}

@@ -10,6 +10,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -870,5 +871,75 @@ func TestToolLineStatesRaceWithTranscriptWriters(t *testing.T) {
 	tv.mu.Unlock()
 	if stale {
 		t.Fatal("并发之后工具不应停在等待确认 / 未收口的状态")
+	}
+}
+
+// line-mode(无固定布局)的两处让位:问询挂起时转轮停转(它每帧清行,会把文本
+// 问句的「允许吗?」盖掉);用户在光标行预打字时转轮不画(裸回显就在那一行)。
+func TestLineModeSpinnerYieldsToPromptAndTyping(t *testing.T) {
+	var out syncBuf
+	busy := newBusySpinner(&out, true)
+	chrome := replChrome{w: &out, busy: busy, clock: &permClock{}}
+	busy.Start()
+	chrome.PermissionAsked(permission.Request{Tool: "run_command"})
+	busy.mu.Lock()
+	on := busy.on
+	busy.mu.Unlock()
+	if on {
+		t.Fatal("问询挂起时 line-mode 转轮应停转")
+	}
+	out.Reset()
+	time.Sleep(250 * time.Millisecond) // 超过一个转轮周期
+	if ansiStrip(out.String()) != "" {
+		t.Fatalf("问询挂起期间转轮不该再写任何帧, got %q", out.String())
+	}
+
+	var typed atomic.Bool // 转轮 goroutine 会并发读(生产里读的是持锁的输入缓冲)
+	busy.hold = typed.Load
+	busy.Start()
+	waitFor(t, "转轮写出帧", func() bool { return strings.Contains(out.String(), "思考中") })
+	typed.Store(true) // 用户在光标行预打字
+	out.Reset()
+	time.Sleep(250 * time.Millisecond)
+	if strings.Contains(out.String(), "\x1b[2K") {
+		t.Fatalf("预打字期间转轮不该清行盖掉回显, got %q", out.String())
+	}
+	typed.Store(false)
+	waitFor(t, "预打字清空后转轮恢复", func() bool { return strings.Contains(out.String(), "思考中") })
+	busy.Stop()
+}
+
+// 无框主题 / 矮屏(line-mode,没有队列行):忙时回车后另起一行留一句状态,发送
+// 时留一行「提示符 + 原文」——排队语义同样可见,回答挨着它的问题。
+func TestLineModeQueueStatusAndEcho(t *testing.T) {
+	withTheme(t, theme.Paperwhite())
+	var out syncBuf
+	src := &lineSource{out: &out, parser: newInputParser()}
+	src.history = newPromptHistory()
+	src.SetRunning(true)
+	src.dispatch([]inputEvent{{Kind: evLine, Text: "later question"}})
+	if got := ansiStrip(out.String()); !strings.Contains(got, "已排队 1 条 · 本轮结束后按序发送") {
+		t.Fatalf("line-mode 入队后应留一句状态, got %q", got)
+	}
+	if strings.Contains(ansiStrip(out.String()), "▏ later question") {
+		t.Fatal("入队时不回显成提问行")
+	}
+	src.dispatch([]inputEvent{{Kind: evLine, Text: "second one"}})
+	if got := ansiStrip(out.String()); !strings.Contains(got, "已排队 2 条 · 本轮结束后按序发送") {
+		t.Fatalf("第二条入队后状态应更新, got %q", got)
+	}
+	src.SetRunning(false)
+	out.Reset()
+	first, _ := src.DrainQueue()
+	src.EchoQueued(first)
+	second, _ := src.DrainQueue()
+	src.EchoQueued(second)
+	src.EchoQueued("   ") // 空行入队:发送时不回显
+	got := ansiStrip(out.String())
+	if strings.Count(got, "▏ later question") != 1 || strings.Count(got, "▏ second one") != 1 {
+		t.Fatalf("发送时应各留一行提问(提示符字形 + 原文), got %q", got)
+	}
+	if strings.Index(got, "▏ later question") > strings.Index(got, "▏ second one") {
+		t.Fatalf("按入队顺序回显, got %q", got)
 	}
 }
