@@ -445,6 +445,10 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 					select {
 					case <-src.Scrollbacks(): // `[`:全文已灌回主屏,别再补画固定布局
 						rs.leaveAlt()
+						// 查看器开着时的缩放通知可能还有一枚挂着;不取走的话主循环
+						// 下一轮就按它重进固定布局,把刚灌回 scrollback 的正文再画一遍。
+						// 之后真正的新缩放仍照常重进(既有行为)。
+						src.TakeResize()
 					default:
 						rs.resumeViewer()
 					}
