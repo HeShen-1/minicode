@@ -196,6 +196,14 @@ func TestPrettyToolLine(t *testing.T) {
 	if strings.Contains(line, "map[") || strings.Contains(line, "[exit 0]") || strings.Contains(line, "\\n") {
 		t.Fatalf("命令行不该残留 map 与转义: %q", line)
 	}
+	// #65 组合:退出码之后的首条真实输出要进完成行,不能只留模型转述。
+	if !strings.Contains(line, "commit abc") {
+		t.Fatalf("完成行应带真实输出短预览: %q", line)
+	}
+	empty := ansi.Strip(sp.RenderToolLine("run_command", map[string]any{"command": "true"}, "[exit 0]\n", false, time.Millisecond))
+	if !strings.Contains(empty, "exit 0") || strings.Contains(empty, "· ·") {
+		t.Fatalf("空输出不应拼出悬空预览: %q", empty)
+	}
 	// plain 仍走历史 map 格式(字节契约见 TestPlainRendersHistoricalOutputByteForByte)。
 	if got := ansi.Strip(Plain().RenderToolLine("run_command", map[string]any{"command": "ls"}, "[exit 0]", false, time.Millisecond)); !strings.Contains(got, "map[command:ls]") {
 		t.Fatalf("plain 工具行格式被改: %q", got)

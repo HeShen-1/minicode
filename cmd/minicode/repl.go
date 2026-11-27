@@ -442,7 +442,12 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			case <-src.Viewers(): // #43:空闲 Ctrl-O 全场 transcript 查看器
 				if rs.inAlt() {
 					runTranscriptViewer(scr, src, rs.trans, rs.tool)
-					rs.resumeViewer()
+					select {
+					case <-src.Scrollbacks(): // `[`:全文已灌回主屏,别再补画固定布局
+						rs.leaveAlt()
+					default:
+						rs.resumeViewer()
+					}
 				}
 				continue
 			case <-src.Scrollbacks(): // #43:[ 之后会话转 line-mode

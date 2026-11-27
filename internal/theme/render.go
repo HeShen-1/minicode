@@ -182,7 +182,7 @@ func prettyTool(name string, input map[string]any, preview string) (string, stri
 	case "run_command":
 		shown = "bash"
 		if c, ok := input["command"].(string); ok && c != "" {
-			return shown, c, firstLine(preview)
+			return shown, c, commandPreview(preview)
 		}
 	case "read_file", "write_file", "edit_file":
 		if p, ok := input["path"].(string); ok && p != "" {
@@ -211,6 +211,25 @@ func firstLine(s string) string {
 		return strings.Trim(s, "[]")
 	}
 	return s
+}
+
+// commandPreview 命令结果预览(#65 组合):首行 "[exit N]" 只是状态,真实输出
+// 在后面。完成行若只画退出码,用户看到的「hello」只是模型的转述,不是电脑
+// 实际说的话——把首条非空输出行接到状态后面(至多 60 字,上游已截断),
+// 让结果行自带真实短预览;空输出/拒绝文案维持原样。只影响非 plain 主题的
+// TTY 路径,plain/管道字节契约不动。
+func commandPreview(preview string) string {
+	head, tail, ok := strings.Cut(preview, "\n")
+	if !ok {
+		return firstLine(preview)
+	}
+	head = strings.Trim(head, "[]")
+	for _, line := range strings.Split(tail, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			return head + " · " + line
+		}
+	}
+	return head
 }
 
 // formatDuration 进度行耗时文案:<1ms 对瞬时工具,毫秒/秒两级足够扫读。
