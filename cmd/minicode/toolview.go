@@ -369,6 +369,10 @@ func (tv *toolView) Finish(name string, input map[string]any, preview string, is
 	if duration -= tv.cur.waited; duration < 0 {
 		duration = 0
 	}
+	// 完成即终结任何挂起的问询状态:并发下 PermissionAsked 可能落在
+	// PermissionResolved 之后、Finish 之前,不在这里清掉就会永远停在
+	// 「等待确认」(#65 并发不变量)。
+	tv.cur.awaiting, tv.cur.waitStart = false, time.Time{}
 	tv.cur.preview, tv.cur.duration = preview, duration
 	denied := tv.cur.denied || isDenial(preview) // 未执行:拒绝必须显示失败态,不能伪装成功
 	failed := isErr || denied || commandFailed(name, preview)
