@@ -364,10 +364,11 @@ func TestQueueOwnRowFinalFrame65(t *testing.T) {
 	buf.Reset()
 	qRow := b.topRow + 3 // 框顶/内容/底边之后的独立队列行
 	inputRow := b.topRow + 1
-	if !strings.Contains(term.line(qRow), "队列") {
+	// #65 状态支把行首改成「已排队 N 条 · 本轮结束后按序发送」,语义未变。
+	if !strings.Contains(term.line(qRow), "已排队") {
 		t.Fatalf("队列应在独占行 %d: %q", qRow, term.line(qRow))
 	}
-	if strings.Contains(term.line(inputRow), "队列") {
+	if strings.Contains(term.line(inputRow), "已排队") {
 		t.Fatalf("队列不得覆盖输入编辑行 %d: %q", inputRow, term.line(inputRow))
 	}
 	// 忙时继续打字:编辑行更新,队列仍在独占行。
@@ -377,7 +378,7 @@ func TestQueueOwnRowFinalFrame65(t *testing.T) {
 	if !strings.Contains(term.line(inputRow), "继续编辑") {
 		t.Fatalf("继续打字应可见于编辑行: %q", term.line(inputRow))
 	}
-	if !strings.Contains(term.line(qRow), "队列") {
+	if !strings.Contains(term.line(qRow), "已排队") {
 		t.Fatalf("打字后队列行应仍在: %q", term.line(qRow))
 	}
 	// 移除队列:框回到 4 行,被临时盖住的正文逐行复原。

@@ -109,8 +109,10 @@ type inputBox struct {
 	permReq       permission.Request
 	permReason    string
 	permWasActive bool
-	// permSessionOnlyAlways:当前档位不持久化「总是允许」(default),模态提示改写。
-	permSessionOnlyAlways bool
+	// permScope / permInDefault:「总是允许」的生效范围与「当前是 default 档」
+	// (#65),模态的选项与键位提示据此措辞;开模态/换档时刷新。
+	permScope     permission.GrantScope
+	permInDefault bool
 }
 
 func newInputBox(out io.Writer, width func() int) *inputBox {

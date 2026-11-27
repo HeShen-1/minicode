@@ -2,6 +2,8 @@
 // 不落盘(崩溃即弃)。非 TTY 管道从不构造队列,逐行照读行为不变。
 package main
 
+import "strings"
+
 // messageQueue 是「忙时 Enter 入队、回合结束按序消费」的队列。
 type messageQueue struct {
 	items []string
@@ -135,4 +137,13 @@ func (s *lineSource) ClearQueue() {
 	if s.box != nil {
 		s.box.ShowQueue(nil, 0)
 	}
+}
+
+// EchoQueued #65:排队消息真正发出去时按普通提交的形态回显(只在固定布局;
+// line-mode 没有常驻框,维持不回显的历史行为)。由主循环消费队头时调用。
+func (s *lineSource) EchoQueued(text string) {
+	if strings.TrimSpace(text) == "" || s.box == nil || !s.box.InAlt() {
+		return // 空行入队(忙时直接按 Enter):发送时不回显,与空闲时一致
+	}
+	s.box.Echo(text)
 }

@@ -105,6 +105,9 @@ func (r *replScreen) publish() {
 	// #65:工作态顶栏已显示目录/模型,底栏状态行不再重复这两段。
 	// 只在 TTY + alt 置位,line-mode / 管道零字节变化。
 	SetIdentityInHeader(r.alt != nil)
+	if r.trans != nil { // #65:固定布局下追加按账本定位,line-mode 沿光标
+		r.trans.setAnchored(r.alt != nil)
+	}
 	if r.bx != nil {
 		vis := r.src.Height()
 		if r.alt != nil {
@@ -224,6 +227,9 @@ func (r *replScreen) leaveAlt() {
 	}
 	r.scr.ForceExitAlt()
 	r.alt = nil
+	if r.trans != nil { // 还有人持着它的 writer(本轮出口快照):此后沿光标写
+		r.trans.setAnchored(false)
+	}
 	r.trans = nil
 	if r.tool != nil {
 		r.tool.SetTranscript(nil)

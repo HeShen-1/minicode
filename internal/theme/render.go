@@ -124,6 +124,43 @@ func (t Theme) RenderToolRunning(name string, input map[string]any) string {
 	return strings.TrimRight(line, " ·")
 }
 
+// RenderToolWaiting 等待确认的工具行(#65):工具停在权限问询上,命令还没有
+// 执行。字形沿用运行字形(工具确实已经开始),文案换成「等待确认」——授权
+// 模态开着的那一行不能写「运行中」。只给 alt-screen 非 plain 主题用。
+func (t Theme) RenderToolWaiting(name string, input map[string]any) string {
+	shownName, shownInput, _ := prettyTool(name, input, "")
+	status := t.ToolGlyphRun
+	if status == "" {
+		status = "…"
+	}
+	line := strings.NewReplacer(
+		"{name}", styleOf(t.ToolColor(name)).Render(shownName),
+		"{input}", styleOf(t.Colors.Dim).Render(shownInput),
+		"{preview}", styleOf(t.Colors.Dim).Render("等待确认(尚未执行)…"),
+		"{status}", styleOf(t.Colors.Warn).Render(status),
+		"{duration}", "",
+	).Replace(t.ToolLine)
+	return strings.TrimRight(line, " ·")
+}
+
+// RenderToolDenied 未执行的工具行(#65):人工拒绝或权限规则拒绝,命令根本
+// 没有跑。沿用失败字形(绝不伪装成功),改用 Warn 色与「执行了但失败」区分,
+// 并且不显示耗时——那段时间是在等人做决定。
+func (t Theme) RenderToolDenied(name string, input map[string]any, preview string) string {
+	shownName, shownInput, shownPreview := name, fmt.Sprintf("%v", input), strconv.Quote(preview)
+	if t.Name != "plain" {
+		shownName, shownInput, shownPreview = prettyTool(name, input, preview)
+	}
+	line := strings.NewReplacer(
+		"{name}", styleOf(t.ToolColor(name)).Render(shownName),
+		"{input}", styleOf(t.Colors.Dim).Render(shownInput),
+		"{preview}", styleOf(t.Colors.Dim).Render(shownPreview),
+		"{status}", styleOf(t.Colors.Warn).Render(t.ToolGlyphErr),
+		"{duration}", "",
+	).Replace(t.ToolLine)
+	return strings.TrimRight(line, " ·") // 未执行没有耗时:收掉模板尾部的悬空分隔符
+}
+
 // DecorateToolRow 完成行尾加展开提示(v3):▸ 可展开 / ▾ 已展开。
 // plain 返回原行(字节契约不动)。
 func (t Theme) DecorateToolRow(line string, open bool) string {

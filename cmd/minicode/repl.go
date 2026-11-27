@@ -48,8 +48,9 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	if err != nil {
 		return fmt.Errorf("permissions 配置: %w", err)
 	}
-	var gate *permission.Gate                 // 先声明:ask 闭包要读 gate.Mode(),声明后才能被引用
-	ask := askDecision(src, lines, gate.Mode) // TTY 走模态;管道/评测读行,EOF = 拒绝;default 档 a 只记会话并打提示
+	var gate *permission.Gate // 先声明:问询端要读 gate 的档位,构造后才能被引用
+	// #65:必须经 lateGateMode(调用时才读门),不能写 gate.Mode 方法值——原因见其注释。
+	ask := askDecision(src, lines, lateGateMode(&gate)) // TTY 走模态;管道/评测读行,EOF = 拒绝
 	gate = permission.NewGate(mode, rules, ask, config.AppendAllowCommands)
 	// read-before-edit 登记簿(#20):活会话由 read_file 喂,resume 时从
 	// 事件流继承(feedReads);edit_file 动手前查同一本簿。
@@ -62,6 +63,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	toolView := newToolView(nil, src.Width, base)
 	toolView.SetTaskProgress(uiCfg.TaskProgress) // #49:[ui].task_progress
 	chrome := &replChrome{w: dynamicWriter{get: rs.out}, tool: toolView}
+	src.permObs = chrome // #65:权限问询挂起/落槌 → 工具行换状态
 	flow := &turnFlow{}
 	chrome.flow = flow
 	rs.tool = toolView
@@ -178,7 +180,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		Tools:         reg,
 		MaxTurns:      agentCfg.MaxTurns,                              // [agent].max_turns:缺省 0 = 不限轮;正数 = 到顶后收尾轮总结
 		LoopDetection: agentCfg.LoopDetection,                         // #61:重复工具调用检测,缺省开
-		Out:           dynamicWriter{get: rs.out},                     // 状态/中断文案进 transcript 块(#38),不直写 stdout
+		Out:           progressOut{chrome: chrome, get: rs.out},       // 状态/中断文案进 transcript 块(#38);进度前先冲出正文(#65)
 		Events:        rec,                                            // agent loop 的 turn/message 事件走同一记录器
 		TurnCompactor: turnCompactorFor(agentCfg.TurnCompaction, rec), // #62:轮边界压缩;false 时为 nil
 		Opts:          config.GenerateOpts(),                          // #18 + #33:[effort] 键/env 兜底;nil = thinking 关
@@ -368,6 +370,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			line, bgPending, injected = bgPending, "", true
 		} else if pending != "" { // #44C:回合结束自动取队头作为下一问,跳过等输入
 			line, pending = pending, ""
+			src.EchoQueued(line) // #65:发出去的这一刻才回显(入队时不回显,免得排在上一问的回答中间)
 		} else {
 			// 回到等输入态只从这一个出口重绘(Review #12/#13)。框形态(#31)
 			// 走 DrawPromptBox(自带主题快照与光标控制,写经单一 Screen,#37);
@@ -549,7 +552,9 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		rec.Message(userMsg) // IR 消息原样内嵌进事件行
 
 		// 对话边界压缩:动手前先瘦身(切点安全,见 history.MaybeCompact)
-		history.MaybeCompact(context.Background(), ag.Model, &messages, scr.writer(), rec) // /model 热切跟随(评审 #2)
+		// 压缩提示走 transcript 的动态出口(#65):直写屏幕会顺着光标落进输入框,
+		// 下一次框重画就没了,回看里也找不到。非 TTY 的出口仍是屏幕,字节不变。
+		history.MaybeCompact(context.Background(), ag.Model, &messages, rs.dynamicOut(), rec) // /model 热切跟随(评审 #2)
 		// #53 B:压缩后不再 realign 栈顶快照——undo/redo 落 restore 事件(整段
 		// 直存),条数跨压缩的错位根源已除;快照保持「提问前」原貌,undo 连同
 		// 本问触发的压缩一起回到提问前,语义更真。
@@ -584,9 +589,13 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			w: ttyOut, tty: src.IsTTY(), th: statusTheme, busy: busy,
 			rich: toolView.enabled(), flow: flow,
 		}
-		busy.Start()               // 提交即给反馈,别让 GLM 的首次沉默像卡死
-		src.ResetPermissionAbort() // 新一轮解封权限问询(上轮 Esc 取消过也恢复)
-		src.SetRunning(true)       // 此刻起 Esc = 打断本回合
+		if rs.inAlt() { // #65 流式首段:固定布局下正文边到边画,不等整段到齐
+			printer.trans, printer.fixed, printer.width = rs.trans, rs.inAlt, src.Width
+		}
+		chrome.flush = printer.Flush // 进度行/工具行落屏前先冲出正文(#65)
+		busy.Start()                 // 提交即给反馈,别让 GLM 的首次沉默像卡死
+		src.ResetPermissionAbort()   // 新一轮解封权限问询(上轮 Esc 取消过也恢复)
+		src.SetRunning(true)         // 此刻起 Esc = 打断本回合
 		done := make(chan agent.RunResult, 1)
 		nt.ClearBell("turn") // #46:新一轮允许完成铃
 		go func() { done <- ag.RunStream(runCtx, &messages, printer) }()
@@ -602,6 +611,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				cancel()
 				res = <-done
 				interrupted = true
+				printer.Flush() // #65:已到的那半段先落屏,中断提示排在它后面
 				busy.Stop()
 				fmt.Fprintln(ttyOut, "\n(本轮已中断,可继续提问)")
 				finished = true
@@ -614,6 +624,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				cancel()
 				res = <-done
 				interrupted = true
+				printer.Flush() // #65:同上,半段在前、提示在后
 				busy.Stop()
 				fmt.Fprintln(ttyOut, "\n(本轮已中断,可继续提问)")
 				finished = true
@@ -636,6 +647,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			}
 		}
 		src.SetRunning(false) // 本轮收口:Esc 回到普通编辑语义
+		chrome.flush = nil    // agent goroutine 已退出;本轮的 printer 不再被进度出口引用
 		// #65:回合最后一刻到达的完成信号(收口 select 已退出)在此兑现。
 		if bgPending == "" {
 			if msg, ok := bgn.take(); ok {
@@ -649,8 +661,9 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		busy.Stop()     // 一轮没出任何内容也别留转轮
 		printer.Flush() // 冲出最后一段(中断/失败也冲,已渲染的部分不留半截)
 		if !interrupted {
-			if res.Streamed && !strings.HasSuffix(res.Answer, "\n") {
-				fmt.Fprintln(ttyOut) // 正文已流完,收尾换行
+			if res.Streamed && !strings.HasSuffix(res.Answer, "\n") && !src.IsTTY() {
+				fmt.Fprintln(ttyOut) // 管道:正文流完的收尾换行。TTY 下 agent 的回合分隔
+				// 已经落在冲出的正文之后(progressOut,#65),再补就成了两个空行
 			}
 			if !res.Streamed {
 				if printer.wroteText {

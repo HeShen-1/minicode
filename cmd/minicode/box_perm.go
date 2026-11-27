@@ -46,12 +46,12 @@ func (b *inputBox) PermissionMove(d int) {
 	b.drawPermissionLocked()
 }
 
-// SetPermissionSessionOnlyAlways 标记当前档位不持久化「总是允许」(default):
-// 模态键位提示改为「仅本会话生效 · Shift+Tab 切 work 可写入配置」。AskPermission
-// 每次开模态前刷新(Shift+Tab 可在两问之间切档)。
-func (b *inputBox) SetPermissionSessionOnlyAlways(v bool) {
+// SetPermissionScope 换入「总是允许」的生效范围(#65):模态选项上直接标出
+// 「仅本会话 / 写入配置 / 仅此一次」。AskPermission 每次开模态前刷新,
+// Shift+Tab 换档时经 RefreshPermission 再刷一次。
+func (b *inputBox) SetPermissionScope(scope permission.GrantScope, inDefault bool) {
 	b.mu.Lock()
-	b.permSessionOnlyAlways = v
+	b.permScope, b.permInDefault = scope, inDefault
 	b.mu.Unlock()
 }
 
@@ -142,7 +142,9 @@ func (b *inputBox) drawPermissionLocked() {
 	if !b.permOpen || b.alt == nil {
 		return
 	}
-	rows := renderPermission(b.th, b.termWidth()-1, b.permReq, b.permReason, b.permSel, b.permSessionOnlyAlways)
+	rows := renderPermission(b.th, b.termWidth()-1, permModalInfo{
+		req: b.permReq, reason: b.permReason, scope: b.permScope, inDefault: b.permInDefault,
+	}, b.permSel, b.alt.height-b.alt.regionBottom()) // 预算 = 底栏行数,渲染层按重要性让位
 	b.drawFooterRows(rows)
 }
 
