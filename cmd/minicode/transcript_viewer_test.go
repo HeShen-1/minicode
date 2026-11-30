@@ -176,7 +176,7 @@ func TestScrollbackDumpSeq(t *testing.T) {
 	if strings.Contains(seq, "\x1b[?1049l") {
 		t.Fatal("退出 alt-screen 是 ExitAlt 的职责,必须在内容之前发生;dump 里出现 ?1049l 即顺序倒退")
 	}
-	// SGR 必须已剥:buildTranscriptRows 出来的行不含 ESC。
+	// #69:查看器行现在带色(保留 SGR),但灌回 scrollback 的全文仍必须剥 SGR。
 	var buf bytes.Buffer
 	tr := newTranscript(&buf, 2, 20)
 	tr.addLine("\x1b[31mred\x1b[0m", 80)

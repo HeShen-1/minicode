@@ -306,6 +306,7 @@ func fitHeadANSI(s string, w int) string {
 	var b strings.Builder
 	acc := 0
 	cut := false
+	link := "" // 截断点处未闭合的 OSC 8 开链序列(#69:查看器行带链接)
 	for i := 0; i < len(s); {
 		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '[' {
 			j := i + 2
@@ -318,6 +319,20 @@ func fitHeadANSI(s string, w int) string {
 				continue
 			}
 		}
+		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == ']' {
+			// OSC(工具行的 OSC 8 链接)整段保留、不占宽度;没有终界就此停笔,不把
+			// 半截序列写出去(同 ansiStrip)。#69:查看器行带链接后,截断点落进 OSC
+			// 会留下一段未结的 OSC,终端把它后面的整帧都当成 OSC 参数吞掉。
+			e := oscEnd(s, i)
+			if e < 0 {
+				cut = true
+				break
+			}
+			b.WriteString(s[i:e])
+			link = osc8Track(link, s[i:e])
+			i = e
+			continue
+		}
 		r, size := utf8.DecodeRuneInString(s[i:])
 		rw := uniseg.StringWidth(string(r))
 		if acc+rw > w-1 {
@@ -329,6 +344,9 @@ func fitHeadANSI(s string, w int) string {
 		i += size
 	}
 	if cut {
+		if link != "" {
+			b.WriteString("\x1b]8;;\x1b\\") // 截在链接里:先闭链,省略号与其后的帧不再是链接
+		}
 		b.WriteString("…\x1b[0m")
 	}
 	return b.String()

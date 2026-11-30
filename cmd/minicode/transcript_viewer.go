@@ -19,15 +19,17 @@ import (
 	"github.com/HeShen-1/minicode/internal/theme"
 )
 
-// transcriptRow 查看器里的一行:文本已剥 SGR,block 指明它属于哪个逻辑块
-// (Enter/Space 展开时按块找明细)。
+// transcriptRow 查看器里的一行:text 保留原始 SGR(#69:主题色、diff 色与语法色
+// 和实时画面一致),已经是按查看器宽度折好的物理行;block 指明它属于哪个逻辑块
+// (Enter/Space 展开时按块找明细)。搜索、`[` 灌回与 `v` 导出一律用 ansiStrip(text)。
 type transcriptRow struct {
 	text  string
 	block blockID
 }
 
 // buildTranscriptRows 把 transcript 的逻辑块铺成查看器行(#43):工具块默认
-// 收起成一行(▸),展开后插入明细;普通块按当前宽度折行。SGR 全部剥掉。
+// 收起成一行(▸),展开后插入明细;每一行都折到查看器宽度以内(#69:折行
+// SGR 感知,见 transcript_viewer_color.go)。SGR 原样保留。
 func buildTranscriptRows(trans *transcript, tools []toolBlockInfo, expanded map[blockID]bool, width int) []transcriptRow {
 	if width < 20 {
 		width = 20
@@ -46,40 +48,30 @@ func buildTranscriptRows(trans *transcript, tools []toolBlockInfo, expanded map[
 		if d, ok := details[b.id]; ok {
 			// 行内已经带着主题的展开箭头(task 标题还有前导 ▸);查看器自己
 			// 用左侧标记表达同一件事,先剥掉旧标记,避免「▸ … ▸」双箭头。
-			text := stripToolMark(ansiStrip(b.raw))
+			text := stripToolMark(b.raw)
 			if len(d) == 0 {
 				// 没有明细的工具块按普通行显示,不能留着旧箭头假装可展开。
-				rows = append(rows, transcriptRow{text, b.id})
+				rows = append(rows, wrapViewerRows(text, "", b.id, width)...)
 				continue
 			}
 			mark := "▸"
 			if expanded[b.id] {
 				mark = "▾"
 			}
-			rows = append(rows, transcriptRow{mark + " " + text, b.id})
+			rows = append(rows, wrapViewerRows(mark+" "+text, "", b.id, width)...)
 			if expanded[b.id] {
+				// 明细沿用 live 画面的四格缩进;缩进放在 SGR 之前,不占行色。
 				for _, line := range d {
-					rows = append(rows, transcriptRow{"    " + ansiStrip(line), b.id})
+					rows = append(rows, wrapViewerRows(line, "    ", b.id, width-4)...)
 				}
 			}
 			continue
 		}
 		for _, ln := range wrapDisplay(b.raw, width) {
-			rows = append(rows, transcriptRow{ansiStrip(ln), b.id})
+			rows = append(rows, transcriptRow{ln, b.id})
 		}
 	}
 	return rows
-}
-
-// stripToolMark 去掉工具行自身的展开标记:行尾 ▸/▾ 与 task 标题的前导 ▸。
-// 只对确实可展开的工具块调用,普通正文不会经过这里。
-func stripToolMark(s string) string {
-	s = strings.TrimRight(s, " ")
-	s = strings.TrimSuffix(s, "▸")
-	s = strings.TrimSuffix(s, "▾")
-	s = strings.TrimRight(s, " ")
-	s = strings.TrimPrefix(s, "▸ ")
-	return s
 }
 
 // transcriptViewState 查看器的交互态(纯数据,事件循环改它,渲染函数只读)。
@@ -253,7 +245,8 @@ func renderTranscriptView(st *transcriptViewState, width, height int, th theme.T
 		if selected {
 			// 选中块的第一行反色(Selection 令牌优先,plain 退反色):
 			// 键盘浏览时用户要能一眼看出 Enter/Space 会作用在哪一块。
-			text = reverseStyle(th).Render(text)
+			// #69:手工叠反色,行自己的颜色留在反色之下,行尾复位。
+			text = markRowSelected(text, th)
 		}
 		lines = append(lines, fitHeadANSI(text, width))
 	}
@@ -273,7 +266,7 @@ func scrollbackDumpSeq(rows []transcriptRow) string {
 	var b strings.Builder
 	b.WriteString("\x1b[r")
 	for _, r := range rows {
-		b.WriteString(r.text)
+		b.WriteString(ansiStrip(r.text)) // #69:行带色,灌回主屏的只要文本
 		b.WriteByte('\n')
 	}
 	return b.String()
@@ -284,7 +277,7 @@ func transcriptMarkdown(rows []transcriptRow) string {
 	var b strings.Builder
 	b.WriteString("# minicode transcript\n\n")
 	for _, r := range rows {
-		b.WriteString(r.text)
+		b.WriteString(ansiStrip(r.text)) // #69:导出是纯文本 md
 		b.WriteByte('\n')
 	}
 	return b.String()
