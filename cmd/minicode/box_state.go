@@ -103,16 +103,17 @@ type inputBox struct {
 	gaugePrefix   string
 	// alt-screen 固定布局(用户 2026-11-19 选 C):非 nil 时输入框绝对定位在
 	// 底部保留区,输出走滚动区;nil = 老 line-mode 相对光标序列。
-	alt       *altLayout
-	topRow    int         // alt 模式下框顶的绝对行号(1 基)
-	drawnTop  int         // 最近一次实际画到的最顶行(#65):收起时据此清理/还原正文
+	alt        *altLayout
+	topRow     int         // alt 模式下框顶的绝对行号(1 基)
+	drawnTop   int         // 最近一次实际画到的最顶行(#65):收起时据此清理/还原正文
 	trans      *transcript // 下一段输出该落的行(alt 模式)
 	bannerIDs  []blockID   // #65 欢迎字标块;首问提交后收起
+	keyHints   bool        // #71:[ui].show_key_hints;只在 alt(带框布局)下生效
 	bodyBottom int         // 当前实际下发的滚动区下边界(#65 控件占正文时收缩)
-	frame     *screen     // 单一输出管线的帧同步(#37);回看整屏重绘时加帧
-	draftOn   bool        // 底部是否已有预打字草稿行(#38)
-	busy      bool        // agent 忙(#42):原驱动框底键位行切打断键;键位行已移除,字段保留供状态查询
-	queueOn   bool        // 底部是否已有队列预览行(#44C)
+	frame      *screen     // 单一输出管线的帧同步(#37);回看整屏重绘时加帧
+	draftOn    bool        // 底部是否已有预打字草稿行(#38)
+	busy       bool        // agent 忙(#42):原驱动框底键位行切打断键;键位行已移除,字段保留供状态查询
+	queueOn    bool        // 底部是否已有队列预览行(#44C)
 
 	queueItems []string // 队列预览快照(随框重画,框常驻后不被整区清行抹掉)
 	queueSel   int
@@ -352,6 +353,7 @@ func (b *inputBox) draw(buffer string, cursor int) {
 		atMenu:  b.atStateOfLocked(buffer, cursor),
 		// alt-screen 下终端光标已藏(?25l),由渲染层自画;line-mode 不画。
 		drawCursor: b.alt != nil,
+		hints:      b.borderHints(),
 	}
 	view := renderBox(b.th, usable, in)
 	// alt-screen:底部保留区只有 9 行。内容(软换行/多行)超预算时围绕
@@ -465,6 +467,7 @@ func (b *inputBox) paintScrollLocked(buffer string, cursor int) {
 		search:     searchState{open: b.searchOpen, query: b.searchQuery, found: b.searchFound},
 		atMenu:     b.atStateOfLocked(buffer, cursor),
 		drawCursor: true, // 只在 alt 下调用
+		hints:      b.borderHints(),
 	}
 	view := renderBox(b.th, usable, in)
 	if b.alt != nil {
