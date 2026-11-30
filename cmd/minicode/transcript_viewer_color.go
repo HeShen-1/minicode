@@ -43,7 +43,7 @@ func pairViewerLinks(lines []string) {
 	for k, ln := range lines {
 		for _, tok := range ansiTokens(ln) {
 			if strings.HasPrefix(tok, "\x1b]") {
-				opener = tui.Osc8Track(opener, tok)
+				opener = tui.OSC8Track(opener, tok)
 			}
 		}
 		if opener == "" {

@@ -2,7 +2,7 @@ package statusbar
 
 import "charm.land/lipgloss/v2"
 
-// effortColor 档位语义色(跨主题统一:思考程度是语义,不是主题装饰)。
+// EffortColor 档位语义色(跨主题统一:思考程度是语义,不是主题装饰)。
 // 导出:输入框数轴与查看器 effort 档位(#33)与状态行共用同一份色表。
 func EffortColor(level string) string {
 	switch level {
@@ -27,9 +27,6 @@ const effortFrames = "◐◓◑◒"
 // EffortFrame 第 i 帧字符(负/越界安全)。导出理由同 EffortColor。
 func EffortFrame(i int) string {
 	frames := []rune(effortFrames)
-	if len(frames) == 0 {
-		return ""
-	}
 	return string(frames[((i%len(frames))+len(frames))%len(frames)])
 }
 

@@ -68,9 +68,9 @@ func oscEnd(s string, i int) int {
 	return -1
 }
 
-// Osc8Track 用一段 OSC 序列更新「当前未闭合的 OSC 8 开链序列」:开链返回它
+// OSC8Track 用一段 OSC 序列更新「当前未闭合的 OSC 8 开链序列」:开链返回它
 // 本身(供下一行重放),闭链清空;其它 OSC(标题等)不动状态。
-func Osc8Track(cur, seq string) string {
+func OSC8Track(cur, seq string) string {
 	if !strings.HasPrefix(seq, "\x1b]8;") {
 		return cur
 	}
@@ -138,7 +138,7 @@ func FitHeadANSI(s string, w int) string {
 				break
 			}
 			b.WriteString(s[i:e])
-			link = Osc8Track(link, s[i:e])
+			link = OSC8Track(link, s[i:e])
 			i = e
 			continue
 		}

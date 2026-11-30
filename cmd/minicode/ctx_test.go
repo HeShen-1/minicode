@@ -47,7 +47,7 @@ func TestCtxUsesLastPromptNotCumulative(t *testing.T) {
 	}
 }
 
-// 超过窗口夹到 100%;缓存字段随最近一轮带进 statusbar.State。
+// 缓存字段随最近一轮带进 statusbar.State(夹到 100% 的断言在 statusbar.TestCtxPercent)。
 func TestCtxClampAndCachePassthrough(t *testing.T) {
 	s := statusbar.State{CtxWindow: 1000}
 	foldRun(&s, agent.RunResult{TokensIn: 1500, LastUsage: llm.Usage{

@@ -623,7 +623,7 @@ func (tv *toolView) outputDetails(output string) []string {
 		if i > 0 {
 			rail = "     "
 		}
-		// 单行超宽交给 repaint 的 fitHead,这里只保留原始文本。
+		// 单行超宽交给 repaint 的 tui.FitHead,这里只保留原始文本。
 		out = append(out, dimStyle().Render(rail)+ln)
 	}
 	return out

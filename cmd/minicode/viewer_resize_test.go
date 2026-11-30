@@ -42,7 +42,7 @@ func resizeTo(src *lineSource, notify chan<- struct{}, width, height int) {
 }
 
 // lastFrame 从原始输出里取最后一帧(viewerFrame 以清屏归位开头),还原成
-// 按行分开的纯文本;ansiStrip 会把行分隔的 CSI 一并剥掉,所以要先切帧再剥。
+// 按行分开的纯文本;tui.Strip 会把行分隔的 CSI 一并剥掉,所以要先切帧再剥。
 func lastFrame(raw string) string {
 	const clear = "\x1b[H\x1b[2J"
 	if i := strings.LastIndex(raw, clear); i >= 0 {

@@ -47,7 +47,7 @@ type Config struct {
 	Tick             int         // effort 动效帧号
 }
 
-// Render 渲染状态行:恒为 0 或 1 行,绝不折行(折行会把底栏撕成两半)。
+// Render 渲染状态行:恒返回 1 行(可为空串),绝不折行(折行会把底栏撕成两半)。
 func Render(cfg Config, s State, w int) []string {
 	return []string{render(cfg, s, w)}
 }

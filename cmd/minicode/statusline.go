@@ -3,7 +3,7 @@
 //	model | profile | 权限档位 | 会话累计 in/out tokens | turn n/N
 //
 // #83 起渲染本体住在 internal/tui/statusbar(纯函数组件,ADR-0001);本文件是
-// 宿主侧的桥:遗留全局(主题 / TTY / 顶栏去重 / 动效帧)在每次调用时快照成
+// 宿主侧的适配器:遗留全局(主题 / TTY / 顶栏去重 / 动效帧)在每次调用时快照成
 // statusbar.Config,入口签名不变。状态行的写出、会话展示状态的改写(折算一轮
 // 结果、计数归零)与环境段的事实采集留在这里(它们依赖 agent 层与 IO,
 // 组件层不得依赖 agent 层)。
@@ -100,11 +100,7 @@ func renderStatusLineW(s statusbar.State, w int) string {
 		IdentityInHeader: identityInHeader,
 		Tick:             effortTick,
 	}
-	lines := statusbar.Render(cfg, s, w)
-	if len(lines) == 0 {
-		return ""
-	}
-	return lines[0]
+	return statusbar.Render(cfg, s, w)[0] // Render 恒返回 1 行(可为空串)
 }
 
 // statusOut 是状态行的唯一写出口:默认接 lipgloss.Writer(经 colorprofile
