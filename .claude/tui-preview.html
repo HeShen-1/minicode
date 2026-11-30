@@ -269,14 +269,20 @@
     font: 600 11px/1 ui-monospace, "JetBrains Mono", Menlo, monospace;
     padding: 5px 9px; border-radius: 7px; font-weight: 600;
   }
-  .st-code { background: rgba(255,96,255,.14); color: #FF9CFF; border: 1px solid rgba(255,96,255,.35); }
-  .st-model{ background: rgba(0,229,255,.12);  color: #6FE3FF; border: 1px solid rgba(0,229,255,.32); }
-  .st-ctx  { background: rgba(184,255,92,.10); color: #C9FCAA; border: 1px solid rgba(184,255,92,.30); }
+  /* 状态栏徽章 = 反色药丸(#76):块 = 段色,字 = 终端模拟的背景色,块内左右各 1 格空白
+     (padding 对应);内边距与反色仅 TTY,非 TTY 逐字节不变。chip_bg 设 hex = 实心底
+     (段色 15% 混入该色),留空 = 反色药丸;四个内置主题都不设。概览页标签 .chip 不动。
+     ctx 段不是徽章(实现的 StatusChips 只有 mode / model / tokens / turn):不做块,
+     文字走状态栏普通值色,只有矩形进度条按档位上色。 */
+  .n-status b { color: #0B0714; }
+  .st-code { background: #FF9CFF; }
+  .st-model{ background: #6FE3FF; }
+  .st-q    { background: #FFD3A6; }
+  .st-ctxtext { font: 600 11px/1 ui-monospace, "JetBrains Mono", Menlo, monospace; padding: 5px 0; color: #8F87B8; }
   /* ctx 矩形进度条(2026-11-23):0–40% 绿 / 41–60% 黄 / 61–100% 红;色仅 TTY */
   .st-ctxbar-ok   { color: #B8FF5C; }
   .st-ctxbar-warn { color: #FFC888; }
   .st-ctxbar-err  { color: #FF6B6B; }
-  .st-q    { background: rgba(255,184,108,.10); color: #FFD3A6; border: 1px solid rgba(255,184,108,.30); }
 
   /* second-state panels + notes */
   .after { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 18px; margin-top: 16px; }
@@ -559,7 +565,7 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
 <span class="sparkle">✦</span> <span class="n-lime">turn 1 · in 1,244 · out 356 · 8.4s</span>
 
 <span class="n-input"><span class="ph-cycle"><span class="n-dim">想做什么?</span><span class="n-dim">Brrrrr…</span><span class="n-dim">Ready!</span></span></span>
-<div class="n-status"><b class="st-code">▌CODE</b><b class="st-model">glm-5.3-flash</b><b class="st-ctx"><span class="st-ctxbar st-ctxbar-warn">█████░░░░░</span> 42% ctx</b><b class="st-q">2 queued</b></div></div>
+<div class="n-status"><b class="st-code"> work </b><b class="st-model"> glm-5.3-flash </b><span class="st-ctxtext"><span class="st-ctxbar st-ctxbar-warn">█████░░░░░</span> 42% ctx</span><b class="st-q"> 2 queued </b></div></div>
   </div>
 
   <div class="after">
@@ -695,7 +701,7 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
     <table>
       <tr><th>区</th><th>升级内容</th><th>新令牌 / 占位符</th><th>plain 行为</th></tr>
       <tr><td><b>B 工具行</b></td><td>状态字形(成/败/运行) + 耗时 + 子结果树轨 <code>└─</code>;回合行细化分隔</td><td><code>{status}</code> <code>{duration}</code>(<b>可选</b>,校验只强制原三占位符)+ <code>tool_glyph_{ok,err,run}</code> <code>tool_duration_color</code></td><td>模板无新占位符,输出逐字节不变</td></tr>
-      <tr><td><b>D 状态/横幅</b></td><td>mode 药丸、ctx 计量内嵌、git 字形;横幅仍只留字标+版本</td><td><code>status_mode_pill</code> <code>status_git_glyph</code>;非 plain 分支启用</td><td>走原 <code>FaintAttr</code> 分支,不动</td></tr>
+      <tr><td><b>D 状态/横幅</b></td><td>mode 药丸与状态徽章同为反色药丸(块 = 段色、字 = 终端背景,块内左右各 1 格空白;<code>chip_bg</code> 设 hex = 实心底,段色 15% 混入,留空 = 反色,#76)、ctx 计量内嵌、git 字形;横幅仍只留字标+版本</td><td><code>status_mode_pill</code> <code>status_git_glyph</code> <code>chip_bg</code>;非 plain 分支启用</td><td>走原 <code>FaintAttr</code> 分支,不动</td></tr>
       <tr><td><b>C 输入框/菜单</b></td><td>菜单选中样式、键位提示色、提示词字形细化;先纯拆 <code>box.go</code>(743 行)再改</td><td><code>menu_keycap_color</code>;拆分为 render/ansi/state 三文件,输出零变化</td><td>提示词字形与占位符原样</td></tr>
       <tr><td><b>E 全屏 viewer</b></td><td>tab 栏、键位图例、表格对齐统一;非 TTY 文本报表不变</td><td>picker 选中样式接主题令牌</td><td>非 TTY 路径原样</td></tr>
     </table>

@@ -180,6 +180,7 @@ tool_glyph_err = "✖"
 tool_duration_color = "#8A8A8A"
 status_git_glyph = "⎇"
 status_mode_pill = true
+chip_bg = "#1E1E2E"           # 状态栏徽章底色(#RGB/#RRGGBB):不写 = 反色药丸(块为段色、字为终端背景)
 menu_keycap_color = "#5CE0FF"
 cursor = "▮ #FFD166"          # 输入光标(反色覆盖格)的块色;字形段仅为兼容保留,不渲染
 
@@ -187,7 +188,7 @@ cursor = "▮ #FFD166"          # 输入光标(反色覆盖格)的块色;字形�
 accent = "#FF60FF"
 ```
 
-工具行模板支持 `{status}` 和 `{duration}`，`tool_glyph_run` 可更换运行中与等待确认的标记，`tool_glyph_err` 同时用于执行失败和未执行（拒绝）。`input_frame`、`placeholder` 可改输入框，`status_segments` 可调状态行顺序。diff 颜色由 `diff_add`、`diff_del`、`diff_context`、`diff_hunk`、`diff_lineno` 控制，`diff_linenoe` 是行号颜色的兼容拼写。`cursor` 定制全屏模式下的输入光标块色（反色覆盖格：光标覆盖在打字点的字符上，`"█"` 或 `"█ #FF60FF"`；缺省自动取主题的 selection/accent 色，plain 用纯反色；字形段仅为兼容旧主题文件保留，不再渲染），全屏模式下所有主题都会显示光标，行模式沿用终端光标。 [主题字段](../internal/config/theme.go) · [TUI 外观规格](../.claude/tui-preview.html)
+工具行模板支持 `{status}` 和 `{duration}`，`tool_glyph_run` 可更换运行中与等待确认的标记，`tool_glyph_err` 同时用于执行失败和未执行（拒绝）。`input_frame`、`placeholder` 可改输入框，`status_segments` 可调状态行顺序。diff 颜色由 `diff_add`、`diff_del`、`diff_context`、`diff_hunk`、`diff_lineno` 控制，`diff_linenoe` 是行号颜色的兼容拼写。`status_mode_pill` 开启后档位显示为药丸，_spectrum_ 的 model / tokens / turn 徽章同款：默认反色药丸（块为段色、字为终端背景色，块内左右各留一格），适配背景图；浅色终端由 paperwhite 接管，不画药丸。设置 `chip_bg`（只接受 `#RGB` / `#RRGGBB`）则改为实心底（段色 15% 混入 `chip_bg`），写错会点名主题与 `chip_bg` 报错。`cursor` 定制全屏模式下的输入光标块色（反色覆盖格：光标覆盖在打字点的字符上，`"█"` 或 `"█ #FF60FF"`；缺省自动取主题的 selection/accent 色，plain 用纯反色；字形段仅为兼容旧主题文件保留，不再渲染），全屏模式下所有主题都会显示光标，行模式沿用终端光标。 [主题字段](../internal/config/theme.go) · [TUI 外观规格](../.claude/tui-preview.html)
 
 开发主题时，可在修改前后分别设置 `MINICODE_CAPTURE=before`、`MINICODE_CAPTURE=after`，运行 `go test -count=1 -run TestCaptureSnapshots ./cmd/minicode`。两次的 ANSI 样本按阶段和主题名保存在 `test/results/` 下。
 

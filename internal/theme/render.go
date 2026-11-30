@@ -425,15 +425,20 @@ func (t Theme) ToolColor(name string) string {
 	return t.Colors.Accent
 }
 
-// ChipStyle 光谱底栏徽章(#33):前景=段色,背景=段色 15% 混入深紫底
-// (#0B0714 的近似,装饰性,不追求逐终端一致)。
-func ChipStyle(fg string) lipgloss.Style {
+// ChipStyle 底栏徽章(#33 光谱 / #77 反色药丸):前景 = 段色。
+// chipBg 空 → 只留前景(反色与内边距由状态行出口按 TTY 决定,样式层不知终端);
+// chipBg 非空 → 背景 = 段色 15% 混入 chipBg 85%(整数运算)。基色由用户令牌给,
+// 代码里不再写死任何徽章底色。
+func ChipStyle(fg, chipBg string) lipgloss.Style {
 	st := lipgloss.NewStyle().Foreground(lipgloss.Color(fg))
-	r, g, b, ok := parseHex(fg)
-	if !ok {
+	if chipBg == "" {
 		return st
 	}
-	const br, bg, bb = 0x0B, 0x07, 0x14
+	r, g, b, ok := parseHex(fg)
+	br, bgc, bb, okBase := parseHex(chipBg)
+	if !ok || !okBase {
+		return st
+	}
 	mix := func(f, base int) int { return f*15/100 + base*85/100 }
-	return st.Background(lipgloss.Color(fmt.Sprintf("#%02X%02X%02X", mix(r, br), mix(g, bg), mix(b, bb))))
+	return st.Background(lipgloss.Color(fmt.Sprintf("#%02X%02X%02X", mix(r, br), mix(g, bgc), mix(b, bb))))
 }

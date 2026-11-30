@@ -225,3 +225,35 @@ prompt = "▌ "
 		t.Fatalf("同名覆盖必须从内置派生: prompt=%q banner=%q", th.Prompt, th.Banner)
 	}
 }
+
+// chip_bg 令牌(#77):可从 toml 装载,不写即空(反色药丸);非法值(含通用色表放行的
+// 0-255 / 色名)点名主题名与字段,绝不静默吞。
+func TestLoadThemeChipBg(t *testing.T) {
+	for _, c := range []struct{ name, val string }{
+		{"bad", `"nope"`}, {"badblack", `"black"`}, {"badidx", `"9"`},
+	} {
+		writeConfig(t, "[themes."+c.name+"]\nbase = \"spectrum\"\nchip_bg = "+c.val+"\n")
+		if _, _, err := LoadTheme(""); err == nil ||
+			!strings.Contains(err.Error(), `"`+c.name+`"`) || !strings.Contains(err.Error(), "chip_bg") {
+			t.Errorf("非法 chip_bg %s 必须点名主题与字段, got %v", c.val, err)
+		}
+	}
+	writeConfig(t, `
+[themes.solid]
+base = "spectrum"
+chip_bg = "#1E1E2E"
+[themes.kid]
+base = "spectrum"
+[themes.other]
+base = "spectrum"
+chip_bg = "#000000"
+`)
+	_, all, err := LoadTheme("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all["solid"].ChipBg != "#1E1E2E" || all["kid"].ChipBg != "" || all["other"].ChipBg != "#000000" || all["spectrum"].ChipBg != "" {
+		t.Fatalf("chip_bg 装载/继承/覆盖失败: solid=%q kid=%q other=%q spectrum=%q",
+			all["solid"].ChipBg, all["kid"].ChipBg, all["other"].ChipBg, all["spectrum"].ChipBg)
+	}
+}

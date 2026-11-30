@@ -111,6 +111,10 @@ type Theme struct {
 	SyntaxComment string
 	Selection     string
 
+	// #76/#77 徽章底色令牌(配置键 chip_bg):空 = 反色药丸(块 = 段色、字 = 终端
+	// 背景,不读终端底色——背景图/半透明下探测色不等于实际像素);非空 = 实心底
+	// 基色,背景 = 段色 15% 混入该色 85%。四个内置主题都不设。
+	ChipBg string
 	// 输入光标令牌(alt-screen 藏了终端光标,由输入框在打字点自画):
 	// 格式 "<字形> [#颜色]",如 "█" 或 "▮ #FF60FF";空 = 主题色
 	// (Selection → Accent → 纯反色)。#67 起光标是反色覆盖格:只有颜色段
@@ -440,6 +444,9 @@ func (t Theme) Overlay(src Theme) Theme {
 	if src.Cursor != "" {
 		out.Cursor = src.Cursor
 	}
+	if src.ChipBg != "" {
+		out.ChipBg = src.ChipBg
+	}
 	return out
 }
 
@@ -487,6 +494,13 @@ func (t Theme) Validate() error {
 	for name, v := range colors {
 		if err := validColor(v); err != nil {
 			return fmt.Errorf("theme %q %s: %w", t.Name, name, err)
+		}
+	}
+	// chip_bg 不走通用色表:实心底要按 RGB 混色,只认 hex。通用表放行的 0-255 与
+	// 色名会让 ChipStyle 静默退化成「无底色、也无反色」的药丸,所以这里点名拒绝。
+	if t.ChipBg != "" {
+		if _, _, _, ok := parseHex(t.ChipBg); !ok {
+			return fmt.Errorf("theme %q chip_bg: 颜色 %q 不是 #RGB/#RRGGBB(实心底要按 RGB 混色,不支持 0-255 / 色名)", t.Name, t.ChipBg)
 		}
 	}
 	// 光标令牌:至少一个字形;可带一个颜色。拆开校验,非法值点名。
