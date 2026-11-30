@@ -17,6 +17,7 @@ import (
 
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui/statusbar"
 )
 
 // SetLayout 换固定布局快照(#35/#38):主 goroutine 改窗时整体替换,读循环
@@ -79,11 +80,11 @@ func (b *inputBox) CollapseBanner() {
 type inputBox struct {
 	mu            sync.Mutex
 	out           io.Writer
-	width         func() int  // 终端宽探测(测试注入假实现)
-	vis           int         // 可视行数预算(菜单/子框窗口高度,#33);0=未探测
-	statusText    string      // 状态行快照(#33):主 goroutine 算好文本存这,读 goroutine 只读(闭包直读 statusState 有数据竞争)
-	hint          string      // 一次性提示(#41):两段式 Ctrl-C 的「再按退出」,随框重画,超时清空
-	statusSnap    statusState // 渲染 statusText 时的状态快照(effort 动效 ticker 复算用,#33)
+	width         func() int      // 终端宽探测(测试注入假实现)
+	vis           int             // 可视行数预算(菜单/子框窗口高度,#33);0=未探测
+	statusText    string          // 状态行快照(#33):主 goroutine 算好文本存这,读 goroutine 只读(闭包直读 statusbar.State 有数据竞争)
+	hint          string          // 一次性提示(#41):两段式 Ctrl-C 的「再按退出」,随框重画,超时清空
+	statusSnap    statusbar.State // 渲染 statusText 时的状态快照(effort 动效 ticker 复算用,#33)
 	snapW         int
 	th            theme.Theme
 	height        int
@@ -721,14 +722,14 @@ func displayPrompt(th theme.Theme) string {
 }
 
 // SetStatusSnapshot 连快照一起存(effort ticker 换帧复算用,#33)。
-func (b *inputBox) SetStatusSnapshot(s statusState, w int) {
+func (b *inputBox) SetStatusSnapshot(s statusbar.State, w int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.statusSnap, b.snapW = s, w
 }
 
 // StatusSnapshot 读回快照与宽(ticker 用)。
-func (b *inputBox) StatusSnapshot() (statusState, int) {
+func (b *inputBox) StatusSnapshot() (statusbar.State, int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.statusSnap, b.snapW

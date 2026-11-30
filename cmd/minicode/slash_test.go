@@ -13,6 +13,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/sessions"
+	"github.com/HeShen-1/minicode/internal/tui/statusbar"
 )
 
 // 捕获状态行:printStatus 走 statusOut 包级出口,测试换成一个 buffer,
@@ -47,7 +48,7 @@ func TestRunSlashNewStartsFreshSession(t *testing.T) {
 		rec:      rec,
 		meta:     &meta,
 		model:    "glm-5.3-flash",
-		status: &statusState{Model: "glm-5.3-flash", Profile: "default",
+		status: &statusbar.State{Model: "glm-5.3-flash", Profile: "default",
 			Mode: permission.ModeDefault, TokensIn: 900, TokensOut: 120, Turn: 5},
 		out: &buf,
 	}

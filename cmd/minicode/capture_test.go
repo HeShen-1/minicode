@@ -14,6 +14,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/mdrender"
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui/statusbar"
 )
 
 func TestCaptureSnapshots(t *testing.T) {
@@ -76,7 +77,7 @@ func captureOne(w *os.File, th theme.Theme) {
 		line(row)
 	}
 	// 状态行
-	line(renderStatusLineW(statusState{
+	line(renderStatusLineW(statusbar.State{
 		Model: "glm-5.3-flash", Profile: "default", Mode: "work",
 		TokensIn: 1244, TokensOut: 356, Turn: 1, MaxTurns: 20,
 		CtxWindow: 1_000_000, Effort: "medium",

@@ -10,6 +10,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/sessions"
 	"github.com/HeShen-1/minicode/internal/tools"
+	"github.com/HeShen-1/minicode/internal/tui/statusbar"
 )
 
 func newRenameState(t *testing.T, out *bytes.Buffer) *slashState {
@@ -17,7 +18,7 @@ func newRenameState(t *testing.T, out *bytes.Buffer) *slashState {
 	msgs := []llm.Message{}
 	return &slashState{
 		messages: &msgs, rec: sessions.New(t.TempDir()), meta: &sessions.Meta{},
-		status: &statusState{Mode: permission.ModeDefault, MaxTurns: 20},
+		status: &statusbar.State{Mode: permission.ModeDefault, MaxTurns: 20},
 		reads:  tools.NewReadTracker(), quit: new(bool), out: out,
 	}
 }

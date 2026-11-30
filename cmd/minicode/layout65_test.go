@@ -12,6 +12,7 @@ import (
 
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui/statusbar"
 )
 
 // miniTerm 是只处理绝对定位、整行清除、SGR 与可见字符的最小最终帧模拟器。
@@ -228,7 +229,7 @@ func TestBannerCollapse65(t *testing.T) {
 
 // 身份去重只在 TTY + alt 生效;非 TTY 与旧路径逐字节不变。
 func TestIdentityDedup65(t *testing.T) {
-	s := statusState{
+	s := statusbar.State{
 		User: "river", Host: "host", Cwd: "~/demo", Model: "demo-model",
 		Mode: "default", GitBranch: "main",
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/tools"
+	"github.com/HeShen-1/minicode/internal/tui/statusbar"
 )
 
 func TestCustomSlashCommandsLoadMenuAndExpand(t *testing.T) {
@@ -49,7 +50,7 @@ func TestCustomSlashCommandsLoadMenuAndExpand(t *testing.T) {
 	msgs := []llm.Message{}
 	st := &slashState{
 		messages: &msgs, reads: tools.NewReadTracker(), quit: new(bool),
-		status: &statusState{Mode: permission.ModeDefault, MaxTurns: 20}, out: &out,
+		status: &statusbar.State{Mode: permission.ModeDefault, MaxTurns: 20}, out: &out,
 	}
 	if !runSlash("/fix 修掉 panic", st) || st.pendingPrompt == "" {
 		t.Fatalf("/fix 应本地消化并设置待发送提示词: %q", out.String())

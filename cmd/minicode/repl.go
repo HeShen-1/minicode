@@ -22,6 +22,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/theme"
 	"github.com/HeShen-1/minicode/internal/todos"
 	"github.com/HeShen-1/minicode/internal/tools"
+	"github.com/HeShen-1/minicode/internal/tui/statusbar"
 )
 
 // repl 与 eval 走同一条配置路径:LoadSecretEnv(兜底 env)→ config.Load(选 provider)
@@ -235,7 +236,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	// 换档时各刷一次;/new 立即刷归零行(#25)。宽度探测接终端:底栏超宽
 	// 从右整段丢弃,绝不折行(折行会撕碎单行底栏的形态)。
 	probeStatusWidth = src.Width
-	status := statusState{
+	status := statusbar.State{
 		Model:    sel.Model,
 		Profile:  config.Profile(),
 		Mode:     gate.Mode(),

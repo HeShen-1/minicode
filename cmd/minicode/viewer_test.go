@@ -9,6 +9,7 @@ import (
 
 	"github.com/HeShen-1/minicode/internal/sessions"
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui/statusbar"
 )
 
 func TestRenderViewerTabsAndScroll(t *testing.T) {
@@ -59,7 +60,7 @@ func TestUsageAndModelsTabsRender(t *testing.T) {
 
 func TestStatusTabLines(t *testing.T) {
 	info := theme.BannerInfo{Version: "9.9", DirShort: "~/w/x"}
-	s := statusState{GitBranch: "main", TokensIn: 5, TokensOut: 6, Turn: 1, MaxTurns: 20}
+	s := statusbar.State{GitBranch: "main", TokensIn: 5, TokensOut: 6, Turn: 1, MaxTurns: 20}
 	ls := statusTabLines(info, s, "spectrum")
 	if !anyContains(ls, "minicode v9.9") || !anyContains(ls, "main") || !anyContains(ls, "spectrum") {
 		t.Fatalf("状态页要素, got %v", ls)

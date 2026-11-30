@@ -14,6 +14,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui/statusbar"
 )
 
 // 每个测试结束还原主题:热切测试污染的是包级 statusTheme。
@@ -27,7 +28,7 @@ func withTheme(t *testing.T, th theme.Theme) {
 // plain 主题下,状态行与历史形态逐字节一致:整线 SGR2 faint 包裹、值 256 色 243。
 func TestPlainChromeUnchanged(t *testing.T) {
 	withTheme(t, theme.Plain())
-	line := renderStatusLine(statusState{Model: "m", Profile: "p", Mode: permission.ModeDefault, TokensIn: 1, TokensOut: 2, CtxUsed: 1, Turn: 3, MaxTurns: 20})
+	line := renderStatusLine(statusbar.State{Model: "m", Profile: "p", Mode: permission.ModeDefault, TokensIn: 1, TokensOut: 2, CtxUsed: 1, Turn: 3, MaxTurns: 20})
 	if plain := ansi.Strip(line); plain != "m | ctx 1" {
 		t.Fatalf("剥色后文本形态, got %q", plain)
 	}
@@ -39,7 +40,7 @@ func TestPlainChromeUnchanged(t *testing.T) {
 // 换主题后:状态行分隔符/颜色变、提示词变、回答前缀变——热切对渲染即时生效。
 func TestThemedChromeRendersThemeTokens(t *testing.T) {
 	withTheme(t, theme.Phosphor())
-	line := renderStatusLine(statusState{Model: "glm", Profile: "default", Mode: permission.ModeYolo, TokensIn: 7, TokensOut: 8, CtxUsed: 7, Turn: 1, MaxTurns: 20})
+	line := renderStatusLine(statusbar.State{Model: "glm", Profile: "default", Mode: permission.ModeYolo, TokensIn: 7, TokensOut: 8, CtxUsed: 7, Turn: 1, MaxTurns: 20})
 	if plain := ansi.Strip(line); !strings.Contains(plain, "glm │ ctx 7") {
 		t.Fatalf("phosphor 状态行用 │ 分隔, got %q", plain)
 	}
@@ -66,7 +67,7 @@ func TestRunSlashThemeListAndSwitch(t *testing.T) {
 	captureStatusLine(t, &buf)
 	themes := map[string]theme.Theme{"plain": theme.Plain(), "phosphor": theme.Phosphor()}
 	st := &slashState{
-		status: &statusState{Mode: permission.ModeDefault},
+		status: &statusbar.State{Mode: permission.ModeDefault},
 		themes: themes,
 		out:    &buf,
 	}
@@ -136,7 +137,7 @@ func TestReplChromeTurnStatsQuietInRich(t *testing.T) {
 // 非空时按段序渲染,分隔符不悬挂。
 func TestStatusLineNewSegments(t *testing.T) {
 	withTheme(t, theme.Plain())
-	s := statusState{Model: "glm", Profile: "p", Mode: permission.ModeYolo, TokensIn: 1, TokensOut: 2, CtxUsed: 1, Turn: 3, MaxTurns: 20}
+	s := statusbar.State{Model: "glm", Profile: "p", Mode: permission.ModeYolo, TokensIn: 1, TokensOut: 2, CtxUsed: 1, Turn: 3, MaxTurns: 20}
 	if got := ansi.Strip(renderStatusLine(s)); got != "glm | ctx 1" {
 		t.Fatalf("空环境字段必须退回旧五段, got %q", got)
 	}
@@ -196,7 +197,7 @@ func TestDisplayCwd(t *testing.T) {
 // 硬截断加 …;零宽 = 历史行为不截断。
 func TestStatusLineWidthBudget(t *testing.T) {
 	withTheme(t, theme.Plain())
-	s := statusState{Model: "glm-5.3-flash", Profile: "default", Mode: permission.ModeDefault,
+	s := statusbar.State{Model: "glm-5.3-flash", Profile: "default", Mode: permission.ModeDefault,
 		TokensIn: 1, TokensOut: 2, CtxUsed: 1, Turn: 3, MaxTurns: 20,
 		User: "river", Host: "box", Cwd: "~/w/P/minicode", GitBranch: "main"}
 	full := ansi.Strip(renderStatusLineW(s, 0))

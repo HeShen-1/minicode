@@ -6,6 +6,7 @@ import (
 
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/tools"
+	"github.com/HeShen-1/minicode/internal/tui/statusbar"
 )
 
 func msg(text string) llm.Message {
@@ -17,7 +18,7 @@ func TestRewindStackUndoRedo(t *testing.T) {
 	reads := tools.NewReadTracker()
 	reads.Mark("/tmp/a.go")
 	messages := []llm.Message{msg("q1")}
-	status := statusState{Turn: 1, TokensIn: 10, TokensOut: 2}
+	status := statusbar.State{Turn: 1, TokensIn: 10, TokensOut: 2}
 	undo, redo := rewindStack{}, rewindStack{}
 
 	// 提问 q2 前压快照
@@ -62,7 +63,7 @@ func TestRewindStackUndoRedo(t *testing.T) {
 func TestRewindStackDepth(t *testing.T) {
 	s := rewindStack{}
 	for i := 0; i < 15; i++ {
-		s.push(rewindSnapshot{status: statusState{Turn: i}})
+		s.push(rewindSnapshot{status: statusbar.State{Turn: i}})
 	}
 	if len(s.items) != 10 {
 		t.Fatalf("栈深应为 10, got %d", len(s.items))
@@ -82,7 +83,7 @@ func TestRewindStackDepth(t *testing.T) {
 // 撤销一问却留下有损结果才是怪语义)。
 func TestRewindUndoAfterCompactRestoresPreCompactView(t *testing.T) {
 	reads := tools.NewReadTracker()
-	status := statusState{Turn: 4, TokensIn: 100, TokensOut: 20}
+	status := statusbar.State{Turn: 4, TokensIn: 100, TokensOut: 20}
 	preQuestion := []llm.Message{msg("q1"), msg("a1"), msg("q2"), msg("a2")}
 	undo := rewindStack{}
 	undo.push(snapshotRewind(preQuestion, reads, status))

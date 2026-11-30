@@ -22,6 +22,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/theme"
 	"github.com/HeShen-1/minicode/internal/todos"
 	"github.com/HeShen-1/minicode/internal/tools"
+	"github.com/HeShen-1/minicode/internal/tui/statusbar"
 )
 
 // ===== 内置 REPL 命令(#25)=====
@@ -34,7 +35,7 @@ type slashState struct {
 	meta          *sessions.Meta           // 下一个会话文件的元信息(StartedAt 定文件名)
 	model         string                   // provider 实际模型 id(元信息必须同源)
 	modelMeta     *string                  // 同上,指针:/model 热切后 /new 取新值(#33)
-	status        *statusState             // 状态行数据(token/turn 计数在这里归零)
+	status        *statusbar.State         // 状态行数据(token/turn 计数在这里归零)
 	themes        map[string]theme.Theme   // 全部可用主题(/theme 清单与热切)
 	base          string                   // 沙箱根(/resume 的路径解析)
 	reads         *tools.ReadTracker       // 已读登记簿(/resume 继承 read-before-edit 状态)
@@ -47,7 +48,7 @@ type slashState struct {
 	scr           *screen                  // 唯一输出管线(#37):查看器也走它
 	layout        *replScreen              // 查看器退出后重画 REPL(#37:进出同一出口)
 	info          *theme.BannerInfo        // 状态页数据源(#33)
-	statusSt      *statusState             // 同上(别名避撞字段名 status)
+	statusSt      *statusbar.State         // 同上(别名避撞字段名 status)
 	setEffort     func(level string)       // /effort 热切(#33):改 agent opts + 底栏 + 快照
 	effort        *string                  // 当前档位(setEffort nil 时直写)
 	setModel      func(target string)      // /model 热切(#33):provider 名或裸模型 id
@@ -515,7 +516,7 @@ type slashDeps struct {
 	metaPtr   *sessions.Meta // 已开会话的 meta(热切同步用)
 	modelMeta *string        // 主模型名懒取(/model 与 task 同源)
 	model     string         // 启动模型 id(仅作初值展示)
-	status    *statusState
+	status    *statusbar.State
 	themes    map[string]theme.Theme
 	base      string
 	reads     *tools.ReadTracker

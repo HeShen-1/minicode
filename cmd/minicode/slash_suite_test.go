@@ -11,6 +11,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/sessions"
 	"github.com/HeShen-1/minicode/internal/task"
 	"github.com/HeShen-1/minicode/internal/tools"
+	"github.com/HeShen-1/minicode/internal/tui/statusbar"
 )
 
 // slash 套件(#31):/sessions /stats /resume /exit 在 REPL 内可用,
@@ -33,7 +34,7 @@ func newSlashSuiteState(t *testing.T, base string, messages *[]llm.Message, read
 		rec:      sessions.New(t.TempDir()),
 		meta:     &sessions.Meta{},
 		model:    "glm-5.3-flash",
-		status:   &statusState{Mode: permission.ModeDefault, MaxTurns: 20},
+		status:   &statusbar.State{Mode: permission.ModeDefault, MaxTurns: 20},
 		themes:   nil,
 		base:     base,
 		reads:    reads,

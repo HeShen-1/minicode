@@ -14,6 +14,7 @@ import (
 
 	"github.com/HeShen-1/minicode/internal/theme"
 	"github.com/HeShen-1/minicode/internal/tui"
+	"github.com/HeShen-1/minicode/internal/tui/statusbar"
 )
 
 // 框形字符集:round(CC 形态)与 double(磷光 CRT)。
@@ -240,10 +241,10 @@ func renderBox(th theme.Theme, width int, in boxInput) boxView {
 		for i, it := range in.gauge.items {
 			if i == in.gauge.sel {
 				st := lipgloss.NewStyle().Reverse(true)
-				if c := effortColor(it); c != "" {
+				if c := statusbar.EffortColor(it); c != "" {
 					st = st.Foreground(lipgloss.Color(c))
 				}
-				segs = append(segs, st.Render(" "+effortFrame(effortTick)+it+" "))
+				segs = append(segs, st.Render(" "+statusbar.EffortFrame(effortTick)+it+" "))
 				continue
 			}
 			segs = append(segs, dim(th).Render(it))

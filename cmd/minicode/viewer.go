@@ -20,6 +20,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/sessions"
 	"github.com/HeShen-1/minicode/internal/theme"
 	"github.com/HeShen-1/minicode/internal/tui"
+	"github.com/HeShen-1/minicode/internal/tui/statusbar"
 )
 
 // sessionRec 用量页的数据源(sessions.SessionStat 的别名,#33)。
@@ -206,7 +207,7 @@ func cacheLine(row func(string, string) string, cacheRead, cacheCreation, prompt
 }
 
 // statusTabLines 运行状态页:版本/模型/目录/档位/主题/用量快照(图 21 版式)。
-func statusTabLines(info theme.BannerInfo, s statusState, themeName string) []string {
+func statusTabLines(info theme.BannerInfo, s statusbar.State, themeName string) []string {
 	base := lipgloss.NewStyle()
 	acc := base.Foreground(lipgloss.Color(statusTheme.Colors.Accent))
 	dim := base.Foreground(lipgloss.Color(statusTheme.Colors.Dim))
@@ -224,7 +225,7 @@ func statusTabLines(info theme.BannerInfo, s statusState, themeName string) []st
 		"",
 		row("effort", coloredEffort(s.Effort)+"(/effort 切换)"),
 		row("tokens", fmt.Sprintf("in %s · out %s(会话累计)", comma(s.TokensIn), comma(s.TokensOut))),
-		row("turn", turnValue(s.Turn, s.MaxTurns)),
+		row("turn", statusbar.TurnValue(s.Turn, s.MaxTurns)),
 		cacheLine(row, s.CacheRead, s.CacheCreation, s.CtxUsed),
 		"",
 		dim.Render("  会话文件在 " + info.Dir),
@@ -377,7 +378,7 @@ func effortLabel(l string) string {
 // coloredEffort 状态页的彩色档位(#33)。
 func coloredEffort(l string) string {
 	base := lipgloss.NewStyle()
-	if c := effortColor(l); c != "" {
+	if c := statusbar.EffortColor(l); c != "" {
 		return base.Foreground(lipgloss.Color(c)).Render(effortLabel(l))
 	}
 	return base.Render(effortLabel(l))

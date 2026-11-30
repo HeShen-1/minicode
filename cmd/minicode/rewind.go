@@ -9,6 +9,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/sessions"
 	"github.com/HeShen-1/minicode/internal/tools"
+	"github.com/HeShen-1/minicode/internal/tui/statusbar"
 )
 
 const rewindDepth = 10
@@ -16,7 +17,7 @@ const rewindDepth = 10
 type rewindSnapshot struct {
 	messages []llm.Message
 	reads    map[string]bool
-	status   statusState
+	status   statusbar.State
 }
 
 type rewindStack struct{ items []rewindSnapshot }
@@ -41,7 +42,7 @@ func (s *rewindStack) pop() (rewindSnapshot, bool) {
 // 原貌——#53 B 起 undo/redo 落 restore 事件(恢复态整段直存),压缩 splice
 // 不再需要对齐条数,快照无需随压缩改写:undo 连同本问触发的压缩一起回到提问前。
 
-func snapshotRewind(messages []llm.Message, reads *tools.ReadTracker, status statusState) rewindSnapshot {
+func snapshotRewind(messages []llm.Message, reads *tools.ReadTracker, status statusbar.State) rewindSnapshot {
 	return rewindSnapshot{
 		messages: append([]llm.Message(nil), messages...),
 		reads:    reads.Snapshot(),
@@ -51,7 +52,7 @@ func snapshotRewind(messages []llm.Message, reads *tools.ReadTracker, status sta
 
 // restoreRewind 就地恢复历史/登记簿/状态行(#51):reads 用快照重建(#20 路径对齐),
 // 权限 always-allow grants 不在快照里——它们是用户行为,撤销对话不该收回。
-func restoreRewind(messages *[]llm.Message, reads *tools.ReadTracker, status *statusState, snap rewindSnapshot) {
+func restoreRewind(messages *[]llm.Message, reads *tools.ReadTracker, status *statusbar.State, snap rewindSnapshot) {
 	*messages = append([]llm.Message(nil), snap.messages...)
 	reads.Reset()
 	for p := range snap.reads {
@@ -68,14 +69,14 @@ type rewindCtl struct {
 	rec      *sessions.Recorder
 	messages *[]llm.Message
 	reads    *tools.ReadTracker
-	status   *statusState
+	status   *statusbar.State
 	refresh  func() // 状态行快照刷新(undo/redo 后立即生效)
 
 	undoStack rewindStack
 	redoStack rewindStack
 }
 
-func newRewindCtl(rec *sessions.Recorder, messages *[]llm.Message, reads *tools.ReadTracker, status *statusState, refresh func()) *rewindCtl {
+func newRewindCtl(rec *sessions.Recorder, messages *[]llm.Message, reads *tools.ReadTracker, status *statusbar.State, refresh func()) *rewindCtl {
 	return &rewindCtl{rec: rec, messages: messages, reads: reads, status: status, refresh: refresh}
 }
 

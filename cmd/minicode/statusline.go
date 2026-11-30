@@ -2,9 +2,12 @@
 //
 //	model | profile | 权限档位 | 会话累计 in/out tokens | turn n/N
 //
-// 段序、分隔符、两级颜色全部来自当前主题(theme.Theme);plain 主题
-// 用 SGR 2 faint 标签 + 256 色 243 值,与主题系统引入前逐字节一致。
-// 渲染是纯函数(statusState → string),是测试缝;往终端写只有薄薄一层。
+// #83 起渲染本体住在 internal/tui/statusbar(纯函数组件,ADR-0001);本文件是
+// 宿主侧的桥:遗留全局(主题 / TTY / 顶栏去重 / 动效帧)在每次调用时快照成
+// statusbar.Config,入口签名不变。状态行的写出、会话展示状态的改写(折算一轮
+// 结果、计数归零)与环境段的事实采集留在这里(它们依赖 agent 层与 IO,
+// 组件层不得依赖 agent 层)。
+//
 // token 口径只认 input+output(#4):各轮 RunResult 的 TokensIn/TokensOut 会话内累加,
 // 其余 usage 字段(缓存类)一律不进数。turn n 是当前/上一问的 loop 轮次 —— 与
 // 回合日志同一个数字、同一语义(#25);仅有上限时显示分母。
@@ -19,16 +22,13 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"charm.land/lipgloss/v2"
-	"github.com/rivo/uniseg"
 
 	"github.com/HeShen-1/minicode/internal/agent"
-	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/theme"
-	"github.com/HeShen-1/minicode/internal/tui"
+	"github.com/HeShen-1/minicode/internal/tui/statusbar"
 )
 
 // statusTTY 标记状态行是否跑在真终端(#33):档位色只上 TTY,管道逐字节不动。
@@ -49,37 +49,17 @@ func SetIdentityInHeader(on bool) { identityInHeader = on }
 // effortTick 当前的动效帧号(ticker 递增;渲染层只读)。
 var effortTick int
 
-// statusTheme 是 REPL 当前主题(包级单点:状态行、提示词、横幅、/theme 热切共用)。
+// statusTheme 是 REPL 当前主题(包级单点:状态行、提示符、横幅、/theme 热切共用)。
 // 默认 plain:不设置主题时,一切输出与主题系统引入前一致。
 var statusTheme = theme.Plain()
 
 // SetStatusTheme 热切主题(/theme);下一次渲染即生效。
 func SetStatusTheme(t theme.Theme) { statusTheme = t }
 
-// statusState 是状态行的全部输入(纯数据)。
-type statusState struct {
-	Model         string          // provider 选出的模型 id
-	Profile       string          // 当前 prompt profile(config)
-	Mode          permission.Mode // 当前权限档位(Shift+Tab 热切)
-	TokensIn      int             // 会话累计输入 tokens(input 口径,#4)
-	TokensOut     int             // 会话累计输出 tokens(output 口径)
-	Turn          int             // 当前/上一问的 loop 轮次(与回合日志同口径,#25)
-	MaxTurns      int
-	CtxWindow     int    // 近似 ctx 窗口 tokens;0=未知,ctx 段退回最近 prompt 的 k 记法(#39)
-	CtxUsed       int    // 最近一次模型调用的 prompt tokens(#39):ctx 条的真值,不累积
-	CacheRead     int    // 最近一轮缓存命中(展示用,#39)
-	CacheCreation int    // 最近一轮缓存写入(展示用,#39)
-	Effort        string // 模型思考档位 off|low|medium|high(/effort,#33);空/off 不显示
-	User          string // 底栏 host 段的用户名(#31)
-	Host          string // 底栏 host 段的主机名(#31)
-	Cwd           string // 底栏 cwd 段(显示用短形,#31)
-	GitBranch     string // 底栏 git 段;空(非 git 项目)整段隐去(#31)
-}
-
 // foldRun 把一轮结果折进状态行(#25):token 是会话累计(input+output 口径,#4),
 // 各轮 RunResult 累加;turn 只保留当前/上一问的 loop 轮次 —— 与回合日志
 // 同一个数字、同一语义,状态行里恰好一个 turn 口径。
-func foldRun(s *statusState, res agent.RunResult) {
+func foldRun(s *statusbar.State, res agent.RunResult) {
 	s.TokensIn += res.TokensIn
 	s.TokensOut += res.TokensOut
 	s.Turn = res.Turns
@@ -96,7 +76,7 @@ func foldRun(s *statusState, res agent.RunResult) {
 
 // resetSessionCounters /new 的计数归零(#25):token 与 turn 一起回 0,
 // 状态行立即体现新会话的起点。
-func resetSessionCounters(s *statusState) {
+func resetSessionCounters(s *statusbar.State) {
 	s.TokensIn, s.TokensOut, s.Turn = 0, 0, 0
 	s.CtxUsed, s.CacheRead, s.CacheCreation = 0, 0, 0
 }
@@ -107,169 +87,24 @@ var probeStatusWidth = func() int { return 0 }
 
 // renderStatusLine 纯渲染:state → 样式化字符串。测试缝,不碰终端。
 // 段序与颜色取自 statusTheme;标签/值两级 = 主题的 label/value 色。
-func renderStatusLine(s statusState) string {
+func renderStatusLine(s statusbar.State) string {
 	return renderStatusLineW(s, 0)
 }
 
-// ctxPercent 是 ctx 条的百分比(#39):只用最近一轮 prompt(CtxUsed)/窗口,
-// 夹在 100;窗口未知返回 0(调用方据此走 k 记法,不显示百分比)。
-func ctxPercent(s statusState) int {
-	if s.CtxWindow <= 0 {
-		return 0
+// renderStatusLineW 带宽度预算的渲染适配器(w ≤ 0 = 不限宽):把遗留全局快照成
+// statusbar.Config 后转给组件(#83)。入口签名不变,既有测试零改动。
+func renderStatusLineW(s statusbar.State, w int) string {
+	cfg := statusbar.Config{
+		Theme:            statusTheme,
+		TTY:              statusTTY,
+		IdentityInHeader: identityInHeader,
+		Tick:             effortTick,
 	}
-	pct := s.CtxUsed * 100 / s.CtxWindow
-	if pct > 100 {
-		pct = 100
+	lines := statusbar.Render(cfg, s, w)
+	if len(lines) == 0 {
+		return ""
 	}
-	return pct
-}
-
-// ctxBarWidth 矩形进度条的格数(用户 2026-11-23:▰▱ 五格 → 矩形条)。
-const ctxBarWidth = 10
-
-// ctxBarColor 进度条分段色:0–40% 绿(ok)/ 41–60% 黄(warn)/ 61–100% 红(err)。
-// 主题没配对应色时返回空串(调用方不上色)。
-func ctxBarColor(pct int, t theme.Theme) string {
-	switch {
-	case pct <= 40:
-		return t.Colors.Ok
-	case pct <= 60:
-		return t.Colors.Warn
-	default:
-		return t.Colors.Err
-	}
-}
-
-// ctxBars 矩形进度条,与百分比同源:pct 映射到 ctxBarWidth 格,已用格 █、余格 ░。
-// 纯文本、不带 SGR——上色由 ctxBarStyled 负责(非 TTY 字节契约不带色)。
-func ctxBars(pct int) string {
-	if pct < 0 {
-		pct = 0
-	}
-	if pct > 100 {
-		pct = 100
-	}
-	fill := (pct*ctxBarWidth + 99) / 100 // 向上取整:1% 起就亮一格,让"刚开始用"可见
-	if fill > ctxBarWidth {
-		fill = ctxBarWidth
-	}
-	return strings.Repeat("█", fill) + strings.Repeat("░", ctxBarWidth-fill)
-}
-
-// ctxBarStyled 进度条的上色出口:只在 TTY 且主题配了分段色时套 SGR,
-// 非 TTY 直接返回纯文本(管道/评测逐字节稳定,AGENTS.md 非交互确定性)。
-func ctxBarStyled(pct int) string {
-	bar := ctxBars(pct)
-	if !statusTTY {
-		return bar
-	}
-	c := ctxBarColor(pct, statusTheme)
-	if c == "" {
-		return bar
-	}
-	return lipgloss.NewStyle().Foreground(lipgloss.Color(c)).Render(bar)
-}
-
-// renderStatusLineW 带宽度预算的渲染(w ≤ 0 = 不限宽):
-// 超宽时先从右侧整段丢弃(turn/tokens 先牺牲,host/model 保到最后),
-// 只剩一段还超宽才硬截断加 …——绝不折行(折行会把底栏撕成两半)。
-func renderStatusLineW(s statusState, w int) string {
-	t := statusTheme
-	label := lipgloss.NewStyle()
-	if t.FaintAttr {
-		label = label.Faint(true) // plain 兼容:历史行为是 SGR 2 属性而非颜色
-	} else if t.StatusLabelColor != "" {
-		label = label.Foreground(lipgloss.Color(t.StatusLabelColor))
-	}
-	var value lipgloss.Style
-	if t.StatusValueColor != "" {
-		value = lipgloss.NewStyle().Foreground(lipgloss.Color(t.StatusValueColor))
-	} else {
-		value = lipgloss.NewStyle()
-	}
-	dim, val := label.Render, value.Render
-
-	seg := func(name string) string {
-		switch name {
-		case "host":
-			if s.User == "" || s.Host == "" {
-				return "" // 字段缺失整段隐去,不留悬挂分隔符
-			}
-			return val(s.User + "@" + s.Host)
-		case "cwd":
-			if s.Cwd == "" {
-				return ""
-			}
-			return val(s.Cwd)
-		case "git":
-			if s.GitBranch == "" {
-				return ""
-			}
-			// v2:有字形就用字形替掉 "git " 标签;plain 没字形,原样。
-			label := "git "
-			if t.StatusGitGlyph != "" {
-				label = t.StatusGitGlyph + " "
-			}
-			return dim(label) + val(s.GitBranch)
-		case "model":
-			return val(s.Model)
-		case "profile":
-			return val(s.Profile)
-		case "ctx":
-			if s.CtxWindow > 0 {
-				pct := ctxPercent(s)
-				return dim("ctx ") + val(fmt.Sprintf("%d%% ", pct)) + ctxBarStyled(pct)
-			}
-			return dim("ctx ") + val(kfmt(s.CtxUsed)) // 窗口未知:最近 prompt 的 k 记法
-		case "effort":
-			return renderEffortSeg(s.Effort, effortTick) // 彩色+旋转帧(#33)
-		case "mode":
-			m := string(s.Mode)
-			// v2 药丸:非 plain 主题且显式开启时,档位走徽章出口(与 spectrum
-			// 的 StatusChips 同款;chipSeg 优先,不会叠两层)。plain 不开,
-			// 走原彩色/无色分支,字节不变。
-			if statusTTY && t.StatusModePill && m != "default" {
-				if c := t.ModeColor(m); c != "" {
-					return renderChip(c, m)
-				}
-			}
-			if statusTTY && m != "default" {
-				if c := statusTheme.ModeColor(m); c != "" {
-					return lipgloss.NewStyle().Foreground(lipgloss.Color(c)).Render(m)
-				}
-			}
-			return val(m)
-		case "tokens":
-			return dim("in ") + val(strconv.Itoa(s.TokensIn)) + dim(" out ") + val(strconv.Itoa(s.TokensOut))
-		default: // turn
-			if s.MaxTurns <= 0 {
-				return dim("turn ") + val(strconv.Itoa(s.Turn))
-			}
-			return dim("turn ") + val(strconv.Itoa(s.Turn)) + dim("/") + val(strconv.Itoa(s.MaxTurns))
-		}
-	}
-	segs := make([]string, 0, len(t.StatusSegments))
-	for _, name := range t.StatusSegments {
-		// #65:顶栏已经给出同一个目录与模型,底栏不再重复;只在 TTY alt 生效,
-		// 非交互路径的段序与字节完全不动。
-		if identityInHeader && statusTTY && (name == "cwd" || name == "model") {
-			continue
-		}
-		if r := chipSeg(name, s, seg); r != "" {
-			segs = append(segs, r)
-		}
-	}
-	if w <= 0 {
-		return label.Render(strings.Join(segs, t.StatusSep))
-	}
-	for len(segs) > 1 {
-		line := label.Render(strings.Join(segs, t.StatusSep))
-		if uniseg.StringWidth(tui.Strip(line)) <= w {
-			return line
-		}
-		segs = segs[:len(segs)-1]
-	}
-	return label.Render(tui.FitHead(strings.Join(segs, t.StatusSep), w))
+	return lines[0]
 }
 
 // statusOut 是状态行的唯一写出口:默认接 lipgloss.Writer(经 colorprofile
@@ -283,7 +118,7 @@ func SetStatusOut(w io.Writer) { statusOut = w }
 
 // printStatus 把状态行写到 statusOut(默认经 lipgloss.Writer 自动按终端能力降级)。
 // 宽度探测生效时按终端宽截断,绝不折行。
-func printStatus(s statusState) {
+func printStatus(s statusbar.State) {
 	if statusInBox {
 		return // 状态行在框下随框刷新;这里不再打印
 	}
@@ -292,7 +127,7 @@ func printStatus(s statusState) {
 
 // fillHostCwdGit 补齐底栏的环境段(#31):user@host、cwd 短形、git 分支。
 // 全部是本地读取,不 exec、不过权限门;拿不到的字段留空(渲染整段隐去)。
-func fillHostCwdGit(s *statusState, base string) {
+func fillHostCwdGit(s *statusbar.State, base string) {
 	if u, err := user.Current(); err == nil {
 		s.User = u.Username
 	}
@@ -358,109 +193,8 @@ func readGitHead(base string) (string, error) {
 	return string(h), err
 }
 
-// renderChip 徽章唯一出口(#77):状态徽章(chipSeg)与档位药丸共用。
-// TTY:药丸形态,块内左右各 1 格空白,与文字同段 SGR;主题未设 chip_bg 时加反色
-// (块 = 段色、字 = 终端背景)。非 TTY:不加内边距、不加反色,只套 ChipStyle
-// (chip_bg 非空才带底色),沿用 ctxBarStyled 的 statusTTY 约定保住管道字节。
-func renderChip(fg, text string) string {
-	st := theme.ChipStyle(fg, statusTheme.ChipBg)
-	if !statusTTY {
-		return st.Render(text)
-	}
-	if statusTheme.ChipBg == "" {
-		st = st.Reverse(true)
-	}
-	return st.Render(" " + text + " ")
-}
-
-// chipSeg 光谱徽章(#33):StatusChips 命中的段整段重排为无色文本再上徽章
-// 样式;未命中的段走原 seg(plain 契约逐字节不动)。
-func chipSeg(name string, s statusState, fallback func(string) string) string {
-	fg, ok := statusTheme.StatusChips[name]
-	if !ok {
-		return fallback(name)
-	}
-	raw := rawSeg(name, s)
-	// #79:档位药丸按档位着色(work=Ok plan=Warn yolo=Err),StatusChips["mode"]
-	// 只是未知档位的退路;default 档不画药丸,走原 val(m) 文本分支(与
-	// status_mode_pill 的规则一致)。只在 TTY 生效,非 TTY 字节不动。
-	if name == "mode" && statusTTY {
-		if string(s.Mode) == "default" {
-			return fallback(name)
-		}
-		if c := statusTheme.ModeColor(string(s.Mode)); c != "" {
-			fg = c
-		}
-	}
-	if raw == "" {
-		return ""
-	}
-	return renderChip(fg, raw)
-}
-
-// rawSeg 徽章段的纯文本(无 SGR;tokens 段在窗口已知时带矩形进度条,不上色)。
-func rawSeg(name string, s statusState) string {
-	switch name {
-	case "host":
-		if s.User == "" || s.Host == "" {
-			return ""
-		}
-		return s.User + "@" + s.Host
-	case "cwd":
-		return s.Cwd
-	case "git":
-		if s.GitBranch == "" {
-			return ""
-		}
-		return "git " + s.GitBranch
-	case "model":
-		return s.Model
-	case "profile":
-		return s.Profile
-	case "ctx":
-		if s.CtxWindow > 0 {
-			pct := ctxPercent(s)
-			return fmt.Sprintf("ctx %d%% %s", pct, ctxBars(pct))
-		}
-		return "ctx " + kfmt(s.CtxUsed)
-	case "effort":
-		return tui.Strip(renderEffortSeg(s.Effort, effortTick))
-	case "mode":
-		return string(s.Mode)
-	case "tokens":
-		base := "in " + strconv.Itoa(s.TokensIn) + " out " + strconv.Itoa(s.TokensOut)
-		if s.CtxWindow > 0 {
-			pct := ctxPercent(s) // 条与 ctx 段同源,不拿会话累计冒充当前占用
-			base += " " + ctxBars(pct) + " " + strconv.Itoa(pct) + "%"
-		}
-		return base
-	default:
-		return "turn " + turnValue(s.Turn, s.MaxTurns)
-	}
-}
-
-func turnValue(turn, max int) string {
-	value := strconv.Itoa(turn)
-	if max > 0 {
-		value += "/" + strconv.Itoa(max)
-	}
-	return value
-}
-
 // turnLimitNote 撞到 [agent].max_turns 后落在答复下方的一行:收尾轮的总结
 // 不等于任务完成,由 harness 如实点名。缺省不限轮,只有显式配置了上限才会出现。
 func turnLimitNote(maxTurns int) string {
 	return fmt.Sprintf("(已达 %d 轮上限,以上为收尾总结,可继续提问)", maxTurns)
-}
-
-// kfmt 紧凑计数(#33 状态行六段都要可见):1234 → 1.2k。
-func kfmt(n int) string {
-	if n < 1000 {
-		return strconv.Itoa(n)
-	}
-	f := float64(n) / 1000
-	if f < 10 {
-		return fmt.Sprintf("%.1fk", f)
-	}
-	return fmt.Sprintf("%dk", int(f))
 }
