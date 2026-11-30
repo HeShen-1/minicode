@@ -164,6 +164,7 @@ func setupReplFrontendBody(themeFlag string) (*replFrontend, error) {
 		fe.bx.vis = fe.src.Height() // 菜单/子框窗口行数预算(#33):全屏给全高
 		fe.bx.frame = fe.scr
 		fe.bx.SetFiles(scanFileIndex(fe.base, 4000)) // #44A:@ 补全文件索引,启动扫一次
+		fe.bx.SetKeyHints(uiCfg.ShowKeyHints)        // #71:输入框底边框键位提示开关
 		fe.src.EnableBox(fe.bx)
 	}
 	// 固定布局装配(#35/#37/#38)收在 replScreen:alt 进出、transcript 视图、

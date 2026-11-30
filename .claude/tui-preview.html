@@ -657,7 +657,7 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
     <li><b>菜单语法</b>:<code>/</code> 触发 → 输入即过滤 → ↑↓ 导航 → 选中行反色 → Enter 执行选中 → Esc 收起(留文本,再敲重新出现;关闭后 Enter 原样发送)</li>
     <li><b>权限问询三段式</b>:显示工具名+参数摘要+目标路径;选项 允许一次 / 总是允许 / 拒绝;↑↓+Enter 选择,y/a/n 直按保留;⏎=批准、Esc=拒绝是四家共性。</li>
     <li><b>状态行钉在输入框下方</b>(#33 反馈):host/cwd/git/model/mode/tokens/turn 一行渲染在框底边之下(随框起落);去重 profile 段(mode 与 profile 同显 default 时只留一个)。框形态主题下不再单独打印状态行;paperwhite/管道保持原打印。</li>
-    <li><b>键位提示行移除</b>:框下不再常驻「/ 命令 · TAB 补全 · ⏎ 发送」。</li>
+    <li><b>键位提示行移除</b>:框下不再常驻「/ 命令 · TAB 补全 · ⏎ 发送」。(2026-11-30 #67 翻案:提示改嵌进输入框底边框,见「输入框底边框键位提示」行。)</li>
     <li><b>字标信息行只留版本号</b>:vN.N.N 贴在点阵字标末行右侧,模型/目录/档位/退出提示全部移除(底栏/状态行已有)。</li>
     <li><b>/theme 上下选</b>:与 /sessions 同款候选子框(名字+一句话),⏎ 即热切;清单打印留非 TTY。</li>
     <li><b>/status、/usage 全屏查看器</b>(#33 反馈):alternate screen 四 tab 面板——status(运行状态)/usage(近 30 天用量+按天条+按模型)/overview(按天表格)/models(按模型聚合+占比条);←→ 或 Tab 切换、↑↓ 滚动、q/Esc/⏎ 退出并<b>还原屏幕,内容不进 scrollback</b>。/usage 直开用量 tab;非 TTY 退回文本报表(原 /stats 更名,CLI 子命令 <code>minicode stats</code> 不变)。</li>
@@ -934,7 +934,7 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
   </div>
   <ul class="notes">
     <li><b>词法白名单</b>:按扩展名 <code>md / go / py / ts</code> 决定词法器,其余一律纯文本(no-op)。<code>internal/syntax</code> 是唯一实现;Ctrl-O 展开明细、全场 transcript 查看器、全屏 diff 的代码块共用它。非法颜色启动时点名报错。</li>
-    <li><b>[keys] 键位配置</b>:<code>.minicode.toml</code> 的 <code>[keys]</code> 段以 <code>action = "ctrl+j"</code> 形式覆盖默认键;action 名即键位表的动作名(穷举校验),未知 action / 非法键序列 / 同键绑两个 action 启动时点名报错。模态内固定键(权限 <code>y/a/N</code>、菜单 <code>↑↓</code>、取消 <code>Esc</code>)不参与配置。<code>?</code> 面板与 /help 渲染改后的键(框底键位行已移除 2026-11-23,<code>[ui].show_key_hints</code> 仅为兼容解析、无效果;文本提示统一归 <code>/help</code> 与 <code>?</code> 面板;↑↓:空缓冲或在翻历史中 → 翻历史,非空多行 → 光标上下移行,非空单行 → 不生效)。</li>
+    <li><b>[keys] 键位配置</b>:<code>.minicode.toml</code> 的 <code>[keys]</code> 段以 <code>action = "ctrl+j"</code> 形式覆盖默认键;action 名即键位表的动作名(穷举校验),未知 action / 非法键序列 / 同键绑两个 action 启动时点名报错。模态内固定键(权限 <code>y/a/N</code>、菜单 <code>↑↓</code>、取消 <code>Esc</code>)不参与配置。<code>?</code> 面板、/help 与输入框底边框键位提示渲染改后的键(2026-11-23 撤掉的框底键位行于 2026-11-30 以底边框内嵌形态回归,#67;<code>[ui].show_key_hints</code> 重新成为有效开关,默认开;↑↓:空缓冲或在翻历史中 → 翻历史,非空多行 → 光标上下移行,非空单行 → 不生效)。</li>
     <li><b>亮暗探测</b>:未显式选主题(<code>--theme</code> / toml 都无)且 TTY 支持时发 OSC 11 背景查询(带超时回退);亮色 → paperwhite,暗色 → spectrum,探测失败维持 spectrum。<code>[ui].theme_auto = false</code> 可关(默认开)。非 TTY 一个字节都不发。</li>
     <li><b>字节契约</b>:所有新增视觉只在 TTY + 非 plain 主题生效;plain / 管道 / 评测输出与历史逐字节一致,<code>make eval</code> 10/10 不变。</li>
   </ul>
@@ -981,7 +981,7 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
     <span class="chip">身份 <b>顶栏一次,底栏去重</b></span>
   </div>
 
-  <p class="state-label">欢迎态 · 80×24(正文可用 2..20,共 19 行)</p>
+  <p class="state-label">欢迎态 · 80×24(正文可用 2..20,共 19 行;框按 52 列示意,80 列终端时底边框四条提示齐全)</p>
   <pre class="term" style="margin:0 0 18px">minicode · demo-model · ~/demo                    ← 顶栏:目录 + 模型各一次
 █   █ ███ █   █ ███  ███  ███  ███  ████
 ██ ██  █  ██  █  █  █    █   █ █  █ █
@@ -991,10 +991,10 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
                                                     ← 19 行正文区(欢迎时留白)
 ╭──────────────────────────────────────────────────╮
 │ ❯ █ 想做什么?                                    │
-╰──────────────────────────────────────────────────╯
+╰─ ? 键位面板  Shift+Tab 切换档位  Ctrl-O 工具输出 ╯
 river@host · main · ctx 0 · default                 ← 底栏:不再重复目录/模型</pre>
 
-  <p class="state-label">工作态 · 首问提交后(字标已从正文移除)</p>
+  <p class="state-label">工作态 · 首问提交后(字标已从正文移除;框按 52 列示意,80 列终端时底边框四条提示齐全)</p>
   <pre class="term" style="margin:0 0 18px">minicode · demo-model · ~/demo
 ❯ 修正 greet.py 的拼写并运行验证
   ✔ read_file(greet.py) → print("helo") · &lt;1ms ▸
@@ -1006,12 +1006,18 @@ river@host · main · ctx 0 · default                 ← 底栏:不再重复�
                                                     ← 原字标占的 5 行回到正文
 ╭──────────────────────────────────────────────────╮
 │ ❯ █ 想做什么?                                    │
-╰──────────────────────────────────────────────────╯
+╰─ ? 键位面板  Shift+Tab 切换档位  Ctrl-O 工具输出 ╯
 river@host · main · ctx 0 · default</pre>
 
   <div class="matrix" style="margin-top:14px">
     <table>
       <tr><th>区</th><th>规则</th><th>数值 / 公式</th><th>降级与边界</th></tr>
+      <tr>
+        <td><b>输入框底边框键位提示</b>(#67)</td>
+        <td>带框主题下,输入框底边框右端内嵌固定四条提示:<code>? 键位面板 · Shift+Tab 切换档位 · Ctrl-O 工具输出 · Shift+拖拽 选字</code>(顺序固定,不做上下文感知);前三个键名取自键位表当前绑定,跟随 <code>[keys]</code> 改键;「Shift+拖拽 选字」是终端原生手势,不可改绑。键名与 <code>?</code> 面板同源,条目短名是提示自己的。</td>
+        <td>提示左侧至少 1 格横线 + 1 格空格,右侧 1 格空格贴右角,条目之间 2 格;颜色 = 边框色(与横线同暗)。放不下时从右往左整条省略,直到余下条目放得下这个留白;绝不折行、不截半条、不占额外行,输入框仍 3 行、滚动区几何不变。内容溢出时 <code>…</code> 落在右侧空格与右角之间,提示预算减一。</td>
+        <td><code>[ui].show_key_hints</code>(默认 <code>true</code>)为 <code>false</code> 时底边框是纯横线;行模式(非固定布局:纸白 / 窗口过小 / <code>[</code> 灌回后)不显示;非 TTY 零字节变化。宽度阈值(框宽 = 终端宽 − 1):≥69 放四条,≥52 放三条,否则两条;框宽下限 40,所以前两条(键位面板、切换档位)始终显示,最右的「Shift+拖拽 选字」最先被省掉。</td>
+      </tr>
       <tr>
         <td><b>欢迎字标</b></td>
         <td>启动写进 transcript 的 5 行点阵字标;首问提交时按块 ID 删除并重画滚动区,不再反复占用正文。</td>
@@ -1080,7 +1086,7 @@ river@host · main · ctx 0 · default</pre>
     <span class="chip">忙时输入 <b>入队不回显,发送时补回显</b></span>
   </div>
 
-  <p class="state-label">80×24 · 一问到底(读 → 改 → 待授权 → 运行 → 结束)</p>
+  <p class="state-label">80×24 · 一问到底(读 → 改 → 待授权 → 运行 → 结束;框按 52 列示意,80 列终端时底边框四条提示齐全)</p>
   <pre class="term" style="margin:0 0 18px">minicode · demo-model · ~/demo
 ❯ 修正 greet.py 的拼写并验证
   ✔ read_file(greet.py) → print("helo") · &lt;1ms ▸
@@ -1095,7 +1101,7 @@ river@host · main · ctx 0 · default</pre>
    ✦ turn 3 · in 0 out 0
 ╭──────────────────────────────────────────────────╮
 │ ❯ █ 想做什么?                                    │
-╰──────────────────────────────────────────────────╯
+╰─ ? 键位面板  Shift+Tab 切换档位  Ctrl-O 工具输出 ╯
 river@host · main · ctx 0 · default</pre>
 
   <div class="matrix" style="margin-top:14px">

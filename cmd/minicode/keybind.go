@@ -73,7 +73,12 @@ var actionBehaviors = map[string]keyBehavior{
 }
 
 // keyLabelSwap 一条 [keys] 改动的显示替换(默认标签 → 配置后标签)。
-type keyLabelSwap struct{ from, to string }
+// action 是改动所属的动作:keyLabelFor 按 action 精确取键名时不依赖
+// from/to 的子串替换(#71 评审)。
+type keyLabelSwap struct {
+	action   string
+	from, to string
+}
 
 // keyLabelSwaps 启动期(loadKeyActions)构建一次,渲染层此后只读——
 // 面板/键位行每帧消费,不再每行读盘解析 toml(评审 #56 修复:原先
@@ -98,7 +103,7 @@ func loadKeyActions() (map[string]keyBehavior, error) {
 	keyLabelSwaps = keyLabelSwaps[:0]
 	for _, a := range keybind.Actions {
 		if keys[a.Name] != a.Spec { // 改动过的键位:面板/键位行显示新键
-			keyLabelSwaps = append(keyLabelSwaps, keyLabelSwap{a.Label, keybind.Display(keys[a.Name])})
+			keyLabelSwaps = append(keyLabelSwaps, keyLabelSwap{action: a.Name, from: a.Label, to: keybind.Display(keys[a.Name])})
 		}
 	}
 	return out, nil
@@ -192,4 +197,22 @@ func displayKeyLabel(s string) string {
 		s = strings.ReplaceAll(s, sw.from, sw.to)
 	}
 	return s
+}
+
+// keyLabelFor 某个动作当前的键名标签(#71 输入框底边框键位提示用):该动作
+// 被 [keys] 改过就取改后的键,否则取默认 Label;未知动作返回空串。
+// 不复用 displayKeyLabel:它对整条标签做 ReplaceAll,complete 改绑后会把
+// 「Shift+Tab」里的 Tab 也换掉。面板那条路径不在本票范围,保持原样。
+func keyLabelFor(action string) string {
+	for _, sw := range keyLabelSwaps {
+		if sw.action == action {
+			return sw.to
+		}
+	}
+	for _, a := range keybind.Actions {
+		if a.Name == action {
+			return a.Label
+		}
+	}
+	return ""
 }

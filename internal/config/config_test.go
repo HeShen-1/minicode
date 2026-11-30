@@ -611,8 +611,7 @@ func TestLoadUIAtAndBang(t *testing.T) {
 	}
 }
 
-// [ui].show_key_hints(#42 → deprecated 2026-11-23):框底键位行已移除,字段
-// 仍解析以兼容旧配置(不报未知字段),但无任何效果。
+// [ui].show_key_hints(#71 重新成为有效开关):缺省开,显式 false 关;非法值点名报错。
 func TestLoadUIShowKeyHints(t *testing.T) {
 	writeToml(t, "[ui]\n")
 	spec, err := LoadUI()
@@ -623,6 +622,13 @@ func TestLoadUIShowKeyHints(t *testing.T) {
 	spec, err = LoadUI()
 	if err != nil || spec.ShowKeyHints {
 		t.Fatalf("显式 false 应关闭, got %v err=%v", spec.ShowKeyHints, err)
+	}
+}
+
+func TestLoadUIShowKeyHintsInvalid(t *testing.T) {
+	writeToml(t, "[ui]\nshow_key_hints = \"no\"\n")
+	if _, err := LoadUI(); err == nil || !strings.Contains(err.Error(), "show_key_hints") {
+		t.Fatalf("非法值应点名报错, got %v", err)
 	}
 }
 

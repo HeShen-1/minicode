@@ -43,6 +43,7 @@ type boxInput struct {
 	search     searchState
 	atMenu     atMenuState // #44A:@ 文件补全菜单
 	maxContent int         // >0:内容行上限(围绕光标开窗);0 = 不限制
+	hints      []string    // 底边框键位提示(#71);nil = 纯横线底边框
 	drawCursor bool        // 自画覆盖格光标(仅 alt-screen:终端光标已藏),见 box_cursor.go
 }
 
@@ -274,17 +275,13 @@ func renderBox(th theme.Theme, width int, in boxInput) boxView {
 		rows = append(rows, border.Render(cs.v)+" "+dim(th).Render(fitTail(l, inner))+" "+border.Render(cs.v))
 	}
 
-	// 框底键位行已移除(用户 2026-11-23):文本提示统一归 /help 与 ? 面板。
-
+	// 框下独立键位行已移除(用户 2026-11-23);#71 翻案:固定几条提示嵌进
+	// 底边框右端(box_keyhints.go),不占行。
 	botExtra := ""
 	if end < len(lay.rows) {
 		botExtra = "…"
 	}
-	botFill := inner + 2 - len([]rune(botExtra))
-	if botFill < 0 {
-		botFill = 0
-	}
-	rows = append(rows, border.Render(cs.botL+strings.Repeat(cs.h, botFill)+botExtra+cs.botR))
+	rows = append(rows, border.Render(bottomBorder(cs, inner, in.hints, botExtra)))
 
 	// 光标行/列回报给调用方定位(隐藏的)终端光标:与自画光标同一位置,
 	// 这样 alt 退出瞬间(?25h)终端光标正好落在覆盖格光标处,不跳。
