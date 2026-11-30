@@ -102,9 +102,123 @@ func TestStatusLineV2Tokens(t *testing.T) {
 	if !strings.Contains(stripped, "⌁ main") || strings.Contains(stripped, "git main") {
 		t.Fatalf("phosphor 的 git 字形应替掉文字标签: %q", stripped)
 	}
-	if !strings.Contains(got, "48;2;") { // 前景+底色合并在同一条 SGR
-		t.Fatalf("mode 药丸应有底色 SGR: %q", got)
+	if p := pillSGR(t, got, " work "); !p.reverse || p.hasBg {
+		t.Fatalf("mode 药丸默认应为反色药丸、无底色: %+v in %q", p, got)
 	}
+}
+
+// 徽章画法(#77):默认反色药丸、设 chip_bg 为实心底、非 TTY 不加内边距/反色。
+func TestStatusLineChipReverse(t *testing.T) {
+	st := statusState{
+		Model: "glm", Profile: "default", Mode: permission.ModeWork, MaxTurns: 20,
+		GitBranch: "main", User: "river", Host: "host", Cwd: "~/p", Turn: 3, TokensIn: 1200, TokensOut: 300,
+	}
+	oldTTY, oldHdr := statusTTY, identityInHeader
+	defer func() { statusTTY, identityInHeader = oldTTY, oldHdr }()
+	statusTTY, identityInHeader = true, false // 固定布局顶栏会吞掉 model 段,这里要它出场
+
+	// spectrum 默认:model 徽章与 work 药丸都是反色药丸(空白与文字同段 SGR、无 48;)。
+	sp := theme.Spectrum()
+	sp.StatusSegments = []string{"model", "mode"}
+	withTheme(t, sp)
+	got := renderStatusLine(st)
+	for text, fg := range map[string]string{" glm ": "38;2;111;227;255", " work ": "38;2;255;156;255"} {
+		p := pillSGR(t, got, text)
+		if !p.reverse || p.hasBg || !strings.Contains(p.sgr, fg) {
+			t.Errorf("spectrum 默认徽章 %q 应为反色药丸(段色 %s): %+v", text, fg, p)
+		}
+	}
+
+	// 设 chip_bg:出 48;2; 且值 = 段色 15% 混 chip_bg 85%,无反色。
+	solid := sp.Overlay(theme.Theme{Name: "solid", ChipBg: "#1E1E2E"})
+	withTheme(t, solid)
+	got = renderStatusLine(st)
+	for text, bg := range map[string]string{" glm ": "48;2;41;59;77", " work ": "48;2;63;48;77"} {
+		p := pillSGR(t, got, text)
+		if p.reverse || !p.hasBg || !strings.Contains(p.sgr, bg) {
+			t.Errorf("chip_bg 实心底徽章 %q: %+v, want %s", text, p, bg)
+		}
+	}
+
+	// 非 TTY:不加内边距、不加反色、不新增底色,逐字节等于基线。
+	statusTTY = false
+	for _, c := range []struct {
+		name string
+		th   theme.Theme
+		want string
+	}{
+		{"spectrum", theme.Spectrum(), spectrumNonTTYBaseline},
+		{"phosphor", theme.Phosphor(), phosphorNonTTYBaseline},
+	} {
+		withTheme(t, c.th)
+		if got := renderStatusLine(st); got != c.want {
+			t.Errorf("%s 非 TTY 基线逐字节不一致:\n got %q\nwant %q", c.name, got, c.want)
+		}
+	}
+}
+
+// 非 TTY(statusTTY=false)逐字节基线:改前 spectrum 的 model 徽章带写死的深紫底,
+// 按 #76「非 TTY 只在 chip_bg 非空时带底色」该底色随之去掉(其余字节不动);
+// phosphor 不设 StatusChips,与改前完全一致。
+const spectrumNonTTYBaseline = "\x1b[38;2;94;85;128m\x1b[38;2;143;135;184mriver@host\x1b[m · \x1b[38;2;143;135;184m~/p\x1b[m · \x1b[38;2;94;85;128m⎇ \x1b[m\x1b[38;2;143;135;184mmain\x1b[m · \x1b[38;2;111;227;255mglm\x1b[m · \x1b[38;2;94;85;128mctx \x1b[m\x1b[38;2;143;135;184m0\x1b[m · \x1b[38;2;255;156;255mwork\x1b[m\x1b[m"
+
+const phosphorNonTTYBaseline = "\x1b[38;2;29;107;59m\x1b[38;2;46;158;87mriver@host\x1b[m │ \x1b[38;2;46;158;87m~/p\x1b[m │ \x1b[38;2;29;107;59m⌁ \x1b[m\x1b[38;2;46;158;87mmain\x1b[m │ \x1b[38;2;46;158;87mglm\x1b[m │ \x1b[38;2;29;107;59mctx \x1b[m\x1b[38;2;46;158;87m0\x1b[m │ \x1b[38;2;46;158;87mwork\x1b[m\x1b[m"
+
+type pillInfo struct {
+	sgr            string
+	reverse, hasBg bool
+}
+
+// pillSGR 找到覆盖 text 的那一段 SGR 文本(空白与文字必须同段),解析其参数。
+func pillSGR(t *testing.T, line, text string) pillInfo {
+	t.Helper()
+	i := strings.Index(ansi.Strip(line), text)
+	if i < 0 {
+		t.Fatalf("行内找不到 %q: %q", text, line)
+	}
+	off := 0
+	for _, part := range strings.Split(line, "\x1b[") {
+		if part == "" {
+			continue
+		}
+		params, txt, _ := strings.Cut(part, "m")
+		if off <= i && i+len(text) <= off+len(txt) {
+			return decodeSGR(params)
+		}
+		off += len(txt)
+	}
+	t.Fatalf("%q 跨 SGR 段: %q", text, line)
+	return pillInfo{}
+}
+
+// decodeSGR 解析一段 SGR 参数,报告是否含反色属性 7 与背景序列 48;;跳过
+// 38/48;2;r;g;b 与 38/48;5;n 的颜色分量(子串匹配会被分量里的 7 误判)。
+func decodeSGR(sgr string) pillInfo {
+	parts := strings.Split(sgr, ";")
+	p := pillInfo{sgr: sgr}
+	for k := 0; k < len(parts); k++ { // 循环体内按颜色参数个数跳步,不用 range
+		switch parts[k] {
+		case "7":
+			p.reverse = true
+		case "48":
+			p.hasBg = true
+			k += colorArgs(parts, k)
+		case "38":
+			k += colorArgs(parts, k)
+		}
+	}
+	return p
+}
+
+// colorArgs 返回 38/48 之后的颜色参数个数:真彩 4 个、256 色 1 个。
+func colorArgs(parts []string, k int) int {
+	if k+1 >= len(parts) {
+		return 0
+	}
+	if parts[k+1] == "2" {
+		return 4
+	}
+	return 1
 }
 
 func TestUnlimitedTurnRendering(t *testing.T) {

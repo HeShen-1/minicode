@@ -111,6 +111,10 @@ type Theme struct {
 	SyntaxComment string
 	Selection     string
 
+	// #76/#77 徽章底色令牌(配置键 chip_bg):空 = 反色药丸(块 = 段色、字 = 终端
+	// 背景,不读终端底色——背景图/半透明下探测色不等于实际像素);非空 = 实心底
+	// 基色,背景 = 段色 15% 混入该色 85%。四个内置主题都不设。
+	ChipBg string
 	// 输入光标令牌(alt-screen 藏了终端光标,由输入框在打字点自画):
 	// 格式 "<字形> [#颜色]",如 "█" 或 "▮ #FF60FF";空 = "█" + 主题色
 	// (Selection → Accent → 反色格)。渲染层解析,见 cmd/minicode 的
@@ -439,6 +443,9 @@ func (t Theme) Overlay(src Theme) Theme {
 	if src.Cursor != "" {
 		out.Cursor = src.Cursor
 	}
+	if src.ChipBg != "" {
+		out.ChipBg = src.ChipBg
+	}
 	return out
 }
 
@@ -473,6 +480,7 @@ func (t Theme) Validate() error {
 		"syntax_string":       t.SyntaxString,
 		"syntax_comment":      t.SyntaxComment,
 		"selection":           t.Selection,
+		"chip_bg":             t.ChipBg,
 	}
 	for _, c := range t.BannerGradient {
 		colors["banner_gradient"] = c

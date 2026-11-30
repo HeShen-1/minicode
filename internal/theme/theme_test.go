@@ -284,3 +284,52 @@ func TestCursorToken(t *testing.T) {
 		t.Fatalf("空 cursor 合法: %v", err)
 	}
 }
+
+// ChipStyle(#77):chip_bg 空 = 只留段色前景(反色由状态行出口按 TTY 决定);
+// 非空 = 前景段色 + 背景「段色 15% 混 chip_bg 85%」,与写死底色时的公式一致。
+func TestChipStyle(t *testing.T) {
+	cases := []struct {
+		name, fg, chipBg, wantSgr string
+	}{
+		{"empty chip_bg keeps fg only", "#FF0000", "", "38;2;255;0;0"},
+		{"solid mix", "#FF0000", "#000000", "38;2;255;0;0;48;2;38;0;0"},
+		{"solid mix 2", "#6FE3FF", "#1E1E2E", "38;2;111;227;255;48;2;41;59;77"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := ChipStyle(c.fg, c.chipBg).Render("x")
+			if !strings.HasPrefix(got, "\x1b["+c.wantSgr+"m") || !strings.HasSuffix(got, "x\x1b[m") {
+				t.Fatalf("got %q, want SGR %q", got, c.wantSgr)
+			}
+			if strings.Contains(got, ";7;") || strings.HasSuffix(strings.Split(got, "m")[0], ";7") {
+				t.Fatalf("样式函数不加反色(由出口决定): %q", got)
+			}
+		})
+	}
+}
+
+// chip_bg 的 Overlay 继承与覆盖(#77):空继承基座,设值覆盖。
+func TestOverlayChipBg(t *testing.T) {
+	base := Spectrum().Overlay(Theme{ChipBg: "#1E1E2E"})
+	if got := base.Overlay(Theme{Name: "kid"}).ChipBg; got != "#1E1E2E" {
+		t.Fatalf("子主题未设 chip_bg 必须继承基座: got %q", got)
+	}
+	if got := base.Overlay(Theme{Name: "kid", ChipBg: "#000000"}).ChipBg; got != "#000000" {
+		t.Fatalf("子主题设 chip_bg 必须覆盖: got %q", got)
+	}
+	if builtins := []Theme{Plain(), Phosphor(), Paperwhite(), Spectrum()}; builtins[3].ChipBg != "" {
+		t.Fatal("内置主题不设 chip_bg(默认反色药丸)")
+	}
+}
+
+// 非法 chip_bg 必须点名主题名 + 字段名(#77)。
+func TestValidateNamesBadChipBg(t *testing.T) {
+	th := Spectrum().Overlay(Theme{Name: "mine", ChipBg: "nope"})
+	err := th.Validate()
+	if err == nil || !strings.Contains(err.Error(), `"mine"`) || !strings.Contains(err.Error(), "chip_bg") {
+		t.Fatalf("非法 chip_bg 必须点名, got %v", err)
+	}
+	if err := (Spectrum().Overlay(Theme{ChipBg: "1"})).Validate(); err != nil {
+		t.Fatalf("空/合法值放行, got %v", err)
+	}
+}

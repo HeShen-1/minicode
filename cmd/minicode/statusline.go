@@ -225,12 +225,12 @@ func renderStatusLineW(s statusState, w int) string {
 			return renderEffortSeg(s.Effort, effortTick) // 彩色+旋转帧(#33)
 		case "mode":
 			m := string(s.Mode)
-			// v2 药丸:非 plain 主题且显式开启时,档位套底色的 chip(与 spectrum
-			// 的 StatusChips 同款样式;chipSeg 优先,不会叠两层)。plain 不开,
+			// v2 药丸:非 plain 主题且显式开启时,档位走徽章出口(与 spectrum
+			// 的 StatusChips 同款;chipSeg 优先,不会叠两层)。plain 不开,
 			// 走原彩色/无色分支,字节不变。
 			if statusTTY && t.StatusModePill && m != "default" {
 				if c := t.ModeColor(m); c != "" {
-					return theme.ChipStyle(c).Render(m)
+					return renderChip(c, m)
 				}
 			}
 			if statusTTY && m != "default" {
@@ -420,6 +420,21 @@ func readGitHead(base string) (string, error) {
 	return string(h), err
 }
 
+// renderChip 徽章唯一出口(#77):状态徽章(chipSeg)与档位药丸共用。
+// TTY:药丸形态,块内左右各 1 格空白,与文字同段 SGR;主题未设 chip_bg 时加反色
+// (块 = 段色、字 = 终端背景)。非 TTY:不加内边距、不加反色,只套 ChipStyle
+// (chip_bg 非空才带底色),沿用 ctxBarStyled 的 statusTTY 约定保住管道字节。
+func renderChip(fg, text string) string {
+	st := theme.ChipStyle(fg, statusTheme.ChipBg)
+	if !statusTTY {
+		return st.Render(text)
+	}
+	if statusTheme.ChipBg == "" {
+		st = st.Reverse(true)
+	}
+	return st.Render(" " + text + " ")
+}
+
 // chipSeg 光谱徽章(#33):StatusChips 命中的段整段重排为无色文本再上徽章
 // 样式;未命中的段走原 seg(plain 契约逐字节不动)。
 func chipSeg(name string, s statusState, fallback func(string) string) string {
@@ -431,7 +446,7 @@ func chipSeg(name string, s statusState, fallback func(string) string) string {
 	if raw == "" {
 		return ""
 	}
-	return theme.ChipStyle(fg).Render(raw)
+	return renderChip(fg, raw)
 }
 
 // rawSeg 徽章段的纯文本(无 SGR;tokens 段在窗口已知时带矩形进度条,不上色)。
