@@ -40,6 +40,7 @@ type screen struct {
 	// 固定布局几何:EnterAlt 记录;查看器全屏退出后按它恢复滚动区。
 	altTop, altBottom int
 	fsWasAlt          bool // BeginFullscreen 前是否已在 alt
+	fsOpen            bool // 全屏面板开着(#68):期间鼠标上报一律要,不论 REPL 布局
 }
 
 // newScreen 构造唯一出口。colorprofile.Detect 读一次环境/TTY,后续只查表。
@@ -153,38 +154,62 @@ func (s *screen) ExitAlt() {
 //   - REPL 在 alt:复用同一个 alt-screen,只撤掉滚动区并清屏(1049 不是栈,
 //     再进一层在多数终端里会把 REPL 的 alt 内容丢掉);
 //   - REPL 在 line-mode:进 alt,退出时再离开。
+//
+// 鼠标上报(#68):全屏面板从行模式打开时也要开——面板在 alt 里,不上报
+// 终端就把滚轮合成 ↑↓(同 #36),面板的滚轮滚动退化成一行一步 / 换选中。
+// 固定布局起点本来就开着,SetMouse 幂等不写字节。协议是唯一发序列的一方;
+// 它的出口是 screenWriter(要拿 s.mu),所以必须在解锁之后再调,见 Teardown。
 func (s *screen) BeginFullscreen() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed {
+		s.mu.Unlock()
 		return
 	}
 	s.fsWasAlt = s.alt
+	s.fsOpen = true
 	s.alt = true
 	seq := scrollAll + "\x1b[2J\x1b[H\x1b[?25l"
 	if !s.fsWasAlt {
 		seq = "\x1b[?1049h" + seq
 	}
 	_, _ = io.WriteString(s.color, seq)
+	proto := s.proto
+	s.mu.Unlock()
+	proto.SetMouse(true)
 }
 
 // EndFullscreen 退出全屏子视图:line-mode 起点回到普通屏;alt 起点留在
 // alt 并清屏 + 重设滚动区,调用方随后重绘 header/transcript/footer。
+// 鼠标回到面板打开前的 REPL 布局(fsWasAlt 即当时的「固定布局?」)。
 func (s *screen) EndFullscreen() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed {
+		s.mu.Unlock()
 		return
 	}
-	if s.fsWasAlt {
-		seq := "\x1b[?25h\x1b[2J\x1b[H" + scrollRegion(s.altTop, s.altBottom)
-		_, _ = io.WriteString(s.color, seq)
-		s.fsWasAlt = false
-		return
-	}
-	_, _ = io.WriteString(s.color, "\x1b[?1049l\x1b[?25h") // 显光标在退 alt 之后,理由同 ExitAlt
-	s.alt = false
+	wasAlt := s.fsWasAlt
+	s.fsOpen = false
 	s.fsWasAlt = false
+	if wasAlt {
+		_, _ = io.WriteString(s.color, "\x1b[?25h\x1b[2J\x1b[H"+scrollRegion(s.altTop, s.altBottom))
+	} else {
+		_, _ = io.WriteString(s.color, "\x1b[?1049l\x1b[?25h") // 显光标在退 alt 之后,理由同 ExitAlt
+		s.alt = false
+	}
+	proto := s.proto
+	s.mu.Unlock()
+	proto.SetMouse(wasAlt)
+}
+
+// mouseForLayout REPL 布局落定时发布鼠标意愿(#68,由 replScreen.publish 调):
+// 固定布局要、行模式不要;全屏面板开着时面板说了算,这里不改——改窗重排
+// 可能与面板并发(plan 模态在 agent goroutine 上开),意愿以面板为先。
+func (s *screen) mouseForLayout(fixed bool) {
+	s.mu.Lock()
+	wanted := fixed || s.fsOpen
+	proto := s.proto
+	s.mu.Unlock()
+	proto.SetMouse(wanted)
 }
 
 // ForceExitAlt #43:[ 灌回 scrollback 时已经直接写了 ?1049l,这里只同步内存
