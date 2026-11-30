@@ -101,7 +101,13 @@ func (r *replScreen) drawHeader() {
 }
 
 // publish 把当前布局同时发布给所有读者(跨 goroutine 快照 + 输入框/工具行)。
+//
+// 鼠标追踪也在这里发布(#68):publish 是每次布局落定的唯一收口(start /
+// resize 两个方向 / leaveAlt),所以「固定布局开、行模式不开」只写在这一处;
+// 协议只发鼠标那一段的差量,重复 publish 不重复写字节。非 TTY 时 proto 为 nil。
+// 全屏面板开着时由 screen 保持开启(面板从行模式打开也要滚轮),见 screen.mouseForLayout。
 func (r *replScreen) publish() {
+	r.scr.mouseForLayout(r.alt != nil)
 	// #65:工作态顶栏已显示目录/模型,底栏状态行不再重复这两段。
 	// 只在 TTY + alt 置位,line-mode / 管道零字节变化。
 	SetIdentityInHeader(r.alt != nil)
