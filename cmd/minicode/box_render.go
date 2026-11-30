@@ -125,6 +125,12 @@ func renderBox(th theme.Theme, width int, in boxInput) boxView {
 		cursorRow++
 		cursorCol = 0
 	}
+	// 空缓冲 + 自画光标:覆盖格画在提示符之后(下面拼行内容),布局记的
+	// (0,0) 却是提示符之前。隐藏的终端光标要跟着覆盖格走——输入法候选框
+	// 锚的是终端光标(#70 实测:空缓冲时候选框停在提示符上,与覆盖格分家)。
+	if in.drawCursor && in.buffer == "" && !in.picker.open && !in.gauge.open {
+		cursorCol = uniseg.StringWidth(prompt)
+	}
 	for i := start; i < end; i++ {
 		row := lay.rows[i]
 		var content string

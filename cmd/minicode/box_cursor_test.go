@@ -316,3 +316,62 @@ func TestCursorTokenValidate(t *testing.T) {
 		t.Fatalf("合法令牌不应报错: %v", err)
 	}
 }
+
+// overlayCol 返回一条框行里覆盖格(反色 SGR 下画出的第一个 grapheme)的显示列
+// (0 基,从行首边框算起);没有覆盖格返回 -1。
+func overlayCol(row string) int {
+	col, rev := 0, false
+	for _, tk := range cursorTokens(row) {
+		if tk.escape {
+			if sgr, ok := cursorSGR(tk.s); ok {
+				switch {
+				case cursorSGRReset(sgr):
+					rev = false
+				case strings.Contains(";"+sgr+";", ";7;"):
+					rev = true
+				}
+			}
+			continue
+		}
+		if rev {
+			return col
+		}
+		col += tk.w
+	}
+	return -1
+}
+
+// 隐藏的终端光标必须与覆盖格重合:输入法候选框跟着终端光标走(2026-11-30
+// Ghostty 实测:候选框停在提示符 ❯ 上,与覆盖格分家)。draw 画完一帧后,
+// 迷你终端的光标位置 = 覆盖格所在格。空缓冲是重灾区:布局记 (0,0),而
+// 覆盖格画在提示符之后。
+func TestAltTerminalCursorStaysOnOverlayCell(t *testing.T) {
+	for _, tc := range []struct {
+		name, buffer, anchor string
+		cursor               int
+	}{
+		{"empty buffer", "", theme.Spectrum().Placeholder, 0},
+		{"cursor mid-buffer", "abc", "abc", 1},
+		{"wide char before cursor", "中文x", "中文x", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAltFixture(t)
+			f.box.DrawPrompt(theme.Spectrum(), tc.buffer, tc.cursor)
+			f.screen()
+			v := renderBox(theme.Spectrum(), 79, boxInput{buffer: tc.buffer, cursor: tc.cursor, drawCursor: true})
+			row := v.rows[1+v.curRow]
+			wantCol := overlayCol(row)
+			if wantCol < 0 {
+				t.Fatalf("光标行应有覆盖格: %q", row)
+			}
+			wantRow := f.vt.find(tc.anchor)
+			if wantRow < 0 {
+				t.Fatalf("屏上应有 %q: %q", tc.anchor, f.vt.text())
+			}
+			if f.vt.curRow != wantRow || f.vt.curCol != wantCol {
+				t.Fatalf("终端光标应在覆盖格 (行%d,列%d),got (行%d,列%d)",
+					wantRow+1, wantCol+1, f.vt.curRow+1, f.vt.curCol+1)
+			}
+		})
+	}
+}
