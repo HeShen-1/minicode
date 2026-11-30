@@ -86,10 +86,18 @@ func (b *inputBox) pickerStateOf() pickerState {
 	return ps
 }
 
-// SetPickerPreview 注入选中项预览回调(#52:/resume 的 3 行摘要)。
-func (b *inputBox) SetPickerPreview(fn func(int) []string) {
+// SetPickerPreview 注入选中项预览回调(#52:/resume 的 3 行摘要)。预览只属于
+// prefix 开出的候选框(#80):回调挂在输入框上,不绑前缀的话 /model、/theme
+// 的第 N 项下面会画出会话列表第 N 个会话的摘要。
+func (b *inputBox) SetPickerPreview(prefix string, fn func(int) []string) {
 	b.mu.Lock()
-	b.pickerPreview = fn
+	b.pickerPreview = func(sel int) []string {
+		// pickerStateOf 在 draw 锁内调用,这里读 b.pickerPrefix 安全。
+		if b.pickerPrefix != prefix {
+			return nil
+		}
+		return fn(sel)
+	}
 	b.mu.Unlock()
 }
 
