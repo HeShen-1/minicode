@@ -180,13 +180,13 @@ tool_duration_color = "#8A8A8A"
 status_git_glyph = "⎇"
 status_mode_pill = true
 menu_keycap_color = "#5CE0FF"
-cursor = "▮ #FFD166"          # 输入光标:字形 [+ 颜色];不写则用主题色
+cursor = "▮ #FFD166"          # 输入光标(反色覆盖格)的块色;字形段仅为兼容保留,不渲染
 
 [themes.mine.colors]
 accent = "#FF60FF"
 ```
 
-工具行模板支持 `{status}` 和 `{duration}`，`tool_glyph_run` 可更换运行中与等待确认的标记，`tool_glyph_err` 同时用于执行失败和未执行（拒绝）。`input_frame`、`placeholder` 可改输入框，`status_segments` 可调状态行顺序。diff 颜色由 `diff_add`、`diff_del`、`diff_context`、`diff_hunk`、`diff_lineno` 控制，`diff_linenoe` 是行号颜色的兼容拼写。`cursor` 定制全屏模式下的输入光标（`"█"` 或 `"█ #FF60FF"`；缺省自动取主题的 selection/accent 色，plain 用反色块），全屏模式下所有主题都会显示光标，行模式沿用终端光标。 [主题字段](../internal/config/theme.go) · [TUI 外观规格](../.claude/tui-preview.html)
+工具行模板支持 `{status}` 和 `{duration}`，`tool_glyph_run` 可更换运行中与等待确认的标记，`tool_glyph_err` 同时用于执行失败和未执行（拒绝）。`input_frame`、`placeholder` 可改输入框，`status_segments` 可调状态行顺序。diff 颜色由 `diff_add`、`diff_del`、`diff_context`、`diff_hunk`、`diff_lineno` 控制，`diff_linenoe` 是行号颜色的兼容拼写。`cursor` 定制全屏模式下的输入光标块色（反色覆盖格：光标覆盖在打字点的字符上，`"█"` 或 `"█ #FF60FF"`；缺省自动取主题的 selection/accent 色，plain 用纯反色；字形段仅为兼容旧主题文件保留，不再渲染），全屏模式下所有主题都会显示光标，行模式沿用终端光标。 [主题字段](../internal/config/theme.go) · [TUI 外观规格](../.claude/tui-preview.html)
 
 开发主题时，可在修改前后分别设置 `MINICODE_CAPTURE=before`、`MINICODE_CAPTURE=after`，运行 `go test -count=1 -run TestCaptureSnapshots ./cmd/minicode`。两次的 ANSI 样本按阶段和主题名保存在 `test/results/` 下。
 
