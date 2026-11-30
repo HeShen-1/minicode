@@ -138,7 +138,7 @@ type cursorTok struct {
 	escape bool
 }
 
-// ansiTokens 把带 ANSI 的串拆成 token 序列。转义序列识别与 ansiStrip 同口径
+// ansiTokens 把带 ANSI 的串拆成 token 序列。转义序列识别与 tui.Strip 同口径
 // (CSI + OSC),保证宽度计算一致。
 func cursorTokens(s string) []cursorTok {
 	var toks []cursorTok
@@ -184,7 +184,7 @@ func cursorTokens(s string) []cursorTok {
 				toks = append(toks, cursorTok{s: s[start:i], escape: true})
 				continue
 			}
-			// 无终界:与 ansiStrip 一致,整段丢弃
+			// 无终界:与 tui.Strip 一致,整段丢弃
 			return toks
 		}
 		_, size := utf8.DecodeRuneInString(s[i:])

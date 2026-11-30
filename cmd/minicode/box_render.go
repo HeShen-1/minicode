@@ -13,6 +13,7 @@ import (
 	"github.com/rivo/uniseg"
 
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // 框形字符集:round(CC 形态)与 double(磷光 CRT)。
@@ -248,7 +249,7 @@ func renderBox(th theme.Theme, width int, in boxInput) boxView {
 			segs = append(segs, dim(th).Render(it))
 		}
 		for _, seg := range segs {
-			w += uniseg.StringWidth(ansiStrip(seg))
+			w += uniseg.StringWidth(tui.Strip(seg))
 		}
 		sep := " ─── "
 		if w+(len(segs)-1)*5 > inner {
@@ -315,7 +316,7 @@ func renderBox(th theme.Theme, width int, in boxInput) boxView {
 // 就左对齐交给 fitTail 截断。
 func centeredJoin(segs []string, sep string, inner int) string {
 	joined := strings.Join(segs, sep)
-	pad := (inner - uniseg.StringWidth(ansiStrip(joined))) / 2
+	pad := (inner - uniseg.StringWidth(tui.Strip(joined))) / 2
 	if pad < 0 {
 		pad = 0
 	}
@@ -324,7 +325,7 @@ func centeredJoin(segs []string, sep string, inner int) string {
 
 // centerRow 单行文本在内容区居中(带 SGR 安全)。
 func centerRow(s string, inner int) string {
-	pad := (inner - uniseg.StringWidth(ansiStrip(s))) / 2
+	pad := (inner - uniseg.StringWidth(tui.Strip(s))) / 2
 	if pad < 0 {
 		pad = 0
 	}
@@ -357,7 +358,7 @@ func dim(th theme.Theme) lipgloss.Style {
 // 不超宽右侧补空格,让右边框落在固定列。宽度按剥色后的显示宽计。
 // 软换行后内容行通常已 ≤ inner,这里只兜底单字符超宽/极端窄屏。
 func fitTail(s string, inner int) string {
-	plain := ansiStrip(s)
+	plain := tui.Strip(s)
 	w := uniseg.StringWidth(plain)
 	switch {
 	case w <= inner:

@@ -19,6 +19,7 @@ import (
 
 	"github.com/HeShen-1/minicode/internal/sessions"
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // sessionRec 用量页的数据源(sessions.SessionStat 的别名,#33)。
@@ -81,7 +82,7 @@ func renderViewer(tabs []viewTab, active, offset, width, height int) string {
 	}
 	rows := []string{strings.Join(bar, sep), ""}
 	for _, l := range body[offset:end] {
-		rows = append(rows, fitHeadANSI(l, width)) // SGR 不占宽(#42 主题令牌行)
+		rows = append(rows, tui.FitHeadANSI(l, width)) // SGR 不占宽(#42 主题令牌行)
 	}
 	for len(rows) < vis+2 {
 		rows = append(rows, "")

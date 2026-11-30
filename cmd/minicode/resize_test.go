@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/rivo/uniseg"
+
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // layoutFor 是纯函数:top/bottom/usable 全由几何派生(#35)。
@@ -66,7 +68,7 @@ func TestResizeRewrapKeepsOffsetAndContent(t *testing.T) {
 	}
 	tr.reflow(40, 2, 6) // 新宽 40 重折
 	view := strings.Join(tr.view(40), "")
-	if uniseg.StringWidth(ansiStrip(view)) == 0 {
+	if uniseg.StringWidth(tui.Strip(view)) == 0 {
 		t.Fatal("重折后视图不该为空")
 	}
 	if tr.offset != 0 {
@@ -74,7 +76,7 @@ func TestResizeRewrapKeepsOffsetAndContent(t *testing.T) {
 	}
 	// 40 列下原文完整保留(去 SGR、去补空行后能拼出原文)
 	all := ansiStripAll(strings.Join(tr.flatRowsLocked(40), ""))
-	if !strings.Contains(all, ansiStrip(line)) {
+	if !strings.Contains(all, tui.Strip(line)) {
 		t.Fatal("改窗重折后原文应完整保留")
 	}
 }
@@ -93,7 +95,7 @@ func TestResizeReflowAnchorsScrollback(t *testing.T) {
 		t.Fatalf("回看上限应为 1, got %d", tr.offset)
 	}
 	tr.reflow(5, 1, 5) // 宽度减半:每块 4 行,共 12 行
-	if got := ansiStrip(tr.view(5)[0]); got != "aaaaa" {
+	if got := tui.Strip(tr.view(5)[0]); got != "aaaaa" {
 		t.Fatalf("锚点应仍指 a 块首行, got %q", got)
 	}
 	if tr.offset != 7 { // 总 12 行 - 锚(第 0 行)- 可见 5

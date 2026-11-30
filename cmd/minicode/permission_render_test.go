@@ -8,10 +8,11 @@ import (
 
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 func modalText(th theme.Theme, width int, info permModalInfo, sel, maxRows int) string {
-	return ansiStrip(strings.Join(renderPermission(th, width, info, sel, maxRows), "\n"))
+	return tui.Strip(strings.Join(renderPermission(th, width, info, sel, maxRows), "\n"))
 }
 
 // 权限模态:标题/命令/原因/diff/三选项/键位提示都在,行数不超过保留区,
@@ -25,16 +26,16 @@ func TestRenderPermissionModal(t *testing.T) {
 	if len(rows) > permModalRows {
 		t.Fatalf("模态不得超过 %d 行, got %d", permModalRows, len(rows))
 	}
-	joined := ansiStrip(strings.Join(rows, "\n"))
+	joined := tui.Strip(strings.Join(rows, "\n"))
 	for _, want := range []string{"需要确认", "run_command", "rm -rf build", "危险命令需确认", "-old", "+new", "允许一次", "总是允许", "拒绝", "Esc 拒绝", "y/a/N 直按"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("模态缺少 %q: %q", want, joined)
 		}
 	}
-	w := uniseg.StringWidth(ansiStrip(rows[0]))
+	w := uniseg.StringWidth(tui.Strip(rows[0]))
 	for i, r := range rows {
-		if got := uniseg.StringWidth(ansiStrip(r)); got != w {
-			t.Fatalf("第 %d 行宽 %d ≠ %d: %q", i, got, w, ansiStrip(r))
+		if got := uniseg.StringWidth(tui.Strip(r)); got != w {
+			t.Fatalf("第 %d 行宽 %d ≠ %d: %q", i, got, w, tui.Strip(r))
 		}
 	}
 }
@@ -109,10 +110,10 @@ func TestRenderPermissionReadableAt80Columns(t *testing.T) {
 					req: req, reason: "危险命令黑名单: rm 带递归/强制旗标,必须人工确认(任何档位与规则都豁免不了)",
 					scope: permission.GrantScopeOf(mode, req), inDefault: mode == permission.ModeDefault,
 				}, 0, 0)
-				joined := ansiStrip(strings.Join(rows, "\n"))
+				joined := tui.Strip(strings.Join(rows, "\n"))
 				for i, r := range rows {
-					if w := uniseg.StringWidth(ansiStrip(r)); w > 80 {
-						t.Fatalf("%s/%s 第 %d 行宽 %d 超出 80 列: %q", name, mode, i, w, ansiStrip(r))
+					if w := uniseg.StringWidth(tui.Strip(r)); w > 80 {
+						t.Fatalf("%s/%s 第 %d 行宽 %d 超出 80 列: %q", name, mode, i, w, tui.Strip(r))
 					}
 				}
 				for _, want := range []string{"需要确认", "允许一次", "拒绝", "y/a/N 直按", "Esc 拒绝"} {
@@ -124,7 +125,7 @@ func TestRenderPermissionReadableAt80Columns(t *testing.T) {
 					continue // 超长命令本来就掐尾保头,只要求不出屏
 				}
 				for i, r := range rows {
-					if plain := strings.TrimSpace(ansiStrip(r)); i > 0 && i < len(rows)-1 && strings.HasPrefix(plain, "…") {
+					if plain := strings.TrimSpace(tui.Strip(r)); i > 0 && i < len(rows)-1 && strings.HasPrefix(plain, "…") {
 						t.Fatalf("%s/%s 第 %d 行开头被掐(信息丢失): %q", name, mode, i, plain)
 					}
 				}
@@ -143,7 +144,7 @@ func TestRenderPermissionRowBudget(t *testing.T) {
 	diffRows := func(rows []string) int {
 		n := 0
 		for _, r := range rows {
-			plain := strings.TrimSpace(strings.TrimPrefix(ansiStrip(r), "│")) // 去掉左边框
+			plain := strings.TrimSpace(strings.TrimPrefix(tui.Strip(r), "│")) // 去掉左边框
 			if strings.HasPrefix(plain, "-") || strings.HasPrefix(plain, "+") {
 				n++
 			}
@@ -153,12 +154,12 @@ func TestRenderPermissionRowBudget(t *testing.T) {
 	for maxRows, wantDiff := range map[int]int{9: 3, 8: 2, 7: 1, 6: 0, 5: 0, 4: 0} {
 		rows := renderPermission(th, 80, info, 0, maxRows)
 		if len(rows) != maxRows {
-			t.Fatalf("预算 %d 行应正好用满, got %d: %q", maxRows, len(rows), ansiStrip(strings.Join(rows, "\n")))
+			t.Fatalf("预算 %d 行应正好用满, got %d: %q", maxRows, len(rows), tui.Strip(strings.Join(rows, "\n")))
 		}
 		if got := diffRows(rows); got != wantDiff {
-			t.Fatalf("预算 %d 行应容纳 %d 行 diff, got %d: %q", maxRows, wantDiff, got, ansiStrip(strings.Join(rows, "\n")))
+			t.Fatalf("预算 %d 行应容纳 %d 行 diff, got %d: %q", maxRows, wantDiff, got, tui.Strip(strings.Join(rows, "\n")))
 		}
-		joined := ansiStrip(strings.Join(rows, "\n"))
+		joined := tui.Strip(strings.Join(rows, "\n"))
 		for _, must := range []string{"需要确认", "a.go", "允许一次", "拒绝"} {
 			if !strings.Contains(joined, must) {
 				t.Fatalf("预算 %d 行丢了必看项 %q: %q", maxRows, must, joined)

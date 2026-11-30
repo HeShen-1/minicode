@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/rivo/uniseg"
+
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // messageQueue 是「忙时 Enter 入队、回合结束按序消费」的队列。
@@ -165,6 +167,6 @@ func (s *lineSource) EchoQueued(text string) {
 		return
 	}
 	prompt := statusTheme.RenderPrompt()
-	indent := strings.Repeat(" ", uniseg.StringWidth(ansiStrip(prompt)))
+	indent := strings.Repeat(" ", uniseg.StringWidth(tui.Strip(prompt)))
 	fmt.Fprintf(s.out, "\n%s%s\n", prompt, strings.ReplaceAll(text, "\n", "\n"+indent))
 }

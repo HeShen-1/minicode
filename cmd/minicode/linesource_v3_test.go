@@ -9,6 +9,7 @@ import (
 
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // 等待条件成立(短轮询):并发用例只等状态,不赌固定 sleep。
@@ -232,7 +233,7 @@ func TestAskPermissionDefaultAModalHint(t *testing.T) {
 	}()
 	waitFor(t, "权限问询挂起", src.permissionPending)
 	// #65:范围标在选项上(default 档只落会话授权);键位提示仍完整可见。
-	modal := ansiStrip(out.String())
+	modal := tui.Strip(out.String())
 	if !strings.Contains(modal, "总是允许 · 仅本会话") || !strings.Contains(modal, "y/a/N 直按") {
 		t.Fatalf("default 档模态应标明「总是允许」仅本会话且键位提示完整: %q", modal)
 	}
@@ -242,8 +243,8 @@ func TestAskPermissionDefaultAModalHint(t *testing.T) {
 		if d.allow != true || d.always != true {
 			t.Fatalf("a 在 default 档应为总是允许(会话级), got %+v", d)
 		}
-		if !strings.Contains(ansiStrip(out.String()), "[提示] default 档「总是允许」只在本会话生效") {
-			t.Fatalf("a 后应打一行提示: %q", ansiStrip(out.String()))
+		if !strings.Contains(tui.Strip(out.String()), "[提示] default 档「总是允许」只在本会话生效") {
+			t.Fatalf("a 后应打一行提示: %q", tui.Strip(out.String()))
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("权限问询未落槌")

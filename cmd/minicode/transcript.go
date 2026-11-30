@@ -11,6 +11,8 @@ import (
 	"io"
 	"strings"
 	"sync"
+
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 type transcript struct {
@@ -178,7 +180,7 @@ func (t *transcript) writeLines(lines []string) {
 func (t *transcript) gap() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if len(t.blocks) == 0 || strings.TrimSpace(ansiStrip(t.blocks[len(t.blocks)-1].raw)) == "" {
+	if len(t.blocks) == 0 || strings.TrimSpace(tui.Strip(t.blocks[len(t.blocks)-1].raw)) == "" {
 		return
 	}
 	if t.offset == 0 { // 回看中不写屏,只记账(#65;光标可能被底栏画走,先归位)

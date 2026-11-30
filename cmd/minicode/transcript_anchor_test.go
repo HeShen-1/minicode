@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // syncBuf 并发安全的字节缓冲:转轮与流式重画会在定时器 goroutine 里写,
@@ -99,7 +100,7 @@ func lastLine(tr *transcript) string {
 	if len(tr.lines) == 0 {
 		return ""
 	}
-	return ansiStrip(tr.lines[len(tr.lines)-1])
+	return tui.Strip(tr.lines[len(tr.lines)-1])
 }
 
 // lineCount 账本行数(持锁读)。
@@ -291,7 +292,7 @@ func TestStreamPrinterLosesAndRepeatsNothing(t *testing.T) {
 	}
 	// 每个账本块的可见文字都在屏上(定稿后的重画没有把它改没)。
 	for _, l := range tr.lines {
-		if s := strings.TrimSpace(ansiStrip(l)); s != "" && !strings.Contains(screen, s) {
+		if s := strings.TrimSpace(tui.Strip(l)); s != "" && !strings.Contains(screen, s) {
 			t.Fatalf("账本行 %q 不在屏上(丢字):\n%s", s, screen)
 		}
 	}
@@ -352,7 +353,7 @@ func TestStreamPrinterScrolledBackOnlyLedger(t *testing.T) {
 	if joinRows(f.vt.text()) != snapshot {
 		t.Fatal("回看视图被新正文改写")
 	}
-	if !strings.Contains(ansiStrip(f.tr.lines[len(f.tr.lines)-1]), "回看期间") {
+	if !strings.Contains(tui.Strip(f.tr.lines[len(f.tr.lines)-1]), "回看期间") {
 		t.Fatalf("账本应记下这段正文, got %q", f.tr.lines[len(f.tr.lines)-1:])
 	}
 }
@@ -370,7 +371,7 @@ func TestStreamPrinterLeavesFixedLayoutMidStream(t *testing.T) {
 	f.tr.setAnchored(false)
 	p.TextDelta(",缩掉之后还在继续")
 	p.Flush()
-	joined := ansiStrip(joinRows(f.tr.lines))
+	joined := tui.Strip(joinRows(f.tr.lines))
 	if strings.Count(joined, "窗口缩掉之前") != 1 || !strings.Contains(joined, "缩掉之后还在继续") {
 		t.Fatalf("整段应恰好输出一次, got %q", f.tr.lines)
 	}

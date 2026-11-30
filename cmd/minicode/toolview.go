@@ -16,6 +16,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/HeShen-1/minicode/internal/textcut"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 const (
@@ -606,7 +607,7 @@ func (tv *toolView) diffDetails(oldText, newText, path string) []string {
 }
 
 func (tv *toolView) outputDetails(output string) []string {
-	raw := ansiStrip(output)
+	raw := tui.Strip(output)
 	raw = strings.TrimRight(raw, "\n")
 	if raw == "" {
 		return nil

@@ -17,11 +17,12 @@ import (
 	"github.com/rivo/uniseg"
 
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // transcriptRow 查看器里的一行:text 保留原始 SGR(#69:主题色、diff 色与语法色
 // 和实时画面一致),已经是按查看器宽度折好的物理行;block 指明它属于哪个逻辑块
-// (Enter/Space 展开时按块找明细)。搜索、`[` 灌回与 `v` 导出一律用 ansiStrip(text)。
+// (Enter/Space 展开时按块找明细)。搜索、`[` 灌回与 `v` 导出一律用 tui.Strip(text)。
 type transcriptRow struct {
 	text  string
 	block blockID
@@ -119,7 +120,7 @@ const (
 
 // wrappedRows 一行文本在终端里实际占的物理行数:超过屏宽由终端自动折行。
 func wrappedRows(text string, width int) int {
-	if w := uniseg.StringWidth(ansiStrip(text)); w > 0 && width > 0 {
+	if w := uniseg.StringWidth(tui.Strip(text)); w > 0 && width > 0 {
 		return (w-1)/width + 1
 	}
 	return 1
@@ -196,7 +197,7 @@ func renderTranscriptView(st *transcriptViewState, width, height int, th theme.T
 		top = append(top, ctx[0])
 	}
 	for i := range top { // 顶部行各占一屏宽:超宽截断,不靠终端折行
-		top[i] = fitHeadANSI(top[i], width)
+		top[i] = tui.FitHeadANSI(top[i], width)
 	}
 
 	vis := height - len(top) - legendRows
@@ -248,7 +249,7 @@ func renderTranscriptView(st *transcriptViewState, width, height int, th theme.T
 			// #69:手工叠反色,行自己的颜色留在反色之下,行尾复位。
 			text = markRowSelected(text, th)
 		}
-		lines = append(lines, fitHeadANSI(text, width))
+		lines = append(lines, tui.FitHeadANSI(text, width))
 	}
 	for len(lines) < height-legendRows { // 补空行到图例之上:图例自己占的行数已算进 vis
 		lines = append(lines, "")
@@ -266,7 +267,7 @@ func scrollbackDumpSeq(rows []transcriptRow) string {
 	var b strings.Builder
 	b.WriteString("\x1b[r")
 	for _, r := range rows {
-		b.WriteString(ansiStrip(r.text)) // #69:行带色,灌回主屏的只要文本
+		b.WriteString(tui.Strip(r.text)) // #69:行带色,灌回主屏的只要文本
 		b.WriteByte('\n')
 	}
 	return b.String()
@@ -277,7 +278,7 @@ func transcriptMarkdown(rows []transcriptRow) string {
 	var b strings.Builder
 	b.WriteString("# minicode transcript\n\n")
 	for _, r := range rows {
-		b.WriteString(ansiStrip(r.text)) // #69:导出是纯文本 md
+		b.WriteString(tui.Strip(r.text)) // #69:导出是纯文本 md
 		b.WriteByte('\n')
 	}
 	return b.String()

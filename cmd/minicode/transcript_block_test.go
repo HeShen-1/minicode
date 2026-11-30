@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/rivo/uniseg"
+
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // 一条 3 倍屏宽的行在 80 列下恰好占 3 个视觉行;回看视图里不再有省略号。
@@ -17,14 +19,14 @@ func TestWrapThreeScreenWidthsNoTruncation(t *testing.T) {
 		t.Fatalf("240 宽在 80 列应折成 3 行, got %d", len(rows))
 	}
 	for _, r := range rows {
-		if w := uniseg.StringWidth(ansiStrip(r)); w > 80 {
+		if w := uniseg.StringWidth(tui.Strip(r)); w > 80 {
 			t.Fatalf("视觉行超宽 %d: %q", w, r)
 		}
 		if strings.Contains(r, "…") {
 			t.Fatalf("折行不该产生省略号: %q", r)
 		}
 	}
-	joined := ansiStrip(strings.Join(rows, ""))
+	joined := tui.Strip(strings.Join(rows, ""))
 	if joined != line {
 		t.Fatalf("拼接视觉行应还原原文, got %d/%d", len(joined), len(line))
 	}
@@ -33,7 +35,7 @@ func TestWrapThreeScreenWidthsNoTruncation(t *testing.T) {
 // 40 列混合中文/emoji/SGR:行数 = ceil(displayWidth/width),拼接可逐字还原。
 func TestWrapCJKEmojiSGRRestorable(t *testing.T) {
 	line := "\x1b[31m" + strings.Repeat("中🙂a", 40) // 中宽 2 + emoji 宽 2 + a 宽 1 = 5/组
-	plain := ansiStrip(line)
+	plain := tui.Strip(line)
 	wantCells := uniseg.StringWidth(plain)
 	const width = 40
 	wantRows := (wantCells + width - 1) / width
@@ -41,7 +43,7 @@ func TestWrapCJKEmojiSGRRestorable(t *testing.T) {
 	if len(rows) != wantRows {
 		t.Fatalf("displayWidth=%d/40 应 %d 行, got %d", wantCells, wantRows, len(rows))
 	}
-	joined := ansiStrip(strings.Join(rows, ""))
+	joined := tui.Strip(strings.Join(rows, ""))
 	if joined != plain {
 		t.Fatalf("去 SGR 后拼接应逐字还原原文: got %d runes, want %d", len([]rune(joined)), len([]rune(plain)))
 	}
@@ -58,7 +60,7 @@ func TestWrapGraphemeIntact(t *testing.T) {
 	comb := "e\u0301"
 	line := strings.Repeat(zwj+comb, 20)
 	for _, width := range []int{1, 2, 3, 7} {
-		joined := ansiStrip(strings.Join(wrapDisplay(line, width), ""))
+		joined := tui.Strip(strings.Join(wrapDisplay(line, width), ""))
 		if joined != line {
 			t.Fatalf("width=%d grapheme 被劈开: got %q", width, joined)
 		}

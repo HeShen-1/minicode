@@ -15,6 +15,7 @@ import (
 
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // 忙时 Enter = 入队:不回显(消息还没发出去),队列行说明何时发送;真正
@@ -38,7 +39,7 @@ func TestBusyEnterQueuesWithoutEchoAndEchoesWhenSent(t *testing.T) {
 	if n := src.QueueLen(); n != 1 {
 		t.Fatalf("忙时 Enter 应入队, got %d", n)
 	}
-	if strings.Contains(ansiStrip(joinRows(f.tr.lines)), "later question") {
+	if strings.Contains(tui.Strip(joinRows(f.tr.lines)), "later question") {
 		t.Fatalf("入队不应回显到正文(此时还没发给模型): %q", f.tr.lines)
 	}
 	src.dispatch([]inputEvent{{Kind: evLine, Text: "second one"}})
@@ -115,7 +116,7 @@ func TestQueueLineFits80Columns(t *testing.T) {
 	v.feed(buf.String())
 	row := v.find("已排队 4 条")
 	if row < 0 {
-		t.Fatalf("队列行应显示: %q", ansiStrip(buf.String()))
+		t.Fatalf("队列行应显示: %q", tui.Strip(buf.String()))
 	}
 	if w := displayWidth(v.line(row)); w > 79 {
 		t.Fatalf("队列行宽 %d 超出 80 列: %q", w, v.line(row))
@@ -278,7 +279,7 @@ func TestLineModeSpinnerYieldsToPromptAndTyping(t *testing.T) {
 	}
 	out.Reset()
 	time.Sleep(250 * time.Millisecond) // 超过一个转轮周期
-	if ansiStrip(out.String()) != "" {
+	if tui.Strip(out.String()) != "" {
 		t.Fatalf("问询挂起期间转轮不该再写任何帧, got %q", out.String())
 	}
 
@@ -306,14 +307,14 @@ func TestLineModeQueueStatusAndEcho(t *testing.T) {
 	src.history = newPromptHistory()
 	src.SetRunning(true)
 	src.dispatch([]inputEvent{{Kind: evLine, Text: "later question"}})
-	if got := ansiStrip(out.String()); !strings.Contains(got, "已排队 1 条 · 本轮结束后按序发送") {
+	if got := tui.Strip(out.String()); !strings.Contains(got, "已排队 1 条 · 本轮结束后按序发送") {
 		t.Fatalf("line-mode 入队后应留一句状态, got %q", got)
 	}
-	if strings.Contains(ansiStrip(out.String()), "▏ later question") {
+	if strings.Contains(tui.Strip(out.String()), "▏ later question") {
 		t.Fatal("入队时不回显成提问行")
 	}
 	src.dispatch([]inputEvent{{Kind: evLine, Text: "second one"}})
-	if got := ansiStrip(out.String()); !strings.Contains(got, "已排队 2 条 · 本轮结束后按序发送") {
+	if got := tui.Strip(out.String()); !strings.Contains(got, "已排队 2 条 · 本轮结束后按序发送") {
 		t.Fatalf("第二条入队后状态应更新, got %q", got)
 	}
 	src.SetRunning(false)
@@ -323,7 +324,7 @@ func TestLineModeQueueStatusAndEcho(t *testing.T) {
 	second, _ := src.DrainQueue()
 	src.EchoQueued(second)
 	src.EchoQueued("   ") // 空行入队:发送时不回显
-	got := ansiStrip(out.String())
+	got := tui.Strip(out.String())
 	if strings.Count(got, "▏ later question") != 1 || strings.Count(got, "▏ second one") != 1 {
 		t.Fatalf("发送时应各留一行提问(提示符字形 + 原文), got %q", got)
 	}
@@ -338,7 +339,7 @@ func TestLineModeQueueStatusAndEcho(t *testing.T) {
 	src.history = newPromptHistory()
 	src.SetRunning(true)
 	src.dispatch([]inputEvent{{Kind: evLine, Text: "later question"}})
-	if got := ansiStrip(bout.String()); !strings.Contains(got, "已排队 1 条 · 本轮结束后按序发送") {
+	if got := tui.Strip(bout.String()); !strings.Contains(got, "已排队 1 条 · 本轮结束后按序发送") {
 		t.Fatalf("line-mode(有框对象)入队后也应留一句状态, got %q", got)
 	}
 }

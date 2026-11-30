@@ -11,6 +11,7 @@ import (
 	"github.com/rivo/uniseg"
 
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 const (
@@ -53,8 +54,8 @@ func TestBuildTranscriptRowsKeepsColor(t *testing.T) {
 	if !strings.Contains(body, testRed+"-helo") || !strings.Contains(body, testGreen+"+hello") {
 		t.Fatalf("展开明细应保留 diff 增删色, got %q", body)
 	}
-	if ansiStrip(body) != "      └─ -helo +hello\n" {
-		t.Fatalf("剥色后的明细文本不该变, got %q", ansiStrip(body))
+	if tui.Strip(body) != "      └─ -helo +hello\n" {
+		t.Fatalf("剥色后的明细文本不该变, got %q", tui.Strip(body))
 	}
 }
 
@@ -80,7 +81,7 @@ func TestColoredLongRowWrapsWithResetPerRow(t *testing.T) {
 		if !strings.HasPrefix(row, "    "+testRed) || !strings.HasSuffix(row, testReset) {
 			t.Fatalf("第 %d 段应开头带色、结尾复位, got %q", i, row)
 		}
-		if w := uniseg.StringWidth(ansiStrip(row)); w != 20 {
+		if w := uniseg.StringWidth(tui.Strip(row)); w != 20 {
 			t.Fatalf("第 %d 段应占 20 列, got %d", i, w)
 		}
 	}
@@ -92,7 +93,7 @@ func TestColoredLongRowWrapsWithResetPerRow(t *testing.T) {
 	}
 	lines := strings.Split(out, "\n")
 	legend := lines[len(lines)-1]
-	if strings.Contains(ansiStrip(legend), "x") || strings.HasPrefix(legend, testRed) {
+	if strings.Contains(tui.Strip(legend), "x") || strings.HasPrefix(legend, testRed) {
 		t.Fatalf("正文颜色不该串进图例, got %q", legend)
 	}
 }
@@ -103,7 +104,7 @@ func TestSearchHighlightOnColoredRow(t *testing.T) {
 	withTheme(t, theme.Spectrum())
 	row := testRed + "needle " + testReset + testGreen + "tail" + testReset
 	hi := highlightMatch(row, "needle", statusTheme)
-	if ansiStrip(hi) != "needle tail" {
+	if tui.Strip(hi) != "needle tail" {
 		t.Fatalf("高亮不改文本, got %q", hi)
 	}
 	if !strings.Contains(hi, testAccent) || !strings.Contains(hi, testRed) {
@@ -115,7 +116,7 @@ func TestSearchHighlightOnColoredRow(t *testing.T) {
 
 	// 命中跨 SGR 边界:仍能在带色行上命中并高亮。
 	span := testRed + "ne" + testReset + testGreen + "edle" + testReset + " tail"
-	if hi := highlightMatch(span, "needle", statusTheme); !strings.Contains(hi, testAccent) || ansiStrip(hi) != "needle tail" {
+	if hi := highlightMatch(span, "needle", statusTheme); !strings.Contains(hi, testAccent) || tui.Strip(hi) != "needle tail" {
 		t.Fatalf("跨色命中应高亮, got %q", hi)
 	}
 
@@ -179,7 +180,7 @@ func TestSearchNavigationOnColoredRows(t *testing.T) {
 	if len(st2.hits) != 2 {
 		t.Fatalf("标题与明细各命中一条, got %v", st2.hits)
 	}
-	if !st2.jumpHit(1) || st2.hitIdx != 1 || !strings.Contains(ansiStrip(st2.rows[st2.hits[1]].text), "needle detail") {
+	if !st2.jumpHit(1) || st2.hitIdx != 1 || !strings.Contains(tui.Strip(st2.rows[st2.hits[1]].text), "needle detail") {
 		t.Fatalf("n 应跳到第二条命中, idx=%d", st2.hitIdx)
 	}
 	st2.search("needle")
@@ -372,7 +373,7 @@ func TestWrappedLinkIsPairedPerRow(t *testing.T) {
 	plain := func(rs []string) string {
 		var s string
 		for _, r := range rs {
-			s += ansiStrip(r)
+			s += tui.Strip(r)
 		}
 		return s
 	}

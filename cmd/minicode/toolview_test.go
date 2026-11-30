@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // 实时工具行:开始就落运行行,完成原地改写同一行(不新增行);
@@ -26,8 +27,8 @@ func TestToolViewLiveRowAndToggle(t *testing.T) {
 	if len(tr.lines) != 1 {
 		t.Fatalf("开始即落一行, got %d", len(tr.lines))
 	}
-	if !strings.Contains(ansiStrip(tr.lines[0]), "运行中") {
-		t.Fatalf("运行行应标注运行中, got %q", ansiStrip(tr.lines[0]))
+	if !strings.Contains(tui.Strip(tr.lines[0]), "运行中") {
+		t.Fatalf("运行行应标注运行中, got %q", tui.Strip(tr.lines[0]))
 	}
 
 	tv.Output("grep", "a.go:1:func main\nb.go:2:func helper")
@@ -35,18 +36,18 @@ func TestToolViewLiveRowAndToggle(t *testing.T) {
 	if len(tr.lines) != 1 {
 		t.Fatalf("完成必须原地改写, got %d 行", len(tr.lines))
 	}
-	if !strings.Contains(ansiStrip(tr.lines[0]), "▸") {
-		t.Fatalf("可展开行尾应有 ▸, got %q", ansiStrip(tr.lines[0]))
+	if !strings.Contains(tui.Strip(tr.lines[0]), "▸") {
+		t.Fatalf("可展开行尾应有 ▸, got %q", tui.Strip(tr.lines[0]))
 	}
 
 	tv.Toggle()
 	if len(tr.lines) <= 1 {
 		t.Fatal("展开应插入明细行")
 	}
-	if !strings.Contains(ansiStrip(tr.lines[0]), "▾") {
-		t.Fatalf("展开后箭头应变 ▾, got %q", ansiStrip(tr.lines[0]))
+	if !strings.Contains(tui.Strip(tr.lines[0]), "▾") {
+		t.Fatalf("展开后箭头应变 ▾, got %q", tui.Strip(tr.lines[0]))
 	}
-	joined := ansiStrip(strings.Join(tr.lines, "\n"))
+	joined := tui.Strip(strings.Join(tr.lines, "\n"))
 	if !strings.Contains(joined, "└─") || !strings.Contains(joined, "func helper") {
 		t.Fatalf("展开应有树轨与完整输出, got %q", joined)
 	}
@@ -77,7 +78,7 @@ func TestToolViewWriteDiff(t *testing.T) {
 		t.Fatal("应命中原行")
 	}
 	tv.Toggle()
-	joined := ansiStrip(strings.Join(tr.lines, "\n"))
+	joined := tui.Strip(strings.Join(tr.lines, "\n"))
 	if !strings.Contains(joined, "-old line") || !strings.Contains(joined, "+new line") {
 		t.Fatalf("展开应是统一 diff, got %q", joined)
 	}
@@ -92,8 +93,8 @@ func TestToolViewEmptyOutputHasNoHistory(t *testing.T) {
 
 	tv.Start("grep", map[string]any{"pattern": "x"})
 	tv.Finish("grep", map[string]any{"pattern": "x"}, "", false, time.Millisecond)
-	if strings.Contains(ansiStrip(tr.lines[0]), "▸") {
-		t.Fatalf("空输出不该有展开箭头, got %q", ansiStrip(tr.lines[0]))
+	if strings.Contains(tui.Strip(tr.lines[0]), "▸") {
+		t.Fatalf("空输出不该有展开箭头, got %q", tui.Strip(tr.lines[0]))
 	}
 	if got := tv.ToolBlocks(); len(got) != 0 {
 		t.Fatalf("空输出不该进历史, got %d", len(got))
@@ -122,8 +123,8 @@ func TestToolViewLongOutputIsCapped(t *testing.T) {
 	if len(blocks[0].Details) != toolDetailMaxLines+1 {
 		t.Fatalf("明细应截到 %d 行 + 省略号, got %d", toolDetailMaxLines, len(blocks[0].Details))
 	}
-	if !strings.Contains(ansiStrip(blocks[0].Details[len(blocks[0].Details)-1]), "…") {
-		t.Fatalf("末行应是省略号, got %q", ansiStrip(blocks[0].Details[len(blocks[0].Details)-1]))
+	if !strings.Contains(tui.Strip(blocks[0].Details[len(blocks[0].Details)-1]), "…") {
+		t.Fatalf("末行应是省略号, got %q", tui.Strip(blocks[0].Details[len(blocks[0].Details)-1]))
 	}
 }
 
@@ -144,14 +145,14 @@ func TestToolViewHistoryEvictsOldestAndDropsArrow(t *testing.T) {
 	if len(blocks) != toolHistoryMax {
 		t.Fatalf("历史应封顶 %d, got %d", toolHistoryMax, len(blocks))
 	}
-	if blocks[0].Name != "grep" || !strings.Contains(ansiStrip(strings.Join(blocks[0].Details, "")), "hit-3") {
+	if blocks[0].Name != "grep" || !strings.Contains(tui.Strip(strings.Join(blocks[0].Details, "")), "hit-3") {
 		t.Fatalf("应淘汰最旧三条, got first=%+v", blocks[0])
 	}
-	if strings.Contains(ansiStrip(tr.lines[0]), "▸") {
-		t.Fatalf("被淘汰的旧行不该还挂箭头, got %q", ansiStrip(tr.lines[0]))
+	if strings.Contains(tui.Strip(tr.lines[0]), "▸") {
+		t.Fatalf("被淘汰的旧行不该还挂箭头, got %q", tui.Strip(tr.lines[0]))
 	}
-	if !strings.Contains(ansiStrip(tr.lines[len(tr.lines)-1]), "▸") {
-		t.Fatalf("仍在历史里的新行应保留箭头, got %q", ansiStrip(tr.lines[len(tr.lines)-1]))
+	if !strings.Contains(tui.Strip(tr.lines[len(tr.lines)-1]), "▸") {
+		t.Fatalf("仍在历史里的新行应保留箭头, got %q", tui.Strip(tr.lines[len(tr.lines)-1]))
 	}
 }
 
@@ -231,14 +232,14 @@ func TestToolViewFailedCommandKeepsOutput(t *testing.T) {
 	tv.Output("run_command", out)
 	tv.Finish("run_command", input, out, true, time.Millisecond)
 
-	if !strings.Contains(ansiStrip(tr.lines[0]), statusTheme.ToolGlyphErr) {
-		t.Fatalf("失败命令应是失败字形, got %q", ansiStrip(tr.lines[0]))
+	if !strings.Contains(tui.Strip(tr.lines[0]), statusTheme.ToolGlyphErr) {
+		t.Fatalf("失败命令应是失败字形, got %q", tui.Strip(tr.lines[0]))
 	}
 	blocks := tv.ToolBlocks()
 	if len(blocks) != 1 {
 		t.Fatalf("失败命令的明细也应留史, got %d", len(blocks))
 	}
-	joined := ansiStrip(strings.Join(blocks[0].Details, "\n"))
+	joined := tui.Strip(strings.Join(blocks[0].Details, "\n"))
 	if !strings.Contains(joined, "[exit 2]") || !strings.Contains(joined, "boom") {
 		t.Fatalf("失败命令明细应保留真实输出, got %q", joined)
 	}
@@ -271,7 +272,7 @@ func TestToolViewDeniedWriteHasNoDiff(t *testing.T) {
 	input := map[string]any{"path": "a.txt", "content": "new\n"}
 	tv.Start("write_file", input)
 	tv.Finish("write_file", input, "用户拒绝写入该文件。", false, time.Millisecond)
-	line := ansiStrip(tr.lines[0])
+	line := tui.Strip(tr.lines[0])
 	if strings.Contains(line, "▸") {
 		t.Fatalf("拒绝后不该有可展开 diff, got %q", line)
 	}
@@ -286,7 +287,7 @@ func TestToolViewDeniedWriteHasNoDiff(t *testing.T) {
 // 运行行没有耗时:模板尾部不能留悬空分隔符。
 func TestRenderToolRunningNoDanglingDuration(t *testing.T) {
 	withTheme(t, theme.Spectrum())
-	line := ansiStrip(theme.Spectrum().RenderToolRunning("run_command", map[string]any{"command": "ls"}))
+	line := tui.Strip(theme.Spectrum().RenderToolRunning("run_command", map[string]any{"command": "ls"}))
 	if !strings.Contains(line, "运行中") {
 		t.Fatalf("运行行应标注运行中, got %q", line)
 	}
@@ -321,7 +322,7 @@ func TestToolViewHyperlinksKeepRawInput(t *testing.T) {
 		t.Fatal("应命中原行")
 	}
 	tv.Toggle()
-	detail := ansiStrip(strings.Join(tr.lines[1:], "\n"))
+	detail := tui.Strip(strings.Join(tr.lines[1:], "\n"))
 	if !strings.Contains(detail, "-old") || !strings.Contains(detail, "+new") {
 		t.Fatalf("diff 应含旧/新两側, got %q", detail)
 	}
@@ -354,8 +355,9 @@ func TestTTYToolPreviewScope(t *testing.T) {
 		t.Fatalf("非命令工具维持原预览: %q", got)
 	}
 	// 主题层(含显式主题的管道路径)只取首行,不带真实输出。
-	pipe := ansiStrip(statusTheme.RenderToolLine("run_command",
+	pipe := tui.Strip(statusTheme.RenderToolLine("run_command",
 		map[string]any{"command": "python3 greet.py"}, "[exit 0]\nhello", false, time.Millisecond))
+
 	if !strings.Contains(pipe, "exit 0") || strings.Contains(pipe, "hello") {
 		t.Fatalf("管道工具行不该带真实输出预览: %q", pipe)
 	}

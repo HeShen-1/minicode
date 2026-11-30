@@ -10,6 +10,7 @@ import (
 	"github.com/rivo/uniseg"
 
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // 首落位默认贴底:vis 够高时先 CSI B 沉到屏幕底行,再 CSI A 回框顶。
@@ -178,7 +179,7 @@ func TestCollapseRichPromptAccentAndGap(t *testing.T) {
 	if len(b.trans.lines) != 3 || b.trans.lines[1] != "" {
 		t.Fatalf("新提问前应恰好补一个空行, got %q", b.trans.lines)
 	}
-	if got := ansiStrip(b.trans.lines[2]); got != "❯ second" {
+	if got := tui.Strip(b.trans.lines[2]); got != "❯ second" {
 		t.Fatalf("第二次回显, got %q", got)
 	}
 }

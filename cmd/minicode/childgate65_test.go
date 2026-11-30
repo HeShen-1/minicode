@@ -29,6 +29,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/task"
 	"github.com/HeShen-1/minicode/internal/theme"
 	"github.com/HeShen-1/minicode/internal/tools"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 const (
@@ -170,7 +171,7 @@ func (fx *r4Fixture) askFromMain(command string) <-chan string {
 // modal 把积攒的字节渲染成屏,返回底部保留区(模态所在)的可见文字。
 func (fx *r4Fixture) modal() string {
 	fx.t.Helper()
-	return ansiStrip(joinRows(fx.f.screen()[15:]))
+	return tui.Strip(joinRows(fx.f.screen()[15:]))
 }
 
 // configFile 项目配置的原文;没有文件时如实说明。
@@ -203,7 +204,7 @@ func (fx *r4Fixture) notes() []string {
 	defer fx.f.tr.mu.Unlock()
 	var out []string
 	for _, l := range fx.f.tr.lines {
-		if s := strings.TrimSpace(ansiStrip(l)); strings.Contains(s, "[提示]") {
+		if s := strings.TrimSpace(tui.Strip(l)); strings.Contains(s, "[提示]") {
 			out = append(out, s)
 		}
 	}
@@ -414,7 +415,7 @@ func TestChildSessionGrantStaysWithThatSubAgent(t *testing.T) {
 
 // 子代理的事后说明也要在一行内(80 列):固定布局下它进正文流,折行会多占一行。
 func TestChildAlwaysNoteFitsOneLineAt80(t *testing.T) {
-	line := ansiStrip(theme.Spectrum().RenderWhisper("  " + r4ChildNote))
+	line := tui.Strip(theme.Spectrum().RenderWhisper("  " + r4ChildNote))
 	if w := displayWidth(line); w > 79 {
 		t.Fatalf("提示宽 %d 超出 80 列正文宽度: %q", w, line)
 	}

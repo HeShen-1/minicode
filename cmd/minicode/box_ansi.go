@@ -1,4 +1,4 @@
-// box_ansi.go — 光标控制序列(重画/收框/清场)与 SGR 剥离,纯函数,可单测。
+// box_ansi.go — 光标控制序列(重画/收框/清场),纯函数,可单测。
 // 从 box.go 拆出,输出零变化(#v2 C 阶段前置重构)。
 package main
 
@@ -89,73 +89,4 @@ func clearSeq(prevH, prevUp int) string {
 	}
 	b.WriteString("\x1b[J")
 	return b.String()
-}
-
-// ansiStrip 剥掉 SGR 等 CSI 与 OSC 序列(含 OSC 8 超链接包裹),取纯文本
-// (宽度计算用)。OSC 必须一并剥:#46 之后工具行普遍带链接包裹,一是宽度
-// 计算会把 URL 字节当可见宽度,二是查看器 / [ 灌回 scrollback 时会把裸
-// ESC]8;;… 泄给终端(评审 P1)。OSC 8 的可见文本在两段包裹之间,保留。
-func ansiStrip(s string) string {
-	var b strings.Builder
-	for i := 0; i < len(s); {
-		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '[' {
-			j := i + 2
-			for j < len(s) && (s[j] < 0x40 || s[j] > 0x7e) {
-				j++
-			}
-			if j < len(s) {
-				i = j + 1
-				continue
-			}
-		}
-		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == ']' {
-			// OSC 以 BEL 或 ST(ESC \) 结界;找不到终界则整段丢弃,
-			// 不把半截序列当正文漏出去。
-			j, done := i+2, false
-			for ; j < len(s); j++ {
-				if s[j] == 0x07 {
-					i, done = j+1, true
-					break
-				}
-				if s[j] == 0x1b && j+1 < len(s) && s[j+1] == '\\' {
-					i, done = j+2, true
-					break
-				}
-			}
-			if done {
-				continue
-			}
-			return b.String()
-		}
-		b.WriteByte(s[i])
-		i++
-	}
-	return b.String()
-}
-
-// oscEnd 返回从 i 起(s[i] == ESC, s[i+1] == ']')的 OSC 序列结束后的下标:
-// 终界是 BEL 或 ST(ESC\),与 ansiStrip 同一套界。没有终界返回 -1。
-func oscEnd(s string, i int) int {
-	for j := i + 2; j < len(s); j++ {
-		if s[j] == 0x07 {
-			return j + 1
-		}
-		if s[j] == 0x1b && j+1 < len(s) && s[j+1] == '\\' {
-			return j + 2
-		}
-	}
-	return -1
-}
-
-// osc8Track 用一段 OSC 序列更新「当前未闭合的 OSC 8 开链序列」:开链返回它
-// 本身(供下一行重放),闭链清空;其它 OSC(标题等)不动状态。
-func osc8Track(cur, seq string) string {
-	if !strings.HasPrefix(seq, "\x1b]8;") {
-		return cur
-	}
-	body := strings.TrimSuffix(strings.TrimSuffix(seq[4:], "\x1b\\"), "\a")
-	if i := strings.IndexByte(body, ';'); i >= 0 && body[i+1:] != "" {
-		return seq
-	}
-	return ""
 }

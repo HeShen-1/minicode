@@ -10,6 +10,7 @@ import (
 
 	"github.com/HeShen-1/minicode/internal/sessions"
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // 打字机:TextDelta 原文直通(边到边出,不做缓冲/合并)。
@@ -57,7 +58,7 @@ func TestStreamPrinterThinkingRich(t *testing.T) {
 	var buf bytes.Buffer
 	p := &streamPrinter{w: &buf, tty: true, th: theme.Spectrum(), rich: true, flow: &turnFlow{}}
 	p.ThinkingDelta("内心活动")
-	out := ansiStrip(buf.String())
+	out := tui.Strip(buf.String())
 	if !strings.Contains(out, "思考中…") || strings.Contains(out, "(thinking…)") {
 		t.Fatalf("富主题思考行应可读, got %q", out)
 	}

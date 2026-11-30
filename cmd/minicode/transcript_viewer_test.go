@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // 块→查看器行(#43):普通块折行铺开,工具块默认收起成一行,展开插入明细。
@@ -311,7 +312,7 @@ func TestTranscriptViewerSurvivesFullDiff(t *testing.T) {
 	output := func() string {
 		scr.mu.Lock()
 		defer scr.mu.Unlock()
-		return ansiStrip(buf.String())
+		return tui.Strip(buf.String())
 	}
 	waitLegend := func(n int) bool {
 		deadline := time.Now().Add(3 * time.Second)

@@ -7,6 +7,7 @@ import (
 	"github.com/rivo/uniseg"
 
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 func TestEditBufferCursorEditing(t *testing.T) {
@@ -112,20 +113,20 @@ func TestLayoutEditNewlinesIndent(t *testing.T) {
 	}
 }
 
-// fitHeadANSI 按可见宽度截断:SGR 不计宽、序列不劈开、截断后复位样式。
+// tui.FitHeadANSI 按可见宽度截断:SGR 不计宽、序列不劈开、截断后复位样式。
 func TestFitHeadANSIWidthAndReset(t *testing.T) {
 	styled := "\x1b[31mabcdef\x1b[0m"
-	got := fitHeadANSI(styled, 4)
-	if plain := ansiStrip(got); plain != "abc…" {
+	got := tui.FitHeadANSI(styled, 4)
+	if plain := tui.Strip(got); plain != "abc…" {
 		t.Fatalf("可见文本应为 abc…, got %q", plain)
 	}
 	if !strings.HasPrefix(got, "\x1b[31m") || !strings.HasSuffix(got, "\x1b[0m") {
 		t.Fatalf("SGR 应保留并在截断处复位, got %q", got)
 	}
-	if w := uniseg.StringWidth(ansiStrip(got)); w != 4 {
+	if w := uniseg.StringWidth(tui.Strip(got)); w != 4 {
 		t.Fatalf("截断后宽度应为 4, got %d", w)
 	}
-	if short := "\x1b[32mok\x1b[0m"; fitHeadANSI(short, 10) != short {
+	if short := "\x1b[32mok\x1b[0m"; tui.FitHeadANSI(short, 10) != short {
 		t.Fatal("放得下就应逐字节原样返回")
 	}
 }

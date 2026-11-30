@@ -16,10 +16,11 @@ import (
 
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // displayWidth 去 SGR 后的显示宽度。
-func displayWidth(s string) int { return uniseg.StringWidth(ansiStrip(s)) }
+func displayWidth(s string) int { return uniseg.StringWidth(tui.Strip(s)) }
 
 // spectrum 主题的语义色(RenderToolLine/RenderToolDenied 的 SGR 里出现)。
 const (
@@ -60,7 +61,7 @@ func TestToolLineAwaitApproveThenRun(t *testing.T) {
 		t.Fatal("应命中原行")
 	}
 	raw := f.tr.lines[len(f.tr.lines)-1]
-	line := ansiStrip(raw)
+	line := tui.Strip(raw)
 	if line = strings.TrimSpace(line); !strings.HasPrefix(line, "✔") || !strings.Contains(line, "exit 0") || !strings.Contains(line, "1.0s") {
 		t.Fatalf("耗时只算真正执行的 1s, got %q", line)
 	}
@@ -152,11 +153,11 @@ func TestThemeRendersWaitingAndDeniedToolLines(t *testing.T) {
 	for name, th := range map[string]theme.Theme{"spectrum": theme.Spectrum(), "phosphor": theme.Phosphor(), "paperwhite": theme.Paperwhite()} {
 		in := map[string]any{"command": "rm x"}
 		waiting := th.RenderToolWaiting("run_command", in)
-		if plain := ansiStrip(waiting); !strings.Contains(plain, "等待确认") || strings.Contains(plain, "运行中") {
+		if plain := tui.Strip(waiting); !strings.Contains(plain, "等待确认") || strings.Contains(plain, "运行中") {
 			t.Errorf("%s: 等待行 %q", name, plain)
 		}
 		denied := th.RenderToolDenied("run_command", in, "用户拒绝执行该命令。")
-		plain := ansiStrip(denied)
+		plain := tui.Strip(denied)
 		if !strings.Contains(plain, th.ToolGlyphErr) || !strings.Contains(plain, "用户拒绝执行该命令。") {
 			t.Errorf("%s: 未执行行 %q", name, plain)
 		}
@@ -269,7 +270,7 @@ func TestAlwaysScopeHintLandsInTranscript(t *testing.T) {
 	src := &lineSource{out: f.buf, box: f.box, parser: newInputParser()}
 	src.say("[提示] default 档「总是允许」只在本会话生效,不写入配置;要写入请切 work 档")
 
-	if len(f.tr.lines) != 1 || !strings.Contains(ansiStrip(f.tr.lines[0]), "[提示] default 档") {
+	if len(f.tr.lines) != 1 || !strings.Contains(tui.Strip(f.tr.lines[0]), "[提示] default 档") {
 		t.Fatalf("提示应记进 transcript 账本, got %q", f.tr.lines)
 	}
 	after := f.screen()
@@ -291,7 +292,7 @@ func TestAlwaysScopeHintLandsInTranscript(t *testing.T) {
 
 // 提示在一行内(80 列):固定布局下它进正文流,折行会多占一行。
 func TestAlwaysScopeHintFitsOneLineAt80(t *testing.T) {
-	line := ansiStrip(theme.Spectrum().RenderWhisper("  [提示] default 档「总是允许」只在本会话生效,不写入配置;要写入请切 work 档"))
+	line := tui.Strip(theme.Spectrum().RenderWhisper("  [提示] default 档「总是允许」只在本会话生效,不写入配置;要写入请切 work 档"))
 	if w := displayWidth(line); w > 79 {
 		t.Fatalf("提示宽 %d 超出 80 列正文宽度: %q", w, line)
 	}
@@ -346,7 +347,7 @@ func TestLegacyToolLineDenialAndWaitingTime(t *testing.T) {
 		c.PermissionAsked(req)
 		c.PermissionResolved(false)
 		c.ToolCalled("run_command", in, "用户拒绝执行该命令。", false, 90*time.Second)
-		line := strings.TrimSpace(ansiStrip(buf.String()))
+		line := strings.TrimSpace(tui.Strip(buf.String()))
 		if !strings.Contains(line, th.ToolGlyphErr) || !strings.Contains(line, "用户拒绝执行该命令。") {
 			t.Errorf("%s: 拒绝行 %q", name, line)
 		}
@@ -360,14 +361,14 @@ func TestLegacyToolLineDenialAndWaitingTime(t *testing.T) {
 		c.PermissionResolved(true)
 		c.ToolCalled("run_command", in, "[exit 0]\nok", false, 9*time.Second)
 		// 9s − 8s ≈ 1s:取整边界随耗时落在 999ms / 1.0s 之间。
-		if line := strings.TrimSpace(ansiStrip(buf.String())); !strings.Contains(line, "exit 0") ||
+		if line := strings.TrimSpace(tui.Strip(buf.String())); !strings.Contains(line, "exit 0") ||
 			!(strings.Contains(line, "1.0s") || strings.Contains(line, "999ms")) {
 			t.Errorf("%s: 耗时应扣掉等待 %q", name, line)
 		}
 
 		buf.Reset()
 		c.ToolCalled("run_command", in, "[exit 2]\n", false, 3*time.Millisecond)
-		if line := strings.TrimSpace(ansiStrip(buf.String())); !strings.Contains(line, th.ToolGlyphErr) || !strings.Contains(line, "exit 2") {
+		if line := strings.TrimSpace(tui.Strip(buf.String())); !strings.Contains(line, th.ToolGlyphErr) || !strings.Contains(line, "exit 2") {
 			t.Errorf("%s: 非零退出码应显示失败字形 %q", name, line)
 		}
 	}
@@ -392,12 +393,12 @@ func TestLegacyToolLineDenialAndWaitingTime(t *testing.T) {
 	c.clock.since.Store(time.Now().Add(-8 * time.Second).UnixNano())
 	c.PermissionResolved(false)
 	c.ToolCalled("run_command", map[string]any{"command": "ls"}, "用户拒绝执行该命令。", false, 9*time.Second)
-	if got := ansiStrip(buf.String()); !strings.Contains(got, "· 9.0s") {
+	if got := tui.Strip(buf.String()); !strings.Contains(got, "· 9.0s") {
 		t.Fatalf("非 TTY 的历史路径不扣等待时间, got %q", got)
 	}
 	buf.Reset()
 	c.ToolCalled("run_command", map[string]any{"command": "ls"}, "[exit 3]\n", false, time.Second)
-	if got := ansiStrip(buf.String()); !strings.Contains(got, theme.Paperwhite().ToolGlyphOk) {
+	if got := tui.Strip(buf.String()); !strings.Contains(got, theme.Paperwhite().ToolGlyphOk) {
 		t.Fatalf("非 TTY 的历史路径不按退出码改失败字形, got %q", got)
 	}
 }

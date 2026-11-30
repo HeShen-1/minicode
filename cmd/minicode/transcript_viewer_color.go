@@ -12,6 +12,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // wrapViewerRows 把一条带 SGR 的逻辑行按查看器宽度折成物理行,每段前面加
@@ -42,7 +43,7 @@ func pairViewerLinks(lines []string) {
 	for k, ln := range lines {
 		for _, tok := range ansiTokens(ln) {
 			if strings.HasPrefix(tok, "\x1b]") {
-				opener = osc8Track(opener, tok)
+				opener = tui.Osc8Track(opener, tok)
 			}
 		}
 		if opener == "" {
@@ -128,7 +129,7 @@ func highlightMatch(text, q string, th theme.Theme) string {
 	if q == "" {
 		return text
 	}
-	plain := []rune(ansiStrip(text))
+	plain := []rune(tui.Strip(text))
 	needle := []rune(strings.ToLower(q))
 	if len(needle) == 0 {
 		return text

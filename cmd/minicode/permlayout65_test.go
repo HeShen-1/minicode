@@ -13,6 +13,7 @@ import (
 
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // ---- 授权期间布局消失 / 回来(评审:锁序与空指针)----
@@ -65,7 +66,7 @@ func TestToolLineStatesSurviveLayoutLoss(t *testing.T) {
 	hits := []string{}
 	for _, l := range f.screen() {
 		if strings.Contains(l, "echo hi") {
-			hits = append(hits, strings.TrimSpace(ansiStrip(l)))
+			hits = append(hits, strings.TrimSpace(tui.Strip(l)))
 		}
 	}
 	if len(hits) != 1 || !strings.HasPrefix(hits[0], "✖") || !strings.Contains(hits[0], "用户拒绝") {
@@ -93,7 +94,7 @@ func TestToolLineStatesSurviveLayoutLoss(t *testing.T) {
 	hits = hits[:0]
 	for _, l := range f.screen() {
 		if strings.Contains(l, "echo hi") {
-			hits = append(hits, strings.TrimSpace(ansiStrip(l)))
+			hits = append(hits, strings.TrimSpace(tui.Strip(l)))
 		}
 	}
 	if len(hits) != 1 || !strings.HasPrefix(hits[0], "✔") || !strings.Contains(hits[0], "exit 0") {
@@ -158,7 +159,7 @@ func TestPermissionAskFollowsLayoutChanges(t *testing.T) {
 	f.buf.WriteString("\x1b[2J\x1b[H")
 	f.tr.setAnchored(false)
 	f.box.SetLayout(nil, f.tr, 24)
-	if ansiStrip(f.buf.String()) == "" || !strings.Contains(ansiStrip(f.buf.String()), "[确认]") {
+	if tui.Strip(f.buf.String()) == "" || !strings.Contains(tui.Strip(f.buf.String()), "[确认]") {
 		t.Fatalf("布局消失时应补出文本三段式, got %q", f.buf.String())
 	}
 	f.screen()
@@ -169,8 +170,8 @@ func TestPermissionAskFollowsLayoutChanges(t *testing.T) {
 	if !f.box.PermissionActive() || !strings.Contains(joinRows(rows[15:]), "需要确认") {
 		t.Fatalf("布局回来应重画模态, got %q", rows[15:])
 	}
-	if ansiStrip(f.buf.String()) != "" && strings.Contains(ansiStrip(f.buf.String()), "[确认]") {
-		t.Fatalf("文本三段式只补一次, got %q", ansiStrip(f.buf.String()))
+	if tui.Strip(f.buf.String()) != "" && strings.Contains(tui.Strip(f.buf.String()), "[确认]") {
+		t.Fatalf("文本三段式只补一次, got %q", tui.Strip(f.buf.String()))
 	}
 
 	// line-mode 里挂着的文本问询 → 布局出现 → 换成模态

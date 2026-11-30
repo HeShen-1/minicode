@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/rivo/uniseg"
+
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // Draft 把预打字显示在底部保留区的第一行(#38)。返回 false = 当前不在
@@ -26,7 +28,7 @@ func (b *inputBox) Draft(buffer string, cursor int) bool {
 	row := b.alt.bodyBottom() + 1 // #65:紧凑底栏首行,不压正文
 	prompt := displayPrompt(b.th)
 	width := b.termWidth() - 1
-	text := fitHead(prompt+buffer, width)
+	text := tui.FitHead(prompt+buffer, width)
 	// cursor 是 rune 下标:光标列按前缀的显示宽度算,CJK/emoji 才不会偏。
 	runes := []rune(buffer)
 	if cursor > len(runes) {
@@ -85,12 +87,12 @@ func (b *inputBox) queueText() string {
 		if i == b.queueSel {
 			mark = "▸"
 		}
-		parts = append(parts, fmt.Sprintf("%s[%d] %s", mark, i+1, fitHead(b.queueItems[i], 16)))
+		parts = append(parts, fmt.Sprintf("%s[%d] %s", mark, i+1, tui.FitHead(b.queueItems[i], 16)))
 	}
 	if len(b.queueItems) > 2 {
 		parts = append(parts, fmt.Sprintf("+%d", len(b.queueItems)-2))
 	}
-	return fitHeadANSI(head+"  "+strings.Join(parts, "  "), b.termWidth()-1)
+	return tui.FitHeadANSI(head+"  "+strings.Join(parts, "  "), b.termWidth()-1)
 }
 
 // ClearDraft 收掉预打字草稿行(回合结束时;缓冲本身不动)。

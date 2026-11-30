@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // #65:read → edit → run 之后,前面的编辑不能被后面的工具顶掉:每条历史
@@ -62,12 +63,12 @@ func TestToolViewHistoryKeepsEachEditSnapshot(t *testing.T) {
 	if blocks[2].Path != "" || blocks[2].Name != "run_command" {
 		t.Fatalf("命令块信息错误: %+v", blocks[2])
 	}
-	cmdDetail := ansiStrip(strings.Join(blocks[2].Details, "\n"))
+	cmdDetail := tui.Strip(strings.Join(blocks[2].Details, "\n"))
 	if !strings.Contains(cmdDetail, "[exit 0]") || !strings.Contains(cmdDetail, "hello!") {
 		t.Fatalf("命令明细应含退出码与真实 stdout, got %q", cmdDetail)
 	}
-	if !strings.Contains(ansiStrip(tr.lines[2]), "exit 0") {
-		t.Fatalf("命令完成行应显示真实退出码, got %q", ansiStrip(tr.lines[2]))
+	if !strings.Contains(tui.Strip(tr.lines[2]), "exit 0") {
+		t.Fatalf("命令完成行应显示真实退出码, got %q", tui.Strip(tr.lines[2]))
 	}
 }
 
@@ -95,11 +96,11 @@ func TestToolViewOversizeEditDoesNotFabricateWholeFileDiff(t *testing.T) {
 	if !tv.Finish("edit_file", input, "已编辑 big.txt:替换 1 处。", false, time.Millisecond) {
 		t.Fatal("应命中原行")
 	}
-	if !strings.Contains(ansiStrip(tr.lines[0]), "▸") {
-		t.Fatalf("降级说明可展开,行尾应有箭头, got %q", ansiStrip(tr.lines[0]))
+	if !strings.Contains(tui.Strip(tr.lines[0]), "▸") {
+		t.Fatalf("降级说明可展开,行尾应有箭头, got %q", tui.Strip(tr.lines[0]))
 	}
 	tv.Toggle()
-	joined := ansiStrip(strings.Join(tr.lines, "\n"))
+	joined := tui.Strip(strings.Join(tr.lines, "\n"))
 	if !strings.Contains(joined, "未生成 diff") {
 		t.Fatalf("展开应是降级说明, got %.160q", joined)
 	}
@@ -141,7 +142,7 @@ func TestToolViewRealEmptyAndNewFileStillDiff(t *testing.T) {
 				t.Fatalf("diff 两侧应是空 → 内容, got %+v", blocks)
 			}
 			tv.Toggle()
-			joined := ansiStrip(strings.Join(tr.lines, "\n"))
+			joined := tui.Strip(strings.Join(tr.lines, "\n"))
 			if !strings.Contains(joined, "+hello") || strings.Contains(joined, "未生成 diff") {
 				t.Fatalf("展开应显示新增行, got %q", joined)
 			}

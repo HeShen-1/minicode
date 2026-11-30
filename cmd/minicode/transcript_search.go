@@ -8,6 +8,8 @@ package main
 
 import (
 	"strings"
+
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // hitAnchor 是一条命中的稳定身份:所在块 + 它是该块里第几条命中(从 0 数)。
@@ -27,7 +29,7 @@ func searchTranscriptRows(rows []transcriptRow, q string) []int {
 	needle := strings.ToLower(q)
 	var hits []int
 	for i, r := range rows {
-		if strings.Contains(strings.ToLower(ansiStrip(r.text)), needle) {
+		if strings.Contains(strings.ToLower(tui.Strip(r.text)), needle) {
 			hits = append(hits, i)
 		}
 	}

@@ -21,7 +21,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
 	"github.com/rivo/uniseg"
@@ -29,6 +28,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/agent"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // statusTTY 标记状态行是否跑在真终端(#33):档位色只上 TTY,管道逐字节不动。
@@ -264,92 +264,12 @@ func renderStatusLineW(s statusState, w int) string {
 	}
 	for len(segs) > 1 {
 		line := label.Render(strings.Join(segs, t.StatusSep))
-		if uniseg.StringWidth(ansiStrip(line)) <= w {
+		if uniseg.StringWidth(tui.Strip(line)) <= w {
 			return line
 		}
 		segs = segs[:len(segs)-1]
 	}
-	return label.Render(fitHead(strings.Join(segs, t.StatusSep), w))
-}
-
-// fitHead 按显示宽从头部保留并加 …(纯文本路径,只在单段仍超宽的退化场景)。
-func fitHead(s string, w int) string {
-	if w < 1 {
-		return ""
-	}
-	if uniseg.StringWidth(s) <= w {
-		return s
-	}
-	rs := []rune(s)
-	acc := 0
-	for i, r := range rs {
-		rw := uniseg.StringWidth(string(r))
-		if acc+rw > w-1 {
-			return string(rs[:i]) + "…"
-		}
-		acc += rw
-	}
-	return s
-}
-
-// fitHeadANSI 按可见宽度截断带 SGR 的行:转义序列原样保留、不占宽度,
-// 截断处补 … 并复位样式(否则残色会泄到下一行/滚动区)。
-// transcript 的实时更新与回看重画都走这里——旧 fitHead 会把转义字节
-// 当可见字符,既提前截断又可能劈开序列。
-func fitHeadANSI(s string, w int) string {
-	if w < 1 {
-		return ""
-	}
-	if uniseg.StringWidth(ansiStrip(s)) <= w {
-		return s
-	}
-	var b strings.Builder
-	acc := 0
-	cut := false
-	link := "" // 截断点处未闭合的 OSC 8 开链序列(#69:查看器行带链接)
-	for i := 0; i < len(s); {
-		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '[' {
-			j := i + 2
-			for j < len(s) && (s[j] < 0x40 || s[j] > 0x7e) {
-				j++
-			}
-			if j < len(s) {
-				b.WriteString(s[i : j+1])
-				i = j + 1
-				continue
-			}
-		}
-		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == ']' {
-			// OSC(工具行的 OSC 8 链接)整段保留、不占宽度;没有终界就此停笔,不把
-			// 半截序列写出去(同 ansiStrip)。#69:查看器行带链接后,截断点落进 OSC
-			// 会留下一段未结的 OSC,终端把它后面的整帧都当成 OSC 参数吞掉。
-			e := oscEnd(s, i)
-			if e < 0 {
-				cut = true
-				break
-			}
-			b.WriteString(s[i:e])
-			link = osc8Track(link, s[i:e])
-			i = e
-			continue
-		}
-		r, size := utf8.DecodeRuneInString(s[i:])
-		rw := uniseg.StringWidth(string(r))
-		if acc+rw > w-1 {
-			cut = true
-			break
-		}
-		b.WriteString(s[i : i+size])
-		acc += rw
-		i += size
-	}
-	if cut {
-		if link != "" {
-			b.WriteString("\x1b]8;;\x1b\\") // 截在链接里:先闭链,省略号与其后的帧不再是链接
-		}
-		b.WriteString("…\x1b[0m")
-	}
-	return b.String()
+	return label.Render(tui.FitHead(strings.Join(segs, t.StatusSep), w))
 }
 
 // statusOut 是状态行的唯一写出口:默认接 lipgloss.Writer(经 colorprofile
@@ -504,7 +424,7 @@ func rawSeg(name string, s statusState) string {
 		}
 		return "ctx " + kfmt(s.CtxUsed)
 	case "effort":
-		return ansiStrip(renderEffortSeg(s.Effort, effortTick))
+		return tui.Strip(renderEffortSeg(s.Effort, effortTick))
 	case "mode":
 		return string(s.Mode)
 	case "tokens":

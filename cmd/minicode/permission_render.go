@@ -13,6 +13,7 @@ import (
 
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // 权限模态最多占用的底部行数(altFooterRows=9):顶/底边 + 7 行内容。
@@ -75,7 +76,7 @@ func renderPermission(th theme.Theme, width int, info permModalInfo, sel int, ma
 	// 顶边:⚠ 需要确认 · 工具名(与输入框同构:两侧各一枚横线包住标签)
 	title := "⚠ 需要确认 · " + req.Tool
 	if uniseg.StringWidth(title) > inner-2 {
-		title = fitHead(title, inner-2)
+		title = tui.FitHead(title, inner-2)
 	}
 	label := " " + title + " "
 	topLen := 1 + uniseg.StringWidth(label) + 1
@@ -101,11 +102,11 @@ func renderPermission(th theme.Theme, width int, info permModalInfo, sel int, ma
 	target := ""
 	if detail != "" {
 		head := "  " + glyph
-		target = fgStyle(th.Colors.Accent).Render(head) + " " + fitHead(detail, inner-uniseg.StringWidth(head)-2)
+		target = fgStyle(th.Colors.Accent).Render(head) + " " + tui.FitHead(detail, inner-uniseg.StringWidth(head)-2)
 	}
 	why := ""
 	if reason != "" {
-		why = dim(th).Render("  " + fitHead(reason, inner-4))
+		why = dim(th).Render("  " + tui.FitHead(reason, inner-4))
 	}
 
 	// 选项:三枚 + 有 diff 时追加「查看完整 diff」(#50),选中反色 + 语义色。
@@ -157,7 +158,7 @@ func renderPermission(th theme.Theme, width int, info permModalInfo, sel int, ma
 	rows = append(rows, permissionDiffRows(th, req.Diff, inner, diffMax)...)
 	rows = append(rows, options)
 	if showHint {
-		rows = append(rows, modalRow(th, fitHead(permHintRow(info), inner), inner))
+		rows = append(rows, modalRow(th, tui.FitHead(permHintRow(info), inner), inner))
 	}
 	botFill := inner + 2
 	rows = append(rows, border.Render(cs.botL+strings.Repeat(cs.h, botFill)+cs.botR))
@@ -175,7 +176,7 @@ func permissionDiffRows(th theme.Theme, diff string, inner, max int) []string {
 		return nil
 	}
 	if strings.HasPrefix(lines[0], "(") || strings.HasPrefix(lines[0], "（") {
-		return []string{modalRow(th, dim(th).Render("  "+fitHead(lines[0], inner-4)), inner)}
+		return []string{modalRow(th, dim(th).Render("  "+tui.FitHead(lines[0], inner-4)), inner)}
 	}
 	first := -1
 	for i, ln := range lines {
@@ -194,7 +195,7 @@ func permissionDiffRows(th theme.Theme, diff string, inner, max int) []string {
 	var out []string
 	for i := start; i < len(lines) && len(out) < max; i++ {
 		ln := lines[i]
-		text := fitHead(ln, inner-4)
+		text := tui.FitHead(ln, inner-4)
 		var styled string
 		switch {
 		case strings.HasPrefix(ln, "+"):

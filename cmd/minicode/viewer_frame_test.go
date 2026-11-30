@@ -12,6 +12,7 @@ import (
 	"github.com/rivo/uniseg"
 
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 const viewerTip = "[ 键会把全文灌回终端 scrollback 并退出 alt-screen,之后以行模式继续]"
@@ -20,7 +21,7 @@ const viewerTip = "[ 键会把全文灌回终端 scrollback 并退出 alt-screen
 func framePhysicalRows(frame string, width int) int {
 	n := 0
 	for _, ln := range strings.Split(frame, "\n") {
-		if w := uniseg.StringWidth(ansiStrip(ln)); w > 0 {
+		if w := uniseg.StringWidth(tui.Strip(ln)); w > 0 {
 			n += (w-1)/width + 1
 		} else {
 			n++
@@ -82,7 +83,7 @@ func TestRenderTranscriptViewTipYieldsToWrappedLegend(t *testing.T) {
 		withTheme(t, th)
 		st := viewerFrameStates(60)
 		narrow := renderTranscriptView(st["plain"], 80, 24, statusTheme, viewerTip)
-		if strings.Contains(ansiStrip(narrow), "键会") {
+		if strings.Contains(tui.Strip(narrow), "键会") {
 			t.Fatalf("%s: 图例折行时警示行应让位, got %q", th.Name, firstLines(narrow, 1))
 		}
 		if got := frameBodyRows(narrow, 0); got != 22 {
@@ -95,7 +96,7 @@ func TestRenderTranscriptViewTipYieldsToWrappedLegend(t *testing.T) {
 		}
 
 		searching := renderTranscriptView(st["typing"], 80, 24, statusTheme, viewerTip)
-		if !strings.Contains(firstLines(searching, 1), "/ row") || strings.Contains(ansiStrip(searching), "键会") {
+		if !strings.Contains(firstLines(searching, 1), "/ row") || strings.Contains(tui.Strip(searching), "键会") {
 			t.Fatalf("%s: 80×24 搜索行必须在、警示行让位, got %q", th.Name, firstLines(searching, 2))
 		}
 		if got := frameBodyRows(searching, 1); got != 21 {
@@ -138,5 +139,5 @@ func firstLines(frame string, n int) string {
 	if len(lines) > n {
 		lines = lines[:n]
 	}
-	return ansiStrip(strings.Join(lines, "⏎"))
+	return tui.Strip(strings.Join(lines, "⏎"))
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/charmbracelet/colorprofile"
 
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // newResizeAwareSrc 行源接上假的改窗通知(容量 1,同 watchResize)与钉住的
@@ -47,7 +48,7 @@ func lastFrame(raw string) string {
 	if i := strings.LastIndex(raw, clear); i >= 0 {
 		raw = raw[i+len(clear):]
 	}
-	return ansiStrip(strings.ReplaceAll(raw, "\x1b[E", "\n"))
+	return tui.Strip(strings.ReplaceAll(raw, "\x1b[E", "\n"))
 }
 
 // waitUntil 轮询到条件成立;超时用 msg 报告当时的最后一帧。
@@ -162,7 +163,7 @@ func TestTranscriptViewerFollowsResizeWithoutKeys(t *testing.T) {
 		defer scr.mu.Unlock()
 		return buf.String()
 	}
-	count := func(s, sub string) int { return strings.Count(ansiStrip(s), sub) }
+	count := func(s, sub string) int { return strings.Count(tui.Strip(s), sub) }
 	const legend, diffTitle = "灌回 scrollback", "diff ±3 上下文"
 	// fits:最后一帧恰好填满给定尺寸的屏幕。
 	fits := func(s string, width, height int) bool { return framePhysicalRows(lastFrame(s), width) == height }
@@ -299,7 +300,7 @@ func TestDiffViewerFromModalLeavesResizeForRepl(t *testing.T) {
 	out := func() string {
 		scr.mu.Lock()
 		defer scr.mu.Unlock()
-		return ansiStrip(buf.String())
+		return tui.Strip(buf.String())
 	}
 	waitUntil(t, "diff 查看器没有打开", out, func(s string) bool { return strings.Contains(s, "diff ±3 上下文") })
 	resizeTo(src, notify, 60, 20)

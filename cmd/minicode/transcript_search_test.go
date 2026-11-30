@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // toolFixture 往 transcript 里落一条工具行,details 是它展开后的明细。
@@ -70,7 +71,7 @@ func TestSearchTranscriptRowsAndHighlight(t *testing.T) {
 
 	withTheme(t, theme.Spectrum())
 	hi := highlightMatch("say hello now", "hello", statusTheme)
-	if !strings.Contains(hi, "92;224;255") || ansiStrip(hi) != "say hello now" {
+	if !strings.Contains(hi, "92;224;255") || tui.Strip(hi) != "say hello now" {
 		t.Fatalf("命中应 Accent 高亮且文本不变, got %q", hi)
 	}
 }
