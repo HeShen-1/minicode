@@ -226,20 +226,17 @@ prompt = "▌ "
 	}
 }
 
-// chip_bg 令牌(#77):可从 toml 装载,不写即空(反色药丸);非法值点名主题名与字段,绝不静默吞。
+// chip_bg 令牌(#77):可从 toml 装载,不写即空(反色药丸);非法值(含通用色表放行的
+// 0-255 / 色名)点名主题名与字段,绝不静默吞。
 func TestLoadThemeChipBg(t *testing.T) {
-	writeConfig(t, `
-[themes.solid]
-base = "spectrum"
-chip_bg = "#1E1E2E"
-[themes.kid]
-base = "spectrum"
-
-[themes.bad]
-chip_bg = "nope"
-`)
-	if _, _, err := LoadTheme(""); err == nil || !strings.Contains(err.Error(), "bad") || !strings.Contains(err.Error(), "chip_bg") {
-		t.Fatalf("非法 chip_bg 必须点名主题与字段, got %v", err)
+	for _, c := range []struct{ name, val string }{
+		{"bad", `"nope"`}, {"badblack", `"black"`}, {"badidx", `"9"`},
+	} {
+		writeConfig(t, "[themes."+c.name+"]\nbase = \"spectrum\"\nchip_bg = "+c.val+"\n")
+		if _, _, err := LoadTheme(""); err == nil ||
+			!strings.Contains(err.Error(), `"`+c.name+`"`) || !strings.Contains(err.Error(), "chip_bg") {
+			t.Errorf("非法 chip_bg %s 必须点名主题与字段, got %v", c.val, err)
+		}
 	}
 	writeConfig(t, `
 [themes.solid]

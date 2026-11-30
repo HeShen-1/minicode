@@ -155,6 +155,16 @@ func TestStatusLineChipReverse(t *testing.T) {
 			t.Errorf("%s 非 TTY 基线逐字节不一致:\n got %q\nwant %q", c.name, got, c.want)
 		}
 	}
+
+	// 非 TTY + chip_bg 非空:只有 ChipStyle 生效——出底色、无反色,段文本不加内边距。
+	withTheme(t, theme.Spectrum().Overlay(theme.Theme{Name: "solid", ChipBg: "#1E1E2E"}))
+	got = renderStatusLine(st)
+	for text, bg := range map[string]string{"glm": "48;2;41;59;77", "work": "48;2;63;48;77"} {
+		p := pillSGR(t, got, text)
+		if p.reverse || !p.hasBg || !strings.Contains(p.sgr, bg) || p.txt != text {
+			t.Errorf("非 TTY 实心底徽章 %q 应无内边距、无反色: %+v, want %s", text, p, bg)
+		}
+	}
 }
 
 // 非 TTY(statusTTY=false)逐字节基线:改前 spectrum 的 model 徽章带写死的深紫底,
@@ -166,6 +176,7 @@ const phosphorNonTTYBaseline = "\x1b[38;2;29;107;59m\x1b[38;2;46;158;87mriver@ho
 
 type pillInfo struct {
 	sgr            string
+	txt            string // 这一段 SGR 覆盖的文本(已去色)
 	reverse, hasBg bool
 }
 
@@ -183,7 +194,9 @@ func pillSGR(t *testing.T, line, text string) pillInfo {
 		}
 		params, txt, _ := strings.Cut(part, "m")
 		if off <= i && i+len(text) <= off+len(txt) {
-			return decodeSGR(params)
+			p := decodeSGR(params)
+			p.txt = txt
+			return p
 		}
 		off += len(txt)
 	}
@@ -210,15 +223,40 @@ func decodeSGR(sgr string) pillInfo {
 	return p
 }
 
-// colorArgs 返回 38/48 之后的颜色参数个数:真彩 4 个、256 色 1 个。
+// colorArgs 返回 38/48 之后的参数个数:真彩(2;r;g;b)4 个、256 色(5;n)2 个——
+// 颜色索引或分量里的 7 不能当成反色属性;模式字节缺席时只跳 1 个。
 func colorArgs(parts []string, k int) int {
 	if k+1 >= len(parts) {
 		return 0
 	}
-	if parts[k+1] == "2" {
+	switch parts[k+1] {
+	case "2":
 		return 4
+	case "5":
+		return 2
 	}
 	return 1
+}
+
+// decodeSGR 表驱动:反色(7)与背景(48;)必须解析参数判断,颜色索引/分量里的 7 不算。
+func TestDecodeSGR(t *testing.T) {
+	for _, c := range []struct {
+		sgr            string
+		reverse, hasBg bool
+	}{
+		{"38;5;7", false, false},
+		{"48;5;7", false, true},
+		{"38;2;7;0;0", false, false},
+		{"38;2;255;7;255", false, false},
+		{"7;38;2;255;156;255", true, false},
+		{"7;48;5;7", true, true},
+		{"", false, false},
+	} {
+		if p := decodeSGR(c.sgr); p.reverse != c.reverse || p.hasBg != c.hasBg {
+			t.Errorf("decodeSGR(%q) = reverse %v hasBg %v, want reverse %v hasBg %v",
+				c.sgr, p.reverse, p.hasBg, c.reverse, c.hasBg)
+		}
+	}
 }
 
 func TestUnlimitedTurnRendering(t *testing.T) {

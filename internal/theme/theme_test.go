@@ -301,9 +301,6 @@ func TestChipStyle(t *testing.T) {
 			if !strings.HasPrefix(got, "\x1b["+c.wantSgr+"m") || !strings.HasSuffix(got, "x\x1b[m") {
 				t.Fatalf("got %q, want SGR %q", got, c.wantSgr)
 			}
-			if strings.Contains(got, ";7;") || strings.HasSuffix(strings.Split(got, "m")[0], ";7") {
-				t.Fatalf("样式函数不加反色(由出口决定): %q", got)
-			}
 		})
 	}
 }
@@ -317,19 +314,26 @@ func TestOverlayChipBg(t *testing.T) {
 	if got := base.Overlay(Theme{Name: "kid", ChipBg: "#000000"}).ChipBg; got != "#000000" {
 		t.Fatalf("子主题设 chip_bg 必须覆盖: got %q", got)
 	}
-	if builtins := []Theme{Plain(), Phosphor(), Paperwhite(), Spectrum()}; builtins[3].ChipBg != "" {
-		t.Fatal("内置主题不设 chip_bg(默认反色药丸)")
+	for _, n := range BuiltinNames() { // 内置主题(四个)都不设 chip_bg = 默认反色药丸
+		if th, _ := Builtin(n); th.ChipBg != "" {
+			t.Fatalf("内置主题 %s 不设 chip_bg(默认反色药丸)", n)
+		}
 	}
 }
 
-// 非法 chip_bg 必须点名主题名 + 字段名(#77)。
+// 非法 chip_bg 必须点名主题名 + 字段名(#77)。只认 hex:通用色表放行的 0-255 与
+// 色名会让实心底静默退化成「无底色、无反色」,必须同样点名拒绝。
 func TestValidateNamesBadChipBg(t *testing.T) {
-	th := Spectrum().Overlay(Theme{Name: "mine", ChipBg: "nope"})
-	err := th.Validate()
-	if err == nil || !strings.Contains(err.Error(), `"mine"`) || !strings.Contains(err.Error(), "chip_bg") {
-		t.Fatalf("非法 chip_bg 必须点名, got %v", err)
+	for _, bad := range []string{"nope", "1", "9", "255", "black", "default", "#12", "#GGHHII"} {
+		th := Spectrum().Overlay(Theme{Name: "mine", ChipBg: bad})
+		err := th.Validate()
+		if err == nil || !strings.Contains(err.Error(), `"mine"`) || !strings.Contains(err.Error(), "chip_bg") {
+			t.Errorf("非法 chip_bg %q 必须点名主题与字段, got %v", bad, err)
+		}
 	}
-	if err := (Spectrum().Overlay(Theme{ChipBg: "1"})).Validate(); err != nil {
-		t.Fatalf("空/合法值放行, got %v", err)
+	for _, good := range []string{"", "#1E1E2E", "#123"} { // 空 = 反色药丸;3 位与 6 位 hex 都能混色
+		if err := (Spectrum().Overlay(Theme{ChipBg: good})).Validate(); err != nil {
+			t.Errorf("合法 chip_bg %q 应放行, got %v", good, err)
+		}
 	}
 }

@@ -480,7 +480,6 @@ func (t Theme) Validate() error {
 		"syntax_string":       t.SyntaxString,
 		"syntax_comment":      t.SyntaxComment,
 		"selection":           t.Selection,
-		"chip_bg":             t.ChipBg,
 	}
 	for _, c := range t.BannerGradient {
 		colors["banner_gradient"] = c
@@ -494,6 +493,13 @@ func (t Theme) Validate() error {
 	for name, v := range colors {
 		if err := validColor(v); err != nil {
 			return fmt.Errorf("theme %q %s: %w", t.Name, name, err)
+		}
+	}
+	// chip_bg 不走通用色表:实心底要按 RGB 混色,只认 hex。通用表放行的 0-255 与
+	// 色名会让 ChipStyle 静默退化成「无底色、也无反色」的药丸,所以这里点名拒绝。
+	if t.ChipBg != "" {
+		if _, _, _, ok := parseHex(t.ChipBg); !ok {
+			return fmt.Errorf("theme %q chip_bg: 颜色 %q 不是 #RGB/#RRGGBB(实心底要按 RGB 混色,不支持 0-255 / 色名)", t.Name, t.ChipBg)
 		}
 	}
 	// 光标令牌:至少一个字形;可带一个颜色。拆开校验,非法值点名。

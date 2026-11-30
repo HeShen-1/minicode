@@ -271,12 +271,18 @@
   }
   /* 状态栏徽章 = 反色药丸(#76):块 = 段色,字 = 终端模拟的背景色,块内左右各 1 格空白
      (padding 对应);内边距与反色仅 TTY,非 TTY 逐字节不变。chip_bg 设 hex = 实心底
-     (段色 15% 混入该色),留空 = 反色药丸;四个内置主题都不设。概览页标签 .chip 不动。 */
+     (段色 15% 混入该色),留空 = 反色药丸;四个内置主题都不设。概览页标签 .chip 不动。
+     ctx 段不是徽章(实现的 StatusChips 只有 mode / model / tokens / turn):不做块,
+     文字走状态栏普通值色,只有矩形进度条按档位上色。 */
   .n-status b { color: #0B0714; }
   .st-code { background: #FF9CFF; }
   .st-model{ background: #6FE3FF; }
-  .st-ctx  { background: #C9FCAA; }
   .st-q    { background: #FFD3A6; }
+  .st-ctxtext { font: 600 11px/1 ui-monospace, "JetBrains Mono", Menlo, monospace; padding: 5px 0; color: #8F87B8; }
+  /* ctx 矩形进度条(2026-11-23):0–40% 绿 / 41–60% 黄 / 61–100% 红;色仅 TTY */
+  .st-ctxbar-ok   { color: #B8FF5C; }
+  .st-ctxbar-warn { color: #FFC888; }
+  .st-ctxbar-err  { color: #FF6B6B; }
 
   /* second-state panels + notes */
   .after { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 18px; margin-top: 16px; }
@@ -559,7 +565,7 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
 <span class="sparkle">✦</span> <span class="n-lime">turn 1 · in 1,244 · out 356 · 8.4s</span>
 
 <span class="n-input"><span class="ph-cycle"><span class="n-dim">想做什么?</span><span class="n-dim">Brrrrr…</span><span class="n-dim">Ready!</span></span></span>
-<div class="n-status"><b class="st-code"> work </b><b class="st-model"> glm-5.3-flash </b><b class="st-ctx"> █████░░░░░ 42% ctx </b><b class="st-q"> 2 queued </b></div></div>
+<div class="n-status"><b class="st-code"> work </b><b class="st-model"> glm-5.3-flash </b><span class="st-ctxtext"><span class="st-ctxbar st-ctxbar-warn">█████░░░░░</span> 42% ctx</span><b class="st-q"> 2 queued </b></div></div>
   </div>
 
   <div class="after">
