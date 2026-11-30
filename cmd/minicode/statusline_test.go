@@ -117,12 +117,13 @@ func TestStatusLineChipReverse(t *testing.T) {
 	defer func() { statusTTY, identityInHeader = oldTTY, oldHdr }()
 	statusTTY, identityInHeader = true, false // 固定布局顶栏会吞掉 model 段,这里要它出场
 
-	// spectrum 默认:model 徽章与 work 药丸都是反色药丸(空白与文字同段 SGR、无 48;)。
+	// spectrum 默认:model 徽章是反色药丸;档位药丸按档位着色(#79:work = Ok 绿,
+	// 不再被 StatusChips["mode"] 的固定粉抢先),同样是反色药丸(无 48;)。
 	sp := theme.Spectrum()
 	sp.StatusSegments = []string{"model", "mode"}
 	withTheme(t, sp)
 	got := renderStatusLine(st)
-	for text, fg := range map[string]string{" glm ": "38;2;111;227;255", " work ": "38;2;255;156;255"} {
+	for text, fg := range map[string]string{" glm ": "38;2;111;227;255", " work ": "38;2;189;252;119"} {
 		p := pillSGR(t, got, text)
 		if !p.reverse || p.hasBg || !strings.Contains(p.sgr, fg) {
 			t.Errorf("spectrum 默认徽章 %q 应为反色药丸(段色 %s): %+v", text, fg, p)
@@ -133,7 +134,7 @@ func TestStatusLineChipReverse(t *testing.T) {
 	solid := sp.Overlay(theme.Theme{Name: "solid", ChipBg: "#1E1E2E"})
 	withTheme(t, solid)
 	got = renderStatusLine(st)
-	for text, bg := range map[string]string{" glm ": "48;2;41;59;77", " work ": "48;2;63;48;77"} {
+	for text, bg := range map[string]string{" glm ": "48;2;41;59;77", " work ": "48;2;53;62;56"} {
 		p := pillSGR(t, got, text)
 		if p.reverse || !p.hasBg || !strings.Contains(p.sgr, bg) {
 			t.Errorf("chip_bg 实心底徽章 %q: %+v, want %s", text, p, bg)
@@ -164,6 +165,38 @@ func TestStatusLineChipReverse(t *testing.T) {
 		if p.reverse || !p.hasBg || !strings.Contains(p.sgr, bg) || p.txt != text {
 			t.Errorf("非 TTY 实心底徽章 %q 应无内边距、无反色: %+v, want %s", text, p, bg)
 		}
+	}
+}
+
+// #79:spectrum 档位药丸按档位着色(work=Ok plan=Warn yolo=Err),default 不画药丸。
+func TestStatusLineSpectrumModePillByMode(t *testing.T) {
+	oldTTY, oldHdr := statusTTY, identityInHeader
+	defer func() { statusTTY, identityInHeader = oldTTY, oldHdr }()
+	statusTTY, identityInHeader = true, false
+	sp := theme.Spectrum()
+	sp.StatusSegments = []string{"mode"}
+	withTheme(t, sp)
+	st := statusState{Mode: permission.ModeWork}
+	for mode, fg := range map[permission.Mode]string{
+		permission.ModeWork: "38;2;189;252;119",
+		permission.ModePlan: "38;2;255;200;136",
+		permission.ModeYolo: "38;2;255;140;172",
+	} {
+		st.Mode = mode
+		p := pillSGR(t, renderStatusLine(st), " "+string(mode)+" ")
+		if !p.reverse || p.hasBg || p.txt != " "+string(mode)+" " || !strings.Contains(p.sgr, fg) {
+			t.Errorf("%s 档应为 %s 反色药丸: %+v", mode, fg, p)
+		}
+	}
+
+	// default 档:不出药丸,走原文本分支(无内边距、无反色)。
+	st.Mode = permission.ModeDefault
+	got := renderStatusLine(st)
+	if plain := ansi.Strip(got); !strings.Contains(plain, "default") || strings.Contains(plain, " default ") {
+		t.Errorf("default 档文本应为无内边距的 %q: %q", "default", plain)
+	}
+	if p := pillSGR(t, got, "default"); p.reverse || p.hasBg {
+		t.Errorf("default 档不该是药丸: %+v", p)
 	}
 }
 

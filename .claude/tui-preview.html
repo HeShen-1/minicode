@@ -275,7 +275,9 @@
      ctx 段不是徽章(实现的 StatusChips 只有 mode / model / tokens / turn):不做块,
      文字走状态栏普通值色,只有矩形进度条按档位上色。 */
   .n-status b { color: #0B0714; }
-  .st-code { background: #FF9CFF; }
+  /* 档位药丸按档位着色(#79):work = Ok #BDFC77 / plan = Warn #FFC888 / yolo = Err #FF8CAC;
+     default 档不画药丸。 */
+  .st-code { background: #BDFC77; }
   .st-model{ background: #6FE3FF; }
   .st-q    { background: #FFD3A6; }
   .st-ctxtext { font: 600 11px/1 ui-monospace, "JetBrains Mono", Menlo, monospace; padding: 5px 0; color: #8F87B8; }
