@@ -112,9 +112,10 @@ type Theme struct {
 	Selection     string
 
 	// 输入光标令牌(alt-screen 藏了终端光标,由输入框在打字点自画):
-	// 格式 "<字形> [#颜色]",如 "█" 或 "▮ #FF60FF";空 = "█" + 主题色
-	// (Selection → Accent → 反色格)。渲染层解析,见 cmd/minicode 的
-	// cursorGlyph/cursorColor。配置键 cursor。
+	// 格式 "<字形> [#颜色]",如 "█" 或 "▮ #FF60FF";空 = 主题色
+	// (Selection → Accent → 纯反色)。#67 起光标是反色覆盖格:只有颜色段
+	// 生效(作块色),字形段不再渲染,仅为既有主题文件兼容而保留、照旧校验。
+	// 渲染层解析,见 cmd/minicode 的 cursorStyleFor。配置键 cursor。
 	Cursor string
 }
 

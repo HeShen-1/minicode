@@ -157,7 +157,7 @@
     border-radius: 0 0 5px 5px;
     white-space: nowrap;
   }
-  .a-cursor { animation: ablink 1.06s steps(1) infinite; color: #B6FFC9; }
+  .a-cursor { animation: ablink 1.06s steps(1) infinite; background: #33FF66; color: #050A06; }
   @keyframes ablink { 0%, 55% { opacity: 1; } 56%, 100% { opacity: 0; } }
   .a-menu-row { display: block; padding: 1px 8px; white-space: pre; }
   .a-menu-row.sel { background: #33FF66; color: #04130A; }
@@ -393,7 +393,7 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
 <span class="a-dim">│   └─ internal/ 下 10 个包:config agent tools llm tui</span>
 <span class="a-dim">└─ eval 10/10 通过</span>
 <span class="a-dim">├─ TURN 001 · IN 1,244 · OUT 356 · 8.4S</span>
-<span class="a-hi">▸ INPUT</span> <span class="a-cursor">█</span><span class="a-dim">  ⠸ awaiting instructions</span></div>
+<span class="a-hi">▸ INPUT</span> <span class="a-cursor"> </span><span class="a-dim">  ⠸ awaiting instructions</span></div>
       <div class="a-keys"><span>^C QUIT</span><span>TAB MODE</span><span>/ CMDS</span><span>? HELP</span><span>⏎ SEND</span></div>
       </div>
     </div>
@@ -431,7 +431,7 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
       </div>
     </div>
     <div class="spec"><h3>字符词汇</h3>
-      <p>双线框 <code>╔ ═ ╡ ╞ ║ ╚ ╝</code> · 树轨 <code>├─ └─ │</code> · 引导 <code>▸ ›</code> · 光标 <code>█</code> · 转轮 <code>⠋⠙⠹⠸⠼⠴⠦⠧</code> · 分隔 <code>────</code></p>
+      <p>双线框 <code>╔ ═ ╡ ╞ ║ ╚ ╝</code> · 树轨 <code>├─ └─ │</code> · 引导 <code>▸ ›</code> · 光标 <b>反色覆盖格</b>(无专属字形,覆盖在打字点的字符上)· 转轮 <code>⠋⠙⠹⠸⠼⠴⠦⠧</code> · 分隔 <code>────</code></p>
       <p class="muted">块字 banner 为 5 行点阵字模,程序内查表生成,不自带字体。</p>
     </div>
     <div class="spec"><h3>动效规格</h3>
@@ -941,27 +941,30 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
 </section>
 
 <section class="vs" id="cursor-token">
-  <h2 class="vs-h">输入光标令牌 cursor(alt-screen 无光标修复 · 2026-11-24 决策落地)</h2>
-  <p class="tagline">alt-screen 进入时发 <code>?25l</code> 藏终端光标,但历史上没有任何代码再画光标——带框主题在 alt 下看不到打字点(只有纸白走 line-mode 幸免)。本页「A · <code>▸ INPUT █</code>」早就要求块状光标,实现补齐:终端光标保持隐藏(重画不闪跳),由输入框在打字点<b>自画主题化光标</b>。<b>所有主题通用</b>——不配令牌也有光标,未来新主题自动继承。</p>
+  <h2 class="vs-h">输入光标 cursor(alt-screen 无光标修复 · 2026-11-24 决策落地 · 2026-11-30 #67 改为反色覆盖格)</h2>
+  <p class="tagline">alt-screen 进入时发 <code>?25l</code> 藏终端光标,但历史上没有任何代码再画光标——带框主题在 alt 下看不到打字点(只有纸白走 line-mode 幸免)。终端光标保持隐藏(重画不闪跳,输入法候选框位置现状正确),由输入框在打字点<b>自画主题化光标</b>。<b>所有主题通用</b>——不配令牌也有光标,未来新主题自动继承。<b>#67:光标是覆盖格</b>——不再往行里插块字符把右侧文字推开(看到的字符位置与提交后的不一致),而是给打字点所在的那一个 grapheme 施加高亮,<b>不插入字符、不移动任何字符</b>。</p>
   <div class="chips">
     <span class="chip">令牌 <b>cursor = "字形 [#颜色]"</b></span>
-    <span class="chip">取色 <b>令牌色 → selection → accent → 反色格</b></span>
+    <span class="chip">取色 <b>令牌色 → selection → accent → 纯反色</b></span>
+    <span class="chip">画法 <b>主题色前景 + 反色</b></span>
     <span class="chip">只在 <b>alt-screen</b> 自画</span>
     <span class="chip">line-mode / 管道 <b>零新字节</b></span>
   </div>
   <div class="matrix" style="margin-top:14px">
     <table>
       <tr><th>主题</th><th>cursor 配置</th><th>实际渲染</th></tr>
-      <tr><td>plain</td><td><i>未配</i></td><td>反色空格块(与菜单选中行同款,不引入新色)</td></tr>
-      <tr><td>phosphor 磷光</td><td><i>未配</i></td><td><code>█</code> <code>#33FF66</code>(回落 selection)</td></tr>
-      <tr><td>paperwhite 纸白</td><td><i>未配</i></td><td><code>█</code> <code>#191917</code>(回落 selection;常态走 line-mode 用终端光标)</td></tr>
-      <tr><td>spectrum 光谱</td><td><i>未配</i></td><td><code>█</code> <code>#FF60FF</code>(回落 selection)</td></tr>
-      <tr><td>自定义</td><td><code>cursor = "▮ #FFD166"</code></td><td><code>▮</code> <code>#FFD166</code></td></tr>
+      <tr><td>plain</td><td><i>未配</i></td><td>纯反色覆盖格(与菜单选中行同款,不引入新色)</td></tr>
+      <tr><td>phosphor 磷光</td><td><i>未配</i></td><td>反色覆盖格,块色 <code>#33FF66</code>(回落 selection)</td></tr>
+      <tr><td>paperwhite 纸白</td><td><i>未配</i></td><td>反色覆盖格,块色 <code>#191917</code>(回落 selection;常态走 line-mode 用终端光标)</td></tr>
+      <tr><td>spectrum 光谱</td><td><i>未配</i></td><td>反色覆盖格,块色 <code>#FF60FF</code>(回落 selection)</td></tr>
+      <tr><td>自定义</td><td><code>cursor = "█ #FFD166"</code></td><td>反色覆盖格,块色 <code>#FFD166</code></td></tr>
     </table>
   </div>
   <ul class="notes">
-    <li><b>形态</b>:有内容时光标插在打字点,原字符右移一格(<code>❯ a█bc</code>);空缓冲为 <code>❯ █ 想做什么?</code>(提示符 + 光标 + 占位符)。按 grapheme 定位,宽字符/组合字符不劈开;行满时光标替换前一个 grapheme 保证可见。</li>
-    <li><b>校验</b>:字形必须是单个字符(显示宽 ≤ 2),颜色格式同其他令牌;只写颜色不写字形(<code>"#FF0000"</code>)、多余字段均启动时点名报错。</li>
+    <li><b>形态</b>:有内容时光标<b>覆盖</b>在打字点的字符上,字符位置不动(光标在 a 上即 <code>❯ abc</code>,a 反色,b、c 不移位);空缓冲为「提示符 + 覆盖空格 + 占位符」(屏幕文本仍是 <code>❯ █ 想做什么?</code>,本页各帧里的 <code>█</code> 即指这个反白空格);行尾 = 覆盖一个空格;一行写满放不下空格时回退覆盖前一个 grapheme,保证光标可见且不丢字符。按 grapheme 定位:中文、emoji、组合字符整体覆盖,不劈开。覆盖格不改变行的显示宽度,与 chip 标签着色、尾部截断(fitTail)叠加后光标仍在。</li>
+    <li><b>配色</b>:按取色顺序得到的主题色作<b>前景</b>并叠加<b>反色</b>属性——块是主题色,被覆盖的字形用终端背景色画出;三者皆无(plain)只用反色。</li>
+    <li><b>字形已不渲染</b>(#67):令牌里的字形段(如 <code>"█ #FF60FF"</code> 的 <code>█</code>)只为兼容既有主题文件保留,校验照旧、<b>不是</b>错误,但屏幕上不再出现;只有颜色段生效。</li>
+    <li><b>校验</b>:字形段仍必须是单个字符(显示宽 ≤ 2),颜色格式同其他令牌;只写颜色不写字形(<code>"#FF0000"</code>)、多余字段均启动时点名报错(校验口径未随 #67 改动)。</li>
     <li><b>边界</b>:候选子框(/resume)与 effort 数轴打开时输入行不是焦点,不画;line-mode 下终端光标可见,自画会重影,故只在 alt-screen 启用。</li>
     <li><b>字节契约</b>:纯渲染层改动,不碰任何光标控制序列;plain line-mode、管道、评测输出逐字节不变。</li>
   </ul>
