@@ -132,3 +132,30 @@ func ansiStrip(s string) string {
 	}
 	return b.String()
 }
+
+// oscEnd 返回从 i 起(s[i] == ESC, s[i+1] == ']')的 OSC 序列结束后的下标:
+// 终界是 BEL 或 ST(ESC\),与 ansiStrip 同一套界。没有终界返回 -1。
+func oscEnd(s string, i int) int {
+	for j := i + 2; j < len(s); j++ {
+		if s[j] == 0x07 {
+			return j + 1
+		}
+		if s[j] == 0x1b && j+1 < len(s) && s[j+1] == '\\' {
+			return j + 2
+		}
+	}
+	return -1
+}
+
+// osc8Track 用一段 OSC 序列更新「当前未闭合的 OSC 8 开链序列」:开链返回它
+// 本身(供下一行重放),闭链清空;其它 OSC(标题等)不动状态。
+func osc8Track(cur, seq string) string {
+	if !strings.HasPrefix(seq, "\x1b]8;") {
+		return cur
+	}
+	body := strings.TrimSuffix(strings.TrimSuffix(seq[4:], "\x1b\\"), "\a")
+	if i := strings.IndexByte(body, ';'); i >= 0 && body[i+1:] != "" {
+		return seq
+	}
+	return ""
+}

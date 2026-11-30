@@ -8,10 +8,6 @@ package main
 
 import (
 	"strings"
-
-	"charm.land/lipgloss/v2"
-
-	"github.com/HeShen-1/minicode/internal/theme"
 )
 
 // hitAnchor 是一条命中的稳定身份:所在块 + 它是该块里第几条命中(从 0 数)。
@@ -23,6 +19,7 @@ type hitAnchor struct {
 }
 
 // searchTranscriptRows 大小写不敏感子串匹配(中文可用):返回命中行下标。
+// 行带 SGR,一律按剥色文本匹配(#69)。
 func searchTranscriptRows(rows []transcriptRow, q string) []int {
 	if q == "" {
 		return nil
@@ -30,47 +27,11 @@ func searchTranscriptRows(rows []transcriptRow, q string) []int {
 	needle := strings.ToLower(q)
 	var hits []int
 	for i, r := range rows {
-		if strings.Contains(strings.ToLower(r.text), needle) {
+		if strings.Contains(strings.ToLower(ansiStrip(r.text)), needle) {
 			hits = append(hits, i)
 		}
 	}
 	return hits
-}
-
-// highlightMatch 把行内命中子串用 Accent 高亮(纯函数,rune 安全)。
-func highlightMatch(text, q string, th theme.Theme) string {
-	if q == "" {
-		return text
-	}
-	lower := []rune(strings.ToLower(text))
-	needle := []rune(strings.ToLower(q))
-	if len(needle) == 0 {
-		return text
-	}
-	st := lipgloss.NewStyle()
-	if th.Colors.Accent != "" {
-		st = st.Foreground(lipgloss.Color(th.Colors.Accent))
-	} else {
-		st = st.Reverse(true) // plain 无色:反色高亮
-	}
-	runes := []rune(text)
-	var b strings.Builder
-	i := 0
-	for i+len(needle) <= len(lower) {
-		j := 0
-		for j < len(needle) && lower[i+j] == needle[j] {
-			j++
-		}
-		if j == len(needle) {
-			b.WriteString(st.Render(string(runes[i : i+len(needle)])))
-			i += len(needle)
-			continue
-		}
-		b.WriteRune(runes[i])
-		i++
-	}
-	b.WriteString(string(runes[i:]))
-	return b.String()
 }
 
 // search 设置查询词并跳到第一条命中:搜到即可直接 Enter 展开所在块。
