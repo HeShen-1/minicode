@@ -79,7 +79,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		runDiffViewerText(scr, src, req.Diff)
 	}
 	if bx != nil {
-		bx.SetPickerPreview(sessionPickerPreview) // #52:/resume 选中项 3 行预览
+		bx.SetPickerPreview("/resume ", sessionPickerPreview) // #52:/resume 选中项 3 行预览
 	}
 	src.pickerType = func(text string) { // #52:子框内打字即时过滤(只针对 /resume)
 		if bx == nil || bx.PickerPrefix() != "/resume " {

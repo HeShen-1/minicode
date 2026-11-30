@@ -461,6 +461,17 @@ func chipSeg(name string, s statusState, fallback func(string) string) string {
 		return fallback(name)
 	}
 	raw := rawSeg(name, s)
+	// #79:档位药丸按档位着色(work=Ok plan=Warn yolo=Err),StatusChips["mode"]
+	// 只是未知档位的退路;default 档不画药丸,走原 val(m) 文本分支(与
+	// status_mode_pill 的规则一致)。只在 TTY 生效,非 TTY 字节不动。
+	if name == "mode" && statusTTY {
+		if string(s.Mode) == "default" {
+			return fallback(name)
+		}
+		if c := statusTheme.ModeColor(string(s.Mode)); c != "" {
+			fg = c
+		}
+	}
 	if raw == "" {
 		return ""
 	}
