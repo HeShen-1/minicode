@@ -84,6 +84,9 @@ func (t Theme) faintStyle() lipgloss.Style {
 // RenderToolLine 工具行:name 用 Accent,input/preview 用 Dim;
 // %v/%q 的值格式与主题系统之前完全一致(评测可比)。
 // isErr/duration(v2)只喂可选占位符:plain 模板没有它们,字节不变。
+// 没有耗时(duration <= 0)的有三类调用方——流式改写运行行(宿主传 0)、DoneLine
+// 给拒绝 / 未执行的完成行算历史 base(Duration == 0)、非 TTY 显式主题恰好量到 0
+// 的历史路径:占位符置空并收掉尾部分隔符;duration > 0 的输出与之前逐字节相同。
 func (t Theme) RenderToolLine(name string, input map[string]any, preview string, isErr bool, duration time.Duration) string {
 	status, statusColor := t.ToolGlyphRun, t.Colors.Warn
 	if isErr {
@@ -95,13 +98,25 @@ func (t Theme) RenderToolLine(name string, input map[string]any, preview string,
 	if t.Name != "plain" { // plain 是兼容主题:可读化只给个性主题,字节契约不动
 		shownName, shownInput, shownPreview = prettyTool(name, input, preview)
 	}
-	return strings.NewReplacer(
+	durationText := ""
+	if duration > 0 {
+		durationText = styleOf(t.ToolDurationColor).Render(formatDuration(duration))
+	}
+	line := strings.NewReplacer(
 		"{name}", styleOf(t.ToolColor(name)).Render(shownName),
 		"{input}", styleOf(t.Colors.Dim).Render(shownInput),
 		"{preview}", styleOf(t.Colors.Dim).Render(shownPreview),
 		"{status}", styleOf(statusColor).Render(status),
-		"{duration}", styleOf(t.ToolDurationColor).Render(formatDuration(duration)),
+		"{duration}", durationText,
 	).Replace(t.ToolLine)
+	if duration <= 0 {
+		// formatDuration(0) 为空,但带样式的空串仍会发出一对只有 SGR 的转义:
+		// 行尾是 "\x1b[m" 而非空白,调用方再 TrimRight(" ·") 永远剪不到,模板尾部
+		// 的 " · {duration}" 就留下悬空分隔符(#85)。占位符处直接给空串并在这里
+		// 收尾,与 RenderToolRunning / Waiting / Denied 同一约定。
+		return strings.TrimRight(line, " ·")
+	}
+	return line
 }
 
 // RenderToolRunning 运行中的工具行(v3):同一模板,{status}=运行字形,

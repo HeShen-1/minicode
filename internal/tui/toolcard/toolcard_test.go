@@ -118,14 +118,18 @@ func TestDoneLineHasNoArrow(t *testing.T) {
 	}
 }
 
-// StreamingTitle:入参链接化、chunk 不链接化,运行字形、没有耗时。行尾的
-// 悬空分隔符是既有缺陷 #85(TrimRight 落在 SGR 复位之后剪不到):本刀逐字节
-// 等价、照搬不修,这里把它钉住——修 #85 时这条断言要一起改。
-func TestStreamingTitleKeepsDanglingSeparator(t *testing.T) {
+// StreamingTitle:入参链接化、chunk 不链接化,运行字形、没有耗时。没有耗时
+// 就没有分隔符:#85 之前主题把带样式的空耗时留在行尾,只剩一对 SGR 和悬空
+// 的 " · ";修在主题层(RenderToolLine),这里钉住修后的整行。
+func TestStreamingTitleNoDanglingSeparator(t *testing.T) {
 	in := map[string]any{"command": "cat a.go"}
 	raw := StreamingTitle(Config{Theme: theme.Spectrum(), Links: true, LinkBase: "/proj"}, "run_command", in, "see b.go")
-	if got := tui.Strip(raw); !strings.HasSuffix(got, "see b.go · ") || !strings.Contains(got, "◐") {
-		t.Fatalf("#85:流式行应保留悬空分隔符、用运行字形, got %q", got)
+	if got := tui.Strip(raw); got != "  ◐ bash(cat a.go) → see b.go" {
+		t.Fatalf("#85:流式行不该留悬空分隔符、应用运行字形, got %q", got)
+	}
+	// 原始行以 chunk 的样式复位收尾:后面既没有多余的 SGR 对,也没有分隔符。
+	if !strings.HasSuffix(raw, "see b.go\x1b[m") {
+		t.Errorf("#85:原始行应以 chunk + 复位收尾, got %q", raw)
 	}
 	if !strings.Contains(raw, "\x1b]8;;file:///proj/a.go\x1b\\") {
 		t.Errorf("入参里的路径应链接化, got %q", raw)

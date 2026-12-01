@@ -49,12 +49,9 @@ func DoneLine(cfg Config, st State) string {
 
 // StreamingTitle 流式改写运行中的标题行时用的行(#48):宿主按块 ID 就地更新,
 // 不碰绝对行号;chunk 是最新一段输出,不做链接化(只有入参链接化)。
+// 没有耗时,模板尾部的分隔符由主题在渲染时一并收掉(#85)。
 func StreamingTitle(cfg Config, name string, input map[string]any, chunk string) string {
-	line := cfg.Theme.RenderToolLine(name, tui.LinkInput(input, cfg.LinkBase, cfg.Links), chunk, false, 0)
-	// 本想收掉运行行(没有耗时)模板尾部的悬空分隔符,但 TrimRight 落在 SGR
-	// 复位之后、永远剪不到:行尾的 " · " 原样保留。这是既有缺陷 #85——本刀
-	// 逐字节等价,照搬不修,修它要连语料的流式场景一起重新生成、分开评审。
-	return strings.TrimRight(line, " ·")
+	return cfg.Theme.RenderToolLine(name, tui.LinkInput(input, cfg.LinkBase, cfg.Links), chunk, false, 0)
 }
 
 // BackgroundTitle 后台任务完成时在它自己的块上收口的行(#48):退出码入行,

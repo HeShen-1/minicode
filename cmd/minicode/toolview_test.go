@@ -301,6 +301,40 @@ func TestRenderToolRunningNoDanglingDuration(t *testing.T) {
 	}
 }
 
+// 流式改写的运行行(#48)没有耗时:模板尾部的分隔符与只剩 SGR 的空耗时都要
+// 收掉(#85)——之前 raw 行尾是 "chunk\x1b[m · \x1b[…m\x1b[m"。
+func TestStreamAtNoDanglingSeparator(t *testing.T) {
+	in := map[string]any{"command": "tail -f x"}
+	cases := []struct {
+		name string
+		th   theme.Theme
+		want string
+	}{
+		{"phosphor", theme.Phosphor(), "│ TOOL │ ·· bash(tail -f x) → chunk line"},
+		{"paperwhite", theme.Paperwhite(), "  … bash(tail -f x) → chunk line"},
+		{"spectrum", theme.Spectrum(), "  ◐ bash(tail -f x) → chunk line"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			withTheme(t, c.th)
+			f := newAltFixture(t)
+			tv := newToolView(f.tr, func() int { return 80 }, t.TempDir())
+			tv.Start("run_command", in)
+			tv.mu.Lock()
+			id := tv.cur.id
+			tv.mu.Unlock()
+			tv.StreamAt(id, "run_command", in, "chunk line")
+			raw := f.tr.blocks[len(f.tr.blocks)-1].raw
+			if !strings.HasSuffix(raw, "chunk line\x1b[m") {
+				t.Errorf("#85: raw 行应以 chunk + 复位收尾, got %q", raw)
+			}
+			if got := tui.Strip(raw); got != c.want {
+				t.Errorf("#85:\n got %q\nwant %q", got, c.want)
+			}
+		})
+	}
+}
+
 // OSC 8 开启时数据链保持原始(评审修复):链接化只在渲染边界做——
 // snapshot 的 os.Stat / captureNew 的读回 / diff 复读都拿原始 path,
 // 入参 map 被转义序列污染会让 write/edit 的 diff 全显示为「整文件新增」。

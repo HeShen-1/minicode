@@ -211,6 +211,43 @@ func TestPrettyToolLine(t *testing.T) {
 	}
 }
 
+// 没有耗时(duration <= 0,#85):{duration} 为空时模板尾部的分隔符必须一起收掉。
+// 之前带样式的空耗时让行尾只剩一对 SGR,phosphor 留下尾空格、paperwhite /
+// spectrum 留下 " · ",流式改写的运行行(#48)就以悬空分隔符结尾。
+func TestToolLineZeroDurationDropsSeparator(t *testing.T) {
+	in := map[string]any{"command": "cat a.go"}
+	cases := []struct {
+		name  string
+		th    Theme
+		want  string // 去色后的整行
+		glyph string // 运行字形:没有耗时仍是运行态
+		tail  string // 原始行尾
+	}{
+		{"plain", Plain(), `  [tool] run_command(map[command:cat a.go]) → "see b.go"`, "", `"see b.go"`},
+		{"phosphor", Phosphor(), "│ TOOL │ ·· bash(cat a.go) → see b.go", "··", "see b.go\x1b[m"},
+		{"paperwhite", Paperwhite(), "  … bash(cat a.go) → see b.go", "…", "see b.go\x1b[m"},
+		{"spectrum", Spectrum(), "  ◐ bash(cat a.go) → see b.go", "◐", "see b.go\x1b[m"},
+	}
+	for _, c := range cases {
+		raw := c.th.RenderToolLine("run_command", in, "see b.go", false, 0)
+		if got := ansi.Strip(raw); got != c.want {
+			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
+		}
+		// 原始行以 preview 的样式复位收尾:没有多出来的 SGR 对与分隔符。
+		if !strings.HasSuffix(raw, c.tail) {
+			t.Errorf("%s: 行尾应为 %q, got %q", c.name, c.tail, raw)
+		}
+		if c.glyph != "" && !strings.Contains(ansi.Strip(raw), c.glyph) {
+			t.Errorf("%s: 没有耗时应保留运行字形 %q, got %q", c.name, c.glyph, raw)
+		}
+	}
+	// 1ns 是 BackgroundTitle 在耗时为 0 时用的下限:必须仍渲染出耗时与完成字形。
+	sp := Spectrum()
+	if got := ansi.Strip(sp.RenderToolLine("run_command", in, "see b.go", false, time.Nanosecond)); !strings.HasSuffix(got, "see b.go · <1ms") || !strings.Contains(got, sp.ToolGlyphOk) {
+		t.Errorf("duration=1ns 应渲染 <1ms 与完成字形, got %q", got)
+	}
+}
+
 // v2 工具行:状态字形与耗时只对含占位符的主题生效(plain 契约见上)。
 func TestToolLineStatusAndDuration(t *testing.T) {
 	sp := Spectrum()
