@@ -241,7 +241,7 @@ func TestToolLineZeroDurationDropsSeparator(t *testing.T) {
 			t.Errorf("%s: 没有耗时应保留运行字形 %q, got %q", c.name, c.glyph, raw)
 		}
 	}
-	// 1ns 是 BackgroundTitle 在耗时为 0 时用的下限:必须仍渲染出耗时与完成字形。
+	// 1ns 是宿主 toolView.FinishBackground 在耗时 <= 0 时用的下限(#86):必须仍渲染出耗时与完成字形。
 	sp := Spectrum()
 	if got := ansi.Strip(sp.RenderToolLine("run_command", in, "see b.go", false, time.Nanosecond)); !strings.HasSuffix(got, "see b.go · <1ms") || !strings.Contains(got, sp.ToolGlyphOk) {
 		t.Errorf("duration=1ns 应渲染 <1ms 与完成字形, got %q", got)

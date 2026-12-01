@@ -1,7 +1,8 @@
 // toolview_history.go — 工具视图的历史记录:完成工具的明细快照(#43 / #65),
 // 供 Ctrl-O 全场查看器回看本轮所有工具,而不只认最近一次。记什么、怎么读
-// (ToolBlocks)、淘汰最旧的记录并收回它行尾的箭头,都在这里。从 toolview.go
-// 纯搬而来(#88),一行未改;读写都在 tv.mu 内,调用方持锁。
+// (ToolBlocks)、改写记录的完成行(settleHistoryLocked,#86)、淘汰最旧的记录并
+// 收回它行尾的箭头,都在这里。从 toolview.go 纯搬而来(#88),一行未改;读写都
+// 在 tv.mu 内,调用方持锁。
 package main
 
 import (
@@ -112,6 +113,25 @@ func (tv *toolView) rememberLocked(cur *liveTool, base string, details []string)
 	tv.history = append(tv.history, info)
 	tv.histBytes += info.size
 	tv.evictLocked()
+}
+
+// settleHistoryLocked 把 ID 对应的历史记录的完成行换成 base(#86):后台结束
+// 是同一张卡的终态,记录里的旧行不换掉,淘汰时 dropOldestLocked 就会把
+// 「已转后台」那一行写回屏。原地改而不删了重追加,是为了保住它在淘汰
+// 顺序里的位置;size 与 histBytes 按行长差同步。返回是否找到了记录。
+func (tv *toolView) settleHistoryLocked(id blockID, base string) bool {
+	for i := range tv.history {
+		h := &tv.history[i]
+		if h.ID != id {
+			continue
+		}
+		delta := len(base) - len(h.base)
+		h.base, h.size = base, h.size+delta
+		tv.histBytes += delta
+		tv.evictLocked()
+		return true
+	}
+	return false
 }
 
 // trimHistoryLines 单条明细行封顶:diff/输出里的一行也可能极长,查看器

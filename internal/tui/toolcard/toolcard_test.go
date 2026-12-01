@@ -143,34 +143,6 @@ func TestStreamingTitleNoDanglingSeparator(t *testing.T) {
 	}
 }
 
-// BackgroundTitle:耗时 0 → 给 1ns,完成字形与 "<1ms" 才出得来;成败字形按
-// failed 走。
-func TestBackgroundTitle(t *testing.T) {
-	cfg := spectrumCfg()
-	th := cfg.Theme
-	in := map[string]any{"command": "npm run dev"}
-	cases := []struct {
-		name         string
-		failed       bool
-		elapsed      time.Duration
-		want         string
-		glyph, color string
-	}{
-		{"exit0-elapsed0", false, 0, "  ✔ bash(npm run dev) → bg out · <1ms", "✔", th.Colors.Ok},
-		{"exit1-elapsed0", true, 0, "  ✖ bash(npm run dev) → bg out · <1ms", "✖", th.Colors.Err},
-		{"exit0-2s", false, 2 * time.Second, "  ✔ bash(npm run dev) → bg out · 2.0s", "✔", th.Colors.Ok},
-	}
-	for _, c := range cases {
-		raw := BackgroundTitle(cfg, "run_command", in, "bg out", c.failed, c.elapsed)
-		if got := tui.Strip(raw); got != c.want {
-			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
-		}
-		if !strings.Contains(raw, "\x1b["+sgr(c.color)+"m"+c.glyph) {
-			t.Errorf("%s: 状态字形 %q 应着主题色 %s, got %q", c.name, c.glyph, c.color, raw)
-		}
-	}
-}
-
 // HasDetails:write/edit 的四种情形,其余工具按输出是否有内容。
 func TestHasDetails(t *testing.T) {
 	changed := Diff{OldKnown: true, NewKnown: true, Old: "a\n", New: "b\n"}

@@ -13,7 +13,6 @@ package toolcard
 
 import (
 	"strings"
-	"time"
 
 	"github.com/HeShen-1/minicode/internal/tui"
 )
@@ -52,17 +51,6 @@ func DoneLine(cfg Config, st State) string {
 // 没有耗时,模板尾部的分隔符由主题在渲染时一并收掉(#85)。
 func StreamingTitle(cfg Config, name string, input map[string]any, chunk string) string {
 	return cfg.Theme.RenderToolLine(name, tui.LinkInput(input, cfg.LinkBase, cfg.Links), chunk, false, 0)
-}
-
-// BackgroundTitle 后台任务完成时在它自己的块上收口的行(#48):退出码入行,
-// 成败字形按退出码走。耗时为 0 时给 1ns——formatDuration(0) 为空,否则完成
-// 字形与 "<1ms" 都出不来。
-func BackgroundTitle(cfg Config, name string, input map[string]any, text string, failed bool, elapsed time.Duration) string {
-	d := time.Duration(1)
-	if elapsed > 0 {
-		d = elapsed
-	}
-	return cfg.Theme.RenderToolLine(name, tui.LinkInput(input, cfg.LinkBase, cfg.Links), text, failed, d)
 }
 
 // HasDetails 报告是否有可展开的明细,只有真有明细才挂箭头 / 进历史。
