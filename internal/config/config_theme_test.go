@@ -57,7 +57,7 @@ accent = "#FF0000"
 	if th.Name != "mine" || th.Prompt != "» " || th.Colors.Accent != "#FF0000" {
 		t.Fatalf("覆盖字段必须生效: %+v", th)
 	}
-	if th.Banner != "wordmark" || th.Colors.Fg != "#DDE4F2" {
+	if th.Banner != "card" || th.Colors.Fg != "#DDE4F2" { // #93:spectrum 基座默认 card
 		t.Fatal("未写字段必须继承 spectrum 基座")
 	}
 	if _, ok := all["mine"]; !ok {
@@ -94,7 +94,7 @@ cursor = "▮ #FFFF00"
 		t.Fatalf("v2 令牌装载失败: %+v", th)
 	}
 	// 未写的字段仍继承 spectrum 基座。
-	if th.Prompt != "❯ " || th.Banner != "wordmark" {
+	if th.Prompt != "❯ " || th.Banner != "card" { // #93:spectrum 基座默认 card
 		t.Fatal("v2 令牌不得破坏基座继承")
 	}
 }

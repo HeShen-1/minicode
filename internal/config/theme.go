@@ -9,7 +9,7 @@
 //	base    = "spectrum"          # 基座(默认 plain);覆盖内置同名时记得写 base
 //	light   = false
 //	prompt  = "❯ "
-//	banner  = "wordmark"
+//	banner  = "wordmark"       # line | quiet | boot | wordmark | card(欢迎卡 #93)| off
 //	[themes.mine.colors]
 //	fg      = "#EAE6FF"
 //	accent  = "#FF60FF"

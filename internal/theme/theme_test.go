@@ -143,11 +143,23 @@ func TestThemeSignatures(t *testing.T) {
 	if p := Phosphor(); p.Banner != "boot" || p.StatusSep != " │ " || !strings.Contains(p.ToolLine, "│ TOOL │") {
 		t.Fatal("phosphor: boot 横幅 / │ 分隔 / TOOL 标签是签名")
 	}
-	if pw := Paperwhite(); !pw.Light || pw.Answer != "" || pw.Banner != "wordmark" {
-		t.Fatal("paperwhite: light / 空回答前缀 / wordmark 横幅是签名(#33:纸白也有字标)")
+	if pw := Paperwhite(); !pw.Light || pw.Answer != "" || pw.Banner != "card" {
+		t.Fatal("paperwhite: light / 空回答前缀 / card 欢迎卡横幅是签名(#93)")
 	}
-	if s := Spectrum(); s.Banner != "wordmark" || len(s.BannerGradient) < 2 || s.Prompt != "❯ " {
-		t.Fatal("spectrum: wordmark 横幅 / 渐变色标 / ❯ 提示符是签名")
+	if s := Spectrum(); s.Banner != "card" || len(s.BannerGradient) < 2 || s.Prompt != "❯ " {
+		t.Fatal("spectrum: card 欢迎卡横幅 / 渐变色标 / ❯ 提示符是签名(#93)")
+	}
+}
+
+// card 进 banner 合法值枚举(#93):覆盖层上可用;字标仍可选。
+func TestBannerCardAccepted(t *testing.T) {
+	for _, base := range []Theme{Plain(), Phosphor(), Paperwhite(), Spectrum()} {
+		if err := base.Overlay(Theme{Banner: "card"}).Validate(); err != nil {
+			t.Fatalf("%s + banner=card 必须合法: %v", base.Name, err)
+		}
+		if err := base.Overlay(Theme{Banner: "wordmark"}).Validate(); err != nil {
+			t.Fatalf("%s + banner=wordmark 必须合法: %v", base.Name, err)
+		}
 	}
 }
 

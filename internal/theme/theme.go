@@ -43,7 +43,8 @@ type Theme struct {
 	Colors Colors
 
 	// Banner 启动横幅形态:line(今日一行)| quiet(纸白两行)| boot(磷光自检)
-	// | wordmark(光谱渐变字标)| off。
+	// | wordmark(光谱渐变字标)| card(欢迎卡:4 行双栏卡片 + 1 行提示,#93)
+	// | off。card 的分派在宿主(主题层不能 import 组件层,ADR-0001)。
 	Banner string
 	// BannerGradient 是 wordmark 的渐变色标(≥2 个颜色,从左到右插值)。
 	BannerGradient []string
@@ -207,7 +208,7 @@ func Paperwhite() Theme {
 			Fg: "#191917", Dim: "#6E6E66", Faint: "#77776F", Accent: "#191917",
 			Ok: "#191917", Warn: "#B3423A", Err: "#B3423A",
 		},
-		Banner:            "wordmark", // #33 反馈:纸白也要 minicode 字标(无渐变=墨色实心)
+		Banner:            "card", // #93:欢迎卡;#33 的纸白字标仍可选(banner = "wordmark",无渐变=墨色实心)
 		Prompt:            "▏ ",
 		PromptGlyph:       "▏ ",
 		InputFrame:        "none", // 纸白的世界不画框:一条会呼吸的细线就是输入区
@@ -252,7 +253,7 @@ func Spectrum() Theme {
 			Fg: "#DDE4F2", Dim: "#8A94A8", Faint: "#5A6578", Accent: "#5CE0FF",
 			Ok: "#BDFC77", Warn: "#FFC888", Err: "#FF8CAC",
 		},
-		Banner:            "wordmark",
+		Banner:            "card", // #93:欢迎卡;渐变色标留给 banner = "wordmark"
 		BannerGradient:    []string{"#00E5FF", "#FF60FF", "#B8FF5C"},
 		Prompt:            "❯ ",
 		PromptGlyph:       "❯ ",
@@ -508,11 +509,11 @@ func (t Theme) Validate() error {
 		return fmt.Errorf("theme %q cursor: %w", t.Name, err)
 	}
 	switch t.Banner {
-	case "line", "quiet", "boot", "wordmark", "off":
+	case "line", "quiet", "boot", "wordmark", "card", "off": // card = 欢迎卡(#93)
 	case "":
-		return fmt.Errorf("theme %q: banner 为空(合法值: line|quiet|boot|wordmark|off)", t.Name)
+		return fmt.Errorf("theme %q: banner 为空(合法值: line|quiet|boot|wordmark|card|off)", t.Name)
 	default:
-		return fmt.Errorf("theme %q: 未知 banner %q(合法值: line|quiet|boot|wordmark|off)", t.Name, t.Banner)
+		return fmt.Errorf("theme %q: 未知 banner %q(合法值: line|quiet|boot|wordmark|card|off)", t.Name, t.Banner)
 	}
 	// wordmark 渐变可选:无渐变退 Accent 实心(纸白墨色、plain 无色,#33)
 	switch t.InputFrame {

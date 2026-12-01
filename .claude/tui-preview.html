@@ -981,7 +981,7 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
 <!-- ============================================================ LAYOUT #65 -->
 <section class="vs" id="layout65">
   <h2 class="vs-h">布局 #65 · 欢迎字标 → 工作态(2026-11-27 决策落地)</h2>
-  <p class="tagline">固定布局的屏幕预算重新分配:<b>欢迎时展示字标,首问提交即收起</b>;工作态<strong>顶栏给目录/模型、底栏不再重复</strong>;单行输入紧凑,<b>80×24 的正文由 14 行扩到 19 行</b>(实测)。长稿、菜单、授权模态临时向上扩展,收起后正文按账本还原。只改 altscreen / box 几何 / 头尾布局与状态行去重;plain 与管道逐字节不动。</p>
+  <p class="tagline">固定布局的屏幕预算重新分配:<b>欢迎时展示字标,首问提交即收起</b>;工作态<strong>顶栏给目录/模型、底栏不再重复</strong>;单行输入紧凑,<b>80×24 的正文由 14 行扩到 19 行</b>(实测)。长稿、菜单、授权模态临时向上扩展,收起后正文按账本还原。只改 altscreen / box 几何 / 头尾布局与状态行去重;plain 与管道逐字节不动。欢迎字标自 #92 / #93 起默认换成欢迎卡(<code>banner = "wordmark"</code> 仍可选);本节帧保留为字标形态的历史真值。</p>
   <div class="chips">
     <span class="chip">欢迎 <b>5 行字标 → 首问收起</b></span>
     <span class="chip">正文 <b>80×24:14 → 19 行</b></span>
@@ -1159,6 +1159,67 @@ river@host · main · ctx 0 · default</pre>
       <li><b>回看键位</b>:<code>↑↓/PgUp/PgDn/Home/End</code> 滚动、<code>/</code> 输入查询、<code>n/N</code> 跳命中、<code>v</code> 导出编辑、<code>[</code> 灌回主屏 scrollback；按 <code>[</code> 之后不再往主屏重复画固定布局。</li>
       <li><b>实测口径</b>:80×24 紧凑正文 19 行；64×18 正文 13 行、60×20 正文 15 行；diff 查看器随窗口缩放，退出后可继续打字。</li>
       <li><b>字节契约</b>:plain / 非 TTY 输出与基线逐字节一致；即使管道里用 <code>--theme spectrum</code> 或 TOML 指定主题，也保留原有工具行文本（不拼真实输出、不把非零退出改画成失败字形）。本页所有变化只在交互式 TTY + 非 plain 主题生效。</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ============================================================ WELCOME #93 -->
+<section class="vs" id="welcome93">
+  <h2 class="vs-h">欢迎卡 #92 / #93 · 5 行卡片 + 提示行(2026-12-01 决策落地)</h2>
+  <p class="tagline">欢迎态的第一屏从「只认得出是 minicode」换成「知道这个工作区现在是什么样」:<strong>4 行双栏卡片 + 1 行欢迎专用提示替换 5 行字标</strong>,总高不变,首问提交即收起,工作态逐字节不变。卡片只放屏幕上别处没有的事实(git 脏不脏、上次聊到哪、指令文件载没载、几个 MCP、版本),<b>缺失即隐、绝不写「无」</b>;形态进既有 <code>banner</code> 枚举(新值 <code>card</code>),spectrum / paperwhite 默认用它,<code>wordmark</code> 仍可选;phosphor / plain / 非 TTY / 管道 / 评测逐字节不变。纯函数组件(ADR-0001):事实全部由宿主取好传入,组件不做 IO。</p>
+  <div class="chips">
+    <span class="chip">欢迎 <b>5 行字标 → 卡片 + 提示</b></span>
+    <span class="chip">高度 <b>不变,首问收起</b></span>
+    <span class="chip">事实 <b>只放别处没有的</b></span>
+    <span class="chip">配置 <b>banner = "card" / wordmark 可选</b></span>
+  </div>
+
+  <p class="state-label">欢迎态 · 80×24 · spectrum(正文可用 2..20,共 19 行,与 #65 字标形态完全相同;帧取自 tmux 实机 <code>10_welcome</code>,仅把沙箱目录与主机名换成示意值)</p>
+  <pre class="term" style="margin:0 0 18px">minicode · stub-scripted · ~/demo
+╭───────────────────────────────────────┬──────────────────────────────────────╮
+│ ⎇ main +2 ~1                          │                                      │
+│ AGENTS.md 已载                        │ v0.2.0                               │
+╰───────────────────────────────────────┴──────────────────────────────────────╯
+  ? 键位面板
+                                                    ← 14 行正文区(欢迎时留白;与字标同高)
+╭─────────────────────────────────────────────────────────────────────────────╮
+│ ❯   想做什么?                                                               │
+╰─────────── ? 键位面板  Shift+Tab 切换档位  Ctrl-O 工具输出  Shift+拖拽 选字 ╯
+river@host · ⎇ main · ctx 0 ·  yolo</pre>
+
+  <p class="state-label">欢迎态 · 160×40 · spectrum(卡片封顶 80 列、靠左;输入框仍满宽——≥ 81 列的任何改窗都不撕卡片)</p>
+  <pre class="term" style="margin:0 0 18px">minicode · stub-scripted · ~/demo
+╭───────────────────────────────────────┬──────────────────────────────────────╮
+│ ⎇ main +2 ~1                          │                                      │
+│ AGENTS.md 已载                        │ v0.2.0                               │
+╰───────────────────────────────────────┴──────────────────────────────────────╯
+  ? 键位面板
+                                                    ← 30 行正文区(欢迎时留白;与字标同高)
+╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ❯   想做什么?                                                                                                                                               │
+╰─────────────────────────────────────────────────────────────────────────────────────────── ? 键位面板  Shift+Tab 切换档位  Ctrl-O 工具输出  Shift+拖拽 选字 ╯
+river@host · ⎇ main · ctx 0 ·  yolo</pre>
+
+  <div class="matrix" style="margin-top:14px">
+    <table>
+      <tr><th>主题</th><th>banner 默认</th><th>欢迎态</th><th>换回字标</th></tr>
+      <tr><td><b>plain</b></td><td><code>line</code></td><td>历史一行,不变</td><td>—</td></tr>
+      <tr><td><b>phosphor</b></td><td><code>boot</code></td><td>开机字标,不变</td><td>—(已是字标)</td></tr>
+      <tr><td><b>paperwhite</b></td><td><code>card</code>(#93 起)</td><td>欢迎卡(line-mode 也输出;字形 <code>⌁</code>)</td><td><code>banner = "wordmark"</code>(墨色实心)</td></tr>
+      <tr><td><b>spectrum</b></td><td><code>card</code>(#93 起)</td><td>欢迎卡(字形 <code>⎇</code>)</td><td><code>banner = "wordmark"</code>(渐变)</td></tr>
+      <tr><td><b>自定义主题</b></td><td>继承基座</td><td>任一主题都可配 <code>banner = "card"</code></td><td>非法值照旧点名报错</td></tr>
+    </table>
+  </div>
+
+  <div class="after">
+    <ul class="notes">
+      <li><b>格子与事实</b>:左栏 = 工作区——第 1 行 <code>⎇ main +2 ~1</code>(干净时只分支名;非 git 留空),第 2 行 <code>AGENTS.md 已载</code>(超预算截断追加 <code> · 已截断</code>,Warn);右栏 = 这次启动——第 1 行 <code>上次 · &lt;名或首问摘要&gt; · &lt;距今&gt;</code>,第 2 行 <code>MCP 2 · v0.2.0</code>。没有上次 / 没配 MCP / 没载指令文件 → 对应格留空,不写「无」。</li>
+      <li><b>口径</b>:git <code>+</code> = <code>??</code> + <code>A</code>,<code>~</code> = 其余改动(M / D / R / C / T / U);分支名与底栏同源(读 <code>.git/HEAD</code>,不 exec),脏计数一次 <code>git status --porcelain</code>;距今 <code>&lt;1m</code> / <code>Nm</code> / <code>Nh</code> / <code>Nd</code>,超过 7 天 <code>MM-DD</code>;上次会话 = 本项目最新一个会话文件的头(只读这一个文件,排除当前正在写的);MCP 只显示配了的个数,不显示「就绪」(server 懒启动)。</li>
+      <li><b>提示行</b>:两个前导空格,顺序固定 <code>? 键位面板</code>(键名取当前绑定)、有上次才有的 <code>/resume 续上次</code>、没指令文件才有的 <code>/init 生成指令文件</code>;放不下时复用底边框的整条省略规则(从右丢整条,绝不截半条);整行 Dim 色,左对齐不补齐;受 <code>[ui].show_key_hints</code> 控制,关则整行不输出(卡片 4 行)。底边框提示不动,宽屏两处互补不重复。</li>
+      <li><b>几何</b>:宽 = min(终端宽, 80),内宽 ≥ 60 分两栏(各半 + <code>│</code> 分隔),&lt; 60 整栏丢右栏(只留左栏事实);恒 4 行卡片 + 1 行提示,不折行、不增高;各格按显示宽度尾部 <code>…</code>,grapheme 不劈开(CJK / emoji 安全)。80 封顶的理由:横幅块存原文、改窗后由 transcript 折行,封顶让 ≥ 81 列的任何改窗都不撕卡片(今天的 50 列字标靠同一性质活下来)。</li>
+      <li><b>配色</b>:只用既有令牌——边框与输入框边框同色(<code>Faint</code>),标签 <code>Faint</code>,值 <code>Fg</code>,非零脏计数与「已截断」<code>Warn</code>,提示行 <code>Dim</code>;没有任何背景填充(透明 / 极光 / 浅色终端都干净)。</li>
+      <li><b>宿主分派</b>:主题层已被组件层反向依赖,不能再 import 组件包,所以「card 还是字标」的判断与事实获取都在宿主(<code>cmd/minicode/banner.go</code>);启动、<code>/new</code>、切主题重印各取一次事实、不缓存;三处横幅写入点(启动、<code>/new</code>、切主题)统一经它。横幅块仍按 ID 收起:5 块,首问提交即从正文移除。</li>
+      <li><b>字节契约</b>:非 TTY 分支在形态判断之前就返回,管道一行永不带卡片;plain / phosphor / 工作态帧逐字节不变。证据:黄金帧 plain / phosphor 逐字节相同,spectrum / paperwhite 只有前 5 行不同;tmux 12 组工具行写入 80/80、状态行 484/484、回合行 24/24 相同,格子比对掩掉横幅行后 96/96 无意外差异。</li>
     </ul>
   </div>
 </section>

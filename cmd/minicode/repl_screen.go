@@ -54,6 +54,17 @@ type replScreen struct {
 	header func() string // 固定身份栏文本(模型/主题热切后跟随)
 	alt    *altLayout
 	trans  *transcript
+
+	banner func(theme.BannerInfo) []string // 横幅行(#93 宿主分派);nil = 主题层直出
+}
+
+// bannerLines 横幅行:有分派闭包走它(card 主题 + TTY = 欢迎卡),否则退回主题层
+// (测试直接构造 replScreen,不装配闭包)。
+func (r *replScreen) bannerLines(info theme.BannerInfo) []string {
+	if r.banner != nil {
+		return r.banner(info)
+	}
+	return statusTheme.BannerLines(info)
 }
 
 func newReplScreen(scr *screen, src *lineSource) *replScreen {
@@ -325,13 +336,13 @@ func (r *replScreen) reprintTheme(info theme.BannerInfo) {
 			r.tool.ResetHistory() // transcript 已重建,旧工具明细一并丢弃
 		}
 		if r.trans != nil {
-			banner := statusTheme.BannerLines(info)
+			banner := r.bannerLines(info)
 			r.trans.writeLines(banner)
 			if r.bx != nil {
 				r.bx.SetBanner(r.trans.lastIDs(len(banner))) // 重印后下一问仍要收起字标(#65 R5)
 			}
 		} else {
-			statusTheme.WriteBanner(r.scr.writer(), info)
+			writeBannerLines(r.scr.writer(), r.bannerLines(info))
 		}
 		r.scr.EndFrame()
 		return
@@ -342,12 +353,12 @@ func (r *replScreen) reprintTheme(info theme.BannerInfo) {
 		if r.tool != nil {
 			r.tool.ResetHistory()
 		}
-		banner := statusTheme.BannerLines(info)
+		banner := r.bannerLines(info)
 		r.trans.writeLines(banner)
 		if r.bx != nil {
 			r.bx.SetBanner(r.trans.lastIDs(len(banner))) // line-mode 重印也一样
 		}
 	} else {
-		statusTheme.WriteBanner(r.scr.writer(), info)
+		writeBannerLines(r.scr.writer(), r.bannerLines(info))
 	}
 }

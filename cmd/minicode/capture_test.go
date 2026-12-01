@@ -15,6 +15,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/mdrender"
 	"github.com/HeShen-1/minicode/internal/theme"
 	"github.com/HeShen-1/minicode/internal/tui/statusbar"
+	"github.com/HeShen-1/minicode/internal/tui/welcome"
 )
 
 func TestCaptureSnapshots(t *testing.T) {
@@ -50,7 +51,7 @@ func captureOne(w *os.File, th theme.Theme) {
 	SetStatusTheme(th)
 
 	// 启动横幅(真 TTY 形态)
-	for _, row := range th.BannerLines(theme.BannerInfo{
+	for _, row := range captureBanner(th, theme.BannerInfo{
 		Version: config.Version, Provider: "glm", Model: "glm-5.3-flash",
 		Profile: "default", Mode: "work", Dir: "~/w/P/minicode",
 		DirShort: "~/w/P/minicode", IsTTY: true, Clock: "14:32:05",
@@ -84,4 +85,22 @@ func captureOne(w *os.File, th theme.Theme) {
 		User: "river", Host: "host", Cwd: "~/w/P/minicode", GitBranch: "main",
 	}, 96))
 	line("")
+}
+
+// captureBanner 黄金帧里的横幅行(#93):card 主题走欢迎卡组件,喂固定的样例事实与
+// 固定时间——黄金帧必须确定,不能读真机的 git / 会话 / 指令文件;真机取事实的
+// 路径由 tmux 实机帧覆盖。其余主题的字标 / 一行不变。
+func captureBanner(th theme.Theme, info theme.BannerInfo) []string {
+	if info.IsTTY && th.Banner == "card" {
+		return welcome.Render(80, welcome.Config{Theme: th, ShowKeyHints: true, HelpKey: "?"},
+			welcome.Facts{
+				Git:          welcome.Git{Branch: "main", Added: 2, Changed: 1},
+				Instructions: welcome.Instructions{Source: "AGENTS.md"},
+				MCPServers:   2,
+				Version:      config.Version,
+				Last:         &welcome.Session{Name: "修复后台收口", StartedAt: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)},
+				Now:          time.Date(2026, 12, 1, 11, 0, 0, 0, time.UTC),
+			})
+	}
+	return th.BannerLines(info)
 }

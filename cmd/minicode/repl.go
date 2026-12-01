@@ -195,9 +195,11 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	}
 	agRef = ag // task 子代理懒取当前主模型(#33 评审 #2)
 	// 启动横幅 = 主题的第一屏(plain 的 "line" 形态:管道与历史 printf 逐字节
-	// 一致,真终端换成吉祥物形态 #31;其余主题 quiet/boot/wordmark)。
+	// 一致,真终端换成吉祥物形态 #31;其余主题 quiet/boot/wordmark/card)。
 	// TTY 横幅用短形目录防整行折行(2026-11-18 实机截图:满路径把第三行顶爆)。
 	// 输出经单一 Screen 管线(#37):非 TTY 由 colorprofile 剥色。
+	// 分派在宿主(#93):card 主题 + TTY 走欢迎卡组件,事实每次渲染现取。
+	rs.banner = newBannerFn(base, rec, mcpMgr, uiCfg, src)
 	bannerInfo := theme.BannerInfo{
 		Version:  config.Version,
 		Provider: sel.Name,
@@ -224,13 +226,13 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	if rs.trans != nil {
 		// #65:字标只在欢迎态展示;记下块 ID,首问提交后从正文收起,
 		// 把行还给滚动区。line-mode 仍直接写屏,历史字节不变。
-		banner := statusTheme.BannerLines(bannerInfo)
+		banner := rs.bannerLines(bannerInfo)
 		rs.trans.writeLines(banner)
 		if bx != nil {
 			bx.SetBanner(rs.trans.lastIDs(len(banner)))
 		}
 	} else {
-		statusTheme.WriteBanner(scr.writer(), bannerInfo)
+		writeBannerLines(scr.writer(), rs.bannerLines(bannerInfo))
 	}
 	// 状态行(#24):启动即刷一行;此前提后刷时机不变;回合结束与 Shift+Tab
 	// 换档时各刷一次;/new 立即刷归零行(#25)。宽度探测接终端:底栏超宽

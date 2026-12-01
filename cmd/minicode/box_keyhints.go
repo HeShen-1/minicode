@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/rivo/uniseg"
+
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // hintAction 一条可改绑的提示:action 名 + 条目短标签(标签是提示自己的,
@@ -49,25 +51,6 @@ func (b *inputBox) borderHints() []string {
 	return append(out, hintFixed)
 }
 
-// fitBorderHints 从右往左整条省略,返回能放进 avail 格的最长前缀
-// (条目间 2 空格);一条都放不下返回 nil。绝不截半条、绝不折行。
-func fitBorderHints(hints []string, avail int) []string {
-	for k := len(hints); k > 0; k-- {
-		if hintWidth(hints[:k]) <= avail {
-			return hints[:k]
-		}
-	}
-	return nil
-}
-
-func hintWidth(hints []string) int {
-	w := 0
-	for _, h := range hints {
-		w += uniseg.StringWidth(h) + 2
-	}
-	return w - 2
-}
-
 // bottomBorder 底边框一行:╰── 提示 ╯ 形态,提示右对齐——左侧至少 1 格横线
 // 加 1 格空格,右侧 1 格空格贴右角;整体仍在框边色里(与横线同暗)。
 // extra 是内容溢出的 … 标记,落在右侧空格与右角之间(与顶边 … 同在最右)。
@@ -80,7 +63,7 @@ func bottomBorder(cs frameCharset, inner int, hints []string, extra string) stri
 	}
 	// 预算 = 总宽 − … − 左侧横线 1 格 − 左右空格 2 格:阈值宽度上也要给
 	// 左角留出一格横线(评审 #71:原先预算多算 1 格,四条齐全时左角直接贴提示)。
-	hints = fitBorderHints(hints, total-uniseg.StringWidth(extra)-3)
+	hints = tui.FitHints(hints, total-uniseg.StringWidth(extra)-3) // 规则住在 tui 根包,与欢迎卡提示行共用(#93)
 	if len(hints) == 0 {
 		return plain
 	}

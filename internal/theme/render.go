@@ -4,7 +4,6 @@ package theme
 
 import (
 	"fmt"
-	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -404,13 +403,6 @@ func maxInt(a, b int) int {
 		return a
 	}
 	return b
-}
-
-// WriteBanner 把横幅写到 w(逐行;REPL 用 lipgloss.Writer 做非 TTY 降级)。
-func (t Theme) WriteBanner(w io.Writer, info BannerInfo) {
-	for _, line := range t.BannerLines(info) {
-		fmt.Fprintln(w, line)
-	}
 }
 
 // ModeColor 档位色(#33):work=Ok plan=Warn yolo=Err;未知/空 = 不着色。
