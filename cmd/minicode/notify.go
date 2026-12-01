@@ -5,11 +5,9 @@ package main
 import (
 	"fmt"
 	"io"
-	"net/url"
-	"path/filepath"
-	"regexp"
-	"strings"
 	"sync"
+
+	"github.com/HeShen-1/minicode/internal/tui"
 )
 
 // notifier 持单一出口与去重状态。标题只在 TTY 设置,退出恢复启动快照。
@@ -90,54 +88,16 @@ func setLinkContext(base string, on bool) {
 	linkBase, hyperlinksOn = base, on
 }
 
-// pathPattern 匹配常见源码/文本文件路径(含中文),用于工具行/错误行链接化。
-// \p{Han} 覆盖全部 CJK 区段(评审修复:此前的字符类把 \\-\x{4e00} 解析成
-// 0x5C–U+4E00 区间,只有「一」恰好命中,「演」「文」等全部漏网);
-// 显式转义的 \- 是分隔符,不再与邻位组成区间。假名/谚文一并放行。
-var pathPattern = regexp.MustCompile(`(?:[A-Za-z0-9_./\\\-\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]+)\.(?:go|md|txt|js|ts|jsx|tsx|py|rb|rs|c|h|cc|java|json|ya?ml|toml|sh|html|css|sql)\b`)
-
 // linkifyPaths 把纯文本里的文件路径包成 OSC 8 超链接;关闭时原样返回。
+// #88:过渡适配器(GLOSSARY「适配器」)——实现已搬进 internal/tui 并改成显式
+// 入参,这里读遗留全局后转发,签名不变,历史 / 管道路径的调用点零改动;
+// 该路径迁走后连同全局一起删除。
 func linkifyPaths(s string) string {
-	if !hyperlinksOn || s == "" {
-		return s
-	}
-	return pathPattern.ReplaceAllStringFunc(s, func(path string) string {
-		target := fileURLForPath(path)
-		if target == "" {
-			return path
-		}
-		// OSC 8: ESC]8;;<url> ESC\ <可见文本> ESC]8;; ESC\
-		return "\x1b]8;;" + target + "\x1b\\" + path + "\x1b]8;;\x1b\\"
-	})
+	return tui.LinkifyPaths(s, linkBase, hyperlinksOn)
 }
 
 // linkToolInput 把工具入参里的路径串包成 OSC 8(复制一份,不改原 map)。
+// #88:过渡适配器(GLOSSARY「适配器」),同上;随历史路径迁移后删除。
 func linkToolInput(input map[string]any) map[string]any {
-	if !hyperlinksOn || len(input) == 0 {
-		return input
-	}
-	out := make(map[string]any, len(input))
-	for k, v := range input {
-		if s, ok := v.(string); ok {
-			out[k] = linkifyPaths(s)
-		} else {
-			out[k] = v
-		}
-	}
-	return out
-}
-
-// fileURLForPath 相对路径按沙箱根解析成绝对 file:// URL,逐段百分号编码
-// (空格/中文/特殊字符),保证 kitty/iTerm 可点。
-func fileURLForPath(path string) string {
-	abs := path
-	if !filepath.IsAbs(abs) {
-		abs = filepath.Join(linkBase, path)
-	}
-	abs = filepath.Clean(abs)
-	parts := strings.Split(filepath.ToSlash(abs), "/")
-	for i, p := range parts {
-		parts[i] = url.PathEscape(p)
-	}
-	return "file://" + strings.Join(parts, "/")
+	return tui.LinkInput(input, linkBase, hyperlinksOn)
 }

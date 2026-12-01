@@ -96,23 +96,6 @@ func TestPermissionBellDedupe(t *testing.T) {
 	}
 }
 
-// file URL:空格/中文路径逐段百分号编码(#46)。
-func TestFileURLForPath(t *testing.T) {
-	setLinkContext("/home/river/我的 项目", true)
-	got := fileURLForPath("内部/文件 一.go")
-	if !strings.Contains(got, "file:///home/river/") || strings.Contains(got, " ") || strings.Contains(got, "我") {
-		t.Fatalf("应百分号编码空格/中文, got %q", got)
-	}
-	if !strings.Contains(got, "%E6%88%91") {
-		t.Fatalf("中文应 UTF-8 百分号编码, got %q", got)
-	}
-	// 绝对路径不重复拼接 base。
-	abs := fileURLForPath("/tmp/a b.md")
-	if !strings.HasPrefix(abs, "file:///tmp/") || strings.Contains(abs, " ") {
-		t.Fatalf("绝对路径, got %q", abs)
-	}
-}
-
 // OSC 8 链接化:默认开、可关;非链接文本原样(#46)。
 func TestLinkifyPaths(t *testing.T) {
 	setLinkContext("/proj", true)
