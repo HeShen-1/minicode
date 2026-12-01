@@ -1,8 +1,10 @@
 // Package tui 是界面组件层的根包(#82 / ADR-0001):放所有组件共用的内核——
 // 这里是共享的 ANSI 文本助手(剥转义序列、按显示宽截断纯文本与带 SGR 两式
-// 及其 OSC 助手)。组件本身各住一个子包(如 statusbar);组件约定见
+// 及其 OSC 助手),以及 OSC 8 链接助手(LinkifyPaths / LinkInput,#88):路径
+// 链接化是工具卡与历史 / 管道路径共用的内核,不专属哪个组件,所以也住在
+// 根包。组件本身各住一个子包(如 statusbar);组件约定见
 // docs/adr/0001-tui-components-are-pure-functions.md。纯搬自 cmd/minicode
-// (#83),行为逐字节不变,所有调用方共用这一份实现。
+// (#83、#88),行为逐字节不变,所有调用方共用这一份实现。
 package tui
 
 import (

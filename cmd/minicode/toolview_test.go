@@ -121,8 +121,11 @@ func TestToolViewLongOutputIsCapped(t *testing.T) {
 	if len(blocks) != 1 {
 		t.Fatalf("应留一条历史, got %d", len(blocks))
 	}
-	if len(blocks[0].Details) != toolDetailMaxLines+1 {
-		t.Fatalf("明细应截到 %d 行 + 省略号, got %d", toolDetailMaxLines, len(blocks[0].Details))
+	// 工具卡明细的上限住在组件里(toolcard.detailMaxLines,#87 定 30 行);这里
+	// 用字面量钉住边界——30 行 + 一行省略号——不借宿主的 shell 输出上限,
+	// 两者只是恰好同值。
+	if len(blocks[0].Details) != 30+1 {
+		t.Fatalf("明细应截到 30 行 + 省略号, got %d", len(blocks[0].Details))
 	}
 	if !strings.Contains(tui.Strip(blocks[0].Details[len(blocks[0].Details)-1]), "…") {
 		t.Fatalf("末行应是省略号, got %q", tui.Strip(blocks[0].Details[len(blocks[0].Details)-1]))

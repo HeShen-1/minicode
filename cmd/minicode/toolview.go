@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	// toolDetailMaxLines 与 toolcard 的明细上限同值:实现随明细迁进组件
-	// (#88),宿主侧只剩既有测试按同一口径断言截断。
+	// toolDetailMaxLines 是 shell 输出的截断上限:shell.go 的 truncateShellOutput
+	// 用它封顶命令输出。工具卡明细的上限随实现迁进了组件(#88,toolcard 的
+	// detailMaxLines),两处同值只是沿革,互不引用。
 	toolDetailMaxLines = 30
 	toolSnapshotMax    = 2 << 20
 

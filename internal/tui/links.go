@@ -24,7 +24,7 @@ func LinkifyPaths(s, base string, on bool) string {
 	// 测试不必先复位全局),编译好的 *regexp.Regexp 放不进 const。实测一次
 	// 编译 ≈17µs;链接化只在构行时发生(开始 / 完成 / 流式刷新 ≥80ms 节流),
 	// 重画用存好的块原文、不再经过这里,且放在提前返回之后——关闭时零开销。
-	return linkifyWith(regexp.MustCompile(pathPattern), s, base, on)
+	return linkifyWith(regexp.MustCompile(pathPattern), s, base)
 }
 
 // LinkInput 把工具入参里的路径串包成 OSC 8(复制一份,不改原 map)。
@@ -38,7 +38,7 @@ func LinkInput(input map[string]any, base string, on bool) map[string]any {
 	out := make(map[string]any, len(input))
 	for k, v := range input {
 		if s, ok := v.(string); ok {
-			out[k] = linkifyWith(re, s, base, on)
+			out[k] = linkifyWith(re, s, base)
 		} else {
 			out[k] = v
 		}
@@ -46,9 +46,10 @@ func LinkInput(input map[string]any, base string, on bool) map[string]any {
 	return out
 }
 
-// linkifyWith 用调用方编译好的路径正则做链接化;关闭或空串原样返回。
-func linkifyWith(re *regexp.Regexp, s, base string, on bool) string {
-	if !on || s == "" {
+// linkifyWith 用调用方编译好的路径正则做链接化;空串原样返回(关闭的情形
+// 两个入口都已提前返回,这里不再判)。
+func linkifyWith(re *regexp.Regexp, s, base string) string {
+	if s == "" {
 		return s
 	}
 	return re.ReplaceAllStringFunc(s, func(path string) string {

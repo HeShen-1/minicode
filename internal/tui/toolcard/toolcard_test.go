@@ -26,8 +26,10 @@ func sgr(hex string) string {
 	return fmt.Sprintf("38;2;%d;%d;%d", v>>16&0xff, v>>8&0xff, v&0xff)
 }
 
-// 标题行的分支顺序与宿主现状一致:等待确认 → 未执行 → 运行中 → 完成行
-// (#65 生命周期);拒绝态排在耗时之前,绝不按完成态画成带耗时的成功行。
+// 标题行的分支顺序(#65 生命周期):等待确认 → 未执行 → 运行中 → 完成行;
+// 拒绝态排在耗时之前,绝不按完成态画成带耗时的成功行。Denied && Duration == 0
+// 是真实可达的状态(PermissionResolved(false) 之后、Finish 之前):必须画成
+// 拒绝行,不能落进「耗时为 0 = 运行中」分支。
 func TestTitleBranches(t *testing.T) {
 	cfg := spectrumCfg()
 	th := cfg.Theme
@@ -43,6 +45,9 @@ func TestTitleBranches(t *testing.T) {
 			"  ◐ bash(sleep 2) → 等待确认(尚未执行)…", "◐", th.Colors.Warn},
 		{"denied", State{Name: "run_command", Input: map[string]any{"command": "rm -rf /tmp/x"}, Denied: true,
 			Preview: "用户拒绝执行该命令。", Duration: 90 * time.Second},
+			"  ✖ bash(rm -rf /tmp/x) → 用户拒绝执行该命令。", "✖", th.Colors.Warn},
+		{"denied-zero-duration", State{Name: "run_command", Input: map[string]any{"command": "rm -rf /tmp/x"}, Denied: true,
+			Preview: "用户拒绝执行该命令。"},
 			"  ✖ bash(rm -rf /tmp/x) → 用户拒绝执行该命令。", "✖", th.Colors.Warn},
 		{"running", State{Name: "run_command", Input: sleep},
 			"  ◐ bash(sleep 2) → 运行中…", "◐", th.Colors.Warn},
@@ -239,9 +244,11 @@ func repeat(text string, n int) []string {
 	return out
 }
 
+// capped 用字面量 30 钉住规格的截断边界(#87「30 行截断」),不引用实现里的
+// detailMaxLines:否则上限一改期望跟着漂,这条断言就钉不住 30 了。
 func capped(text string) []string {
 	out := []string{"  └─ " + text}
-	for i := 1; i < detailMaxLines; i++ {
+	for i := 1; i < 30; i++ {
 		out = append(out, "     "+text)
 	}
 	return append(out, "  …")
