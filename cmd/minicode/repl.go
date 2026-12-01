@@ -77,7 +77,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			runDiffViewer(scr, src, req.OldText, req.NewText, req.AbsPath) // #56:按扩展名着色
 			return
 		}
-		runDiffViewerText(scr, src, req.Diff)
+		runDiffViewerText(scr, src, req.Diff, req.AbsPath)
 	}
 	if bx != nil {
 		bx.SetPickerPreview("/resume ", sessionPickerPreview) // #52:/resume 选中项 3 行预览

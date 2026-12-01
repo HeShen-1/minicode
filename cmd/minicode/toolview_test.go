@@ -85,6 +85,32 @@ func TestToolViewWriteDiff(t *testing.T) {
 	}
 }
 
+// #97:语法着色文件的工具卡与历史沿用 #56 的逐字节明细样式。
+func TestToolViewGoDiffPreservesLegacyBytes(t *testing.T) {
+	th := theme.Spectrum()
+	withTheme(t, th)
+	var buf bytes.Buffer
+	tr := newTranscript(&buf, 2, 21)
+	tv := newToolView(tr, func() int { return 80 }, t.TempDir())
+
+	const source = "var x = 1"
+	input := map[string]any{"path": "sample.go", "content": source + "\n"}
+	if !tv.Start("write_file", input) || !tv.Finish("write_file", input, "已写入", false, time.Millisecond) {
+		t.Fatal("write_file 应收口并保存明细")
+	}
+	want := fgStyle(th.DiffAdd).Render("+" + th.HighlightSyntax(source, "go"))
+	for _, block := range tv.ToolBlocks() {
+		if block.Path == "sample.go" && strings.Contains(strings.Join(block.Details, "\n"), want) {
+			tv.Toggle()
+			if !strings.Contains(strings.Join(tr.lines, "\n"), want) {
+				t.Fatalf("expanded Go diff lost legacy bytes %q", want)
+			}
+			return
+		}
+	}
+	t.Fatalf("Go diff history lost legacy bytes %q", want)
+}
+
 // 没有可展开内容(空输出/拒绝)就不进历史、不挂箭头;查看器不能给假提示。
 func TestToolViewEmptyOutputHasNoHistory(t *testing.T) {
 	withTheme(t, theme.Spectrum())

@@ -12,7 +12,8 @@ import (
 const (
 	// maxLines 参与逐行比较的行数上限;超过直接给摘要。
 	maxLines = 4000
-	// maxCells 是 LCS 动态表的格子上限,防 O(n*m) 爆内存。
+	// maxCells 限制参与 LCS 比较的 n*m 个单元(#97);DP 表另含边界行列,
+	// 实际分配 (n+1)*(m+1) 格。
 	maxCells = 4_000_000
 	// maxOutput 输出行上限;超过截断并留一行 …
 	maxOutput = 120
@@ -22,41 +23,9 @@ const (
 
 // Text 返回 oldText → newText 的展示 diff。相同返回空串。
 func Text(oldText, newText string) string {
-	if oldText == newText {
-		return ""
-	}
-	oldLines := splitLines(oldText)
-	newLines := splitLines(newText)
-	if len(oldLines)+len(newLines) > maxLines {
-		return summary(len(oldLines), len(newLines))
-	}
-
-	prefix := 0
-	for prefix < len(oldLines) && prefix < len(newLines) && oldLines[prefix] == newLines[prefix] {
-		prefix++
-	}
-	suffix := 0
-	for suffix < len(oldLines)-prefix && suffix < len(newLines)-prefix &&
-		oldLines[len(oldLines)-1-suffix] == newLines[len(newLines)-1-suffix] {
-		suffix++
-	}
-	midOld := oldLines[prefix : len(oldLines)-suffix]
-	midNew := newLines[prefix : len(newLines)-suffix]
-
-	// 中间段过大的情况:LCS 表放不下,退化摘要。
-	if len(midOld)*len(midNew) > maxCells {
-		return summary(len(oldLines), len(newLines))
-	}
-	ops := lcsOps(midOld, midNew)
-
-	// 完整操作序列:前缀上下文 + 中间变更 + 后缀上下文。
-	all := make([]op, 0, len(oldLines)+len(newLines))
-	for _, s := range oldLines[:prefix] {
-		all = append(all, op{' ', s})
-	}
-	all = append(all, ops...)
-	for _, s := range oldLines[len(oldLines)-suffix:] {
-		all = append(all, op{' ', s})
+	all, stats := rawOps(oldText, newText)
+	if !stats.CountsKnown {
+		return summary(countLines(oldText), countLines(newText))
 	}
 
 	var changes []int
@@ -125,7 +94,7 @@ type op struct {
 }
 
 // lcsOps 标准二维 LCS(格子数已在调用方限死),先删后增。
-func lcsOps(a, b []string) []op {
+func lcsOps(a, b []string) (ops []op, added, removed int) {
 	n, m := len(a), len(b)
 	dp := make([][]int, n+1)
 	for i := range dp {
@@ -169,5 +138,7 @@ func lcsOps(a, b []string) []op {
 	for k := range rev {
 		out[len(rev)-1-k] = rev[k]
 	}
-	return out
+	// #97:已匹配的行既没增也没删,从同一张 LCS 表取全量计数。
+	matched := dp[n][m]
+	return out, m - matched, n - matched
 }

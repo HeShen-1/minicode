@@ -1,6 +1,9 @@
 package diff
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // Line 是结构化 diff 的一行(#50):Kind 取 ' ' 上下文 / '-' 删除 / '+' 新增 /
 // '@' hunk 头 / '~' 跳行占位(Text 里仍是 … 字符)。OldNo/NewNo 是还原出的旧/新文件行号(0 = 该侧无行)。
@@ -11,16 +14,29 @@ type Line struct {
 	Text  string // 正文(不含前缀字符;hunk 头则是完整 @@ 行)
 }
 
-// Parse 返回带行号与 hunk 头的结构化 diff(#50)。渲染层(权限摘要、工具块、
-// Ctrl+O、全屏查看器)共用它,避免四处各写一份行号/折叠逻辑。
-// 大输入退化为一行摘要(与 Text 同口径),不撑爆界面。
+// Stats 报告原文字节变化及完整的行级增删数(#97)。
+// 预算内的比较若发现原文字节不同但逻辑行序列相同(如增删末尾 LF),
+// 则 Changed、CountsKnown 均为 true,Added、Removed 均为 0。
+// 超预算的改动 CountsKnown 为 false。#98 应保留变更说明,避免仅显示 +0 -0。
+type Stats struct {
+	Changed     bool
+	Added       int
+	Removed     int
+	CountsKnown bool // false 时 Added/Removed 不可用(#97)。
+}
+
+// Parse 返回带行号与 hunk 头的有界结构化 diff(#50)。
 func Parse(oldText, newText string) []Line {
-	all, ok := rawOps(oldText, newText)
-	if !ok || len(all) == 0 {
-		if oldText == newText {
-			return nil
-		}
-		return []Line{{Kind: '~', Text: summary(countLines(oldText), countLines(newText))}}
+	lines, _ := ParseWithStats(oldText, newText)
+	return lines
+}
+
+// ParseWithStats 在裁剪展示行前取得全量统计(#97)。仅末尾 LF 改动仍
+// 返回变更摘要;比较预算内报告已知的 0/0,超预算则标记计数不可信。
+func ParseWithStats(oldText, newText string) ([]Line, Stats) {
+	all, stats := rawOps(oldText, newText)
+	if len(all) == 0 {
+		return changedSummary(oldText, newText, stats), stats
 	}
 	// 每个位置对应的旧/新文件行号(1 基)。
 	oldAt, newAt := make([]int, len(all)+1), make([]int, len(all)+1)
@@ -104,18 +120,16 @@ func Parse(oldText, newText string) []Line {
 	if len(out) > maxOutput {
 		out = append(out[:maxOutput], Line{Kind: '~', Text: "…"})
 	}
-	return out
+	return out, stats
 }
 
 // ParseAll 返回不折叠的完整结构化 diff(#50 z 展开):一个 hunk 头 + 全部行,
 // 带旧/新行号。与 Parse 的 ±3 上下文窗口互补,由查看器的 z 切换。
+// 仅末尾 LF 改动同样保留摘要,以呈现 ParseWithStats 所报告的字节变化。
 func ParseAll(oldText, newText string) []Line {
-	all, ok := rawOps(oldText, newText)
-	if !ok || len(all) == 0 {
-		if oldText == newText {
-			return nil
-		}
-		return []Line{{Kind: '~', Text: summary(countLines(oldText), countLines(newText))}}
+	all, stats := rawOps(oldText, newText)
+	if len(all) == 0 {
+		return changedSummary(oldText, newText, stats)
 	}
 	oldAt, newAt := make([]int, len(all)+1), make([]int, len(all)+1)
 	oldNo, newNo := 1, 1
@@ -146,12 +160,23 @@ func ParseAll(oldText, newText string) []Line {
 	return out
 }
 
-// rawOps 是 Text 与 Parse 共用的行级比较核心:失败(超大/无变更)返回 ok=false。
-// 刻意不复用 Text 的输出拼装,保证既有 diff 字符串逐字节不变。
-func rawOps(oldText, newText string) ([]op, bool) {
+// changedSummary 保留仅末尾 LF 变化时既有的已修改提示(#97)。
+func changedSummary(oldText, newText string, stats Stats) []Line {
+	if !stats.Changed {
+		return nil
+	}
+	return []Line{{Kind: '~', Text: summary(countLines(oldText), countLines(newText))}}
+}
+
+// rawOps 共用一次行级比较。只有超预算时行数不可信(#97)。
+func rawOps(oldText, newText string) ([]op, Stats) {
+	if oldText == newText {
+		return nil, Stats{CountsKnown: true}
+	}
+	stats := Stats{Changed: true}
 	oldLines, newLines := splitLines(oldText), splitLines(newText)
 	if len(oldLines)+len(newLines) > maxLines {
-		return nil, false
+		return nil, stats
 	}
 	prefix := 0
 	for prefix < len(oldLines) && prefix < len(newLines) && oldLines[prefix] == newLines[prefix] {
@@ -165,9 +190,14 @@ func rawOps(oldText, newText string) ([]op, bool) {
 	midOld := oldLines[prefix : len(oldLines)-suffix]
 	midNew := newLines[prefix : len(newLines)-suffix]
 	if len(midOld)*len(midNew) > maxCells {
-		return nil, false
+		return nil, stats
 	}
-	ops := lcsOps(midOld, midNew)
+	ops, added, removed := lcsOps(midOld, midNew)
+	stats.Added, stats.Removed, stats.CountsKnown = added, removed, true
+	if added == 0 && removed == 0 {
+		return nil, stats
+	}
+
 	all := make([]op, 0, len(oldLines)+len(newLines))
 	for _, s := range oldLines[:prefix] {
 		all = append(all, op{' ', s})
@@ -176,17 +206,13 @@ func rawOps(oldText, newText string) ([]op, bool) {
 	for _, s := range oldLines[len(oldLines)-suffix:] {
 		all = append(all, op{' ', s})
 	}
-	for _, o := range all {
-		if o.kind != ' ' {
-			return all, true
-		}
-	}
-	return nil, false
+	return all, stats
 }
 
 func countLines(s string) int {
-	if s == "" {
-		return 0
+	n := strings.Count(s, "\n")
+	if s != "" && s[len(s)-1] != '\n' {
+		n++
 	}
-	return len(splitLines(s))
+	return n
 }

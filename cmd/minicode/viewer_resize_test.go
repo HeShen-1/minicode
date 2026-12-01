@@ -134,9 +134,12 @@ func blockRowCount(rows []transcriptRow, id blockID) int {
 // 展开状态保留,按键照常可用。嵌套的全屏 diff 同样跟随,退出 diff 后查看器
 // 也按当前尺寸重画(那次通知是 diff 消费的)。
 func TestTranscriptViewerFollowsResizeWithoutKeys(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	th := theme.Spectrum()
+	withTheme(t, th)
 	base := t.TempDir()
-	if err := os.WriteFile(filepath.Join(base, "a.txt"), []byte("old\n"), 0o644); err != nil {
+	old := "var value = 1 // " + strings.Repeat("长", 50) + "\n" +
+		strings.Repeat("// context\n", 5) + "// end of file\n"
+	if err := os.WriteFile(filepath.Join(base, "a.go"), []byte(old), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
@@ -144,7 +147,7 @@ func TestTranscriptViewerFollowsResizeWithoutKeys(t *testing.T) {
 	src, notify := newResizeAwareSrc(t, 80, 24)
 	tr := newTranscript(scr.writer(), 2, 21)
 	tv := newToolView(tr, src.Width, base)
-	write := map[string]any{"path": "a.txt", "content": "new\n"}
+	write := map[string]any{"path": "a.go", "content": strings.Replace(old, " = 1", " = 2", 1)}
 	tv.Start("write_file", write)
 	tv.Finish("write_file", write, "已写入", false, time.Millisecond)
 	grep := map[string]any{"pattern": "x"}
@@ -199,16 +202,41 @@ func TestTranscriptViewerFollowsResizeWithoutKeys(t *testing.T) {
 	// 嵌套的全屏 diff:↑ 回到 write_file 块再按 d。
 	src.dispatch([]inputEvent{{Kind: evUp}})
 	src.dispatch([]inputEvent{{Kind: evEcho, Text: "d"}})
+	keyword := th.HighlightSyntax("var", "go")
+	checkDiff := func(s string, expanded bool) {
+		t.Helper()
+		// #97:从原始帧验证词法色,并确认改窗和 z 切换后仍按文件语言着色。
+		raw := s[strings.LastIndex(s, "\x1b[H\x1b[2J"):]
+		frame := lastFrame(s)
+		if !strings.Contains(raw, keyword) || !strings.Contains(frame, "+var value = 2") {
+			t.Fatalf("全屏 diff 应给 Go 关键字着色, got %q", raw)
+		}
+		if strings.Contains(frame, "// end of file") != expanded {
+			t.Fatalf("全文末行可见性应跟随 z, got %q", frame)
+		}
+	}
 	s = waitUntil(t, "d 应打开全屏 diff", out, func(s string) bool {
 		return fits(s, 80, 24) && strings.Contains(lastFrame(s), diffTitle)
 	})
-	resizeTo(src, notify, 60, 20)
-	s = waitUntil(t, "diff 开着时缩窗没有重画", out, func(s string) bool {
-		return fits(s, 60, 20) && strings.Contains(lastFrame(s), diffTitle)
+	checkDiff(s, false)
+	src.dispatch([]inputEvent{{Kind: evEcho, Text: "z"}})
+	s = waitUntil(t, "z 应展开全文", out, func(s string) bool {
+		return fits(s, 80, 24) && strings.Contains(lastFrame(s), "diff 全文")
 	})
+	checkDiff(s, true)
+	resizeTo(src, notify, 44, 18)
+	s = waitUntil(t, "diff 开着时缩窗没有重画", out, func(s string) bool {
+		return fits(s, 44, 18) && strings.Contains(lastFrame(s), "diff 全文")
+	})
+	checkDiff(s, true)
 	if !strings.Contains(lastFrame(s), "q/Esc/⏎ 退出") {
 		t.Fatalf("diff 缩窗后键位行应仍在屏幕内, got %q", lastFrame(s))
 	}
+	src.dispatch([]inputEvent{{Kind: evEcho, Text: "z"}})
+	s = waitUntil(t, "窄屏下 z 应恢复折叠", out, func(s string) bool {
+		return fits(s, 44, 18) && strings.Contains(lastFrame(s), diffTitle)
+	})
+	checkDiff(s, false)
 	resizeTo(src, notify, 80, 24)
 	waitUntil(t, "diff 开着时恢复尺寸没有重画", out, func(s string) bool {
 		return fits(s, 80, 24) && strings.Contains(lastFrame(s), diffTitle)
@@ -294,7 +322,7 @@ func TestDiffViewerFromModalLeavesResizeForRepl(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		runDiffViewer(scr, src, "old\n", "new\n")
+		runDiffViewer(scr, src, "old\n", "new\n", "a.txt")
 	}()
 	defer src.EndOverlay()
 	out := func() string {

@@ -40,6 +40,13 @@ type viewTab struct {
 // renderViewer 渲染一屏:tab 栏(激活反色)+ 内容窗口(按 offset 滚动)+
 // 底部键位行。width/height 是可用画布;内容行超窗截断,滚动由调用方算。
 func renderViewer(tabs []viewTab, active, offset, width, height int) string {
+	return renderViewerWithTheme(currentViewerTheme(), tabs, active, offset, width, height)
+}
+
+// currentViewerTheme 在宿主边界快照遗留主题,让 diff 外框和内容共享同一份值(#97)。
+func currentViewerTheme() theme.Theme { return statusTheme }
+
+func renderViewerWithTheme(th theme.Theme, tabs []viewTab, active, offset, width, height int) string {
 	if width < 20 {
 		width = 20
 	}
@@ -47,13 +54,13 @@ func renderViewer(tabs []viewTab, active, offset, width, height int) string {
 		height = 6
 	}
 	base := lipgloss.NewStyle()
-	dim := base.Foreground(lipgloss.Color(statusTheme.Colors.Dim))
-	faint := base.Foreground(lipgloss.Color(statusTheme.Colors.Faint))
+	dim := base.Foreground(lipgloss.Color(th.Colors.Dim))
+	faint := base.Foreground(lipgloss.Color(th.Colors.Faint))
 
 	// v2:激活 tab 在反色之上叠 Accent 前景(plain 空色,字节不变)。
 	activeTab := lipgloss.NewStyle().Reverse(true)
-	if statusTheme.Colors.Accent != "" {
-		activeTab = activeTab.Foreground(lipgloss.Color(statusTheme.Colors.Accent))
+	if th.Colors.Accent != "" {
+		activeTab = activeTab.Foreground(lipgloss.Color(th.Colors.Accent))
 	}
 	var bar []string
 	for i, t := range tabs {
@@ -90,8 +97,8 @@ func renderViewer(tabs []viewTab, active, offset, width, height int) string {
 	}
 	// v2 键位图例:按键用主题键位色,说明文字仍是暗级;plain 空色 → 原文本。
 	keycap := lipgloss.NewStyle()
-	if statusTheme.MenuKeycapColor != "" {
-		keycap = keycap.Foreground(lipgloss.Color(statusTheme.MenuKeycapColor))
+	if th.MenuKeycapColor != "" {
+		keycap = keycap.Foreground(lipgloss.Color(th.MenuKeycapColor))
 	}
 	legend := keycap.Render("←→") + faint.Render(" 切换 · ") +
 		keycap.Render("↑↓") + faint.Render(" 滚动 · ") +

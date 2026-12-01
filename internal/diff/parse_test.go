@@ -49,3 +49,63 @@ func TestParseAll(t *testing.T) {
 		t.Fatalf("末行上下文行号不对: %+v", last)
 	}
 }
+
+// #97:统计覆盖显示上限之外的 hunk,也区分相同字节、仅换行改变和超限。
+func TestParseWithStats(t *testing.T) {
+	gap := strings.Repeat("context\n", 12)
+	old := "a\n" + gap + "b\n"
+	next := "A\n" + gap + "B\n"
+	longOld := strings.Repeat("x\n", 70) + gap + "last old\n"
+	longNew := strings.Repeat("y\n", 70) + gap + "last new\nanother\n"
+	rowLimit := strings.Repeat("x\n", 4001)
+	matrixLimitOld := strings.Repeat("x\n", 2000)
+	matrixLimitNew := strings.Repeat("y\n", 2000)
+	// #97:两侧总行数恰在上限时,矩阵上限相同,先钉住可比较的边界。
+	for _, tc := range []struct {
+		name, old, new string
+		want           Stats
+		summary        string
+		hunks          int
+		last           string
+	}{
+		{name: "distant hunks", old: old, new: next, want: Stats{true, 2, 2, true}, hunks: 2, last: "b"},
+		{name: "truncated multiple hunks", old: longOld, new: longNew, want: Stats{true, 72, 71, true}, hunks: 1, last: "…"},
+		{name: "new file", new: "new\nline\n", want: Stats{true, 2, 0, true}, hunks: 1, last: "line"},
+		{name: "empty file", old: "old\n", want: Stats{true, 0, 1, true}, hunks: 1, last: "old"},
+		{name: "identical", old: "same\n", new: "same\n", want: Stats{CountsKnown: true}},
+		{name: "identical over budget", old: rowLimit, new: rowLimit, want: Stats{CountsKnown: true}},
+		{name: "add final LF", old: "line", new: "line\n", want: Stats{Changed: true, CountsKnown: true}, summary: "(已修改：1 行 → 1 行)"},
+		{name: "remove final LF", old: "line\n", new: "line", want: Stats{Changed: true, CountsKnown: true}, summary: "(已修改：1 行 → 1 行)"},
+		{name: "line budget", new: rowLimit, want: Stats{Changed: true}, summary: "(已修改：0 行 → 4001 行)"},
+		{name: "matrix budget boundary", old: matrixLimitOld, new: matrixLimitNew,
+			want: Stats{true, 2000, 2000, true}, hunks: 1, last: "…"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lines, got := ParseWithStats(tc.old, tc.new)
+			if got != tc.want {
+				t.Fatalf("stats = %+v, want %+v", got, tc.want)
+			}
+			if !tc.want.Changed {
+				if len(lines) != 0 {
+					t.Fatalf("identical input yielded diff: %+v", lines)
+				}
+				return
+			}
+			if tc.summary != "" {
+				if len(lines) != 1 || lines[0] != (Line{Kind: '~', Text: tc.summary}) {
+					t.Fatalf("summary = %+v, want %q", lines, tc.summary)
+				}
+				return
+			}
+			hunks := 0
+			for _, line := range lines {
+				if line.Kind == '@' {
+					hunks++
+				}
+			}
+			if hunks != tc.hunks || lines[len(lines)-1].Text != tc.last {
+				t.Fatalf("hunks = %d, want %d; last line = %+v, want %q", hunks, tc.hunks, lines[len(lines)-1], tc.last)
+			}
+		})
+	}
+}

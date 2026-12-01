@@ -5,12 +5,10 @@
 // 只在 alt-screen + 非 plain 主题启用;line-mode / plain / 非 TTY 继续走
 // replChrome.ToolCalled 的历史「完成后打印一行」路径,字节不变。
 // 行的算法住在 internal/tui/toolcard(组件只算行,#88);这里只剩状态机、
-// transcript 块推送与文件快照,构行一律经 cardConfig 适配器交给组件。
+// transcript 块推送,文件快照和 diff 组装见 toolview_diff.go(#97)。
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -23,7 +21,6 @@ const (
 	// 用它封顶命令输出。工具卡明细的上限随实现迁进了组件(#88,toolcard 的
 	// detailMaxLines),两处同值只是沿革,互不引用。
 	toolDetailMaxLines = 30
-	toolSnapshotMax    = 2 << 20
 
 	// #65:查看器要回看本轮所有工具,不能只留 cur。历史按块 ID 存,
 	// 但会话可以很长:条数与字节都设上限,淘汰最旧的明细。
@@ -325,24 +322,14 @@ func (tv *toolView) Finish(name string, input map[string]any, preview string, is
 	denied := tv.cur.Denied || isDenial(preview) // 未执行:拒绝必须显示失败态,不能伪装成功
 	failed := isErr || denied || commandFailed(name, preview)
 	tv.cur.IsErr, tv.cur.Denied = failed, denied
-	if failed {
-		tv.cur.Diff.New = tv.cur.Diff.Old // 失败/拒绝:文件没变,别给出会误导的 diff
-		if denied && strings.HasPrefix(preview, "用户拒绝") {
-			tv.cur.Output = "" // 拒绝说明已在行内,展开没有更多信息
-		}
-	} else {
-		tv.captureNewLocked(tv.cur)
+	if denied && strings.HasPrefix(preview, "用户拒绝") {
+		tv.cur.Output = "" // 拒绝说明已在行内,展开没有更多信息
 	}
 	// #65:明细在完成这一刻定稿(编辑的快照就是当时那份),历史与 Ctrl-O
 	// 共用同一份;只有真的有明细才挂箭头/进历史。即使布局不在也要记账,
 	// 之后回看才不会少一条。
 	cfg := cardConfig()
-	// diff 行由宿主在完成时预渲染一次(#88):渲染器属查看器面,本刀不碰;
-	// 此后 Toggle / 折叠 / 重画 / ToolBlocks 都用这份结果,不再调 renderDiff。
-	// 完成后两侧文本不再变(主题热切会整个清掉历史),与原先每次现算等价。
-	if tv.cur.diffReady() && !tv.cur.IsErr {
-		tv.cur.Diff.Lines = renderDiff(tv.cur.Diff.Old, tv.cur.Diff.New, false, false, tv.cur.Diff.Path)
-	}
+	tv.finishDiffLocked(tv.cur, cfg.Theme)
 	details := toolcard.Details(cfg, tv.cur.State)
 	base := toolcard.DoneLine(cfg, tv.cur.State)
 	tv.rememberLocked(tv.cur, base, details)
@@ -402,74 +389,6 @@ func (tv *toolView) collapseLocked() {
 	tv.trans.repaint(tv.termWidth())
 }
 
-// snapshot 执行前读旧文件(write/edit)。ok 表示内容可信:
-// 文件不存在按空文件处理(新建),空文件读回 "" 也可信;超过上限或
-// 读失败则 ok=false——调用方不得把 "" 当成空文件做 diff。
-func (tv *toolView) snapshot(input map[string]any) (string, bool) {
-	path := inputPath(input)
-	if path == "" {
-		return "", false
-	}
-	abs := path
-	if !filepath.IsAbs(abs) {
-		abs = filepath.Join(tv.base, path)
-	}
-	info, err := os.Stat(abs)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", true // 新建文件:旧内容确为空
-		}
-		return "", false
-	}
-	if info.Size() > toolSnapshotMax {
-		return "", false // 大文件不采样:没有可信旧内容,也就没有 diff
-	}
-	data, err := os.ReadFile(abs)
-	if err != nil {
-		return "", false
-	}
-	return string(data), true
-}
-
-// captureNewLocked 取执行后的内容:write 用入参,edit 读回文件(读不到
-// 就在旧内容上按 old/new 推演,保证模态/展开仍有预览)。
-// 旧快照不可信时直接放弃:不读回可能很大的整文件,也不伪造 diff。
-func (tv *toolView) captureNewLocked(cur *liveTool) {
-	if !cur.Diff.OldKnown {
-		cur.Diff.New, cur.Diff.NewKnown = "", false
-		return
-	}
-	switch cur.Name {
-	case "write_file":
-		cur.Diff.New, _ = cur.Input["content"].(string)
-		cur.Diff.NewKnown = true
-	case "edit_file":
-		path := inputPath(cur.Input)
-		if path != "" {
-			abs := path
-			if !filepath.IsAbs(abs) {
-				abs = filepath.Join(tv.base, path)
-			}
-			if data, err := os.ReadFile(abs); err == nil {
-				cur.Diff.New = string(data)
-				cur.Diff.NewKnown = true
-				return
-			}
-		}
-		old, _ := cur.Input["old_string"].(string)
-		newText, _ := cur.Input["new_string"].(string)
-		replaceAll, _ := cur.Input["replace_all"].(bool)
-		count := 1
-		if replaceAll {
-			count = -1
-		}
-		if old != "" {
-			cur.Diff.New = strings.Replace(cur.Diff.Old, old, newText, count)
-			cur.Diff.NewKnown = true
-		}
-	}
-}
-
 func (tv *toolView) termWidth() int {
 	w := 80
 	if tv.width != nil {
@@ -478,11 +397,4 @@ func (tv *toolView) termWidth() int {
 		}
 	}
 	return w - 1 // 与输入框同口径:留一列防 pending-wrap
-}
-
-// inputPath 取 write/edit 入参里的文件路径:宿主的文件快照(snapshot /
-// captureNewLocked)与历史记录按它读盘,组件不碰。
-func inputPath(input map[string]any) string {
-	p, _ := input["path"].(string)
-	return p
 }
