@@ -45,10 +45,10 @@ func (h *commandHooks) Started(jobID int, _ string) {
 	defer h.mu.Unlock()
 	h.tv.mu.Lock()
 	defer h.tv.mu.Unlock()
-	if h.tv.cur != nil && h.tv.cur.duration == 0 {
+	if h.tv.cur != nil && h.tv.cur.Duration == 0 {
 		h.binds[jobID] = &commandBind{
-			block: h.tv.cur.id, name: h.tv.cur.name,
-			input: h.tv.cur.input, started: time.Now(),
+			block: h.tv.cur.id, name: h.tv.cur.Name,
+			input: h.tv.cur.Input, started: time.Now(),
 		}
 	}
 }

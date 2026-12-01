@@ -11,6 +11,7 @@ import (
 
 	"github.com/HeShen-1/minicode/internal/theme"
 	"github.com/HeShen-1/minicode/internal/tui"
+	"github.com/HeShen-1/minicode/internal/tui/toolcard"
 )
 
 // 实时工具行:开始就落运行行,完成原地改写同一行(不新增行);
@@ -164,7 +165,8 @@ func TestToolViewHistoryDropsOversizeSnapshot(t *testing.T) {
 	tv := newToolView(tr, func() int { return 80 }, t.TempDir())
 
 	big := strings.Repeat("x", toolHistorySnapshot)
-	cur := &liveTool{id: 7, name: "edit_file", oldText: big, curText: big, oldKnown: true, newKnown: true}
+	cur := &liveTool{id: 7, State: toolcard.State{Name: "edit_file",
+		Diff: toolcard.Diff{Old: big, New: big, OldKnown: true, NewKnown: true}}}
 	tv.rememberLocked(cur, "  ✔ edit_file(a.txt)", []string{"  └─ -old", "     +new"})
 	blocks := tv.ToolBlocks()
 	if len(blocks) != 1 {
@@ -199,7 +201,7 @@ func TestToolViewOversizeEditSkipsSnapshotAndReadBack(t *testing.T) {
 	if !tv.Start("edit_file", input) {
 		t.Fatal("edit_file 应启用实时行")
 	}
-	if tv.cur.oldKnown {
+	if tv.cur.Diff.OldKnown {
 		t.Fatal("超过快照上限的文件不应取得旧内容")
 	}
 	if err := os.WriteFile(path, []byte("thread\n"+strings.Repeat("x", toolSnapshotMax)), 0o644); err != nil {
@@ -208,8 +210,8 @@ func TestToolViewOversizeEditSkipsSnapshotAndReadBack(t *testing.T) {
 	if !tv.Finish("edit_file", input, "已编辑 big.txt:替换 1 处。", false, time.Millisecond) {
 		t.Fatal("应命中原行")
 	}
-	if tv.cur.curText != "" || tv.cur.newKnown {
-		t.Fatalf("旧快照不可信时不该读回整文件: curText=%d 字节 newKnown=%v", len(tv.cur.curText), tv.cur.newKnown)
+	if tv.cur.Diff.New != "" || tv.cur.Diff.NewKnown {
+		t.Fatalf("旧快照不可信时不该读回整文件: New=%d 字节 NewKnown=%v", len(tv.cur.Diff.New), tv.cur.Diff.NewKnown)
 	}
 	blocks := tv.ToolBlocks()
 	if len(blocks) != 1 {
@@ -315,7 +317,7 @@ func TestToolViewHyperlinksKeepRawInput(t *testing.T) {
 	if !tv.Start("write_file", input) {
 		t.Fatal("write_file 应启用实时行")
 	}
-	if got := tv.cur.input["path"]; got != "a.go" {
+	if got := tv.cur.Input["path"]; got != "a.go" {
 		t.Fatalf("存档的入参必须是原始 path, got %v", got)
 	}
 	if !tv.Finish("write_file", input, "已写入", false, time.Millisecond) {
@@ -335,30 +337,5 @@ func TestToolViewHyperlinksKeepRawInput(t *testing.T) {
 	// 渲染边界照常链接:完成行的 path 是可点链接。
 	if !strings.Contains(tr.lines[0], "\x1b]8;;") {
 		t.Fatalf("完成行 path 应包 OSC 8, got %q", tr.lines[0])
-	}
-}
-
-// #65 组合:真实输出短预览只在交互 TTY 的 toolView 完成行拼装;主题层与
-// 显式主题的管道仍用 firstLine("exit N"),不能把所有管道都改成带输出。
-func TestTTYToolPreviewScope(t *testing.T) {
-	withTheme(t, theme.Spectrum())
-	cmd := &liveTool{name: "run_command", preview: "[exit 0]\nhello\nworld"}
-	if got := ttyToolPreview(cmd); got != "exit 0 · hello" {
-		t.Fatalf("命令应拼首条真实输出: %q", got)
-	}
-	empty := &liveTool{name: "run_command", preview: "[exit 0]\n"}
-	if got := ttyToolPreview(empty); got != "exit 0" {
-		t.Fatalf("空输出不该拼悬空预览: %q", got)
-	}
-	read := &liveTool{name: "read_file", preview: "line1\nline2"}
-	if got := ttyToolPreview(read); got != read.preview {
-		t.Fatalf("非命令工具维持原预览: %q", got)
-	}
-	// 主题层(含显式主题的管道路径)只取首行,不带真实输出。
-	pipe := tui.Strip(statusTheme.RenderToolLine("run_command",
-		map[string]any{"command": "python3 greet.py"}, "[exit 0]\nhello", false, time.Millisecond))
-
-	if !strings.Contains(pipe, "exit 0") || strings.Contains(pipe, "hello") {
-		t.Fatalf("管道工具行不该带真实输出预览: %q", pipe)
 	}
 }

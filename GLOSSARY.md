@@ -27,3 +27,11 @@ _Avoid_: statusState、状态行状态
 **档位(Mode)**:
 权限档位:default / work / plan / yolo,决定工具调用是否逐条询问。
 _Avoid_: 模式、permission level
+
+**工具卡(Tool card)**:
+一次工具调用在对话流里的展示单元:一行标题,加可展开的**明细**。等待确认、运行中、完成、失败、未执行是同一张卡的状态。
+_Avoid_: 工具行(泛指整个单元时)、工具块
+
+**明细(Details)**:
+工具卡标题行下面可展开的内容:write / edit 的 diff,或其他工具的完整输出。
+_Avoid_: 详情、展开内容、输出块

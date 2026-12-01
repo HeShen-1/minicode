@@ -4,6 +4,8 @@
 // Ctrl-O 展开/收起最近一次工具的输出,write/edit 显示统一 diff。
 // 只在 alt-screen + 非 plain 主题启用;line-mode / plain / 非 TTY 继续走
 // replChrome.ToolCalled 的历史「完成后打印一行」路径,字节不变。
+// 行的算法住在 internal/tui/toolcard(组件只算行,#88);这里只剩状态机、
+// transcript 块推送与文件快照,构行一律经 cardConfig 适配器交给组件。
 package main
 
 import (
@@ -13,14 +15,14 @@ import (
 	"sync"
 	"time"
 
-	"charm.land/lipgloss/v2"
-
 	"github.com/HeShen-1/minicode/internal/textcut"
-	"github.com/HeShen-1/minicode/internal/tui"
+	"github.com/HeShen-1/minicode/internal/tui/toolcard"
 )
 
 const (
-	toolDetailMaxLines = 30 // 展开明细上限:再长就截断,不让一次工具刷满屏
+	// toolDetailMaxLines 与 toolcard 的明细上限同值:实现随明细迁进组件
+	// (#88),宿主侧只剩既有测试按同一口径断言截断。
+	toolDetailMaxLines = 30
 	toolSnapshotMax    = 2 << 20
 
 	// #65:查看器要回看本轮所有工具,不能只留 cur。历史按块 ID 存,
@@ -31,7 +33,7 @@ const (
 	toolHistoryLineMax  = 4096      // 单条明细行上限,防一行 minified 内容撑爆预算
 )
 
-// toolView 持有最近一次工具行;读循环的 Ctrl-O 与 agent goroutine 的
+// toolView 持有最近一次工具行;读循环的 CTRL-O 与 agent goroutine 的
 // 开始/完成回调都经同一把锁改 transcript。
 type toolView struct {
 	trans *transcript
@@ -48,68 +50,30 @@ type toolView struct {
 	histBytes int
 }
 
-// liveTool 是一次工具执行的展示态:id 是块 ID(行号会随折行漂移,#34);
+// liveTool 是一次工具执行的展示态:展示事实(toolcard.State)只在组件包定义
+// 一次、由这里持有和改写(#88);id 是块 ID(行号会随折行漂移,#34);
 // detailIDs 是 Ctrl-O 展开的明细块,收起时按 ID 删,不碰绝对行号。
 type liveTool struct {
+	toolcard.State
 	id        blockID
 	detailIDs []blockID
-	name      string
-	input     map[string]any
-	preview   string
-	output    string
-	isErr     bool
-	duration  time.Duration // 0 = 运行中
-	expanded  bool
 
 	// #65:真实执行生命周期(权限问询/拒绝/耗时只算执行)。
-	awaiting  bool          // 停在权限问询上(等人授权,尚未执行)
 	awaitTool string        // 挂起的问询属于哪个工具(子代理冒泡上来的不是 task)
 	trans     *transcript   // 这条工具行所在的 transcript(布局不在时收口,据此撤块)
-	denied    bool          // 未执行(人工拒绝 / 权限规则拒绝)
 	waited    time.Duration // 等用户授权的累计时长(不计入耗时)
 	waitStart time.Time     // 本次问询挂起的时刻
-
-	// write/edit 的两侧快照。
-	oldText  string // 执行前快照,diff 的左侧
-	curText  string // 执行后内容,diff 的右侧
-	oldKnown bool   // 执行前快照可信(空文件/新建也算);false = 超限或读失败
-	newKnown bool   // 执行后内容可信(读回或由入参推演);false = 未取得
 }
 
 // diffReady 报告 write/edit 的两侧快照都可信,可以给出真实 diff。
 // 超过 toolSnapshotMax 的文件不会采样旧内容,此时绝不能把 "" 当成
 // 空文件——否则一次改一行会被渲染成整文件新增(#65 复核)。
 func (t *liveTool) diffReady() bool {
-	return t != nil && t.oldKnown && t.newKnown
+	return t != nil && t.Diff.OldKnown && t.Diff.NewKnown
 }
 
 func newToolView(trans *transcript, width func() int, base string) *toolView {
 	return &toolView{trans: trans, width: width, base: base, tasks: newTaskProgressView(true)}
-}
-
-// ttyToolPreview 只给交互 TTY 的完成行用(#65 组合):run_command 的结果首行
-// "[exit N]" 只是状态,真实输出在后面。把第一条非空输出行接到状态后面,
-// 让完成行自带电脑实际说的话,而不是模型转述;空输出/拒绝文案原样。
-// 只在 toolView(alt-screen + 非 plain + TTY)的渲染边界调用——主题层的
-// prettyTool 保持 firstLine 口径,显式主题的管道文本逐字节不变。
-func ttyToolPreview(cur *liveTool) string {
-	if cur == nil || cur.name != "run_command" {
-		if cur == nil {
-			return ""
-		}
-		return cur.preview
-	}
-	head, tail, ok := strings.Cut(cur.preview, "\n")
-	if !ok {
-		return cur.preview
-	}
-	head = strings.Trim(head, "[]")
-	for _, line := range strings.Split(tail, "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			return head + " · " + line
-		}
-	}
-	return head
 }
 
 // SetTaskProgress 设置 [ui].task_progress(#49):false → 不写实时明细。
@@ -213,13 +177,13 @@ func (tv *toolView) ToolBlocks() []toolBlockInfo {
 	}
 	// 布局在问询期间被摘掉时 Finish 不写屏,但状态仍记在 cur 上;布局回来后
 	// 这行若仍在 transcript 里且没进历史,补一条给它(与 Ctrl-O 历史语义一致)。
-	if tv.cur != nil && tv.cur.duration != 0 && !seen[tv.cur.id] &&
+	if tv.cur != nil && tv.cur.Duration != 0 && !seen[tv.cur.id] &&
 		tv.trans != nil && tv.trans.has(tv.cur.id) {
-		details := tv.detailsLocked(tv.cur)
+		details := toolcard.Details(cardConfig(), tv.cur.State)
 		if len(details) > 0 { // 空输出/拒绝没有可展开明细,不凭工具行本身造一条
 			out = append(out, toolBlockInfo{
-				ID: tv.cur.id, Name: tv.cur.name, Details: details,
-				OldText: tv.cur.oldText, NewText: tv.cur.curText,
+				ID: tv.cur.id, Name: tv.cur.Name, Details: details,
+				OldText: tv.cur.Diff.Old, NewText: tv.cur.Diff.New,
 			})
 		}
 	}
@@ -284,11 +248,13 @@ func (tv *toolView) PendingLine() string {
 	if !tv.enabledLocked() || tv.cur == nil {
 		return ""
 	}
-	return tv.renderLocked(tv.cur)
+	return toolcard.Title(cardConfig(), tv.cur.State)
 }
 
+// 卡片关闭的判定(布局未挂、plain 主题)不动,只是改经适配器读主题——
+// 本文件不直接读全局(#88)。
 func (tv *toolView) enabledLocked() bool {
-	return tv.trans != nil && statusTheme.Name != "plain"
+	return tv.trans != nil && cardConfig().Theme.Name != "plain"
 }
 
 // Start 工具开始:收起上一块展开、落一条运行行,缓存 write/edit 旧内容。
@@ -300,16 +266,20 @@ func (tv *toolView) Start(name string, input map[string]any) bool {
 		return false
 	}
 	tv.collapseLocked()
-	// 渲染边界才做 OSC 8 链接化:存进 cur.input 的必须是原始 map(snapshot 的
+	// 渲染边界才做 OSC 8 链接化:存进 cur.Input 的必须是原始 map(snapshot 的
 	// os.Stat、Finish 的 diff 复读都依赖它,转义序列进了数据链 diff 全错)。
-	line := statusTheme.RenderToolRunning(name, linkToolInput(input))
+	line := toolcard.Title(cardConfig(), toolcard.State{Name: name, Input: input})
 	id := tv.trans.addLine(line, tv.termWidth())
 	old := ""
 	oldKnown := false
 	if name == "write_file" || name == "edit_file" {
 		old, oldKnown = tv.snapshot(input)
 	}
-	tv.cur = &liveTool{id: id, name: name, input: input, oldText: old, oldKnown: oldKnown, trans: tv.trans}
+	tv.cur = &liveTool{
+		State: toolcard.State{Name: name, Input: input,
+			Diff: toolcard.Diff{Old: old, OldKnown: oldKnown, Path: inputPath(input)}},
+		id: id, trans: tv.trans,
+	}
 	return true
 }
 
@@ -321,7 +291,7 @@ func (tv *toolView) isRunningBlock(id blockID) bool {
 	}
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
-	return tv.cur != nil && tv.cur.id == id && tv.cur.duration == 0
+	return tv.cur != nil && tv.cur.id == id && tv.cur.Duration == 0
 }
 
 // StreamAt 流式改写一条运行中的工具行(#48):显示层回调按块 ID 就地更新,
@@ -335,9 +305,7 @@ func (tv *toolView) StreamAt(id blockID, name string, input map[string]any, chun
 	if !tv.enabledLocked() {
 		return
 	}
-	line := statusTheme.RenderToolLine(name, linkToolInput(input), chunk, false, 0)
-	line = strings.TrimRight(line, " ·") // 运行行没有耗时,收掉悬空分隔符
-	tv.trans.updateBlock(id, line, tv.termWidth())
+	tv.trans.updateBlock(id, toolcard.StreamingTitle(cardConfig(), name, input, chunk), tv.termWidth())
 }
 
 // FinishBackground 后台任务完成时在它自己的块上收口(#48):exit 码入行,
@@ -351,12 +319,7 @@ func (tv *toolView) FinishBackground(id blockID, name string, input map[string]a
 	if !tv.enabledLocked() {
 		return
 	}
-	d := time.Duration(1) // formatDuration(0) 为空;给 1ns 让完成字形与 "<1ms" 出现
-	if elapsed > 0 {
-		d = elapsed
-	}
-	line := statusTheme.RenderToolLine(name, linkToolInput(input), text, exitCode != 0, d)
-	tv.trans.updateBlock(id, line, tv.termWidth())
+	tv.trans.updateBlock(id, toolcard.BackgroundTitle(cardConfig(), name, input, text, exitCode != 0, elapsed), tv.termWidth())
 }
 
 // Output 完整工具输出(agent 在 ToolCalled 前喂进来):展开时用全文,
@@ -367,8 +330,8 @@ func (tv *toolView) Output(name string, output string) {
 	if !tv.enabledLocked() {
 		return
 	}
-	if tv.cur != nil && tv.cur.name == name {
-		tv.cur.output = output
+	if tv.cur != nil && tv.cur.Name == name {
+		tv.cur.Output = output
 	}
 }
 
@@ -377,7 +340,7 @@ func (tv *toolView) Output(name string, output string) {
 func (tv *toolView) Finish(name string, input map[string]any, preview string, isErr bool, duration time.Duration) bool {
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
-	if tv.cur == nil || tv.cur.name != name || tv.cur.duration != 0 {
+	if tv.cur == nil || tv.cur.Name != name || tv.cur.Duration != 0 {
 		return false
 	}
 	// #65:耗时只算真正执行的时间——等用户授权的那段不是工具在跑。
@@ -387,15 +350,15 @@ func (tv *toolView) Finish(name string, input map[string]any, preview string, is
 	// 完成即终结任何挂起的问询状态:并发下 PermissionAsked 可能落在
 	// PermissionResolved 之后、Finish 之前,不在这里清掉就会永远停在
 	// 「等待确认」(#65 并发不变量)。
-	tv.cur.awaiting, tv.cur.waitStart = false, time.Time{}
-	tv.cur.preview, tv.cur.duration = preview, duration
-	denied := tv.cur.denied || isDenial(preview) // 未执行:拒绝必须显示失败态,不能伪装成功
+	tv.cur.Awaiting, tv.cur.waitStart = false, time.Time{}
+	tv.cur.Preview, tv.cur.Duration = preview, duration
+	denied := tv.cur.Denied || isDenial(preview) // 未执行:拒绝必须显示失败态,不能伪装成功
 	failed := isErr || denied || commandFailed(name, preview)
-	tv.cur.isErr, tv.cur.denied = failed, denied
+	tv.cur.IsErr, tv.cur.Denied = failed, denied
 	if failed {
-		tv.cur.curText = tv.cur.oldText // 失败/拒绝:文件没变,别给出会误导的 diff
+		tv.cur.Diff.New = tv.cur.Diff.Old // 失败/拒绝:文件没变,别给出会误导的 diff
 		if denied && strings.HasPrefix(preview, "用户拒绝") {
-			tv.cur.output = "" // 拒绝说明已在行内,展开没有更多信息
+			tv.cur.Output = "" // 拒绝说明已在行内,展开没有更多信息
 		}
 	} else {
 		tv.captureNewLocked(tv.cur)
@@ -403,8 +366,15 @@ func (tv *toolView) Finish(name string, input map[string]any, preview string, is
 	// #65:明细在完成这一刻定稿(编辑的快照就是当时那份),历史与 Ctrl-O
 	// 共用同一份;只有真的有明细才挂箭头/进历史。即使布局不在也要记账,
 	// 之后回看才不会少一条。
-	details := tv.detailsLocked(tv.cur)
-	base := statusTheme.RenderToolLine(tv.cur.name, linkToolInput(tv.cur.input), linkifyPaths(ttyToolPreview(tv.cur)), tv.cur.isErr, tv.cur.duration) // #46
+	cfg := cardConfig()
+	// diff 行由宿主在完成时预渲染一次(#88):渲染器属查看器面,本刀不碰;
+	// 此后 Toggle / 折叠 / 重画 / ToolBlocks 都用这份结果,不再调 renderDiff。
+	// 完成后两侧文本不再变(主题热切会整个清掉历史),与原先每次现算等价。
+	if tv.cur.diffReady() && !tv.cur.IsErr {
+		tv.cur.Diff.Lines = renderDiff(tv.cur.Diff.Old, tv.cur.Diff.New, false, false, tv.cur.Diff.Path)
+	}
+	details := toolcard.Details(cfg, tv.cur.State)
+	base := toolcard.DoneLine(cfg, tv.cur.State)
 	tv.rememberLocked(tv.cur, base, details)
 	if !tv.enabledLocked() {
 		// 固定布局不在(比如授权期间缩到 line-mode):完成态已记在 cur/history,
@@ -415,9 +385,9 @@ func (tv *toolView) Finish(name string, input map[string]any, preview string, is
 		}
 		return false
 	}
-	// 完成行统一走 renderLocked:生命周期态(等待/拒绝/未执行)由它选字形与
+	// 完成行统一走组件的 Title:生命周期态(等待/拒绝/未执行)由它选字形与
 	// 配色,避免把「拒绝」按完成态画成带耗时的成功行(#65 状态支)。
-	tv.trans.updateBlock(tv.cur.id, tv.renderLocked(tv.cur), tv.termWidth())
+	tv.trans.updateBlock(tv.cur.id, toolcard.Title(cfg, tv.cur.State), tv.termWidth())
 	return true
 }
 
@@ -431,14 +401,14 @@ func (tv *toolView) rememberLocked(cur *liveTool, base string, details []string)
 	details = trimHistoryLines(details)
 	// 只有两侧快照都可信才保存 diff 原文;超预算/未采样时如实降级,
 	// 不能让查看器把「未取得旧内容」误读成空文件(#65 复核)。
-	ready := cur.diffReady() && !cur.isErr
+	ready := cur.diffReady() && !cur.IsErr
 	oldText, newText := "", ""
 	if ready {
-		oldText, newText = cur.oldText, cur.curText
+		oldText, newText = cur.Diff.Old, cur.Diff.New
 	}
 	diffAvailable := ready && len(oldText)+len(newText) <= toolHistorySnapshot
 	diffNote := ""
-	if (cur.name == "write_file" || cur.name == "edit_file") && !cur.isErr && !diffAvailable {
+	if (cur.Name == "write_file" || cur.Name == "edit_file") && !cur.IsErr && !diffAvailable {
 		if !ready {
 			diffNote = "仅预览,无完整 diff(编辑前快照不可用)"
 		} else {
@@ -449,8 +419,8 @@ func (tv *toolView) rememberLocked(cur *liveTool, base string, details []string)
 		oldText, newText = "", ""
 	}
 	info := toolBlockInfo{
-		ID: cur.id, Name: cur.name, Details: details,
-		OldText: oldText, NewText: newText, Path: inputPath(cur.input), base: base,
+		ID: cur.id, Name: cur.Name, Details: details,
+		OldText: oldText, NewText: newText, Path: inputPath(cur.Input), base: base,
 		DiffAvailable: diffAvailable, DiffNote: diffNote,
 	}
 	info.size = len(base) + len(info.Path) + len(oldText) + len(newText) + len(diffNote)
@@ -503,22 +473,23 @@ func (tv *toolView) Toggle() {
 		return
 	}
 	cur := tv.cur
-	if cur == nil || cur.duration == 0 || !tv.trans.has(cur.id) { // 运行中/不存在:没东西可展开
+	if cur == nil || cur.Duration == 0 || !tv.trans.has(cur.id) { // 运行中/不存在:没东西可展开
 		return
 	}
 	width := tv.termWidth()
-	if cur.expanded {
+	cfg := cardConfig()
+	if cur.Expanded {
 		tv.trans.removeBlocks(cur.detailIDs)
-		cur.expanded, cur.detailIDs = false, nil
+		cur.Expanded, cur.detailIDs = false, nil
 	} else {
-		lines := tv.detailsLocked(cur)
+		lines := toolcard.Details(cfg, cur.State)
 		if len(lines) == 0 {
 			return
 		}
 		cur.detailIDs = tv.trans.insertBlocksAfter(cur.id, lines)
-		cur.expanded = true
+		cur.Expanded = true
 	}
-	line := tv.renderLocked(cur)
+	line := toolcard.Title(cfg, cur.State)
 	tv.trans.updateBlock(cur.id, line, width)
 	tv.trans.repaint(width)
 }
@@ -526,107 +497,13 @@ func (tv *toolView) Toggle() {
 // collapseLocked 新工具开始前收起上一块,避免 transcript 下标漂移。
 func (tv *toolView) collapseLocked() {
 	cur := tv.cur
-	if cur == nil || !cur.expanded {
+	if cur == nil || !cur.Expanded {
 		return
 	}
 	tv.trans.removeBlocks(cur.detailIDs)
-	cur.expanded, cur.detailIDs = false, nil
-	tv.trans.updateBlock(cur.id, tv.renderLocked(cur), tv.termWidth())
+	cur.Expanded, cur.detailIDs = false, nil
+	tv.trans.updateBlock(cur.id, toolcard.Title(cardConfig(), cur.State), tv.termWidth())
 	tv.trans.repaint(tv.termWidth())
-}
-
-// renderLocked 工具行 = 主题完成行 + 可展开箭头。不再按宽度截断(#34):
-// 原文(连同 ▸/▾)整块存下,渲染时按显示宽度折行,超宽也能回看全量。
-func (tv *toolView) renderLocked(cur *liveTool) string {
-	switch { // #65 生命周期:等待确认 → 执行中 → 完成/失败/未执行
-	case cur.awaiting:
-		return statusTheme.RenderToolWaiting(cur.name, linkToolInput(cur.input))
-	case cur.denied:
-		return statusTheme.RenderToolDenied(cur.name, linkToolInput(cur.input), linkifyPaths(cur.preview))
-	case cur.duration == 0:
-		return statusTheme.RenderToolRunning(cur.name, linkToolInput(cur.input))
-	}
-	line := statusTheme.RenderToolLine(cur.name, linkToolInput(cur.input), linkifyPaths(ttyToolPreview(cur)), cur.isErr, cur.duration) // #46
-	if tv.hasDetailsLocked(cur) {
-		line = statusTheme.DecorateToolRow(line, cur.expanded)
-	}
-	return line
-}
-
-func (tv *toolView) hasDetailsLocked(cur *liveTool) bool {
-	if cur.name == "write_file" || cur.name == "edit_file" {
-		if cur.isErr {
-			return false // 失败/拒绝:文件没变,不提供会误导的 diff
-		}
-		if !cur.diffReady() {
-			return true // 降级说明本身也是可展开明细
-		}
-		return cur.oldText != cur.curText
-	}
-	return strings.TrimSpace(cur.output) != ""
-}
-
-// detailsLocked 展开明细:write/edit 走统一 diff,其余显示完整输出。
-// 未取得旧快照时只给一句降级说明,绝不把空串当旧内容做整文件 diff。
-func (tv *toolView) detailsLocked(cur *liveTool) []string {
-	if cur.name == "write_file" || cur.name == "edit_file" {
-		if cur.isErr {
-			return nil
-		}
-		if !cur.diffReady() {
-			return []string{dimStyle().Render("  └─ 仅预览:文件过大,未生成 diff")}
-		}
-		p, _ := cur.input["path"].(string)
-		return tv.diffDetails(cur.oldText, cur.curText, p) // #56:按扩展名着色
-	}
-	if strings.TrimSpace(cur.output) == "" {
-		return nil
-	}
-	return tv.outputDetails(cur.output)
-}
-
-func (tv *toolView) diffDetails(oldText, newText, path string) []string {
-	// #50:工具块展开与全屏查看器共用同一 diff 渲染(单一实现,两处消费)。
-	lines := renderDiff(oldText, newText, false, false, path)
-	if len(lines) == 0 {
-		return nil
-	}
-	var out []string
-	for i, ln := range lines {
-		if len(out) >= toolDetailMaxLines {
-			out = append(out, dimStyle().Render("  …"))
-			break
-		}
-		rail := "  └─ "
-		if i > 0 {
-			rail = "     "
-		}
-		out = append(out, dimStyle().Render(rail)+ln)
-	}
-	return out
-}
-
-func (tv *toolView) outputDetails(output string) []string {
-	raw := tui.Strip(output)
-	raw = strings.TrimRight(raw, "\n")
-	if raw == "" {
-		return nil
-	}
-	lines := strings.Split(raw, "\n")
-	var out []string
-	for i, ln := range lines {
-		if len(out) >= toolDetailMaxLines {
-			out = append(out, dimStyle().Render("  …"))
-			break
-		}
-		rail := "  └─ "
-		if i > 0 {
-			rail = "     "
-		}
-		// 单行超宽交给 repaint 的 tui.FitHead,这里只保留原始文本。
-		out = append(out, dimStyle().Render(rail)+ln)
-	}
-	return out
 }
 
 // snapshot 执行前读旧文件(write/edit)。ok 表示内容可信:
@@ -662,37 +539,37 @@ func (tv *toolView) snapshot(input map[string]any) (string, bool) {
 // 就在旧内容上按 old/new 推演,保证模态/展开仍有预览)。
 // 旧快照不可信时直接放弃:不读回可能很大的整文件,也不伪造 diff。
 func (tv *toolView) captureNewLocked(cur *liveTool) {
-	if !cur.oldKnown {
-		cur.curText, cur.newKnown = "", false
+	if !cur.Diff.OldKnown {
+		cur.Diff.New, cur.Diff.NewKnown = "", false
 		return
 	}
-	switch cur.name {
+	switch cur.Name {
 	case "write_file":
-		cur.curText, _ = cur.input["content"].(string)
-		cur.newKnown = true
+		cur.Diff.New, _ = cur.Input["content"].(string)
+		cur.Diff.NewKnown = true
 	case "edit_file":
-		path := inputPath(cur.input)
+		path := inputPath(cur.Input)
 		if path != "" {
 			abs := path
 			if !filepath.IsAbs(abs) {
 				abs = filepath.Join(tv.base, path)
 			}
 			if data, err := os.ReadFile(abs); err == nil {
-				cur.curText = string(data)
-				cur.newKnown = true
+				cur.Diff.New = string(data)
+				cur.Diff.NewKnown = true
 				return
 			}
 		}
-		old, _ := cur.input["old_string"].(string)
-		newText, _ := cur.input["new_string"].(string)
-		replaceAll, _ := cur.input["replace_all"].(bool)
+		old, _ := cur.Input["old_string"].(string)
+		newText, _ := cur.Input["new_string"].(string)
+		replaceAll, _ := cur.Input["replace_all"].(bool)
 		count := 1
 		if replaceAll {
 			count = -1
 		}
 		if old != "" {
-			cur.curText = strings.Replace(cur.oldText, old, newText, count)
-			cur.newKnown = true
+			cur.Diff.New = strings.Replace(cur.Diff.Old, old, newText, count)
+			cur.Diff.NewKnown = true
 		}
 	}
 }
@@ -707,15 +584,9 @@ func (tv *toolView) termWidth() int {
 	return w - 1 // 与输入框同口径:留一列防 pending-wrap
 }
 
+// inputPath 取 write/edit 入参里的文件路径:宿主的文件快照(snapshot /
+// captureNewLocked)与历史记录按它读盘,组件不碰。
 func inputPath(input map[string]any) string {
 	p, _ := input["path"].(string)
 	return p
-}
-
-// dimStyle 与主题的暗级色同源;空色 = 无样式。
-func dimStyle() lipgloss.Style {
-	if statusTheme.Colors.Dim != "" {
-		return fgStyle(statusTheme.Colors.Dim)
-	}
-	return lipgloss.NewStyle()
 }

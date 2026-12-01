@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/HeShen-1/minicode/internal/permission"
+	"github.com/HeShen-1/minicode/internal/tui/toolcard"
 )
 
 // permissionObserver 权限问询的生命周期观察口(#65),由 replChrome 实现:
@@ -36,17 +37,17 @@ func (tv *toolView) PermissionAsked(req permission.Request) {
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
 	cur := tv.cur
-	if cur == nil || cur.duration != 0 || cur.awaiting || !cur.waitsOn(req) {
+	if cur == nil || cur.Duration != 0 || cur.Awaiting || !cur.waitsOn(req) {
 		return
 	}
-	cur.awaiting, cur.waitStart, cur.awaitTool = true, time.Now(), req.Tool
+	cur.Awaiting, cur.waitStart, cur.awaitTool = true, time.Now(), req.Tool
 	tv.redrawLocked(cur)
 }
 
 // waitsOn 这次问询是否卡住了当前工具:就是它自己的权限,或者它是 task、
 // 问询来自它派生的子代理。调用方持 tv.mu。
 func (t *liveTool) waitsOn(req permission.Request) bool {
-	return t.name == req.Tool || t.name == "task"
+	return t.Name == req.Tool || t.Name == "task"
 }
 
 // PermissionResolved 落槌(或被 Esc/Ctrl-C 打断按拒绝):批准 → 回到「执行中」,
@@ -59,13 +60,13 @@ func (tv *toolView) PermissionResolved(allow bool) {
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
 	cur := tv.cur
-	if cur == nil || !cur.awaiting {
+	if cur == nil || !cur.Awaiting {
 		return
 	}
-	cur.awaiting = false
+	cur.Awaiting = false
 	cur.waited += time.Since(cur.waitStart)
-	if !allow && cur.awaitTool == cur.name {
-		cur.denied = true
+	if !allow && cur.awaitTool == cur.Name {
+		cur.Denied = true
 	}
 	tv.redrawLocked(cur)
 }
@@ -82,7 +83,7 @@ func (tv *toolView) redrawLocked(cur *liveTool) {
 	if !tv.enabledLocked() {
 		return
 	}
-	tv.trans.updateBlock(cur.id, tv.renderLocked(cur), tv.termWidth())
+	tv.trans.updateBlock(cur.id, toolcard.Title(cardConfig(), cur.State), tv.termWidth())
 }
 
 // commandFailed #65:run_command 的非零退出码在工具层不是错误(结果照常回传

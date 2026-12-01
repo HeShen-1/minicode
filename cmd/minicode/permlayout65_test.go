@@ -234,7 +234,7 @@ func TestToolLineStatesRaceWithTranscriptWriters(t *testing.T) {
 	wg.Wait()
 	tv.mu.Lock()
 	cur := tv.cur
-	stale := cur != nil && (cur.awaiting || (cur.denied && cur.duration == 0))
+	stale := cur != nil && (cur.Awaiting || (cur.Denied && cur.Duration == 0))
 	tv.mu.Unlock()
 	if stale {
 		t.Fatal("并发之后工具不应停在等待确认 / 未收口的状态")

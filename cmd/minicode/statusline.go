@@ -29,6 +29,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/agent"
 	"github.com/HeShen-1/minicode/internal/theme"
 	"github.com/HeShen-1/minicode/internal/tui/statusbar"
+	"github.com/HeShen-1/minicode/internal/tui/toolcard"
 )
 
 // statusTTY 标记状态行是否跑在真终端(#33):档位色只上 TTY,管道逐字节不动。
@@ -101,6 +102,13 @@ func renderStatusLineW(s statusbar.State, w int) string {
 		Tick:             effortTick,
 	}
 	return statusbar.Render(cfg, s, w)[0] // Render 恒返回 1 行(可为空串)
+}
+
+// cardConfig 工具卡的渲染适配器(#88),与 renderStatusLineW 同一做法:每次
+// 调用把三个遗留全局(当前主题、OSC 8 链接开关与基路径)快照成 toolcard.Config
+// 后交给组件——工具视图与生命周期文件里不再直接读这些全局,plain 判定不动。
+func cardConfig() toolcard.Config {
+	return toolcard.Config{Theme: statusTheme, Links: hyperlinksOn, LinkBase: linkBase}
 }
 
 // statusOut 是状态行的唯一写出口:默认接 lipgloss.Writer(经 colorprofile

@@ -1,0 +1,96 @@
+package toolcard
+
+import (
+	"strings"
+	"time"
+
+	"github.com/HeShen-1/minicode/internal/tui"
+)
+
+// Title 工具卡标题行 = 主题完成行 + 可展开箭头。分支顺序与宿主现状一致
+// (#65 生命周期):等待确认 → 未执行 → 运行中 → 完成行;只有真有明细才带
+// 箭头(▸ 可展开 / ▾ 已展开)。不按宽度截断(#34):原文整块存下,由 transcript
+// 按显示宽度折行,超宽也能回看全量。
+func Title(cfg Config, st State) string {
+	switch {
+	case st.Awaiting:
+		return cfg.Theme.RenderToolWaiting(st.Name, tui.LinkInput(st.Input, cfg.LinkBase, cfg.Links))
+	case st.Denied:
+		return cfg.Theme.RenderToolDenied(st.Name, tui.LinkInput(st.Input, cfg.LinkBase, cfg.Links),
+			tui.LinkifyPaths(st.Preview, cfg.LinkBase, cfg.Links))
+	case st.Duration == 0:
+		return cfg.Theme.RenderToolRunning(st.Name, tui.LinkInput(st.Input, cfg.LinkBase, cfg.Links))
+	}
+	line := DoneLine(cfg, st)
+	if HasDetails(st) {
+		line = cfg.Theme.DecorateToolRow(line, st.Expanded)
+	}
+	return line
+}
+
+// DoneLine 完成行,不带箭头:宿主把它存进历史记录,明细被淘汰时用它收回
+// 行尾箭头,避免「有箭头打不开」。Title 的完成分支 = DoneLine + 箭头。
+func DoneLine(cfg Config, st State) string {
+	return cfg.Theme.RenderToolLine(st.Name, tui.LinkInput(st.Input, cfg.LinkBase, cfg.Links),
+		tui.LinkifyPaths(preview(st), cfg.LinkBase, cfg.Links), st.IsErr, st.Duration) // #46
+}
+
+// StreamingTitle 流式改写运行中的标题行时用的行(#48):宿主按块 ID 就地更新,
+// 不碰绝对行号;chunk 是最新一段输出,不做链接化(只有入参链接化)。
+func StreamingTitle(cfg Config, name string, input map[string]any, chunk string) string {
+	line := cfg.Theme.RenderToolLine(name, tui.LinkInput(input, cfg.LinkBase, cfg.Links), chunk, false, 0)
+	// 本想收掉运行行(没有耗时)模板尾部的悬空分隔符,但 TrimRight 落在 SGR
+	// 复位之后、永远剪不到:行尾的 " · " 原样保留。这是既有缺陷 #85——本刀
+	// 逐字节等价,照搬不修,修它要连语料的流式场景一起重新生成、分开评审。
+	return strings.TrimRight(line, " ·")
+}
+
+// BackgroundTitle 后台任务完成时在它自己的块上收口的行(#48):退出码入行,
+// 成败字形按退出码走。耗时为 0 时给 1ns——formatDuration(0) 为空,否则完成
+// 字形与 "<1ms" 都出不来。
+func BackgroundTitle(cfg Config, name string, input map[string]any, text string, failed bool, elapsed time.Duration) string {
+	d := time.Duration(1)
+	if elapsed > 0 {
+		d = elapsed
+	}
+	return cfg.Theme.RenderToolLine(name, tui.LinkInput(input, cfg.LinkBase, cfg.Links), text, failed, d)
+}
+
+// HasDetails 报告是否有可展开的明细,只有真有明细才挂箭头 / 进历史。
+// write/edit:失败 / 拒绝 → 没有(文件没变,不提供会误导的 diff);旧快照
+// 不可信 → 有(降级说明本身也是可展开明细);否则按新旧文本是否不同判定。
+// 其余工具:完整输出去空白后非空。
+func HasDetails(st State) bool {
+	if st.Name == "write_file" || st.Name == "edit_file" {
+		if st.IsErr {
+			return false
+		}
+		if !diffReady(st.Diff) {
+			return true
+		}
+		return st.Diff.Old != st.Diff.New
+	}
+	return strings.TrimSpace(st.Output) != ""
+}
+
+// preview 只给工具卡的完成行用(#65 组合):run_command 的结果首行 "[exit N]"
+// 只是状态,真实输出在后面。把第一条非空输出行接到状态后面,让完成行自带
+// 电脑实际说的话,而不是模型转述;空输出 / 拒绝文案原样。
+// 只在 TTY 工具卡的渲染边界调用——主题层的 prettyTool 保持 firstLine 口径,
+// 显式主题的管道文本逐字节不变。
+func preview(st State) string {
+	if st.Name != "run_command" {
+		return st.Preview
+	}
+	head, tail, ok := strings.Cut(st.Preview, "\n")
+	if !ok {
+		return st.Preview
+	}
+	head = strings.Trim(head, "[]")
+	for _, line := range strings.Split(tail, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			return head + " · " + line
+		}
+	}
+	return head
+}
