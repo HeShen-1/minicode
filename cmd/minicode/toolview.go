@@ -44,8 +44,9 @@ type toolView struct {
 
 	// #65:完成工具的明细快照(按块 ID,先进先出淘汰)。Ctrl-O 全场查看器
 	// 回看历史编辑/命令时从这里取,而不是只认 cur。
-	history   []toolBlockInfo
-	histBytes int
+	history    []toolBlockInfo
+	histBytes  int
+	generation uint64
 }
 
 // liveTool 是一次工具执行的展示态:展示事实(toolcard.State)只在组件包定义
@@ -231,10 +232,7 @@ func (tv *toolView) Start(name string, input map[string]any) bool {
 func (tv *toolView) Output(name string, output string) {
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
-	if !tv.enabledLocked() {
-		return
-	}
-	if tv.cur != nil && tv.cur.Name == name {
+	if tv.cur != nil && tv.cur.Name == name && (tv.enabledLocked() || tv.cur.tail != nil) {
 		tv.cur.Output = output
 	}
 }

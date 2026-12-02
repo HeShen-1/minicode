@@ -273,6 +273,7 @@ func runTranscriptViewer(s *screen, src *lineSource, trans *transcript, tool *to
 	events := src.BeginOverlay()
 	resizes := src.ResizeEvents() // 非 TTY 为 nil:select 里永不就绪
 	defer src.EndOverlay()
+	defer trans.suspendPainting()()
 	s.BeginFullscreen()
 	skipEnd := false // [ 路径自己收全屏(顺序敏感),跳过 defer 的重复收尾
 	defer func() {
@@ -280,10 +281,9 @@ func runTranscriptViewer(s *screen, src *lineSource, trans *transcript, tool *to
 			s.EndFullscreen()
 		}
 	}()
-
 	w, h := src.Width(), src.Height()
 	// 工具明细是查看器打开时的快照:展开/搜索只改本地状态,不反复复制历史。
-	toolBlocks := tool.ToolBlocks()
+	trans, toolBlocks := tool.viewerSnapshot(trans)
 	st := &transcriptViewState{
 		expanded: make(map[blockID]bool),
 		cursor:   -1,

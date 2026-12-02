@@ -257,6 +257,7 @@ func TestTailBoundTranscriptAndBudget(t *testing.T) {
 		f.tv.Output("run_command", "handoff")
 		f.tv.Finish("run_command", f.in, "handoff", false, time.Second)
 		old := f.tv.trans
+		original := f.tv.cur
 		if evict {
 			f.tv.Start("read_file", nil)
 			f.tv.histBytes += toolHistoryBytes
@@ -269,9 +270,19 @@ func TestTailBoundTranscriptAndBudget(t *testing.T) {
 		}
 		f.write(tools.CommandStdout, []byte("stale"))
 		before := strings.Join(f.tv.trans.lines, "\n")
+		bytesBefore, countBefore := f.tv.histBytes, len(f.tv.history)
 		f.h.Finished(1, 3, 3)
-		if got := strings.Join(f.tv.trans.lines, "\n"); got != before || strings.Contains(strings.Join(old.lines, "\n"), "stale") {
-			t.Fatal(got)
+		got := strings.Join(f.tv.trans.lines, "\n")
+		if evict {
+			if !strings.Contains(old.lines[0], "exit 3") || strings.Contains(old.lines[0], "▸") ||
+				f.tv.histBytes != bytesBefore || len(f.tv.history) != countBefore || original.tail.buffer != nil || len(original.tail.final) != 0 {
+				t.Fatalf("evicted card restored data or lost status: %s", got)
+			}
+		} else if got != before || strings.Contains(old.lines[0], "exit 3") {
+			t.Fatalf("stale callback updated a cleared session: %s", got)
+		}
+		if strings.Contains(strings.Join(old.lines, "\n"), "stale") {
+			t.Fatal("evicted output returned")
 		}
 	}
 }

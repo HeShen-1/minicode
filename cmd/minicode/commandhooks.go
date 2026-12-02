@@ -58,6 +58,7 @@ func (h *commandHooks) Started(jobID int, command string) {
 		if h.tv.admitsTailLocked(cur, command) {
 			b.card = cur
 			b.tail = newCommandTail()
+			b.tail.generation = h.tv.generation
 		}
 		h.binds[jobID] = b
 	}

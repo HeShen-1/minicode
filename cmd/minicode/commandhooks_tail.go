@@ -24,7 +24,9 @@ func (h *commandHooks) BindCommandBytes(jobID int) func(tools.CommandStream, []b
 	tail := b.tail
 	return func(stream tools.CommandStream, p []byte) {
 		tail.mu.Lock()
-		tail.buffer.Write(tailbox.Stream(stream), p)
+		if tail.buffer != nil {
+			tail.buffer.Write(tailbox.Stream(stream), p)
+		}
 		tail.mu.Unlock()
 	}
 }

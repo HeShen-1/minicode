@@ -7,6 +7,7 @@ package main
 
 import (
 	"io"
+	"slices"
 
 	"github.com/HeShen-1/minicode/internal/textcut"
 	"github.com/HeShen-1/minicode/internal/tui/toolcard"
@@ -19,11 +20,12 @@ type toolBlockInfo struct {
 	Details          []string // 展开明细(已截断);空 = 无明细
 	OldText          string   // #50:write/edit 的 diff 两侧,供查看器 d 打开全屏
 	NewText          string
-	Path             string      // #65:diff 查看器按扩展名着色
-	viewerTitle      string      // #103:成功摘要沿用查看器的历史格式。
-	base             string      // 不加展开箭头的完成行;淘汰时用它收回行尾箭头
-	size             int         // 本条在历史预算里的近似字节数
-	inlineTranscript *transcript // #98:预览子块随历史淘汰,缩到行模式时也能清掉。
+	Path             string       // #65:diff 查看器按扩展名着色
+	viewerTitle      string       // #103:成功摘要沿用查看器的历史格式。
+	base             string       // 不加展开箭头的完成行;淘汰时用它收回行尾箭头
+	size             int          // 本条在历史预算里的近似字节数
+	pendingTail      *commandTail // #103:历史淘汰时停止为仍在后台的进程保留显示缓存。
+	inlineTranscript *transcript  // #98:预览子块随历史淘汰,缩到行模式时也能清掉。
 
 	// #65 复核:DiffAvailable 才允许 d 打开全屏 diff;DiffNote 是
 	// 「只有明细/预览」时给查看器的可识别降级说明。
@@ -50,6 +52,9 @@ func (tv *toolView) bindLineModeCompletion(out io.Writer, name, line string) boo
 	if !ok || writer.t != cur.trans {
 		return false
 	}
+	if cur.tail != nil && cur.tail.settled {
+		line = toolcard.Title(cardConfig(), cur.State)
+	}
 	id, written := writer.completionLine(line)
 	if written {
 		for i := range tv.history {
@@ -59,7 +64,11 @@ func (tv *toolView) bindLineModeCompletion(out io.Writer, name, line string) boo
 			}
 		}
 		cur.id = id
-		tv.redrawLocked(cur) // #98:补上 Finish 到实际写入之间恰好增高的情况。
+		if cur.tail != nil {
+			tv.paintTailLocked(cur) // #103:移交和退出可能均先于块号迁移;账本始终记录最新终态。
+		} else {
+			tv.redrawLocked(cur) // #98:补上 Finish 到实际写入之间恰好增高的情况。
+		}
 	}
 	return true
 }
@@ -73,6 +82,10 @@ func (tv *toolView) ToolBlocks() []toolBlockInfo {
 	}
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
+	return tv.toolBlocksLocked()
+}
+
+func (tv *toolView) toolBlocksLocked() []toolBlockInfo {
 	out := make([]toolBlockInfo, 0, len(tv.history)+8)
 	seen := make(map[blockID]bool, len(tv.history)+1)
 	for _, h := range tv.history {
@@ -107,6 +120,7 @@ func (tv *toolView) ResetHistory() {
 		return
 	}
 	tv.mu.Lock()
+	tv.generation++
 	tv.history, tv.histBytes, tv.cur = nil, 0, nil
 	tv.mu.Unlock()
 }
@@ -116,6 +130,15 @@ func (tv *toolView) ResetHistory() {
 // 并把被淘汰块的行尾箭头收回,避免「有箭头却打不开」。
 func (tv *toolView) rememberLocked(cur *liveTool, base string, details []string) {
 	if len(details) == 0 {
+		if cur.tail != nil && cur.tail.settled {
+			for i, h := range tv.history {
+				if h.ID == cur.id && h.inlineTranscript == cur.trans {
+					tv.histBytes -= h.size
+					tv.history = slices.Delete(tv.history, i, i+1)
+					break
+				}
+			}
+		}
 		return
 	}
 	details = trimHistoryLines(details)
@@ -149,6 +172,9 @@ func (tv *toolView) rememberLocked(cur *liveTool, base string, details []string)
 	}
 	info.size = len(base) + len(info.Path) + len(oldText) + len(newText) + len(diffNote)
 	if cur.tail != nil {
+		if cur.tail.background != 0 && !cur.tail.settled {
+			info.pendingTail = cur.tail
+		}
 		info.viewerTitle = cur.tail.viewerTitle
 		info.size += len(info.viewerTitle)
 		for _, line := range cur.tail.final {
@@ -219,6 +245,11 @@ func (tv *toolView) dropOldestLocked() {
 	tv.history[0] = toolBlockInfo{} // #98:淘汰后也从底层数组释放快照引用。
 	tv.history = tv.history[1:]
 	tv.histBytes -= old.size
+	if tail := old.pendingTail; tail != nil {
+		tail.mu.Lock()
+		tail.buffer = nil
+		tail.mu.Unlock()
+	}
 	if old.inlineTranscript != nil {
 		old.inlineTranscript.replaceToolBody(old.ID, old.base, nil, nil, 0, old.inlineTranscript == tv.trans)
 	} else if old.base != "" && tv.trans != nil {

@@ -16,6 +16,7 @@ type commandTail struct {
 	buffer      *tailbox.Buffer
 	final       []tailbox.Line
 	viewerTitle string
+	generation  uint64
 	background  int
 	settled     bool
 	exitCode    int
@@ -80,10 +81,14 @@ func (tail *commandTail) freeze(cur *liveTool) {
 	defer tail.mu.Unlock()
 	tail.buffer.End(tailbox.Stdout)
 	tail.buffer.End(tailbox.Stderr)
-	if cur.IsErr {
-		tail.final = tail.buffer.Snapshot(6)
+	snapshot := tail.buffer.Snapshot
+	if commandFailed(cur.Name, cur.Preview) || (tail.settled && tail.exitCode != 0) {
+		snapshot = tail.buffer.FailureSnapshot
 	}
-	rows := tail.buffer.Snapshot(toolDetailMaxLines)
+	if cur.IsErr {
+		tail.final = snapshot(6)
+	}
+	rows := snapshot(toolDetailMaxLines)
 	tail.buffer = nil
 	var output []string
 	for _, row := range rows {
@@ -95,7 +100,11 @@ func (tail *commandTail) freeze(cur *liveTool) {
 	}
 	cur.Output = strings.Join(output, "\n")
 	if strings.TrimSpace(cur.Output) == "" {
-		cur.Output, _, _ = strings.Cut(cur.Preview, "\n")
+		tail.final = nil
+		cur.Output = ""
+		if !cur.IsErr {
+			cur.Output = "命令未产生输出"
+		}
 	}
 }
 
@@ -104,8 +113,7 @@ func (tv *toolView) finishTailLocked(cur *liveTool) {
 	cur.Duration = max(time.Nanosecond, cur.Duration)
 	cur.Expanded = false
 	if tail.settled {
-		cur.Duration, cur.IsErr = tail.elapsed, tail.exitCode != 0
-		cur.Preview = fmt.Sprintf("后台 #%d 完成 → exit %d", tail.background, tail.exitCode)
+		tail.setBackgroundStatus(cur)
 	}
 	cfg := cardConfig()
 	if tail.background == 0 || tail.settled {
@@ -134,7 +142,7 @@ func (tv *toolView) completeBackgroundTail(b *commandBind, bgID, exitCode int) {
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
 	tail, cur := b.tail, b.card
-	if cur.tail != tail || tail.background != bgID || (!cur.trans.has(cur.id) && !cur.lineModeCompletion) {
+	if cur.tail != tail || tail.generation != tv.generation || (tv.trans != nil && tv.trans != cur.trans) || tail.background != bgID || (!cur.trans.has(cur.id) && !cur.lineModeCompletion) {
 		return
 	}
 	tail.settled, tail.exitCode, tail.elapsed = true, exitCode, time.Since(b.started)
@@ -147,6 +155,18 @@ func (tv *toolView) completeBackgroundTail(b *commandBind, bgID, exitCode int) {
 			return
 		}
 	}
+	// 历史已淘汰,只更新仍属于该代记录本的标题。
+	tail.setBackgroundStatus(cur)
+	cur.Output = ""
+	tail.mu.Lock()
+	tail.buffer = nil
+	tail.mu.Unlock()
+	cur.trans.replaceBody(cur.id, toolcard.DoneLine(cardConfig(), cur.State), nil, nil, tv.termWidth(), cur.trans == tv.trans, true)
+}
+
+func (tail *commandTail) setBackgroundStatus(cur *liveTool) {
+	cur.Duration, cur.IsErr = tail.elapsed, tail.exitCode != 0
+	cur.Preview = fmt.Sprintf("后台 #%d 完成 → exit %d", tail.background, tail.exitCode)
 }
 
 // #103:成功卡在全场查看器沿用首输出摘要;只渲染净化后的第一条非空输出。
