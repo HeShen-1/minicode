@@ -203,6 +203,9 @@ func (t *transcript) updateBlockLocked(id blockID, s string, width int) {
 	if i := t.blockIndex(id); i >= 0 {
 		t.lines[i] = s
 	}
+	if b.explorationHidden || b.explorationRows != nil {
+		return // #106:历史明细淘汰只改独立标题，不会覆盖正在显示的组。
+	}
 	t.moveRowLocked()
 	if t.offset > 0 { // 回看中:只改账本,屏幕等回到实时再重画
 		return

@@ -28,7 +28,9 @@ func (tv *toolView) viewerSnapshot(t *transcript) (*transcript, []toolBlockInfo)
 	copy := &transcript{}
 	for _, block := range t.blocks {
 		if block.toolBody == nil {
-			copy.blocks = append(copy.blocks, newBlock(block.id, block.raw))
+			cloned := newBlock(block.id, block.raw)
+			cloned.explorationTitle = block.explorationTitle
+			copy.blocks = append(copy.blocks, cloned)
 		}
 	}
 	return copy, tools

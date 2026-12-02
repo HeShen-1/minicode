@@ -266,6 +266,14 @@ func formatDuration(d time.Duration) string {
 	return fmt.Sprintf("%.1fs", d.Seconds())
 }
 
+// RenderToolDuration 给另有标题格式的工具卡复用主题耗时注脚。
+func (t Theme) RenderToolDuration(d time.Duration) string {
+	if d <= 0 {
+		return ""
+	}
+	return styleOf(t.ToolDurationColor).Render(formatDuration(d))
+}
+
 // RenderTurnLine 回合行(整行 Dim)。
 func (t Theme) RenderTurnLine(turn, max, in, out int) string {
 	dim := styleOf(t.Colors.Dim).Render

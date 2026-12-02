@@ -230,7 +230,7 @@ func (c replChrome) writeToolCompletion(name, line string) {
 // TurnStats 回合统计。富主题(alt-screen + 非 plain)不在每个模型轮次里插一行,
 // 由 repl 在本问结束时统一落一条;plain/line-mode 保持历史逐轮输出。
 func (c replChrome) TurnStats(turn, max, in, out int) {
-	if c.tool != nil && c.tool.enabled() {
+	if c.tool != nil && c.tool.endExploration() {
 		return
 	}
 	fmt.Fprintln(c.out(), statusTheme.RenderTurnLine(turn, max, in, out))

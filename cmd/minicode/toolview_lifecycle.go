@@ -79,7 +79,7 @@ func (tv *toolView) PermissionResolved(allow bool) {
 // tv.mu → transcript.mu,与 Start / Finish / StreamAt 相同;transcript 从不
 // 回调 toolView,没有反向路径。
 func (tv *toolView) redrawLocked(cur *liveTool) {
-	if !tv.enabledLocked() {
+	if !tv.enabledLocked() || cur.grouped {
 		return
 	}
 	if cur.CommandTail {

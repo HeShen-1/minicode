@@ -11,6 +11,7 @@ package main
 
 import (
 	"github.com/HeShen-1/minicode/internal/tui"
+	"github.com/HeShen-1/minicode/internal/tui/toolcard"
 	"strings"
 
 	"github.com/rivo/uniseg"
@@ -22,12 +23,15 @@ type blockID int
 
 // tblock 是一条逻辑输出:原文 + 最近一次宽度的视觉行缓存。
 type tblock struct {
-	id         blockID
-	raw        string
-	singleLine bool         // #103:命令标题按新宽缩为单行,查看器保留原文。
-	cachedW    int          // cacheRows 对应的宽度;0 = 无缓存
-	cacheRows  []string     // 视觉行(含每行结尾的 SGR 复位)
-	toolBody   *toolBodyRow // #98:全场查看器由标题挂载明细,跳过对话里的子块。
+	id                blockID
+	raw               string
+	singleLine        bool                      // #103:命令标题按新宽缩为单行,查看器保留原文。
+	cachedW           int                       // cacheRows 对应的宽度;0 = 无缓存
+	cacheRows         []string                  // 视觉行(含每行结尾的 SGR 复位)
+	toolBody          *toolBodyRow              // #98:全场查看器由标题挂载明细,跳过对话里的子块。
+	explorationRows   []toolcard.ExplorationRow // 组的主界面替代画面，raw 仍属第一次调用。
+	explorationHidden bool                      // 同组后续调用在账本仍有独立 ID。
+	explorationTitle  string                    // 标题随 transcript 存活，不随明细一起淘汰。
 }
 
 func newBlock(id blockID, raw string) *tblock {
@@ -46,6 +50,9 @@ func (b *tblock) setRaw(raw string) {
 // rows 返回该块在 width 下的视觉行。空块也占一行(回看里的空行是分块间距)。
 // 只保留最近一次宽度的缓存:反复拖窗不会按宽度无限累积。
 func (b *tblock) rows(width int) []string {
+	if b.explorationHidden {
+		return nil
+	}
 	if b.toolBody != nil && b.toolBody.body != nil {
 		// #102:按新宽度重算同一子块,仍只占一个物理行。
 		return b.toolBody.body.rows(width)[b.toolBody.index : b.toolBody.index+1]
@@ -54,13 +61,22 @@ func (b *tblock) rows(width int) []string {
 		return b.cacheRows
 	}
 	var r []string
-	if b.singleLine {
+	if b.explorationRows != nil {
+		r = wrapExplorationRows(b.explorationRows, width)
+	} else if b.singleLine {
 		r = []string{fitCommandTitle(b.raw, width)}
 	} else {
 		r = wrapDisplay(b.raw, width)
 	}
 	b.cachedW, b.cacheRows = width, r
 	return r
+}
+
+func (b *tblock) viewerRaw() string {
+	if b.explorationTitle != "" {
+		return b.explorationTitle
+	}
+	return b.raw
 }
 
 // wrapDisplay 把带 SGR 的原文折成视觉行,按显示宽度计、grapheme 不劈开。

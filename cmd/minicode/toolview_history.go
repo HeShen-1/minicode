@@ -64,6 +64,9 @@ func (tv *toolView) bindLineModeCompletion(out io.Writer, name, line string) boo
 			}
 		}
 		cur.id = id
+		if cur.explorationTitle != "" {
+			writer.t.setExplorationTitle(id, cur.explorationTitle)
+		}
 		if cur.tail != nil {
 			tv.paintTailLocked(cur) // #103:移交和退出可能均先于块号迁移;账本始终记录最新终态。
 		} else {
@@ -130,6 +133,7 @@ func (tv *toolView) ResetHistory() {
 	}
 	clear(tv.backgroundBinds)
 	tv.active = nil
+	tv.exploration = nil
 	tv.history, tv.histBytes, tv.cur = nil, 0, nil
 	tv.mu.Unlock()
 }

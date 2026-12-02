@@ -173,6 +173,7 @@ func setupReplFrontendBody(themeFlag string) (*replFrontend, error) {
 	fe.rs = newReplScreen(fe.scr, fe.src)
 	fe.rs.bx = fe.bx
 	fe.rs.commandTailLines = uiCfg.CommandTailLines
+	fe.rs.groupExploration = uiCfg.GroupExploration
 	fe.rs.inlineDiffLines = uiCfg.InlineDiffLines // #98:固定布局接收已校验的预览预算。
 	statusTTY = fe.src.IsTTY()
 	if fe.src.IsTTY() {

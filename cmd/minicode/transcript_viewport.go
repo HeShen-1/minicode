@@ -23,7 +23,7 @@ func (t *transcript) viewportAnchorLocked() (viewportAnchor, bool) {
 
 func (t *transcript) restoreViewportLocked(anchor viewportAnchor) {
 	if block := t.blockByID(anchor.id); block != nil {
-		row := t.blockStartRow(anchor.id) + min(anchor.row, len(block.rows(t.width))-1)
+		row := t.blockStartRow(anchor.id) + min(anchor.row, max(0, len(block.rows(t.width))-1))
 		t.offset = max(0, t.totalRowsLocked()-row-t.visible())
 		return
 	}

@@ -26,7 +26,8 @@ type uiSpec struct {
 	ThemeAuto       *bool  `toml:"theme_auto"`           // #56:未显式选主题时 OSC 11 探测亮暗;nil/true=开
 	PasteImage      string `toml:"paste_image"`          // 图片粘贴:off|key|auto;空=auto(每次粘贴探一次剪贴板)
 
-	CommandTailLines *int `toml:"command_tail_lines"`
+	CommandTailLines *int  `toml:"command_tail_lines"`
+	GroupExploration *bool `toml:"group_exploration"`
 }
 
 // PasteImage* 是 [ui].paste_image 的三个档位。
@@ -145,6 +146,7 @@ func LoadUI() (UISpec, error) {
 		PasteImage:      pasteImage,
 
 		CommandTailLines: commandTailLines,
+		GroupExploration: fc.UI.GroupExploration == nil || *fc.UI.GroupExploration,
 	}, nil
 }
 
@@ -167,6 +169,7 @@ type UISpec struct {
 	PasteImage      string // off|key|auto
 
 	CommandTailLines int
+	GroupExploration bool
 }
 
 // DefaultAtAttachMaxBytes 单附件默认上限(#44A)。

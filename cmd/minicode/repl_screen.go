@@ -56,6 +56,7 @@ type replScreen struct {
 	trans            *transcript
 	inlineDiffLines  int
 	commandTailLines int
+	groupExploration bool
 
 	banner func(theme.BannerInfo) []string // 横幅行(#93 宿主分派);nil = 主题层直出
 }
@@ -78,6 +79,7 @@ func newReplScreen(scr *screen, src *lineSource) *replScreen {
 func (r *replScreen) start() {
 	if r.tool != nil {
 		r.tool.commandTailLines = r.commandTailLines
+		r.tool.groupExploration = r.groupExploration
 		r.tool.setInlineDiffLines(r.inlineDiffLines)
 	}
 	if r.bx == nil {

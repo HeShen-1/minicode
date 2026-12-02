@@ -692,7 +692,8 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			}
 		}
 		src.SetRunning(false) // 本轮收口:Esc 回到普通编辑语义
-		chrome.flush = nil    // agent goroutine 已退出;本轮的 printer 不再被进度出口引用
+		toolView.endExploration()
+		chrome.flush = nil // agent goroutine 已退出;本轮的 printer 不再被进度出口引用
 		// #65:回合最后一刻到达的完成信号(收口 select 已退出)在此兑现。
 		if bgPending == "" {
 			if msg, ok := bgn.take(); ok {

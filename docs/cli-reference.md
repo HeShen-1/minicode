@@ -143,6 +143,8 @@ Linux 终端支持逐键编辑。终端高度足够且主题带输入框时，�
 
 `[ui].inline_diff_lines` 设置固定布局富主题中写入和编辑卡片的紧凑 diff 行数上限，默认 `6`，允许整数 `4`–`8`，含省略提示行。设为 `0` 关闭紧凑预览，保留可信的标题增删行汇总。忙时 `Ctrl+O` 切换明细，空闲时打开全场查看器。行模式、`plain` 和非 TTY 沿用原有工具行。
 
+`[ui].group_exploration` 默认 `true`，设为 `false` 恢复逐工具卡。它仅在主会话模型的非 `plain` TTY 固定布局中生效，需要圆角或双线输入框且终端至少 16 行。同一模型响应内连续执行的 `glob`、`grep`、`read_file` 从第二项启动时原位成组。组内显示正在运行项与每个失败原因，成功项收进计数，`grep` 的「无匹配」计为成功。忙时 `Ctrl+O` 对组无动作，空闲时可在全场查看器按调用顺序检查各项与分页参数。子代理和 `! SHELL` 沿用原输出路径。
+
 `paste_image` 控制粘贴图片：剪贴板里有图时，自动落临时文件并把 `@路径` 插进输入（Linux 需要 `wl-paste` 或 `xclip`，macOS 需要 `pngpaste`）。`auto`（默认）在每次粘贴时探测；`key` 只在按 Ctrl-V（可在 `[keys]` 改绑 `paste_image`）时探测，没图提示一行；`off` 关闭。Linux 下按 PNG → JPEG → 任意图片类型的顺序向剪贴板要图；微信等应用写入的 BMP 会自动转成 PNG。在文件管理器里「复制图片文件」后粘贴（剪贴板里只有文件 URI、没有位图）同样生效：首条是本地图片文件就复制进粘贴临时目录。
 
 `[attachments]` 控制图片附件。默认开启：长边超过 2000 像素自动等比缩小，单图超过 4.5MB 或无法处理时改为占位文本，SVG 经本机的 `rsvg-convert` / `inkscape` / ImageMagick 转成 PNG（未安装则占位）。两种协议都支持：anthropic 协议发 `image` 块，openai-compat 发 `image_url` data URL。图片随会话 JSONL 落盘，`--resume` 后模型仍能看到。

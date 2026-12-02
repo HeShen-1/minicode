@@ -12,8 +12,9 @@ func buildTranscriptRows(trans *transcript, tools []toolBlockInfo, expanded map[
 		details[t.ID] = t
 	}
 	type viewerBlock struct {
-		id  blockID
-		raw string
+		id          blockID
+		raw         string
+		exploration bool
 	}
 	trans.mu.Lock()
 	blocks := make([]viewerBlock, 0, len(trans.blocks))
@@ -21,7 +22,7 @@ func buildTranscriptRows(trans *transcript, tools []toolBlockInfo, expanded map[
 		if b.toolBody != nil {
 			continue // #98:查看器只从标题展开,避免预览进入搜索、导出和灌回。
 		}
-		blocks = append(blocks, viewerBlock{id: b.id, raw: b.raw})
+		blocks = append(blocks, viewerBlock{id: b.id, raw: b.viewerRaw(), exploration: b.explorationTitle != ""})
 	}
 	trans.mu.Unlock()
 
@@ -51,6 +52,10 @@ func buildTranscriptRows(trans *transcript, tools []toolBlockInfo, expanded map[
 					rows = append(rows, wrapViewerRows(line, "    ", b.id, width-4)...)
 				}
 			}
+			continue
+		}
+		if b.exploration {
+			rows = append(rows, wrapViewerRows(b.raw, "", b.id, width)...)
 			continue
 		}
 		for _, ln := range wrapDisplay(b.raw, width) {

@@ -37,11 +37,13 @@ type toolView struct {
 	base             string
 	inlineDiffLines  int
 	commandTailLines int
+	groupExploration bool
 
-	mu     sync.Mutex
-	cur    *liveTool
-	active *liveTool         // #103:仅当前调用可接回执；cur 仍供查看器和改窗重画。
-	tasks  *taskProgressView // #49:子代理嵌套进度块(与工具行共用 tv.mu)
+	mu          sync.Mutex
+	cur         *liveTool
+	active      *liveTool         // #103:仅当前调用可接回执；cur 仍供查看器和改窗重画。
+	tasks       *taskProgressView // #49:子代理嵌套进度块(与工具行共用 tv.mu)
+	exploration *explorationRun
 
 	// #65:完成工具的明细快照(按块 ID,先进先出淘汰)。Ctrl-O 全场查看器
 	// 回看历史编辑/命令时从这里取,而不是只认 cur。
@@ -61,6 +63,10 @@ type liveTool struct {
 	tail               *commandTail
 	inline             *inlineDiffPreview // #98:持久预览随标题块重排,独立于手动明细。
 	lineModeCompletion bool               // #98:矮屏完成行尚未写进 transcript,写入后迁移历史 ID。
+	exploratory        bool               // #106:已准入的调用跨布局仍接收完整工具回调。
+	grouped            bool
+	explorationErr     bool
+	explorationTitle   string
 
 	// #65:真实执行生命周期(权限问询/拒绝/耗时只算执行)。
 	awaitTool string        // 挂起的问询属于哪个工具(子代理冒泡上来的不是 task)
@@ -167,6 +173,9 @@ func (tv *toolView) SetTranscript(trans *transcript) {
 		return
 	}
 	tv.mu.Lock()
+	if trans != tv.trans {
+		tv.detachExplorationLocked()
+	}
 	tv.trans = trans
 	if tv.cur != nil {
 		tv.redrawLocked(tv.cur)
@@ -219,18 +228,18 @@ func (tv *toolView) Start(name string, input map[string]any) bool {
 	// 渲染边界才做 OSC 8 链接化:存进 cur.Input 的必须是原始 map(snapshot 的
 	// os.Stat、Finish 的 diff 复读都依赖它,转义序列进了数据链 diff 全错)。
 	line := toolcard.Title(cardConfig(), toolcard.State{Name: name, Input: input})
-	id := tv.trans.addLine(line, tv.termWidth())
-	old := ""
-	oldKnown := false
-	if name == "write_file" || name == "edit_file" {
-		old, oldKnown = tv.snapshot(input)
-	}
 	tv.cur = &liveTool{
 		State: toolcard.State{Name: name, Input: input,
-			Diff: toolcard.Diff{Old: old, OldKnown: oldKnown, Path: inputPath(input)}},
-		id: id, trans: tv.trans,
+			Diff: toolcard.Diff{Path: inputPath(input)}},
+		trans: tv.trans,
 	}
 	tv.active = tv.cur
+	if !tv.startExplorationLocked(tv.cur, line) {
+		tv.cur.id = tv.trans.addLine(line, tv.termWidth())
+	}
+	if name == "write_file" || name == "edit_file" {
+		tv.cur.Diff.Old, tv.cur.Diff.OldKnown = tv.snapshot(input)
+	}
 	return true
 }
 
@@ -239,7 +248,7 @@ func (tv *toolView) Start(name string, input map[string]any) bool {
 func (tv *toolView) Output(name string, output string) {
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
-	if cur := tv.active; cur != nil && cur.Name == name && (tv.enabledLocked() || cur.CommandTail) {
+	if cur := tv.active; cur != nil && cur.Name == name && (tv.enabledLocked() || cur.CommandTail || cur.exploratory) {
 		cur.Output = output
 	}
 }
@@ -270,6 +279,7 @@ func (tv *toolView) Finish(name string, input map[string]any, preview string, is
 	// 「等待确认」(#65 并发不变量)。
 	cur.Awaiting, cur.waitStart = false, time.Time{}
 	cur.Preview, cur.Duration = preview, duration
+	cur.explorationErr = isErr
 	denied := cur.Denied || isDenial(preview) // 未执行:拒绝必须显示失败态,不能伪装成功
 	failed := isErr || denied || commandFailed(name, preview)
 	cur.IsErr, cur.Denied = failed, denied
@@ -294,6 +304,9 @@ func (tv *toolView) Finish(name string, input map[string]any, preview string, is
 	details := toolcard.Details(cfg, cur.State)
 	base := toolcard.DoneLine(cfg, cur.State)
 	tv.rememberLocked(cur, base, details)
+	if tv.finishExplorationLocked(cur, base) {
+		return true
+	}
 	if !tv.enabledLocked() {
 		// 固定布局不在(比如授权期间缩到 line-mode):完成态已记在 cur/history,
 		// 由调用方打历史行。开跑时落下的块还在旧 transcript 里,布局回来会和
@@ -327,7 +340,7 @@ func (tv *toolView) Toggle() {
 		tv.toggleTailLocked(cur)
 		return
 	}
-	if cur == nil || cur.Duration == 0 || !tv.trans.has(cur.id) { // 运行中/不存在:没东西可展开
+	if cur == nil || cur.grouped || cur.Duration == 0 || !tv.trans.has(cur.id) { // 运行中/不存在:没东西可展开
 		return
 	}
 	width := tv.termWidth()
