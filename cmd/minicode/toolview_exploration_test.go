@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/theme"
 	"github.com/HeShen-1/minicode/internal/tui"
 )
@@ -46,6 +47,43 @@ func (f explorationFixture) frame(width int) string {
 func (f explorationFixture) viewer(expanded map[blockID]bool) []transcriptRow {
 	snap, tools := f.tv.viewerSnapshot(f.tr)
 	return buildTranscriptRows(snap, tools, expanded, 120)
+}
+
+func TestExplorationReadDenialUsesCallbackOrError(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		callback bool
+		failed   bool
+	}{
+		{name: "successful content"},
+		{name: "permission callback", callback: true},
+		{name: "tool error", failed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newExplorationFixture(t, io.Discard)
+			f.call("glob", map[string]any{"pattern": "docs/*.md"}, "docs/guide.md", false)
+			f.tv.Start("read_file", map[string]any{"path": "docs/guide.md"})
+			id := f.tv.cur.id
+			if tc.callback {
+				f.tv.PermissionAsked(permission.Request{Tool: "read_file"})
+				f.tv.PermissionResolved(false)
+			}
+			const preview = "用户拒绝是本节的例子。"
+			f.finish("read_file", preview, preview+"\nBODY_MARKER", tc.failed)
+			closed, open := transcriptMarkdown(f.viewer(nil)), transcriptMarkdown(f.viewer(map[blockID]bool{id: true}))
+			if tc.callback || tc.failed {
+				if !strings.Contains(f.frame(79), "1 成功 · 1 失败") ||
+					strings.Contains(closed, "▸ ✖ read_file") || strings.Contains(open, "BODY_MARKER") {
+					t.Fatalf("拒绝显示或明细异常：\n%s\n%s", f.frame(79), open)
+				}
+				return
+			}
+			if !strings.Contains(f.frame(79), "2 项 · 2 成功") || !strings.Contains(closed, "▸ ✔ read_file") ||
+				strings.Contains(closed, "BODY_MARKER") || !strings.Contains(open, "BODY_MARKER") {
+				t.Fatalf("成功读取的正文无法展开：\n%s\n%s", closed, open)
+			}
+		})
+	}
 }
 
 func TestExplorationStartsInPlaceAndCollapsesSuccess(t *testing.T) {

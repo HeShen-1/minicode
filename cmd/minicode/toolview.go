@@ -279,8 +279,9 @@ func (tv *toolView) Finish(name string, input map[string]any, preview string, is
 	// 「等待确认」(#65 并发不变量)。
 	cur.Awaiting, cur.waitStart = false, time.Time{}
 	cur.Preview, cur.Duration = preview, duration
-	cur.explorationErr = isErr
-	denied := cur.Denied || isDenial(preview) // 未执行:拒绝必须显示失败态,不能伪装成功
+	cur.explorationErr = isErr || cur.Denied
+	// #106:探索工具成功时，预览是原始结果，碰巧以拒绝文案开头也须保留明细。
+	denied := cur.Denied || ((!cur.exploratory || isErr) && isDenial(preview))
 	failed := isErr || denied || commandFailed(name, preview)
 	cur.IsErr, cur.Denied = failed, denied
 	if denied && strings.HasPrefix(preview, "用户拒绝") {

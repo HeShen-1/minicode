@@ -2,6 +2,7 @@ package toolcard
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -105,21 +106,31 @@ func explorationCall(cfg Config, st State) string {
 	}
 	var args []string
 	if value, ok := st.Input[primary]; ok {
-		args = append(args, explorationText(fmt.Sprint(value)))
+		args = append(args, explorationArgument(fmt.Sprint(value)))
 	}
 	for _, key := range keys {
 		if value, ok := st.Input[key]; ok {
-			args = append(args, key+"="+explorationText(fmt.Sprint(value)))
+			args = append(args, key+"="+explorationArgument(fmt.Sprint(value)))
 		}
 	}
 	input := tui.LinkifyPaths(strings.Join(args, ", "), cfg.LinkBase, cfg.Links)
 	return explorationStyle(cfg.Theme.ToolColor(st.Name)).Render(st.Name) + dimStyle(cfg).Render("("+input+")")
 }
 
+func explorationArgument(s string) string {
+	// #106:保留搜索表达式的语义空白，且不让参数内的控制字符进入终端。
+	if strings.TrimSpace(s) != s || strings.HasPrefix(s, "\"") || strings.ContainsFunc(s, func(r rune) bool {
+		return unicode.IsControl(r) || (r != ' ' && unicode.IsSpace(r))
+	}) {
+		return strconv.Quote(s)
+	}
+	return s
+}
+
 func explorationText(s string) string {
 	return strings.TrimSpace(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
-			return ' ' // 工具参数和错误留在一项，交给宿主按显示列宽折行。
+			return ' ' // 工具错误保留为一项，交给宿主按显示列宽折行。
 		}
 		return r
 	}, tui.Strip(s)))
