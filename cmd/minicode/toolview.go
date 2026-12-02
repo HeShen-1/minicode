@@ -45,9 +45,10 @@ type toolView struct {
 
 	// #65:完成工具的明细快照(按块 ID,先进先出淘汰)。Ctrl-O 全场查看器
 	// 回看历史编辑/命令时从这里取,而不是只认 cur。
-	history    []toolBlockInfo
-	histBytes  int
-	generation uint64
+	history         []toolBlockInfo
+	histBytes       int
+	generation      uint64
+	backgroundBinds map[*commandBind]struct{} // 直到作业退出，历史淘汰后仍需随本代解绑。
 }
 
 // liveTool 是一次工具执行的展示态:展示事实(toolcard.State)只在组件包定义
@@ -76,7 +77,10 @@ func (t *liveTool) diffReady() bool {
 }
 
 func newToolView(trans *transcript, width func() int, base string) *toolView {
-	return &toolView{trans: trans, width: width, base: base, tasks: newTaskProgressView(true)}
+	return &toolView{
+		trans: trans, width: width, base: base,
+		tasks: newTaskProgressView(true), backgroundBinds: make(map[*commandBind]struct{}),
+	}
 }
 
 func (tv *toolView) setInlineDiffLines(lines int) {

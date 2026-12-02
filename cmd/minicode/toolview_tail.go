@@ -137,9 +137,10 @@ func (tv *toolView) finishTailLocked(cur *liveTool) {
 func (tv *toolView) transferTail(b *commandBind, bgID int) {
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
-	cur := b.card
 	b.tail.background = bgID
-	if cur == tv.cur && cur.tail == b.tail {
+	if cur := tv.cur; cur != nil && cur.tail == b.tail {
+		b.card = cur
+		tv.backgroundBinds[b] = struct{}{}
 		cur.TailCollapsed, cur.Expanded = true, false
 		cur.Preview = fmt.Sprintf("已转后台任务 #%d", bgID)
 		tv.paintTailLocked(cur)
@@ -150,7 +151,9 @@ func (tv *toolView) completeBackgroundTail(b *commandBind, bgID, exitCode int) {
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
 	tail, cur := b.tail, b.card
-	if cur.tail != tail || tail.generation != tv.generation || (tv.trans != nil && tv.trans != cur.trans) || tail.background != bgID || (!cur.trans.has(cur.id) && !cur.lineModeCompletion) {
+	delete(tv.backgroundBinds, b)
+	b.card = nil
+	if cur == nil || cur.tail != tail || tail.generation != tv.generation || (tv.trans != nil && tv.trans != cur.trans) || tail.background != bgID || (!cur.trans.has(cur.id) && !cur.lineModeCompletion) {
 		return
 	}
 	tail.settled, tail.exitCode, tail.elapsed = true, exitCode, time.Since(b.started)

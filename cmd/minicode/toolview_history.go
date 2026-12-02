@@ -124,9 +124,11 @@ func (tv *toolView) ResetHistory() {
 	if tv.cur != nil {
 		tv.cur.tail.discardBuffer()
 	}
-	for _, entry := range tv.history {
-		entry.pendingTail.discardBuffer()
+	for b := range tv.backgroundBinds {
+		b.card = nil
+		b.tail.discardBuffer()
 	}
+	clear(tv.backgroundBinds)
 	tv.active = nil
 	tv.history, tv.histBytes, tv.cur = nil, 0, nil
 	tv.mu.Unlock()

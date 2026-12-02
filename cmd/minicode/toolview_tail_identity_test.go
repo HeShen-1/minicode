@@ -89,6 +89,7 @@ func TestScrollbackReleasesObserverWhileBackgroundOutputSurvives(t *testing.T) {
 	tv.commandTailLines = 4
 	h := newCommandHooks(tv, nil)
 	runner := tools.NewCommandRunner(tools.WithCommandTimeout(100*time.Millisecond), tools.WithCommandHooks(h))
+	h.bgNotify = newBgNotifier(runner, true)
 	dir := t.TempDir()
 	script := "echo before; while [ ! -f release ]; do sleep .01; done; echo after-out; echo after-error >&2; exit 4"
 	if err := os.WriteFile(filepath.Join(dir, "job.sh"), []byte(script), 0600); err != nil {
@@ -105,11 +106,15 @@ func TestScrollbackReleasesObserverWhileBackgroundOutputSurvives(t *testing.T) {
 	tv.Output("run_command", handoff)
 	tv.Finish("run_command", in, handoff, false, time.Second)
 	old := tv.cur
+	binding := h.binds[1]
 	// 让待退出任务离开 cur，仅由历史和字节回调持有它的显示缓存。
 	tv.Start("read_file", nil)
 	screen.leaveAlt()
 	if screen.trans != nil {
 		t.Fatal("scrollback did not leave fixed layout")
+	}
+	if runner.Background().Live() != 1 || binding.card != nil {
+		t.Error("running background job still owns a discarded card or was stopped")
 	}
 	newTr := newTranscript(io.Discard, 1, 8)
 	tv.SetTranscript(newTr)
@@ -135,7 +140,47 @@ func TestScrollbackReleasesObserverWhileBackgroundOutputSurvives(t *testing.T) {
 	if failed || !strings.Contains(output, "已完成 exit 4") || !strings.Contains(output, "before\nafter-out\n") || !strings.Contains(output, "[stderr]\nafter-error") {
 		t.Fatalf("lost task output: %s", output)
 	}
+	if msg, ok := h.bgNotify.take(); !ok || !strings.Contains(msg, "后台任务 #1") || !strings.Contains(msg, output) {
+		t.Fatalf("lost completion notification: %s", msg)
+	}
 	if old.tail.buffer != nil || tailFrame(newTr) != newTitle || strings.Contains(tailFrame(old.trans), "after-error") {
 		t.Fatal("stale display cache or terminal update")
+	}
+}
+
+func TestResetDetachesEvictedBackgroundCard(t *testing.T) {
+	f := startTail(t, io.Discard, 4)
+	old := f.tv.cur
+	old.trans.addLine("keep the discarded transcript intact", 80)
+	job := f.h.binds[1]
+	var bell strings.Builder
+	f.h.nt = newNotifier(&bell, true)
+	f.h.Backgrounded(1, 41)
+	const handoff = "已转后台任务 #41"
+	f.tv.Output("run_command", handoff)
+	f.tv.Finish("run_command", f.in, handoff, false, time.Second)
+	for range toolHistoryMax {
+		f.tv.Start("read_file", nil)
+		f.tv.Output("read_file", "detail")
+		f.tv.Finish("read_file", nil, "done", false, time.Second)
+	}
+	if old.tail.buffer != nil || job.bgID != 41 || len(f.tv.history) != toolHistoryMax {
+		t.Fatal("expected an evicted card with a pending job")
+	}
+	before := strings.Join(old.trans.lines, "\n")
+	f.tv.SetTranscript(nil)
+	f.tv.ResetHistory()
+	if job.card != nil {
+		t.Error("pending job retained the evicted card after reset")
+	}
+	replacement := newTranscript(io.Discard, 1, 8)
+	f.tv.SetTranscript(replacement)
+	f.tv.Start("run_command", f.in)
+	newTitle := tailFrame(replacement)
+	f.write(tools.CommandStdout, []byte("obsolete output"))
+	f.h.Finished(1, 41, 7)
+	if f.h.binds[1] != nil || bell.String() != "\a" || tailFrame(replacement) != newTitle ||
+		strings.Join(old.trans.lines, "\n") != before {
+		t.Fatal("late exit changed the transcript or lost its notification")
 	}
 }

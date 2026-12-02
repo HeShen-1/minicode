@@ -28,7 +28,7 @@ type commandBind struct {
 	releaseAfterFlush bool // 子代理的最后一条旧式预览仍属于运行中的 task 卡。
 
 	tail    *commandTail
-	card    *liveTool
+	card    *liveTool // 移交后供晚退出回填，由 tv.mu 保护，废弃记录本时断开。
 	block   blockID
 	name    string
 	input   map[string]any
@@ -50,15 +50,13 @@ func (h *commandHooks) Started(jobID int, command string) {
 	h.tv.mu.Lock()
 	defer h.tv.mu.Unlock()
 	if cur := h.tv.active; cur != nil && cur.Duration == 0 {
-		b := &commandBind{
-			block: cur.id, name: cur.Name,
-			input: cur.Input, started: time.Now(),
-		}
+		b := &commandBind{started: time.Now()}
 		if h.tv.admitsTailLocked(cur, command) {
-			b.card = cur
 			b.tail = newCommandTail()
 			b.tail.generation = h.tv.generation
 			cur.tail = b.tail // 启动前即可收到字节，也必须能随本代一起释放。
+		} else {
+			b.block, b.name, b.input = cur.id, cur.Name, cur.Input
 		}
 		h.binds[jobID] = b
 	}
@@ -112,7 +110,7 @@ func (h *commandHooks) TimeoutSoon(jobID int, remain time.Duration) {
 	notice := fmt.Sprintf("⚠ %d 秒后转后台", int(remain.Seconds()))
 	if b.tail != nil {
 		h.tv.mu.Lock()
-		if cur := b.card; cur == h.tv.cur && cur.tail == b.tail && cur.Duration == 0 && cur.trans == h.tv.trans {
+		if cur := h.tv.cur; cur != nil && cur.tail == b.tail && cur.Duration == 0 && cur.trans == h.tv.trans {
 			cur.Preview = notice
 			h.tv.paintTailLocked(cur)
 		}
