@@ -337,6 +337,56 @@
 
   footer.colophon { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--dim); font-size: 12.5px; }
 
+  /* #106：沿用光谱主题的工具前景色、状态字形与树轨。 */
+  #exploration-group { max-width: 780px; margin-top: 52px; padding-top: 0; }
+  #exploration-group, #exploration-group [id] { scroll-margin-top: 64px; }
+  #exploration-group .tagline a { white-space: nowrap; }
+  #exploration-group figure { margin: 16px 0 0; }
+  #exploration-group .state-label { line-height: 1.5; text-transform: none; }
+  #exploration-group .exploration-sub { margin: 26px 0 0; font-size: 17px; }
+  .exploration-screen {
+    --exploration-dim: #8A94A8;
+    color: #DDE4F2;
+    background: #0B0714;
+    border-color: #221A38;
+  }
+  .exploration-screen .term {
+    width: auto;
+    margin: 0;
+    padding: 12px 16px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .exploration-dim { color: var(--exploration-dim); }
+  .exploration-grep { color: #00E5FF; }
+  .exploration-read { color: #FF60FF; }
+  .exploration-narrow { width: fit-content; max-width: 100%; }
+  .exploration-viewer .term { white-space: normal; }
+  .exploration-viewer details > summary {
+    list-style: none;
+    cursor: pointer;
+    display: grid;
+    grid-template-columns: 2ch minmax(0, 1fr);
+  }
+  .exploration-viewer summary::-webkit-details-marker { display: none; }
+  .exploration-open, .exploration-viewer details[open] .exploration-closed { display: none; }
+  .exploration-viewer details[open] .exploration-open { display: inline; }
+  .exploration-viewer summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 4px; }
+  .exploration-detail { margin-left: 4ch; white-space: pre-wrap; }
+  .exploration-keys { margin-top: 8px; }
+  @media (max-width: 1050px) {
+    #exploration-group, #exploration-group [id] { scroll-margin-top: 105px; }
+  }
+  @media (max-width: 600px) {
+    /* 旧章节的固定宽度稿在章节内滚动，避免手机把第 6 刀整页缩小。 */
+    body > section:not(#exploration-group) { overflow-x: auto; }
+    #exploration-group, #exploration-group [id] { scroll-margin-top: 160px; }
+    .exploration-screen .term { padding-inline: 10px; }
+  }
+  @media (max-width: 340px) {
+    #exploration-group, #exploration-group [id] { scroll-margin-top: 195px; }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; }
     .ph-cycle span:nth-child(1) { opacity: 1; position: static; }
@@ -352,6 +402,7 @@
 </header>
 
 <nav class="pin" aria-label="章节">
+  <a href="#exploration-group">第 6 刀 · 探索归组 #106</a>
   <a href="#phosphor">A 磷光 · 极客</a>
   <a href="#paper">B 纸白 · 简约</a>
   <a href="#spectrum">C 光谱 · 全彩动效</a>
@@ -1276,6 +1327,91 @@ river@host · ⎇ main · ctx 0 ·  yolo</pre>
   <pre>  └─ compiling package examp…</pre>
   <p class="state-label">配置为 0 · 保留首条输出摘要</p>
   <pre>  ✔ bash(make check) → exit 0 · package a · 2.1s ▸</pre>
+</section>
+
+<section class="vs" id="exploration-group" aria-labelledby="exploration-title">
+  <h2 class="vs-h" id="exploration-title">第 6 刀 · 连续探索归组 #106</h2>
+  <p class="tagline">光谱主题外观预览。先看单卡如何原位成组，再看 <a class="n-cy" href="#exploration-failures">失败与窄屏</a>、<a class="n-cy" href="#exploration-history">全场查看器</a>、<a class="n-cy" href="#exploration-off">关闭对照</a>。</p>
+
+  <figure>
+    <figcaption class="state-label">1 · 首个调用启动，立即显示单卡</figcaption>
+    <div class="termwrap exploration-screen"><pre class="term"><span class="n-cy">❯</span> 查看文档结构
+  <span class="n-amb">◐</span> <span class="n-cy">glob</span><span class="exploration-dim">(docs/*.md) → 运行中…</span></pre></div>
+  </figure>
+  <figure>
+    <figcaption class="state-label">2 · 第二个调用刚启动，同一位置成组</figcaption>
+    <div class="termwrap exploration-screen"><pre class="term"><span class="n-cy">❯</span> 查看文档结构
+  <span class="n-amb">◐</span> 探索 2 项<span class="exploration-dim"> · </span><span class="n-lime">1 成功</span><span class="exploration-dim"> · </span><span class="n-amb">1 运行中</span>
+  <span class="exploration-dim">└─</span> <span class="n-amb">◐</span> <span class="exploration-grep">grep</span><span class="exploration-dim">(Draft:, path=docs/) → 运行中…</span></pre></div>
+  </figure>
+  <figure>
+    <figcaption class="state-label">3 · 全部完成，收成一行（grep 返回「无匹配」，计为成功）</figcaption>
+    <div class="termwrap exploration-screen"><pre class="term"><span class="n-cy">❯</span> 查看文档结构
+  <span class="n-lime">✔</span> 探索 3 项<span class="exploration-dim"> · </span><span class="n-lime">3 成功</span></pre></div>
+  </figure>
+
+  <h3 class="exploration-sub" id="exploration-failures">两次失败，各留一项</h3>
+  <p class="tagline">同批调用依次为 <code>glob → grep → read_file（第 1 页）→ read_file（第 2 页）→ read_file（归档）</code>。主界面保留两次失败的工具、参数和原始错误，成功项收进计数。忙时按 <code>Ctrl+O</code>，组保持当前状态。</p>
+  <figure>
+    <figcaption class="state-label">80×24 · 保留失败顺序</figcaption>
+    <div class="termwrap exploration-screen"><pre class="term">  <span class="n-pink">✖</span> 探索 5 项<span class="exploration-dim"> · </span><span class="n-lime">3 成功</span><span class="exploration-dim"> · </span><span class="n-pink">2 失败</span>
+  <span class="exploration-dim">├─</span> <span class="n-pink">✖</span> <span class="exploration-grep">grep</span><span class="exploration-dim">(Draft:, path=docs/drafts/) → </span><span class="n-pink">错误: 路径不存在或不可读: docs/drafts/</span>
+  <span class="exploration-dim">└─</span> <span class="n-pink">✖</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/archive/terminal-layout.md) →</span>
+     <span class="n-pink">错误: 文件不存在或不可读: docs/archive/terminal-layout.md</span></pre></div>
+  </figure>
+  <figure>
+    <figcaption class="state-label">36×18 · 同一组按显示列宽折行</figcaption>
+    <div class="termwrap exploration-screen exploration-narrow"><pre class="term">  <span class="n-pink">✖</span> 探索 5 项<span class="exploration-dim"> · </span><span class="n-lime">3 成功</span><span class="exploration-dim"> · </span><span class="n-pink">2 失败</span>
+  <span class="exploration-dim">├─</span> <span class="n-pink">✖</span> <span class="exploration-grep">grep</span><span class="exploration-dim">(Draft:,</span>
+  <span class="exploration-dim">│  </span><span class="exploration-dim">       path=docs/drafts/) →</span>
+  <span class="exploration-dim">│  </span><span class="n-pink">错误: 路径不存在或不可读:</span>
+  <span class="exploration-dim">│  </span><span class="n-pink">docs/drafts/</span>
+  <span class="exploration-dim">└─</span> <span class="n-pink">✖</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/archive/</span>
+     <span class="exploration-dim">          terminal-layout.md) →</span>
+     <span class="n-pink">错误: 文件不存在或不可读:</span>
+     <span class="n-pink">docs/archive/terminal-layout.md</span></pre></div>
+  </figure>
+
+  <h3 class="exploration-sub" id="exploration-history">全场查看器 · 逐调用回看</h3>
+  <p class="tagline">终端空闲时按 <code>Ctrl+O</code> 打开查看器。在下方点击带 <code>▸</code> 的标题，或聚焦后按 <code>Enter</code> / <code>Space</code>，即可逐项展开明细。</p>
+  <div class="termwrap exploration-screen exploration-viewer">
+    <div class="term"><div><span class="n-cy">❯</span> 查看文档结构</div><details>
+      <summary><span class="exploration-dim" aria-hidden="true"><span class="exploration-closed">▸</span><span class="exploration-open">▾</span></span><span><span class="n-lime">✔</span> <span class="n-cy">glob</span><span class="exploration-dim">(docs/*.md) → docs/guide.md · &lt;1ms</span></span></summary>
+      <div class="exploration-detail"><span class="exploration-dim">└─ </span>docs/guide.md</div>
+    </details><details>
+      <summary><span class="exploration-dim" aria-hidden="true"><span class="exploration-closed">▸</span><span class="exploration-open">▾</span></span><span><span class="n-pink">✖</span> <span class="exploration-grep">grep</span><span class="exploration-dim">(Draft:, path=docs/drafts/) · &lt;1ms</span></span></summary>
+      <div class="exploration-detail"><span class="exploration-dim">└─ </span>错误: 路径不存在或不可读: docs/drafts/</div>
+    </details><details>
+      <summary><span class="exploration-dim" aria-hidden="true"><span class="exploration-closed">▸</span><span class="exploration-open">▾</span></span><span><span class="n-lime">✔</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/guide.md, offset=1, limit=2) · &lt;1ms</span></span></summary>
+      <div class="exploration-detail"><span class="exploration-dim">└─ </span># 使用指南
+   从新会话开始。
+   [共 4 行,已读 1-2;继续读:offset=3]</div>
+    </details><details>
+      <summary><span class="exploration-dim" aria-hidden="true"><span class="exploration-closed">▸</span><span class="exploration-open">▾</span></span><span><span class="n-lime">✔</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/guide.md, offset=3, limit=2) · &lt;1ms</span></span></summary>
+      <div class="exploration-detail"><span class="exploration-dim">└─ </span>## 工具输出
+   Ctrl+O 打开全场查看器。</div>
+    </details><details>
+      <summary><span class="exploration-dim" aria-hidden="true"><span class="exploration-closed">▸</span><span class="exploration-open">▾</span></span><span><span class="n-pink">✖</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/archive/terminal-layout.md) · &lt;1ms</span></span></summary>
+      <div class="exploration-detail"><span class="exploration-dim">└─ </span>错误: 文件不存在或不可读: docs/archive/terminal-layout.md</div>
+    </details><div class="exploration-keys"><span class="n-cy">↑↓/PgUp/PgDn/Home/End</span><span class="exploration-dim"> 滚动 · </span><span class="n-cy">Enter/Space</span><span class="exploration-dim"> 展开 · </span><span class="n-cy">/ n/N</span><span class="exploration-dim"> 搜索 · </span><span class="n-cy">[</span><span class="exploration-dim"> 灌回 scrollback · </span><span class="n-cy">v</span><span class="exploration-dim"> 编辑 · </span><span class="n-cy">q/Esc</span><span class="exploration-dim"> 退出</span></div></div>
+  </div>
+  <ul class="notes">
+    <li>搜索、<code>v</code> 导出和 <code>[</code> 灌回都按当前行表取内容。收起时仍有所有标题，展开时加入对应明细。导出和灌回去掉 ANSI / OSC，灌回后继续使用行模式。</li>
+    <li>明细按既有 30 行、64 条、约 8 MiB 和单行 4 KiB 上限保留。淘汰后收掉对应箭头，调用标题和顺序、主界面组头计数及失败原因仍可查看。</li>
+  </ul>
+
+  <h3 class="exploration-sub" id="exploration-off">关闭对照 · 逐工具卡</h3>
+  <p class="tagline">在 <code>[ui]</code> 中设 <code>group_exploration = false</code>。上面同一批调用恢复五张独立卡，按原顺序显示；卡片仍可按既有方式回看。</p>
+  <div class="termwrap exploration-screen"><pre class="term">  <span class="n-lime">✔</span> <span class="n-cy">glob</span><span class="exploration-dim">(docs/*.md) → docs/guide.md · &lt;1ms ▸</span>
+  <span class="n-pink">✖</span> <span class="exploration-grep">grep</span><span class="exploration-dim">(Draft:) → 错误: 路径不存在或不可读: docs/drafts/ · &lt;1ms ▸</span>
+  <span class="n-lime">✔</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/guide.md) → # 使用指南 · &lt;1ms ▸</span>
+  <span class="n-lime">✔</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/guide.md) → ## 工具输出 · &lt;1ms ▸</span>
+  <span class="n-pink">✖</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/archive/terminal-layout.md) →
+     错误: 文件不存在或不可读: docs/archive/terminal-layout.md · &lt;1ms ▸</span></pre></div>
+  <ul class="notes">
+    <li><code>group_exploration</code> 缺省或为 <code>true</code> 时，主会话模型在非 <code>plain</code> 的 TTY 固定布局中启用，要求圆角或双线输入框且终端至少 16 行。</li>
+    <li>每次实际启动分别计数，包括重复参数。新模型响应、非探索工具、用户回合结束或退出固定布局会切断连续段，孤立调用保留单卡。</li>
+  </ul>
 </section>
 
 <footer class="colophon">规格均为设计推演值,选定方向后按本页色板/字符/动效表出实现票;终端字形以等宽字体渲染为准。v2 增量结构见「v2 精致行式规范」一节,v3 交互增量见「输入编辑器 · 工具实时行 · 权限模态」一节,v3.1 排版见「滚动区排版:回合块」一节,diff 令牌见「diff 令牌规范」一节,syntax/selection 与键位/亮暗探测见「syntax / selection 令牌 + 键位配置 + 亮暗探测」一节,输入光标见「输入光标令牌 cursor」一节,布局 #65 见「布局 #65 · 欢迎字标 → 工作态」一节,组合交互见「交互 #65 · 组合交付」一节。</footer>
