@@ -218,6 +218,103 @@ func TestRenderWidthAfterSyntaxColor(t *testing.T) {
 	}
 }
 
+// #98:裁剪只改变可见范围,不改变标识符和省略号的词法归属。
+func TestRenderTruncatesAfterTokenizing(t *testing.T) {
+	th := theme.Spectrum()
+	for _, legacy := range []bool{false, true} {
+		opts := diffrender.Options{Theme: th, Width: 8, Lang: "go", LegacyToolDetail: legacy}
+		id := diffrender.Render([]diff.Line{{Kind: '+', Text: "returnValue"}}, opts)[0]
+		if strings.Contains(id, th.HighlightSyntax("return", "go")) || ansi.Strip(id) != "+return…" {
+			t.Errorf("legacy %t: truncated identifier changed category: %q", legacy, id)
+		}
+		opts.Width = 6
+		row := diffrender.Render([]diff.Line{{Kind: '+', Text: "return tail"}}, opts)[0]
+		keyword := lipgloss.NewStyle().Foreground(lipgloss.Color(th.SyntaxKeyword)).Render("retu…")
+		if !strings.Contains(row, keyword) || ansi.StringWidth(row) > opts.Width {
+			t.Errorf("legacy %t: keyword truncation lost foreground: %q", legacy, row)
+		}
+	}
+}
+
+func TestRenderKeepsFittingCombiningText(t *testing.T) {
+	text := strings.Repeat("a\u0301", 96) + "x"
+	opts := diffrender.Options{Theme: theme.Spectrum(), Width: 112}
+	row := diffrender.Render([]diff.Line{{Kind: '+', Text: text}}, opts)[0]
+	if ansi.Strip(row) != "+"+text {
+		t.Errorf("fitting graphemes were truncated: %q", row)
+	}
+}
+
+func TestRenderMixedUnicodeTerminalWidth(t *testing.T) {
+	source := strings.Repeat("1️⃣\t中👩‍💻\u0600var ", 32)
+	clean := strings.Repeat("1️⃣    中👩‍💻var ", 32)
+	for _, width := range []int{40, 52, 60, 80} {
+		opts := diffrender.Options{Theme: theme.Spectrum(), Lang: "go", Width: width - 1}
+		row := diffrender.Render([]diff.Line{{Kind: '+', Text: source}}, opts)[0]
+		body := strings.TrimSuffix(strings.TrimPrefix(ansi.Strip(row), "+"), "…")
+		if !strings.HasPrefix(ansi.Strip(row), "+") || !strings.HasSuffix(ansi.Strip(row), "…") ||
+			!strings.HasPrefix(clean, body) ||
+			max(ansi.StringWidth(row), ansi.StringWidthWc(row)) >= width {
+			t.Fatalf("width %d: unsafe preview %q", width, row)
+		}
+		rest := clean[len(body):]
+		if strings.HasPrefix(rest, "\ufe0f") || strings.HasPrefix(rest, "\u20e3") ||
+			strings.HasPrefix(rest, "\u200d") || strings.HasPrefix(rest, "💻") {
+			t.Fatalf("width %d: truncated inside a grapheme: %q", width, row)
+		}
+	}
+}
+
+func TestCompactPreviewWindow(t *testing.T) {
+	lines := []diff.Line{
+		{Kind: '~', Text: "…"},
+		{Kind: '@', Text: "@@ -99,4 +99,4 @@"},
+		{Kind: ' ', OldNo: 99, NewNo: 99, Text: "context"},
+		{Kind: '+', NewNo: 100, Text: "中👩‍💻" + strings.Repeat("x", 2<<20)},
+		{Kind: '-', OldNo: 100, Text: "old"},
+		{Kind: ' ', OldNo: 101, NewNo: 101, Text: "context"},
+		{Kind: ' ', OldNo: 102, NewNo: 102, Text: "context"},
+		{Kind: ' ', OldNo: 103, NewNo: 103, Text: "context"},
+		{Kind: '~', Text: "…"},
+		{Kind: '+', NewNo: 1000, Text: "distant"},
+	}
+	for _, width := range []int{60, 59} {
+		opts := diffrender.Options{Theme: theme.Spectrum(), Width: width}
+		rows := diffrender.Compact(lines, opts, 4)
+		if len(rows) != 4 || rows[3] != "…" {
+			t.Fatalf("want three preview rows and one omission: %q", rows)
+		}
+		for _, row := range rows {
+			if ansi.StringWidth(row) > width || strings.Contains(row, "\x1b[48;") {
+				t.Errorf("width/style contract broken: %q", row)
+			}
+		}
+		prefix := "+中👩‍💻"
+		if width == 60 {
+			prefix = "      100 │ " + prefix
+		}
+		if !strings.HasPrefix(ansi.Strip(rows[1]), prefix) || !strings.HasSuffix(ansi.Strip(rows[1]), "…") ||
+			!strings.HasSuffix(ansi.Strip(rows[2]), "-old") {
+			t.Errorf("width %d: incomplete compact diff %q", width, rows)
+		}
+	}
+	plainTheme := theme.Plain()
+	plainTheme.DiffDel = theme.Spectrum().DiffDel // #98:同名主题覆盖也应保持 plain 输出。
+	plain := diffrender.Compact(lines[4:5], diffrender.Options{Theme: plainTheme, Width: 60}, 6)
+	if !slices.Equal(plain, []string{"-old"}) {
+		t.Errorf("short plain preview: %q", plain)
+	}
+}
+
+func BenchmarkRenderLongLine(b *testing.B) {
+	lines := []diff.Line{{Kind: '+', Text: strings.Repeat("x", 2<<20)}}
+	opts := diffrender.Options{Theme: theme.Spectrum(), Width: 80}
+	b.ResetTimer()
+	for range b.N {
+		diffrender.Render(lines, opts)
+	}
+}
+
 // #97:工具卡保留 #56 的嵌套 SGR 字节,供回看与历史淘汰复用。
 func TestRenderLegacyToolDetail(t *testing.T) {
 	th := theme.Spectrum()

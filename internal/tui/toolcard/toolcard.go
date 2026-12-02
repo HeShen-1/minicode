@@ -12,7 +12,10 @@
 package toolcard
 
 import (
+	"fmt"
 	"strings"
+
+	"charm.land/lipgloss/v2"
 
 	"github.com/HeShen-1/minicode/internal/tui"
 )
@@ -42,8 +45,17 @@ func Title(cfg Config, st State) string {
 // DoneLine 完成行,不带箭头:宿主把它存进历史记录,明细被淘汰时用它收回
 // 行尾箭头,避免「有箭头打不开」。Title 的完成分支 = DoneLine + 箭头。
 func DoneLine(cfg Config, st State) string {
-	return cfg.Theme.RenderToolLine(st.Name, tui.LinkInput(st.Input, cfg.LinkBase, cfg.Links),
-		tui.LinkifyPaths(preview(st), cfg.LinkBase, cfg.Links), st.IsErr, st.Duration) // #46
+	th, stats := cfg.Theme, st.DiffStats
+	summary := ""
+	if th.Name != "plain" && st.Duration > 0 && !st.IsErr && !st.Denied &&
+		stats.CountsKnown && (stats.Added > 0 || stats.Removed > 0) {
+		// #98:汇总经 DoneLine,历史淘汰收回箭头时也保留。
+		add := lipgloss.NewStyle().Foreground(lipgloss.Color(th.DiffAdd)).Render(fmt.Sprintf("+%d", stats.Added))
+		del := lipgloss.NewStyle().Foreground(lipgloss.Color(th.DiffDel)).Render(fmt.Sprintf("-%d", stats.Removed))
+		summary = add + " " + del
+	}
+	return th.RenderToolLineWithSummary(st.Name, tui.LinkInput(st.Input, cfg.LinkBase, cfg.Links),
+		tui.LinkifyPaths(preview(st), cfg.LinkBase, cfg.Links), st.IsErr, st.Duration, summary)
 }
 
 // StreamingTitle 流式改写运行中的标题行时用的行(#48):宿主按块 ID 就地更新,

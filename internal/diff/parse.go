@@ -31,8 +31,9 @@ func Parse(oldText, newText string) []Line {
 	return lines
 }
 
-// ParseWithStats 在裁剪展示行前取得全量统计(#97)。仅末尾 LF 改动仍
-// 返回变更摘要;比较预算内报告已知的 0/0,超预算则标记计数不可信。
+// ParseWithStats 在裁剪展示行前取得全量统计(#97)。仅增删非空原文的末尾
+// LF 且逻辑行序列相同时,返回变更摘要与已知 0/0;空原文变为 "\n" 是新增
+// 一行(#98)。超预算则标记计数不可信。
 func ParseWithStats(oldText, newText string) ([]Line, Stats) {
 	all, stats := rawOps(oldText, newText)
 	if len(all) == 0 {

@@ -199,7 +199,7 @@ func (c replChrome) ToolCalled(name string, input map[string]any, preview string
 	// 评测,哪怕显式指定了个性主题)保持历史渲染,一个字节都不动。
 	if !statusTTY {
 		line := statusTheme.RenderToolLine(name, linkToolInput(input), linkifyPaths(preview), isErr, duration) // #46
-		fmt.Fprintln(c.out(), line)
+		c.writeToolCompletion(name, line)
 		c.resumeBusy()
 		return
 	}
@@ -216,8 +216,15 @@ func (c replChrome) ToolCalled(name string, input map[string]any, preview string
 		}
 		line = statusTheme.RenderToolLine(name, linkToolInput(input), linkifyPaths(preview), isErr, duration) // #46
 	}
-	fmt.Fprintln(c.out(), line)
+	c.writeToolCompletion(name, line)
 	c.resumeBusy()
+}
+
+func (c replChrome) writeToolCompletion(name, line string) {
+	out := c.out()
+	if !c.tool.bindLineModeCompletion(out, name, line) {
+		fmt.Fprintln(out, line)
+	}
 }
 
 // TurnStats 回合统计。富主题(alt-screen + 非 plain)不在每个模型轮次里插一行,

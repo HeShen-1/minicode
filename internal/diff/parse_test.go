@@ -71,6 +71,7 @@ func TestParseWithStats(t *testing.T) {
 		{name: "distant hunks", old: old, new: next, want: Stats{true, 2, 2, true}, hunks: 2, last: "b"},
 		{name: "truncated multiple hunks", old: longOld, new: longNew, want: Stats{true, 72, 71, true}, hunks: 1, last: "…"},
 		{name: "new file", new: "new\nline\n", want: Stats{true, 2, 0, true}, hunks: 1, last: "line"},
+		{name: "new blank line", new: "\n", want: Stats{true, 1, 0, true}, hunks: 1},
 		{name: "empty file", old: "old\n", want: Stats{true, 0, 1, true}, hunks: 1, last: "old"},
 		{name: "identical", old: "same\n", new: "same\n", want: Stats{CountsKnown: true}},
 		{name: "identical over budget", old: rowLimit, new: rowLimit, want: Stats{CountsKnown: true}},

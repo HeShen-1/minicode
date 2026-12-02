@@ -26,6 +26,32 @@ func sgr(hex string) string {
 	return fmt.Sprintf("38;2;%d;%d;%d", v>>16&0xff, v>>8&0xff, v&0xff)
 }
 
+func TestDiffSummary(t *testing.T) {
+	cfg := spectrumCfg()
+	st := State{Name: "edit_file", Input: map[string]any{"path": "a.go"},
+		Preview: "替换 1 处 · ", Duration: 12 * time.Millisecond,
+		DiffStats: DiffStats{Changed: true, Added: 2, Removed: 1, CountsKnown: true}}
+	line := DoneLine(cfg, st)
+	if !strings.Contains(tui.Strip(line), "替换 1 处 · +2 -1 · 12ms") ||
+		!strings.Contains(line, sgr(cfg.Theme.DiffAdd)+"m+2") ||
+		!strings.Contains(line, sgr(cfg.Theme.DiffDel)+"m-1") {
+		t.Fatalf("completed title lost the summary or its foreground: %q", line)
+	}
+	for _, alter := range []func(*Config, *State){
+		func(c *Config, _ *State) { c.Theme = theme.Plain() },
+		func(_ *Config, s *State) { s.IsErr = true },
+		func(_ *Config, s *State) { s.Denied = true },
+		func(_ *Config, s *State) { s.DiffStats.CountsKnown = false },
+		func(_ *Config, s *State) { s.DiffStats.Added, s.DiffStats.Removed = 0, 0 },
+	} {
+		testCfg, testState := cfg, st
+		alter(&testCfg, &testState)
+		if got := tui.Strip(DoneLine(testCfg, testState)); strings.Contains(got, "+2 -1") || strings.Contains(got, "+0 -0") {
+			t.Errorf("unexpected diff summary: %q", got)
+		}
+	}
+}
+
 // 标题行的分支顺序(#65 生命周期):等待确认 → 未执行 → 运行中 → 完成行;
 // 拒绝态排在耗时之前,绝不按完成态画成带耗时的成功行。Denied && Duration == 0
 // 是真实可达的状态(PermissionResolved(false) 之后、Finish 之前):必须画成

@@ -10,20 +10,21 @@ import (
 
 // uiSpec 是 [ui] 段(#33):终端外观杂项的配置口(配置即产品)。
 type uiSpec struct {
-	ContextWindow  int    `toml:"context_window"`       // 近似 ctx 窗口 tokens;0=未知,底栏不显示计量
-	ResizeDebounce int    `toml:"resize_debounce_ms"`   // 改窗重排的静默期毫秒;0=默认 50
-	ExitGuardMs    int    `toml:"exit_guard_ms"`        // #41:两段式 Ctrl-C 退出确认窗口毫秒;0=默认 2000
-	PasteFoldMin   *int   `toml:"paste_fold_min_lines"` // #40:粘贴折叠阈值;nil=默认 5,显式 0=关闭
-	ShowKeyHints   *bool  `toml:"show_key_hints"`       // #71:输入框底边框键位提示;nil/true=开
-	AtAttachMax    int    `toml:"at_attach_max_bytes"`  // #44A:单附件上限;0=默认 32768,负数报错
-	BangShell      *bool  `toml:"bang_shell"`           // #44B:! shell 模式;nil/true=开
-	SetTitle       *bool  `toml:"set_title"`            // #46:OSC 0 终端标题;nil/true=开
-	Bell           string `toml:"bell"`                 // #46:always|never;空=always
-	Hyperlinks     *bool  `toml:"hyperlinks"`           // #46:OSC 8 文件链接;nil/true=开
-	TaskProgress   *bool  `toml:"task_progress"`        // #49:子代理实时进度块;nil/true=开
-	EscEscUndo     *bool  `toml:"esc_esc_undo"`         // #58:空闲空缓冲双 Esc 撤销;nil/true=开
-	ThemeAuto      *bool  `toml:"theme_auto"`           // #56:未显式选主题时 OSC 11 探测亮暗;nil/true=开
-	PasteImage     string `toml:"paste_image"`          // 图片粘贴:off|key|auto;空=auto(每次粘贴探一次剪贴板)
+	ContextWindow   int    `toml:"context_window"`       // 近似 ctx 窗口 tokens;0=未知,底栏不显示计量
+	ResizeDebounce  int    `toml:"resize_debounce_ms"`   // 改窗重排的静默期毫秒;0=默认 50
+	ExitGuardMs     int    `toml:"exit_guard_ms"`        // #41:两段式 Ctrl-C 退出确认窗口毫秒;0=默认 2000
+	PasteFoldMin    *int   `toml:"paste_fold_min_lines"` // #40:粘贴折叠阈值;nil=默认 5,显式 0=关闭
+	InlineDiffLines *int   `toml:"inline_diff_lines"`    // #98:紧凑预览预算;nil=默认 6,显式 0=关闭
+	ShowKeyHints    *bool  `toml:"show_key_hints"`       // #71:输入框底边框键位提示;nil/true=开
+	AtAttachMax     int    `toml:"at_attach_max_bytes"`  // #44A:单附件上限;0=默认 32768,负数报错
+	BangShell       *bool  `toml:"bang_shell"`           // #44B:! shell 模式;nil/true=开
+	SetTitle        *bool  `toml:"set_title"`            // #46:OSC 0 终端标题;nil/true=开
+	Bell            string `toml:"bell"`                 // #46:always|never;空=always
+	Hyperlinks      *bool  `toml:"hyperlinks"`           // #46:OSC 8 文件链接;nil/true=开
+	TaskProgress    *bool  `toml:"task_progress"`        // #49:子代理实时进度块;nil/true=开
+	EscEscUndo      *bool  `toml:"esc_esc_undo"`         // #58:空闲空缓冲双 Esc 撤销;nil/true=开
+	ThemeAuto       *bool  `toml:"theme_auto"`           // #56:未显式选主题时 OSC 11 探测亮暗;nil/true=开
+	PasteImage      string `toml:"paste_image"`          // 图片粘贴:off|key|auto;空=auto(每次粘贴探一次剪贴板)
 }
 
 // PasteImage* 是 [ui].paste_image 的三个档位。
@@ -35,6 +36,8 @@ const (
 
 // DefaultPasteFoldMin 粘贴折叠默认行数(#40):配置缺省时的阈值。
 const DefaultPasteFoldMin = 5
+
+const DefaultInlineDiffLines = 6
 
 // LoadUI 解析 [ui] 段(#33):无 toml/无段 → 零值(context_window=0 → 不显示);
 // 负数显式报错,绝不静默吞。
@@ -58,6 +61,13 @@ func LoadUI() (UISpec, error) {
 			return UISpec{}, fmt.Errorf("ui.paste_fold_min_lines 不能为负( got %d)", *fc.UI.PasteFoldMin)
 		}
 		foldMin = *fc.UI.PasteFoldMin
+	}
+	inlineDiffLines := DefaultInlineDiffLines
+	if fc.UI.InlineDiffLines != nil {
+		inlineDiffLines = *fc.UI.InlineDiffLines
+		if inlineDiffLines != 0 && (inlineDiffLines < 4 || inlineDiffLines > 8) {
+			return UISpec{}, fmt.Errorf("ui.inline_diff_lines 只能是 0 或 4..8 (got %d)", inlineDiffLines)
+		}
 	}
 	showHints := true
 	if fc.UI.ShowKeyHints != nil {
@@ -109,39 +119,41 @@ func LoadUI() (UISpec, error) {
 		return UISpec{}, fmt.Errorf("ui.paste_image 只能是 off|key|auto( got %q)", fc.UI.PasteImage)
 	}
 	return UISpec{
-		ContextWindow:  fc.UI.ContextWindow,
-		ResizeDebounce: fc.UI.ResizeDebounce,
-		ExitGuardMs:    fc.UI.ExitGuardMs,
-		PasteFoldMin:   foldMin,
-		ShowKeyHints:   showHints,
-		AtAttachMax:    atMax,
-		BangShell:      bangShell,
-		SetTitle:       setTitle,
-		Bell:           bell,
-		Hyperlinks:     hyperlinks,
-		TaskProgress:   taskProgress,
-		EscEscUndo:     escEscUndo,
-		ThemeAuto:      themeAuto,
-		PasteImage:     pasteImage,
+		ContextWindow:   fc.UI.ContextWindow,
+		ResizeDebounce:  fc.UI.ResizeDebounce,
+		ExitGuardMs:     fc.UI.ExitGuardMs,
+		PasteFoldMin:    foldMin,
+		InlineDiffLines: inlineDiffLines,
+		ShowKeyHints:    showHints,
+		AtAttachMax:     atMax,
+		BangShell:       bangShell,
+		SetTitle:        setTitle,
+		Bell:            bell,
+		Hyperlinks:      hyperlinks,
+		TaskProgress:    taskProgress,
+		EscEscUndo:      escEscUndo,
+		ThemeAuto:       themeAuto,
+		PasteImage:      pasteImage,
 	}, nil
 }
 
 // UISpec 是 LoadUI 的导出形态(PasteFoldMin 已解析:缺省=5,显式 0=关闭)。
 type UISpec struct {
-	ContextWindow  int
-	ResizeDebounce int
-	ExitGuardMs    int
-	PasteFoldMin   int
-	ShowKeyHints   bool // 输入框底边框键位提示(#71),默认开
-	AtAttachMax    int
-	BangShell      bool
-	SetTitle       bool
-	Bell           string
-	Hyperlinks     bool
-	TaskProgress   bool
-	EscEscUndo     bool
-	ThemeAuto      bool
-	PasteImage     string // off|key|auto
+	ContextWindow   int
+	ResizeDebounce  int
+	ExitGuardMs     int
+	PasteFoldMin    int
+	InlineDiffLines int
+	ShowKeyHints    bool // 输入框底边框键位提示(#71),默认开
+	AtAttachMax     int
+	BangShell       bool
+	SetTitle        bool
+	Bell            string
+	Hyperlinks      bool
+	TaskProgress    bool
+	EscEscUndo      bool
+	ThemeAuto       bool
+	PasteImage      string // off|key|auto
 }
 
 // DefaultAtAttachMaxBytes 单附件默认上限(#44A)。

@@ -11,6 +11,32 @@ import (
 // detailMaxLines 展开明细上限:再长就截断,不让一次工具刷满屏。
 const detailMaxLines = 30
 
+const compactRail = "  └─ "
+
+// CompactBodyWidth 让宿主在渲染差异前为工具卡树轨保留空间(#98)。
+func CompactBodyWidth(width int) int {
+	return max(0, width-len("     "))
+}
+
+// CompactPreview 拼装树轨,防止带颜色的长行在子块内折成多行(#98)。
+func CompactPreview(cfg Config, st State, width int) []string {
+	if cfg.Theme.Name == "plain" || st.IsErr || st.Denied || width < 1 || len(st.CompactDiff) == 0 {
+		return nil
+	}
+	rows := make([]string, 0, len(st.CompactDiff))
+	for i, line := range st.CompactDiff {
+		row := line
+		if CompactBodyWidth(width) > 0 {
+			row = detailRail(cfg, i) + line
+		}
+		if tui.TerminalWidth(row) > width {
+			row = "…" // #98:上游已做保簇裁剪,兜底避免对着色后的行再拆簇。
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
 // Details 展开明细:write/edit 走统一 diff(宿主预渲染好的 st.Diff.Lines),
 // 其余显示完整输出。未取得旧快照时只给一句降级说明,绝不把空串当旧内容
 // 做整文件 diff。没有可展开内容时返回 nil。
@@ -47,13 +73,16 @@ func diffDetails(cfg Config, lines []string) []string {
 			out = append(out, dimStyle(cfg).Render("  …"))
 			break
 		}
-		rail := "  └─ "
-		if i > 0 {
-			rail = "     "
-		}
-		out = append(out, dimStyle(cfg).Render(rail)+ln)
+		out = append(out, detailRail(cfg, i)+ln)
 	}
 	return out
+}
+
+func detailRail(cfg Config, index int) string {
+	if index == 0 {
+		return dimStyle(cfg).Render(compactRail)
+	}
+	return dimStyle(cfg).Render("     ")
 }
 
 // outputDetails 完整输出加轨道前缀并截断。

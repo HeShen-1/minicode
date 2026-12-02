@@ -24,18 +24,18 @@ const (
 
 	// #65:查看器要回看本轮所有工具,不能只留 cur。历史按块 ID 存,
 	// 但会话可以很长:条数与字节都设上限,淘汰最旧的明细。
-	toolHistoryMax      = 64
-	toolHistoryBytes    = 8 << 20
-	toolHistorySnapshot = 512 << 10 // 单条历史快照(old+new)上限,超了只留明细
-	toolHistoryLineMax  = 4096      // 单条明细行上限,防一行 minified 内容撑爆预算
+	toolHistoryMax     = 64
+	toolHistoryBytes   = 8 << 20
+	toolHistoryLineMax = 4096 // 单条明细行上限,防一行 minified 内容撑爆预算
 )
 
 // toolView 持有最近一次工具行;读循环的 CTRL-O 与 agent goroutine 的
 // 开始/完成回调都经同一把锁改 transcript。
 type toolView struct {
-	trans *transcript
-	width func() int
-	base  string
+	trans           *transcript
+	width           func() int
+	base            string
+	inlineDiffLines int
 
 	mu    sync.Mutex
 	cur   *liveTool
@@ -52,8 +52,10 @@ type toolView struct {
 // detailIDs 是 Ctrl-O 展开的明细块,收起时按 ID 删,不碰绝对行号。
 type liveTool struct {
 	toolcard.State
-	id        blockID
-	detailIDs []blockID
+	id                 blockID
+	detailIDs          []blockID
+	inline             *inlineDiffPreview // #98:持久预览随标题块重排,独立于手动明细。
+	lineModeCompletion bool               // #98:矮屏完成行尚未写进 transcript,写入后迁移历史 ID。
 
 	// #65:真实执行生命周期(权限问询/拒绝/耗时只算执行)。
 	awaitTool string        // 挂起的问询属于哪个工具(子代理冒泡上来的不是 task)
@@ -71,6 +73,12 @@ func (t *liveTool) diffReady() bool {
 
 func newToolView(trans *transcript, width func() int, base string) *toolView {
 	return &toolView{trans: trans, width: width, base: base, tasks: newTaskProgressView(true)}
+}
+
+func (tv *toolView) setInlineDiffLines(lines int) {
+	tv.mu.Lock()
+	tv.inlineDiffLines = lines
+	tv.mu.Unlock()
 }
 
 // SetTaskProgress 设置 [ui].task_progress(#49):false → 不写实时明细。
@@ -329,7 +337,7 @@ func (tv *toolView) Finish(name string, input map[string]any, preview string, is
 	// 共用同一份;只有真的有明细才挂箭头/进历史。即使布局不在也要记账,
 	// 之后回看才不会少一条。
 	cfg := cardConfig()
-	tv.finishDiffLocked(tv.cur, cfg.Theme)
+	tv.finishDiffLocked(tv.cur, cfg)
 	details := toolcard.Details(cfg, tv.cur.State)
 	base := toolcard.DoneLine(cfg, tv.cur.State)
 	tv.rememberLocked(tv.cur, base, details)
@@ -339,12 +347,18 @@ func (tv *toolView) Finish(name string, input map[string]any, preview string, is
 		// 历史行画成两行——只从账本撤掉(不在屏上,不写屏)。
 		if c := tv.cur; c.trans != nil {
 			c.trans.dropBlock(c.id)
+			c.lineModeCompletion = true
 		}
 		return false
 	}
 	// 完成行统一走组件的 Title:生命周期态(等待/拒绝/未执行)由它选字形与
 	// 配色,避免把「拒绝」按完成态画成带耗时的成功行(#65 状态支)。
-	tv.trans.updateBlock(tv.cur.id, toolcard.Title(cfg, tv.cur.State), tv.termWidth())
+	title := toolcard.Title(cfg, tv.cur.State)
+	if tv.cur.inline != nil {
+		tv.trans.replaceToolBody(tv.cur.id, title, nil, tv.cur.inline, tv.termWidth(), true)
+	} else {
+		tv.trans.updateBlock(tv.cur.id, title, tv.termWidth())
+	}
 	return true
 }
 
@@ -361,6 +375,10 @@ func (tv *toolView) Toggle() {
 	}
 	width := tv.termWidth()
 	cfg := cardConfig()
+	if cur.diffReady() {
+		tv.toggleDiffDetailsLocked(cur, cfg, width)
+		return
+	}
 	if cur.Expanded {
 		tv.trans.removeBlocks(cur.detailIDs)
 		cur.Expanded, cur.detailIDs = false, nil
@@ -381,6 +399,10 @@ func (tv *toolView) Toggle() {
 func (tv *toolView) collapseLocked() {
 	cur := tv.cur
 	if cur == nil || !cur.Expanded {
+		return
+	}
+	if cur.diffReady() {
+		tv.toggleDiffDetailsLocked(cur, cardConfig(), tv.termWidth())
 		return
 	}
 	tv.trans.removeBlocks(cur.detailIDs)

@@ -1224,6 +1224,31 @@ river@host · ⎇ main · ctx 0 ·  yolo</pre>
   </div>
 </section>
 
+<section id="inline-diff">
+  <h2>行内紧凑 Diff · #96 / #98</h2>
+  <p>固定布局的富主题在成功写入或编辑后显示工具卡标题和紧凑预览。</p>
+  <p class="state-label">80×24 · 可用正文至少 60 列时显示双行号</p>
+  <pre>  ✓ edit_file(sample.go) → 替换 1 处 · +1 -1 · 12ms ▸
+  └─  8  8 │  func total() int {
+         9 │ +    return 42
+      9    │ -    return 7
+     10 10 │  }</pre>
+  <p class="state-label">52×24 · 给代码腾出双行号的空间</p>
+  <pre>  ✓ write_file(sample.go) → +32 -0 · &lt;1ms ▸
+  └─ +package sample
+     +
+     +func total() int {
+     +    return sum(first, second, third, …
+     +}
+     …</pre>
+  <ul>
+    <li>从首处增删附近取行。<code>[ui].inline_diff_lines</code> 默认 6，允许 4–8；省略提示计入物理行上限。长行按显示列宽在字符簇边界尾截。差异与词法色均用前景色。</li>
+    <li>标题使用完整可信的行数统计。文件只有末尾换行变动时，在明细保留变更说明。设为 <code>0</code> 可关闭紧凑预览，可信的标题汇总仍显示。</li>
+    <li>忙时 <code>Ctrl+O</code> 在紧凑预览与 30 行明细间切换；下一工具开始时恢复紧凑预览。空闲时 <code>Ctrl+O</code> 打开折叠的全场查看器，<code>Enter/Space</code> 展开明细，<code>d</code> 在可信快照上打开全屏 diff。</li>
+    <li><code>paperwhite</code> 行模式、矮屏、TTY <code>plain</code> 和管道输出保留原有工具行。</li>
+  </ul>
+</section>
+
 <footer class="colophon">规格均为设计推演值,选定方向后按本页色板/字符/动效表出实现票;终端字形以等宽字体渲染为准。v2 增量结构见「v2 精致行式规范」一节,v3 交互增量见「输入编辑器 · 工具实时行 · 权限模态」一节,v3.1 排版见「滚动区排版:回合块」一节,diff 令牌见「diff 令牌规范」一节,syntax/selection 与键位/亮暗探测见「syntax / selection 令牌 + 键位配置 + 亮暗探测」一节,输入光标见「输入光标令牌 cursor」一节,布局 #65 见「布局 #65 · 欢迎字标 → 工作态」一节,组合交互见「交互 #65 · 组合交付」一节。</footer>
 
 </body>

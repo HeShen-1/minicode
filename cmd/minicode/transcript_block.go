@@ -23,8 +23,9 @@ type blockID int
 type tblock struct {
 	id        blockID
 	raw       string
-	cachedW   int      // cacheRows 对应的宽度;0 = 无缓存
-	cacheRows []string // 视觉行(含每行结尾的 SGR 复位)
+	cachedW   int          // cacheRows 对应的宽度;0 = 无缓存
+	cacheRows []string     // 视觉行(含每行结尾的 SGR 复位)
+	toolBody  *toolBodyRow // #98:全场查看器由标题挂载明细,跳过对话里的子块。
 }
 
 func newBlock(id blockID, raw string) *tblock {
@@ -43,6 +44,10 @@ func (b *tblock) setRaw(raw string) {
 // rows 返回该块在 width 下的视觉行。空块也占一行(回看里的空行是分块间距)。
 // 只保留最近一次宽度的缓存:反复拖窗不会按宽度无限累积。
 func (b *tblock) rows(width int) []string {
+	if b.toolBody != nil && b.toolBody.preview != nil {
+		// #98:紧凑预览按新宽度重算,永远只占一个物理行。
+		return b.toolBody.preview.rows(width)[b.toolBody.index : b.toolBody.index+1]
+	}
 	if b.cachedW == width && b.cacheRows != nil {
 		return b.cacheRows
 	}

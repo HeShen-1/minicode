@@ -6,25 +6,61 @@
 package main
 
 import (
+	"io"
+
 	"github.com/HeShen-1/minicode/internal/textcut"
 	"github.com/HeShen-1/minicode/internal/tui/toolcard"
 )
 
 // toolBlockInfo 给全场查看器用的工具块快照(#43):行号会漂,块 ID 不会。
 type toolBlockInfo struct {
-	ID      blockID
-	Name    string
-	Details []string // 展开明细(已截断);空 = 无明细
-	OldText string   // #50:write/edit 的 diff 两侧,供查看器 d 打开全屏
-	NewText string
-	Path    string // #65:diff 查看器按扩展名着色
-	base    string // 不加展开箭头的完成行;淘汰时用它收回行尾箭头
-	size    int    // 本条在历史预算里的近似字节数
+	ID               blockID
+	Name             string
+	Details          []string // 展开明细(已截断);空 = 无明细
+	OldText          string   // #50:write/edit 的 diff 两侧,供查看器 d 打开全屏
+	NewText          string
+	Path             string      // #65:diff 查看器按扩展名着色
+	base             string      // 不加展开箭头的完成行;淘汰时用它收回行尾箭头
+	size             int         // 本条在历史预算里的近似字节数
+	inlineTranscript *transcript // #98:预览子块随历史淘汰,缩到行模式时也能清掉。
 
 	// #65 复核:DiffAvailable 才允许 d 打开全屏 diff;DiffNote 是
 	// 「只有明细/预览」时给查看器的可识别降级说明。
 	DiffAvailable bool
 	DiffNote      string
+}
+
+// bindLineModeCompletion 将可信历史绑定到矮屏实际写入的标题块(#98)。
+func (tv *toolView) bindLineModeCompletion(out io.Writer, name, line string) bool {
+	if tv == nil {
+		return false
+	}
+	tv.mu.Lock()
+	defer tv.mu.Unlock()
+	cur := tv.cur
+	if cur == nil || cur.Name != name || !cur.lineModeCompletion {
+		return false
+	}
+	cur.lineModeCompletion = false
+	if dynamic, ok := out.(dynamicWriter); ok {
+		out = dynamic.get()
+	}
+	writer, ok := out.(transWriter)
+	if !ok || writer.t != cur.trans {
+		return false
+	}
+	id, written := writer.completionLine(line)
+	if written {
+		for i := range tv.history {
+			if tv.history[i].ID == cur.id {
+				tv.history[i].ID = id
+				break
+			}
+		}
+		cur.id = id
+		tv.redrawLocked(cur) // #98:补上 Finish 到实际写入之间恰好增高的情况。
+	}
+	return true
 }
 
 // ToolBlocks 返回当前所有完成工具行的快照(#43,#65):viewer 按 ID 找到
@@ -89,13 +125,14 @@ func (tv *toolView) rememberLocked(cur *liveTool, base string, details []string)
 	if ready {
 		oldText, newText = cur.Diff.Old, cur.Diff.New
 	}
-	diffAvailable := ready && len(oldText)+len(newText) <= toolHistorySnapshot
+	// #98:信任快照与比较时开放全屏,会话总字节预算仍由 evictLocked 执行。
+	diffAvailable := ready && cur.DiffStats.CountsKnown
 	diffNote := ""
 	if (cur.Name == "write_file" || cur.Name == "edit_file") && !cur.IsErr && !diffAvailable {
 		if !ready {
 			diffNote = "仅预览,无完整 diff(编辑前快照不可用)"
 		} else {
-			diffNote = "仅明细,无全屏 diff(快照超出回看预算)"
+			diffNote = "仅明细,无全屏 diff(差异超出比较预算)"
 		}
 	}
 	if !diffAvailable {
@@ -105,6 +142,9 @@ func (tv *toolView) rememberLocked(cur *liveTool, base string, details []string)
 		ID: cur.id, Name: cur.Name, Details: details,
 		OldText: oldText, NewText: newText, Path: inputPath(cur.Input), base: base,
 		DiffAvailable: diffAvailable, DiffNote: diffNote,
+	}
+	if cur.inline != nil {
+		info.inlineTranscript = cur.trans
 	}
 	info.size = len(base) + len(info.Path) + len(oldText) + len(newText) + len(diffNote)
 	for _, l := range details {
@@ -158,9 +198,12 @@ func (tv *toolView) evictLocked() {
 
 func (tv *toolView) dropOldestLocked() {
 	old := tv.history[0]
+	tv.history[0] = toolBlockInfo{} // #98:淘汰后也从底层数组释放快照引用。
 	tv.history = tv.history[1:]
 	tv.histBytes -= old.size
-	if old.base != "" && tv.trans != nil {
+	if old.inlineTranscript != nil {
+		old.inlineTranscript.replaceToolBody(old.ID, old.base, nil, nil, 0, old.inlineTranscript == tv.trans)
+	} else if old.base != "" && tv.trans != nil {
 		// 明细已不在,行尾箭头也必须消失;否则查看器里又是一条「有箭头
 		// 打不开」的假提示。updateBlock 在回看中只改账本,不抢屏。
 		tv.trans.updateBlock(old.ID, old.base, tv.termWidth())

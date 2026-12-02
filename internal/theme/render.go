@@ -87,6 +87,11 @@ func (t Theme) faintStyle() lipgloss.Style {
 // 给拒绝 / 未执行的完成行算历史 base(Duration == 0)、非 TTY 显式主题恰好量到 0
 // 的历史路径:占位符置空并收掉尾部分隔符;duration > 0 的输出与之前逐字节相同。
 func (t Theme) RenderToolLine(name string, input map[string]any, preview string, isErr bool, duration time.Duration) string {
+	return t.RenderToolLineWithSummary(name, input, preview, isErr, duration, "")
+}
+
+// RenderToolLineWithSummary 把已着色的差异统计放在预览与耗时之间(#98)。
+func (t Theme) RenderToolLineWithSummary(name string, input map[string]any, preview string, isErr bool, duration time.Duration, summary string) string {
 	status, statusColor := t.ToolGlyphRun, t.Colors.Warn
 	if isErr {
 		status, statusColor = t.ToolGlyphErr, t.Colors.Err
@@ -101,10 +106,18 @@ func (t Theme) RenderToolLine(name string, input map[string]any, preview string,
 	if duration > 0 {
 		durationText = styleOf(t.ToolDurationColor).Render(formatDuration(duration))
 	}
+	previewText := styleOf(t.Colors.Dim).Render(shownPreview)
+	if summary != "" {
+		shownPreview = strings.TrimRight(shownPreview, " ·")
+		previewText = summary
+		if shownPreview != "" {
+			previewText = styleOf(t.Colors.Dim).Render(shownPreview) + " · " + summary
+		}
+	}
 	line := strings.NewReplacer(
 		"{name}", styleOf(t.ToolColor(name)).Render(shownName),
 		"{input}", styleOf(t.Colors.Dim).Render(shownInput),
-		"{preview}", styleOf(t.Colors.Dim).Render(shownPreview),
+		"{preview}", previewText,
 		"{status}", styleOf(statusColor).Render(status),
 		"{duration}", durationText,
 	).Replace(t.ToolLine)

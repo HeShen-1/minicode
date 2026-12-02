@@ -42,30 +42,6 @@ func newTranscript(out io.Writer, top, bottom int) *transcript {
 	return &transcript{out: out, top: top, bottom: bottom, row: top, width: 80}
 }
 
-// writer 包一层:记录写入的块,推进当前行。
-func (t *transcript) writer() io.Writer { return transWriter{t} }
-
-type transWriter struct{ t *transcript }
-
-func (w transWriter) Write(p []byte) (int, error) {
-	t := w.t
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.offset > 0 { // 回看中:只记账不写屏,免得新输出糊在历史视图上;回实时时按账本重画
-		t.recordLocked(string(p))
-		return len(p), nil
-	}
-	if pre := t.anchorLocked(); pre != "" { // #65:追加前锚定,不依赖光标停在哪
-		fmt.Fprint(t.out, pre)
-	}
-	written, err := t.out.Write(p)
-	if written > 0 {
-		t.recordLocked(string(p[:written]))
-		t.pending = !t.open
-	}
-	return written, err
-}
-
 // newBlockLocked 追加一个块并同步兼容镜像。调用方持锁。
 func (t *transcript) newBlockLocked(raw string) blockID {
 	id := t.nextID
@@ -407,64 +383,6 @@ func (t *transcript) reset() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.row, t.blocks, t.lines, t.open, t.offset, t.pending = t.top, nil, nil, false, 0, false
-}
-
-// reflow 改窗后的重折(#35):换宽重折 + 换区几何一步到位。回看中
-// (offset>0)锚定「当前视图顶部所在的块 + 块内视觉行」——同一个 offset
-// 在新宽度下会指向不同内容(行数变了),按锚点重算 offset 才不跳位。
-func (t *transcript) reflow(width, top, bottom int) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if top <= 0 || bottom < top {
-		return
-	}
-	// 1. 旧宽下定位当前视图顶行属于哪块(仅回看中需要锚;实时态贴底不动)。
-	anchorBlock, anchorRow, anchored := -1, 0, false
-	if t.offset > 0 && len(t.blocks) > 0 {
-		flat := t.flatRowsLocked(t.width)
-		topIdx := len(flat) - t.offset - t.visible()
-		if topIdx < 0 {
-			topIdx = 0
-		}
-		acc := 0
-		for i, b := range t.blocks {
-			n := len(b.rows(t.width))
-			if topIdx < acc+n {
-				anchorBlock, anchorRow, anchored = i, topIdx-acc, true
-				break
-			}
-			acc += n
-		}
-		if !anchored { // 顶行越界(内容刚好被删空):退回实时
-			t.offset = 0
-		}
-	}
-	// 2. 换宽换区。
-	if width > 0 {
-		t.width = width
-	}
-	t.top, t.bottom = top, bottom
-	// 3. 新宽下按锚重算 offset;实时态保持 0。
-	if anchored {
-		acc, start := 0, 0
-		for i, b := range t.blocks {
-			n := len(b.rows(t.width))
-			if i == anchorBlock {
-				start = acc + anchorRow
-				break
-			}
-			acc += n
-		}
-		flat := t.flatRowsLocked(t.width)
-		t.offset = len(flat) - start - t.visible()
-		if maxBack := len(flat) - t.visible(); t.offset > maxBack {
-			t.offset = maxBack
-		}
-		if t.offset < 0 {
-			t.offset = 0
-		}
-	}
-	t.moveRowLocked()
 }
 
 // visible 滚动区可见行数。

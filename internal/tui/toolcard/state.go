@@ -19,16 +19,24 @@ type Config struct {
 // 复读都依赖原始 path,转义序列进了数据链 diff 全错),链接化只在渲染边界
 // 做。Duration == 0 表示运行中(耗时已扣掉等人授权的那段)。
 type State struct {
-	Name     string
-	Input    map[string]any
-	Preview  string // 工具输出的短预览(run_command 形如 "[exit N]\n…")
-	Output   string // 完整输出,展开明细用
-	Awaiting bool   // 停在权限问询上(等人授权,尚未执行)
-	Denied   bool   // 未执行(人工拒绝 / 权限规则拒绝)
-	IsErr    bool   // 失败态(含未执行):字形与配色按它走
-	Duration time.Duration
-	Expanded bool // Ctrl-O 展开 / 收起:决定箭头 ▸ / ▾
-	Diff     Diff
+	Name        string
+	Input       map[string]any
+	Preview     string // 工具输出的短预览(run_command 形如 "[exit N]\n…")
+	Output      string // 完整输出,展开明细用
+	Awaiting    bool   // 停在权限问询上(等人授权,尚未执行)
+	Denied      bool   // 未执行(人工拒绝 / 权限规则拒绝)
+	IsErr       bool   // 失败态(含未执行):字形与配色按它走
+	Duration    time.Duration
+	Expanded    bool // Ctrl-O 展开 / 收起:决定箭头 ▸ / ▾
+	Diff        Diff
+	DiffStats   DiffStats // #98:全量统计独立于宿主选择的显示行。
+	CompactDiff []string  // #98:宿主预渲染的正文,组件只加树轨。
+}
+
+type DiffStats struct {
+	Changed        bool
+	Added, Removed int
+	CountsKnown    bool
 }
 
 // Diff write/edit 的两侧快照。OldKnown / NewKnown 为 false = 快照超限或读

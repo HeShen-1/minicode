@@ -172,6 +172,7 @@ func setupReplFrontendBody(themeFlag string) (*replFrontend, error) {
 	// 返回三个时机调它。start() 推迟到 bannerInfo 就绪后(header 同源)。
 	fe.rs = newReplScreen(fe.scr, fe.src)
 	fe.rs.bx = fe.bx
+	fe.rs.inlineDiffLines = uiCfg.InlineDiffLines // #98:固定布局接收已校验的预览预算。
 	statusTTY = fe.src.IsTTY()
 	if fe.src.IsTTY() {
 		SetStatusOut(fe.scr.writer())

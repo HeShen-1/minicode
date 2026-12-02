@@ -4,26 +4,37 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/HeShen-1/minicode/internal/diff"
 	"github.com/HeShen-1/minicode/internal/syntax"
-	"github.com/HeShen-1/minicode/internal/theme"
 	"github.com/HeShen-1/minicode/internal/tui/diffrender"
+	"github.com/HeShen-1/minicode/internal/tui/toolcard"
 )
 
 const toolSnapshotMax = 2 << 20
 
-// finishDiffLocked 在工具完成时定稿 diff 明细。历史与 Ctrl-O 共用这份结果(#97)。
-func (tv *toolView) finishDiffLocked(cur *liveTool, th theme.Theme) {
+// finishDiffLocked 用一次比较定稿明细、标题统计和紧凑预览(#97/#98)。
+func (tv *toolView) finishDiffLocked(cur *liveTool, cfg toolcard.Config) {
 	if cur.IsErr {
 		cur.Diff.New = cur.Diff.Old // 失败/拒绝:文件没变,别给出会误导的 diff
 		return
 	}
 	tv.captureNewLocked(cur)
-	if cur.diffReady() {
-		// #97:保留工具卡明细的旧字节;#98 的新预览按需使用默认着色。
-		opts := diffrender.Options{Theme: th, Lang: syntax.Lang(cur.Diff.Path), LegacyToolDetail: true}
-		cur.Diff.Lines = diffrender.Render(diff.Parse(cur.Diff.Old, cur.Diff.New), opts)
+	if !cur.diffReady() {
+		return
+	}
+	lines, stats := diff.ParseWithStats(cur.Diff.Old, cur.Diff.New)
+	opts := diffrender.Options{Theme: cfg.Theme, Lang: syntax.Lang(cur.Diff.Path), LegacyToolDetail: true}
+	cur.Diff.Lines = diffrender.Render(lines, opts)
+	cur.DiffStats = toolcard.DiffStats(stats)
+	if stats.CountsKnown && stats.Added+stats.Removed > 0 {
+		if cur.Duration == 0 {
+			cur.Duration = time.Nanosecond // #98:成功变更即使扣完问询耗时,标题也要收口。
+		}
+		if tv.enabledLocked() && tv.inlineDiffLines > 0 {
+			cur.inline = newInlineDiffPreview(cfg, lines, opts.Lang, tv.inlineDiffLines)
+		}
 	}
 }
 
@@ -50,7 +61,7 @@ func (tv *toolView) snapshot(input map[string]any) (string, bool) {
 		return "", false // 大文件不采样:没有可信旧内容,也就没有 diff
 	}
 	data, err := os.ReadFile(abs)
-	if err != nil {
+	if err != nil || len(data) > toolSnapshotMax {
 		return "", false
 	}
 	return string(data), true
@@ -66,8 +77,7 @@ func (tv *toolView) captureNewLocked(cur *liveTool) {
 	}
 	switch cur.Name {
 	case "write_file":
-		cur.Diff.New, _ = cur.Input["content"].(string)
-		cur.Diff.NewKnown = true
+		cur.setNewSnapshot(cur.Input["content"])
 	case "edit_file":
 		path := inputPath(cur.Input)
 		if path != "" {
@@ -75,10 +85,14 @@ func (tv *toolView) captureNewLocked(cur *liveTool) {
 			if !filepath.IsAbs(abs) {
 				abs = filepath.Join(tv.base, path)
 			}
-			if data, err := os.ReadFile(abs); err == nil {
-				cur.Diff.New = string(data)
-				cur.Diff.NewKnown = true
-				return
+			if info, err := os.Stat(abs); err == nil {
+				if info.Size() > toolSnapshotMax {
+					return
+				}
+				if data, err := os.ReadFile(abs); err == nil {
+					cur.setNewSnapshot(string(data))
+					return
+				}
 			}
 		}
 		old, _ := cur.Input["old_string"].(string)
@@ -89,9 +103,15 @@ func (tv *toolView) captureNewLocked(cur *liveTool) {
 			count = -1
 		}
 		if old != "" {
-			cur.Diff.New = strings.Replace(cur.Diff.Old, old, newText, count)
-			cur.Diff.NewKnown = true
+			cur.setNewSnapshot(strings.Replace(cur.Diff.Old, old, newText, count))
 		}
+	}
+}
+
+// #98:回看可信需要两侧都在快照预算内,写入也可能把小文件扩成大文件。
+func (cur *liveTool) setNewSnapshot(value any) {
+	if s, ok := value.(string); ok && len(s) <= toolSnapshotMax {
+		cur.Diff.New, cur.Diff.NewKnown = s, true
 	}
 }
 

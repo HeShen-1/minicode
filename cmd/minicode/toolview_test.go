@@ -85,7 +85,7 @@ func TestToolViewWriteDiff(t *testing.T) {
 	}
 }
 
-// #97:语法着色文件的工具卡与历史沿用 #56 的逐字节明细样式。
+// #98:实时明细与历史回看共用 #97 的字节,紧凑预览和全屏另有独立样式。
 func TestToolViewGoDiffPreservesLegacyBytes(t *testing.T) {
 	th := theme.Spectrum()
 	withTheme(t, th)
@@ -186,14 +186,14 @@ func TestToolViewHistoryEvictsOldestAndDropsArrow(t *testing.T) {
 	}
 }
 
-// 大文件快照超历史预算时丢原文保明细:查看器仍可展开,但 d 要如实降级。
-func TestToolViewHistoryDropsOversizeSnapshot(t *testing.T) {
+// #98:比较不可信时保明细,全屏入口如实降级。
+func TestToolViewHistoryDropsUnknownDiffSnapshot(t *testing.T) {
 	withTheme(t, theme.Spectrum())
 	var buf bytes.Buffer
 	tr := newTranscript(&buf, 2, 21)
 	tv := newToolView(tr, func() int { return 80 }, t.TempDir())
 
-	big := strings.Repeat("x", toolHistorySnapshot)
+	big := strings.Repeat("x", 512<<10)
 	cur := &liveTool{id: 7, State: toolcard.State{Name: "edit_file",
 		Diff: toolcard.Diff{Old: big, New: big, OldKnown: true, NewKnown: true}}}
 	tv.rememberLocked(cur, "  ✔ edit_file(a.txt)", []string{"  └─ -old", "     +new"})
@@ -204,7 +204,7 @@ func TestToolViewHistoryDropsOversizeSnapshot(t *testing.T) {
 	if blocks[0].OldText != "" || blocks[0].NewText != "" {
 		t.Fatal("超预算快照应丢弃,不该常驻原文")
 	}
-	if blocks[0].DiffAvailable || !strings.Contains(blocks[0].DiffNote, "回看预算") {
+	if blocks[0].DiffAvailable || !strings.Contains(blocks[0].DiffNote, "比较预算") {
 		t.Fatalf("超预算快照应标记无全屏 diff, got %+v", blocks[0])
 	}
 	if len(blocks[0].Details) == 0 {
