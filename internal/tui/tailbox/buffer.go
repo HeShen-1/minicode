@@ -5,6 +5,7 @@ const (
 	MaxLineBytes = 4096
 	// #101:运行至多 5 行,失败保留 6 行,两种状态共用这一份环。
 	completedLines = 6
+	detailLines    = 30
 )
 
 type Stream uint8
@@ -28,9 +29,9 @@ type lineSlot struct {
 }
 
 // Buffer 由宿主为每个任务持有。零值可用,同一实例的读写由宿主串行化。
-// 两条流各有分帧状态,共享完成行的额度,固定存储为 8 个 4 KiB 槽。
+// 两条流各有分帧状态,共享完成行的额度,默认使用 6 个完成行槽与 2 个流槽;明细窗口扩为 30 个完成行槽。
 type Buffer struct {
-	complete [completedLines]lineSlot
+	complete []lineSlot
 	streams  [2]framer
 	next     int
 	count    int
@@ -50,7 +51,13 @@ func (b *Buffer) End(stream Stream) {
 	b.streams[stream].endUTF8(b)
 }
 
+// NewDetailBuffer 为支持 Ctrl+O 的命令保留同一份最近 30 行明细(#103)。
+func NewDetailBuffer() *Buffer { return &Buffer{complete: make([]lineSlot, detailLines)} }
+
 func (b *Buffer) commit(f *framer) {
+	if b.complete == nil {
+		b.complete = make([]lineSlot, completedLines)
+	}
 	b.order++
 	dst := &b.complete[b.next]
 	copy(dst.data[:], f.line.data[:f.line.length])
@@ -66,7 +73,7 @@ func (b *Buffer) Snapshot(maxLines int) []Line {
 	if maxLines <= 0 {
 		return nil
 	}
-	var slots [completedLines + 2]*lineSlot
+	var slots [detailLines + 2]*lineSlot
 	n := b.count
 	for i := range n {
 		slots[i] = &b.complete[(b.next+len(b.complete)-b.count+i)%len(b.complete)]

@@ -82,6 +82,12 @@ func (tv *toolView) redrawLocked(cur *liveTool) {
 	if !tv.enabledLocked() {
 		return
 	}
+	if cur.tail != nil {
+		if tv.trans == cur.trans {
+			tv.paintTailLocked(cur)
+		}
+		return
+	}
 	tv.trans.updateBlock(cur.id, toolcard.Title(cardConfig(), cur.State), tv.termWidth())
 }
 

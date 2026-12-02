@@ -25,6 +25,10 @@ type commandHooks struct {
 }
 
 type commandBind struct {
+	releaseAfterFlush bool // 子代理的最后一条旧式预览仍属于运行中的 task 卡。
+
+	tail    *commandTail
+	card    *liveTool
 	block   blockID
 	name    string
 	input   map[string]any
@@ -40,23 +44,29 @@ func newCommandHooks(tv *toolView, nt *notifier) *commandHooks {
 
 // Started 必须在 cmd.Start 前被调用(tools.CommandRunner 保证),此时 tv.cur
 // 正是刚落运行行的那次工具调用。
-func (h *commandHooks) Started(jobID int, _ string) {
+func (h *commandHooks) Started(jobID int, command string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.tv.mu.Lock()
 	defer h.tv.mu.Unlock()
 	if h.tv.cur != nil && h.tv.cur.Duration == 0 {
-		h.binds[jobID] = &commandBind{
+		b := &commandBind{
 			block: h.tv.cur.id, name: h.tv.cur.Name,
 			input: h.tv.cur.Input, started: time.Now(),
 		}
+		cur := h.tv.cur
+		if h.tv.admitsTailLocked(cur, command) {
+			b.card = cur
+			b.tail = newCommandTail()
+		}
+		h.binds[jobID] = b
 	}
 }
 
 func (h *commandHooks) Chunk(jobID int, line string) {
 	h.mu.Lock()
 	b := h.binds[jobID]
-	if b == nil {
+	if b == nil || b.tail != nil {
 		h.mu.Unlock()
 		return
 	}
@@ -79,6 +89,9 @@ func (h *commandHooks) flush(jobID int) {
 		return
 	}
 	b.timer = nil
+	if b.releaseAfterFlush {
+		delete(h.binds, jobID)
+	}
 	pending, block, name, input, bg := b.pending, b.block, b.name, b.input, b.bgID
 	h.mu.Unlock()
 	if bg == 0 && !h.tv.isRunningBlock(block) {
@@ -95,11 +108,22 @@ func (h *commandHooks) TimeoutSoon(jobID int, remain time.Duration) {
 		h.mu.Unlock()
 		return
 	}
+	notice := fmt.Sprintf("⚠ %d 秒后转后台", int(remain.Seconds()))
+	if b.tail != nil {
+		h.tv.mu.Lock()
+		if cur := b.card; cur == h.tv.cur && cur.tail == b.tail && cur.Duration == 0 && cur.trans == h.tv.trans {
+			cur.Preview = notice
+			h.tv.paintTailLocked(cur)
+		}
+		h.tv.mu.Unlock()
+		h.mu.Unlock()
+		return
+	}
 	if b.timer != nil {
 		b.timer.Stop()
 		b.timer = nil
 	}
-	b.pending = fmt.Sprintf("⚠ %d 秒后转后台", int(remain.Seconds()))
+	b.pending = notice
 	h.mu.Unlock()
 	h.flush(jobID)
 }
@@ -109,6 +133,9 @@ func (h *commandHooks) Backgrounded(jobID, bgID int) {
 	h.mu.Lock()
 	if b := h.binds[jobID]; b != nil {
 		b.bgID = bgID
+		if b.tail != nil {
+			h.tv.transferTail(b, bgID)
+		}
 		if b.timer != nil {
 			b.timer.Stop()
 			b.timer = nil
@@ -135,6 +162,15 @@ func (h *commandHooks) Finished(jobID, bgID, exitCode int) {
 	if b.timer != nil {
 		b.timer.Stop()
 		b.timer = nil
+	}
+	delete(h.binds, jobID)
+	if b.tail != nil {
+		h.tv.completeBackgroundTail(b, bgID, exitCode)
+		h.mu.Unlock()
+		if h.nt != nil {
+			h.nt.Bell(bellKey(bgID))
+		}
+		return
 	}
 	block, name, input := b.block, b.name, b.input
 	elapsed := time.Since(b.started)

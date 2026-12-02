@@ -135,17 +135,29 @@ func (t Theme) RenderToolLineWithSummary(name string, input map[string]any, prev
 // {duration} 空,preview 用「运行中…」。只给 alt-screen 非 plain 主题用,
 // 行模式不会调用它。
 func (t Theme) RenderToolRunning(name string, input map[string]any) string {
+	return t.RenderToolRunningElapsed(name, input, "", 0)
+}
+
+// RenderToolRunningElapsed 保留运行字形,倒计时提示与耗时独立于终态哨兵(#103)。
+func (t Theme) RenderToolRunningElapsed(name string, input map[string]any, notice string, elapsed time.Duration) string {
 	shownName, shownInput, _ := prettyTool(name, input, "")
 	status := t.ToolGlyphRun
 	if status == "" {
 		status = "…"
 	}
+	if notice == "" {
+		notice = "运行中…"
+	}
+	duration := ""
+	if elapsed > 0 {
+		duration = styleOf(t.ToolDurationColor).Render(formatDuration(elapsed))
+	}
 	line := strings.NewReplacer(
 		"{name}", styleOf(t.ToolColor(name)).Render(shownName),
 		"{input}", styleOf(t.Colors.Dim).Render(shownInput),
-		"{preview}", styleOf(t.Colors.Dim).Render("运行中…"),
+		"{preview}", styleOf(t.Colors.Dim).Render(notice),
 		"{status}", styleOf(t.Colors.Warn).Render(status),
-		"{duration}", "",
+		"{duration}", duration,
 	).Replace(t.ToolLine)
 	// 运行行没有耗时:模板尾部的 "· {duration}" 会留下悬空分隔符,收掉。
 	return strings.TrimRight(line, " ·")

@@ -816,7 +816,7 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
   <pre class="term" style="margin:0 0 18px">❯ 告诉我当前项目最近改动了什么
 
   ✦ 思考中…
-  ✔ bash(git log --oneline -10) → exit 0 · a1b2c3d fix(tui)… · 6.9s ▸
+  ✔ bash(git log --oneline -10) → exit 0 · 6.9s ▸
   ✔ glob(AGENTS.md) → AGENTS.md · 35ms ▸
   ✔ read_file(AGENTS.md) → # AGENTS.md · 1ms ▸
 
@@ -1006,7 +1006,7 @@ river@host · main · ctx 0 · default                 ← 底栏:不再重复�
   <pre class="term" style="margin:0 0 18px">minicode · demo-model · ~/demo
 ❯ 修正 greet.py 的拼写并运行验证
   ✔ read_file(greet.py) → print("helo") · &lt;1ms ▸
-  ✔ bash(python3 greet.py) → exit 0 · hello · 87ms ▸
+  ✔ bash(python3 greet.py) → exit 0 · 87ms ▸
 
 已将输出从 helo 修正为 hello。
 
@@ -1103,7 +1103,7 @@ river@host · main · ctx 0 · default</pre>
 
    （授权框弹出：命令 + 「允许一次 / 总是允许 · 仅本会话 / 拒绝」）
    （批准后才变成「运行中…」；按 n 拒绝则显示拒绝原因、没有耗时）
-  ✔ bash(python3 greet.py) → exit 0 · hello · 87ms ▸
+  ✔ bash(python3 greet.py) → exit 0 · 87ms ▸
 
  已修正拼写,并运行脚本验证,输出 hello。
    ✦ turn 3 · in 0 out 0
@@ -1124,7 +1124,7 @@ river@host · main · ctx 0 · default</pre>
       <tr>
         <td><b>结果行预览</b></td>
         <td>命令结果首行 <code>[exit N]</code> 是状态，其后第一条非空输出行拼到状态后面。</td>
-        <td>例如 <code>exit 0 · hello</code>：用户不必展开就能看到电脑实际说的话；失败时也直接看到错误首行。</td>
+        <td>关闭命令尾盒时，例如 <code>exit 0 · hello</code>：用户不必展开就能看到电脑实际说的话；失败时也直接看到错误首行。</td>
         <td>无输出只留退出码；拒绝文案原样显示；plain / 管道仍走历史带引号的完整预览，字节不变。</td>
       </tr>
       <tr>
@@ -1247,6 +1247,35 @@ river@host · ⎇ main · ctx 0 ·  yolo</pre>
     <li>忙时 <code>Ctrl+O</code> 在紧凑预览与 30 行明细间切换；下一工具开始时恢复紧凑预览。空闲时 <code>Ctrl+O</code> 打开折叠的全场查看器，<code>Enter/Space</code> 展开明细，<code>d</code> 在可信快照上打开全屏 diff。</li>
     <li><code>paperwhite</code> 行模式、矮屏、TTY <code>plain</code> 和管道输出保留原有工具行。</li>
   </ul>
+</section>
+
+<section id="command-tail">
+  <h2>命令滚动尾盒 · #103</h2>
+  <p>主会话模型的 bash 卡在圆角或双线框、高度至少 16 行的固定布局中启用。运行尾行用 Dim 前景色，失败用 Err。窄屏按字符簇截断，保留最右一列。</p>
+  <p class="state-label">运行中 · 最新 4 行随输出滚动</p>
+  <pre>  ◐ bash(make check) → 运行中… · 1.2s ▾
+  └─ package a
+  │  package b
+  │  package c
+  │  package d</pre>
+  <p class="state-label">Ctrl+O 暂时折叠 · 继续采集</p>
+  <pre>  ◐ bash(make check) → 运行中… · 1.5s ▸</pre>
+  <p class="state-label">成功 · 收起</p>
+  <pre>  ✔ bash(make check) → exit 0 · 2.1s ▸</pre>
+  <p class="state-label">失败 · 最近 6 行；中断保留已收到的末行</p>
+  <pre>  ✖ bash(make check) → exit 2 · 2.1s ▸
+  └─ package e
+  │  package f
+  │  FAIL TestConfig
+  │  expected 3
+  │  got 2
+  │  make: Error 2</pre>
+  <p class="state-label">超时移交 · 真实退出后回填本卡</p>
+  <pre>  ✔ bash(make check) → 已转后台任务 #1 · 10s ▸</pre>
+  <p class="state-label">窄屏 · 每条输出占一行</p>
+  <pre>  └─ compiling package examp…</pre>
+  <p class="state-label">配置为 0 · 保留首条输出摘要</p>
+  <pre>  ✔ bash(make check) → exit 0 · package a · 2.1s ▸</pre>
 </section>
 
 <footer class="colophon">规格均为设计推演值,选定方向后按本页色板/字符/动效表出实现票;终端字形以等宽字体渲染为准。v2 增量结构见「v2 精致行式规范」一节,v3 交互增量见「输入编辑器 · 工具实时行 · 权限模态」一节,v3.1 排版见「滚动区排版:回合块」一节,diff 令牌见「diff 令牌规范」一节,syntax/selection 与键位/亮暗探测见「syntax / selection 令牌 + 键位配置 + 亮暗探测」一节,输入光标见「输入光标令牌 cursor」一节,布局 #65 见「布局 #65 · 欢迎字标 → 工作态」一节,组合交互见「交互 #65 · 组合交付」一节。</footer>

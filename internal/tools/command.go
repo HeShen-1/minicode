@@ -40,6 +40,12 @@ type CommandByteHooks interface {
 	BindCommandBytes(jobID int) func(stream CommandStream, p []byte)
 }
 
+// CommandProcessHooks 区分授权后准备启动、真正运行和前台退出(#103)。
+type CommandProcessHooks interface {
+	ProcessStarted(jobID int)
+	ForegroundEnded(jobID int)
+}
+
 // CommandRunner 持有 run_command 的跨调用状态(#48):超时、后台任务表、显示回调。
 // 它是工厂——gate 由 NewTool 时传入,父/子代理各用各的档位。
 type CommandRunner struct {
@@ -215,10 +221,22 @@ func (r *CommandRunner) run(ctx context.Context, base string, gate *permission.G
 	stdout := &streamCollector{hooks: r.hooks, jobID: jobID, observe: observe, stream: CommandStdout}
 	stderr := &streamCollector{hooks: r.hooks, jobID: jobID, observe: observe, stream: CommandStderr}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
+	processHooks, _ := r.hooks.(CommandProcessHooks)
+	foreground := true
+	if processHooks != nil {
+		defer func() {
+			if foreground {
+				processHooks.ForegroundEnded(jobID)
+			}
+		}()
+	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Sprintf("错误: 命令无法启动: %v", err), true
 	}
 
+	if processHooks != nil {
+		processHooks.ProcessStarted(jobID)
+	}
 	done := make(chan error, 1)
 	go func() {
 		err := cmd.Wait()
@@ -248,6 +266,7 @@ func (r *CommandRunner) run(ctx context.Context, base string, gate *permission.G
 			}
 		case <-to.C:
 			// 超时转后台:进程照跑,工具立即返回,agent 继续干别的(#48)。
+			foreground = false
 			bg := r.bg.add(command, jobID, cmd.Process, stdout, stderr, started)
 			if r.hooks != nil {
 				r.hooks.Backgrounded(jobID, bg.ID)

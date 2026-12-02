@@ -25,6 +25,8 @@ type uiSpec struct {
 	EscEscUndo      *bool  `toml:"esc_esc_undo"`         // #58:空闲空缓冲双 Esc 撤销;nil/true=开
 	ThemeAuto       *bool  `toml:"theme_auto"`           // #56:未显式选主题时 OSC 11 探测亮暗;nil/true=开
 	PasteImage      string `toml:"paste_image"`          // 图片粘贴:off|key|auto;空=auto(每次粘贴探一次剪贴板)
+
+	CommandTailLines *int `toml:"command_tail_lines"`
 }
 
 // PasteImage* 是 [ui].paste_image 的三个档位。
@@ -67,6 +69,13 @@ func LoadUI() (UISpec, error) {
 		inlineDiffLines = *fc.UI.InlineDiffLines
 		if inlineDiffLines != 0 && (inlineDiffLines < 4 || inlineDiffLines > 8) {
 			return UISpec{}, fmt.Errorf("ui.inline_diff_lines 只能是 0 或 4..8 (got %d)", inlineDiffLines)
+		}
+	}
+	commandTailLines := 4
+	if fc.UI.CommandTailLines != nil {
+		commandTailLines = *fc.UI.CommandTailLines
+		if commandTailLines != 0 && (commandTailLines < 3 || commandTailLines > 5) {
+			return UISpec{}, fmt.Errorf("ui.command_tail_lines 只能是 0 或 3..5 (got %d)", commandTailLines)
 		}
 	}
 	showHints := true
@@ -134,6 +143,8 @@ func LoadUI() (UISpec, error) {
 		EscEscUndo:      escEscUndo,
 		ThemeAuto:       themeAuto,
 		PasteImage:      pasteImage,
+
+		CommandTailLines: commandTailLines,
 	}, nil
 }
 
@@ -154,6 +165,8 @@ type UISpec struct {
 	EscEscUndo      bool
 	ThemeAuto       bool
 	PasteImage      string // off|key|auto
+
+	CommandTailLines int
 }
 
 // DefaultAtAttachMaxBytes 单附件默认上限(#44A)。

@@ -7,9 +7,9 @@ func buildTranscriptRows(trans *transcript, tools []toolBlockInfo, expanded map[
 	if width < 20 {
 		width = 20
 	}
-	details := make(map[blockID][]string, len(tools))
+	details := make(map[blockID]toolBlockInfo, len(tools))
 	for _, t := range tools {
-		details[t.ID] = t.Details
+		details[t.ID] = t
 	}
 	type viewerBlock struct {
 		id  blockID
@@ -27,7 +27,11 @@ func buildTranscriptRows(trans *transcript, tools []toolBlockInfo, expanded map[
 
 	var rows []transcriptRow
 	for _, b := range blocks {
-		if d, ok := details[b.id]; ok {
+		if info, ok := details[b.id]; ok {
+			d := info.Details
+			if info.viewerTitle != "" {
+				b.raw = info.viewerTitle
+			}
 			// 行内已经带着主题的展开箭头(task 标题还有前导 ▸);查看器自己
 			// 用左侧标记表达同一件事,先剥掉旧标记,避免「▸ … ▸」双箭头。
 			text := stripToolMark(b.raw)

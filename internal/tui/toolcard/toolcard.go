@@ -32,6 +32,9 @@ func Title(cfg Config, st State) string {
 	case st.Denied:
 		return cfg.Theme.RenderToolDenied(st.Name, tui.LinkInput(st.Input, cfg.LinkBase, cfg.Links),
 			tui.LinkifyPaths(st.Preview, cfg.LinkBase, cfg.Links))
+	case st.Duration == 0 && st.CommandTail:
+		line := cfg.Theme.RenderToolRunningElapsed(st.Name, tui.LinkInput(st.Input, cfg.LinkBase, cfg.Links), st.Preview, st.RunningElapsed)
+		return cfg.Theme.DecorateToolRow(line, !st.TailCollapsed)
 	case st.Duration == 0:
 		return cfg.Theme.RenderToolRunning(st.Name, tui.LinkInput(st.Input, cfg.LinkBase, cfg.Links))
 	}
@@ -92,6 +95,9 @@ func preview(st State) string {
 		return st.Preview
 	}
 	head, tail, ok := strings.Cut(st.Preview, "\n")
+	if st.CommandTail && strings.HasPrefix(head, "[exit ") {
+		return strings.Trim(head, "[]")
+	}
 	if !ok {
 		return st.Preview
 	}

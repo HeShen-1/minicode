@@ -51,10 +51,11 @@ type replScreen struct {
 	tool  *toolView
 	state *layoutState
 
-	header          func() string // 固定身份栏文本(模型/主题热切后跟随)
-	alt             *altLayout
-	trans           *transcript
-	inlineDiffLines int
+	header           func() string // 固定身份栏文本(模型/主题热切后跟随)
+	alt              *altLayout
+	trans            *transcript
+	inlineDiffLines  int
+	commandTailLines int
 
 	banner func(theme.BannerInfo) []string // 横幅行(#93 宿主分派);nil = 主题层直出
 }
@@ -76,6 +77,7 @@ func newReplScreen(scr *screen, src *lineSource) *replScreen {
 // 但仍建 transcript——line-mode 的输出也记块,窗口长高后可重放。
 func (r *replScreen) start() {
 	if r.tool != nil {
+		r.tool.commandTailLines = r.commandTailLines
 		r.tool.setInlineDiffLines(r.inlineDiffLines)
 	}
 	if r.bx == nil {

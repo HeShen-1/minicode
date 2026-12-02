@@ -32,10 +32,11 @@ const (
 // toolView 持有最近一次工具行;读循环的 CTRL-O 与 agent goroutine 的
 // 开始/完成回调都经同一把锁改 transcript。
 type toolView struct {
-	trans           *transcript
-	width           func() int
-	base            string
-	inlineDiffLines int
+	trans            *transcript
+	width            func() int
+	base             string
+	inlineDiffLines  int
+	commandTailLines int
 
 	mu    sync.Mutex
 	cur   *liveTool
@@ -54,6 +55,7 @@ type liveTool struct {
 	toolcard.State
 	id                 blockID
 	detailIDs          []blockID
+	tail               *commandTail
 	inline             *inlineDiffPreview // #98:持久预览随标题块重排,独立于手动明细。
 	lineModeCompletion bool               // #98:矮屏完成行尚未写进 transcript,写入后迁移历史 ID。
 
@@ -264,6 +266,16 @@ func (tv *toolView) Finish(name string, input map[string]any, preview string, is
 	// 共用同一份;只有真的有明细才挂箭头/进历史。即使布局不在也要记账,
 	// 之后回看才不会少一条。
 	cfg := cardConfig()
+	if cur := tv.cur; cur.tail != nil {
+		tv.finishTailLocked(cur)
+		if tv.trans == cur.trans {
+			return true
+		}
+		cur.trans.replaceToolBody(cur.id, "", nil, nil, 0, false)
+		cur.trans.dropBlock(cur.id)
+		cur.lineModeCompletion = true
+		return false
+	}
 	tv.finishDiffLocked(tv.cur, cfg)
 	details := toolcard.Details(cfg, tv.cur.State)
 	base := toolcard.DoneLine(cfg, tv.cur.State)
@@ -297,6 +309,10 @@ func (tv *toolView) Toggle() {
 		return
 	}
 	cur := tv.cur
+	if cur != nil && cur.tail != nil && cur.trans == tv.trans {
+		tv.toggleTailLocked(cur)
+		return
+	}
 	if cur == nil || cur.Duration == 0 || !tv.trans.has(cur.id) { // 运行中/不存在:没东西可展开
 		return
 	}
@@ -326,6 +342,10 @@ func (tv *toolView) Toggle() {
 func (tv *toolView) collapseLocked() {
 	cur := tv.cur
 	if cur == nil || !cur.Expanded {
+		return
+	}
+	if cur.tail != nil {
+		tv.toggleTailLocked(cur)
 		return
 	}
 	if cur.diffReady() {

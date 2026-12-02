@@ -20,6 +20,7 @@ type toolBlockInfo struct {
 	OldText          string   // #50:write/edit 的 diff 两侧,供查看器 d 打开全屏
 	NewText          string
 	Path             string      // #65:diff 查看器按扩展名着色
+	viewerTitle      string      // #103:成功摘要沿用查看器的历史格式。
 	base             string      // 不加展开箭头的完成行;淘汰时用它收回行尾箭头
 	size             int         // 本条在历史预算里的近似字节数
 	inlineTranscript *transcript // #98:预览子块随历史淘汰,缩到行模式时也能清掉。
@@ -143,12 +144,29 @@ func (tv *toolView) rememberLocked(cur *liveTool, base string, details []string)
 		OldText: oldText, NewText: newText, Path: inputPath(cur.Input), base: base,
 		DiffAvailable: diffAvailable, DiffNote: diffNote,
 	}
-	if cur.inline != nil {
+	if cur.inline != nil || cur.tail != nil {
 		info.inlineTranscript = cur.trans
 	}
 	info.size = len(base) + len(info.Path) + len(oldText) + len(newText) + len(diffNote)
+	if cur.tail != nil {
+		info.viewerTitle = cur.tail.viewerTitle
+		info.size += len(info.viewerTitle)
+		for _, line := range cur.tail.final {
+			info.size += len(line.Text)
+		}
+	}
 	for _, l := range details {
 		info.size += len(l)
+	}
+	if cur.tail != nil && cur.tail.settled {
+		for i, old := range tv.history {
+			if old.ID == cur.id && old.inlineTranscript == cur.trans {
+				tv.history[i] = info
+				tv.histBytes += info.size - old.size
+				tv.evictLocked()
+				return
+			}
+		}
 	}
 	tv.history = append(tv.history, info)
 	tv.histBytes += info.size

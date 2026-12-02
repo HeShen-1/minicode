@@ -10,6 +10,7 @@
 package main
 
 import (
+	"github.com/HeShen-1/minicode/internal/tui"
 	"strings"
 
 	"github.com/rivo/uniseg"
@@ -21,11 +22,12 @@ type blockID int
 
 // tblock 是一条逻辑输出:原文 + 最近一次宽度的视觉行缓存。
 type tblock struct {
-	id        blockID
-	raw       string
-	cachedW   int          // cacheRows 对应的宽度;0 = 无缓存
-	cacheRows []string     // 视觉行(含每行结尾的 SGR 复位)
-	toolBody  *toolBodyRow // #98:全场查看器由标题挂载明细,跳过对话里的子块。
+	id         blockID
+	raw        string
+	singleLine bool         // #103:命令标题按新宽缩为单行,查看器保留原文。
+	cachedW    int          // cacheRows 对应的宽度;0 = 无缓存
+	cacheRows  []string     // 视觉行(含每行结尾的 SGR 复位)
+	toolBody   *toolBodyRow // #98:全场查看器由标题挂载明细,跳过对话里的子块。
 }
 
 func newBlock(id blockID, raw string) *tblock {
@@ -51,7 +53,12 @@ func (b *tblock) rows(width int) []string {
 	if b.cachedW == width && b.cacheRows != nil {
 		return b.cacheRows
 	}
-	r := wrapDisplay(b.raw, width)
+	var r []string
+	if b.singleLine {
+		r = []string{fitCommandTitle(b.raw, width)}
+	} else {
+		r = wrapDisplay(b.raw, width)
+	}
 	b.cachedW, b.cacheRows = width, r
 	return r
 }
@@ -164,4 +171,44 @@ func ansiTokens(s string) []string {
 // 光标移动一类序列不继承,否则续行会跳位。
 func isSGR(tok string) bool {
 	return len(tok) >= 3 && tok[0] == 0x1b && tok[1] == '[' && tok[len(tok)-1] == 'm'
+}
+
+// 保留标题末端的状态、耗时和箭头。只在标题放不下时裁剪中间。
+func fitCommandTitle(raw string, width int) string {
+	if strings.ContainsAny(raw, "\r\n\t") {
+		raw = strings.NewReplacer("\n", " ", "\r", " ", "\t", "    ").Replace(raw)
+	}
+	limit := max(1, width-1)
+	if tui.TerminalWidth(raw) <= limit {
+		return raw + "\x1b[0m"
+	}
+	text := tui.Strip(raw)
+	clusters := uniseg.NewGraphemes(text)
+	var prefix string
+	left := (limit - 1) / 2
+	cells := 0
+	for clusters.Next() {
+		g := clusters.Str()
+		w := tui.TerminalWidth(g)
+		cells += w
+		if w > left {
+			left = -1
+			continue
+		}
+		left -= w
+		_, end := clusters.Positions()
+		prefix = text[:end]
+	}
+	// 滑动后缀窗口,让宽字符和组合簇都保持完整。
+	room := limit - 1 - tui.TerminalWidth(prefix)
+	start := len(text)
+	clusters.Reset()
+	for clusters.Next() {
+		cells -= tui.TerminalWidth(clusters.Str())
+		if cells <= room {
+			_, start = clusters.Positions()
+			break
+		}
+	}
+	return prefix + "…" + text[start:] + "\x1b[0m"
 }

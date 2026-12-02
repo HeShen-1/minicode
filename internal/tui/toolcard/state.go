@@ -31,6 +31,10 @@ type State struct {
 	Diff        Diff
 	DiffStats   DiffStats // #98:全量统计独立于宿主选择的显示行。
 	CompactDiff []string  // #98:宿主预渲染的正文,组件只加树轨。
+
+	CommandTail    bool
+	RunningElapsed time.Duration
+	TailCollapsed  bool
 }
 
 type DiffStats struct {
