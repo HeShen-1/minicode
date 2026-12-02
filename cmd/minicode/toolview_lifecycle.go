@@ -12,7 +12,6 @@
 package main
 
 import (
-	"strconv"
 	"strings"
 	"time"
 
@@ -84,22 +83,6 @@ func (tv *toolView) redrawLocked(cur *liveTool) {
 		return
 	}
 	tv.trans.updateBlock(cur.id, toolcard.Title(cardConfig(), cur.State), tv.termWidth())
-}
-
-// commandFailed #65:run_command 的非零退出码在工具层不是错误(结果照常回传
-// 模型),但工具行必须显示失败态——「✔ … → exit 3」读起来像成功。
-// preview 是工具输出(截到 60 字),形如 "[exit 3]\n…"。
-func commandFailed(name, preview string) bool {
-	if name != "run_command" {
-		return false
-	}
-	code, ok := strings.CutPrefix(preview, "[exit ")
-	if !ok {
-		return false
-	}
-	code, _, _ = strings.Cut(code, "]")
-	n, err := strconv.Atoi(strings.TrimSpace(code))
-	return err == nil && n != 0
 }
 
 // isDenial #65:工具根本没跑——人工拒绝,或权限规则直接拒绝(工具层的固定文案)。

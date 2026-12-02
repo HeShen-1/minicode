@@ -44,9 +44,9 @@ func (b *tblock) setRaw(raw string) {
 // rows 返回该块在 width 下的视觉行。空块也占一行(回看里的空行是分块间距)。
 // 只保留最近一次宽度的缓存:反复拖窗不会按宽度无限累积。
 func (b *tblock) rows(width int) []string {
-	if b.toolBody != nil && b.toolBody.preview != nil {
-		// #98:紧凑预览按新宽度重算,永远只占一个物理行。
-		return b.toolBody.preview.rows(width)[b.toolBody.index : b.toolBody.index+1]
+	if b.toolBody != nil && b.toolBody.body != nil {
+		// #102:按新宽度重算同一子块,仍只占一个物理行。
+		return b.toolBody.body.rows(width)[b.toolBody.index : b.toolBody.index+1]
 	}
 	if b.cachedW == width && b.cacheRows != nil {
 		return b.cacheRows

@@ -41,7 +41,11 @@ func (tv *toolView) toggleDiffDetailsLocked(cur *liveTool, cfg toolcard.Config, 
 	title := toolcard.Title(cfg, cur.State)
 	if cur.Expanded {
 		tv.trans.replaceToolBody(cur.id, title, details, nil, width, true)
-	} else {
-		tv.trans.replaceToolBody(cur.id, title, nil, cur.inline, width, true)
+		return
 	}
+	var body widthToolBody
+	if cur.inline != nil {
+		body = cur.inline
+	}
+	tv.trans.replaceToolBody(cur.id, title, nil, body, width, true)
 }

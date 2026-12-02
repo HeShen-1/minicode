@@ -25,6 +25,21 @@ type CommandHooks interface {
 	Finished(jobID, bgID, exitCode int)          // 后台任务完成(BEL + 块收口)
 }
 
+// CommandStream 区分 stdout/stderr,让显示层独立处理未结束的行(#102)。
+type CommandStream uint8
+
+const (
+	CommandStdout CommandStream = iota
+	CommandStderr
+)
+
+// CommandByteHooks 是 CommandHooks 的可选显示扩展(#102)。Started 后询问绑定,
+// 未准入或未绑定的任务返回 nil。回调同步消费借用的只读切片,不得保留它。
+// stdout/stderr 可以并发回调,只做有界采集,避免在采集锁内重入工具或写屏。
+type CommandByteHooks interface {
+	BindCommandBytes(jobID int) func(stream CommandStream, p []byte)
+}
+
 // CommandRunner 持有 run_command 的跨调用状态(#48):超时、后台任务表、显示回调。
 // 它是工厂——gate 由 NewTool 时传入,父/子代理各用各的档位。
 type CommandRunner struct {
@@ -193,15 +208,24 @@ func (r *CommandRunner) run(ctx context.Context, base string, gate *permission.G
 	cmd.Dir = base
 	configureProcessGroup(cmd)
 	hardenProcess(cmd) // Linux:Pdeathsig 防 minicode 崩溃留孤儿(#48)
-	stdout := &streamCollector{hooks: r.hooks, jobID: jobID}
-	stderr := &streamCollector{hooks: r.hooks, jobID: jobID}
+	var observe func(CommandStream, []byte)
+	if h, ok := r.hooks.(CommandByteHooks); ok {
+		observe = h.BindCommandBytes(jobID)
+	}
+	stdout := &streamCollector{hooks: r.hooks, jobID: jobID, observe: observe, stream: CommandStdout}
+	stderr := &streamCollector{hooks: r.hooks, jobID: jobID, observe: observe, stream: CommandStderr}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Start(); err != nil {
 		return fmt.Sprintf("错误: 命令无法启动: %v", err), true
 	}
 
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	go func() {
+		err := cmd.Wait()
+		// Wait 已等两条拷贝 goroutine 收口;后台任务表无需继续持有展示绑定(#102)。
+		stdout.observe, stderr.observe = nil, nil
+		done <- err
+	}()
 
 	// 超时前 5s 提示;5s 超时的命令没有提示窗口,直接不挂这个定时器。
 	var soonC <-chan time.Time
@@ -278,11 +302,16 @@ type streamCollector struct {
 	pending []byte
 	hooks   CommandHooks
 	jobID   int
+	observe func(CommandStream, []byte)
+	stream  CommandStream
 }
 
 func (c *streamCollector) Write(p []byte) (int, error) {
 	n := len(p)
 	c.mu.Lock()
+	if c.observe != nil {
+		c.observe(c.stream, p)
+	}
 	c.pending = append(c.pending, p...)
 	for {
 		i := bytes.IndexByte(c.pending, '\n')
