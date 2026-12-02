@@ -49,16 +49,16 @@ func (h *commandHooks) Started(jobID int, command string) {
 	defer h.mu.Unlock()
 	h.tv.mu.Lock()
 	defer h.tv.mu.Unlock()
-	if h.tv.cur != nil && h.tv.cur.Duration == 0 {
+	if cur := h.tv.active; cur != nil && cur.Duration == 0 {
 		b := &commandBind{
-			block: h.tv.cur.id, name: h.tv.cur.Name,
-			input: h.tv.cur.Input, started: time.Now(),
+			block: cur.id, name: cur.Name,
+			input: cur.Input, started: time.Now(),
 		}
-		cur := h.tv.cur
 		if h.tv.admitsTailLocked(cur, command) {
 			b.card = cur
 			b.tail = newCommandTail()
 			b.tail.generation = h.tv.generation
+			cur.tail = b.tail // 启动前即可收到字节，也必须能随本代一起释放。
 		}
 		h.binds[jobID] = b
 	}

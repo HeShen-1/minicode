@@ -38,9 +38,10 @@ type toolView struct {
 	inlineDiffLines  int
 	commandTailLines int
 
-	mu    sync.Mutex
-	cur   *liveTool
-	tasks *taskProgressView // #49:子代理嵌套进度块(与工具行共用 tv.mu)
+	mu     sync.Mutex
+	cur    *liveTool
+	active *liveTool         // #103:仅当前调用可接回执；cur 仍供查看器和改窗重画。
+	tasks  *taskProgressView // #49:子代理嵌套进度块(与工具行共用 tv.mu)
 
 	// #65:完成工具的明细快照(按块 ID,先进先出淘汰)。Ctrl-O 全场查看器
 	// 回看历史编辑/命令时从这里取,而不是只认 cur。
@@ -207,6 +208,7 @@ func (tv *toolView) Start(name string, input map[string]any) bool {
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
 	if !tv.enabledLocked() {
+		tv.active = nil
 		return false
 	}
 	tv.collapseLocked()
@@ -224,6 +226,7 @@ func (tv *toolView) Start(name string, input map[string]any) bool {
 			Diff: toolcard.Diff{Old: old, OldKnown: oldKnown, Path: inputPath(input)}},
 		id: id, trans: tv.trans,
 	}
+	tv.active = tv.cur
 	return true
 }
 
@@ -232,8 +235,8 @@ func (tv *toolView) Start(name string, input map[string]any) bool {
 func (tv *toolView) Output(name string, output string) {
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
-	if tv.cur != nil && tv.cur.Name == name && (tv.enabledLocked() || tv.cur.tail != nil) {
-		tv.cur.Output = output
+	if cur := tv.active; cur != nil && cur.Name == name && (tv.enabledLocked() || cur.CommandTail) {
+		cur.Output = output
 	}
 }
 
@@ -242,29 +245,38 @@ func (tv *toolView) Output(name string, output string) {
 func (tv *toolView) Finish(name string, input map[string]any, preview string, isErr bool, duration time.Duration) bool {
 	tv.mu.Lock()
 	defer tv.mu.Unlock()
-	if tv.cur == nil || tv.cur.Name != name || tv.cur.Duration != 0 {
+	cur := tv.active
+	if cur == nil || cur.Name != name {
 		return false
 	}
+	tv.active = nil
+	if cur.Duration != 0 {
+		return false
+	}
+	if !cur.CommandTail && cur.tail != nil {
+		cur.tail.discardBuffer() // cmd.Start 失败，释放启动前的观察口。
+		cur.tail = nil
+	}
 	// #65:耗时只算真正执行的时间——等用户授权的那段不是工具在跑。
-	if duration -= tv.cur.waited; duration < 0 {
+	if duration -= cur.waited; duration < 0 {
 		duration = 0
 	}
 	// 完成即终结任何挂起的问询状态:并发下 PermissionAsked 可能落在
 	// PermissionResolved 之后、Finish 之前,不在这里清掉就会永远停在
 	// 「等待确认」(#65 并发不变量)。
-	tv.cur.Awaiting, tv.cur.waitStart = false, time.Time{}
-	tv.cur.Preview, tv.cur.Duration = preview, duration
-	denied := tv.cur.Denied || isDenial(preview) // 未执行:拒绝必须显示失败态,不能伪装成功
+	cur.Awaiting, cur.waitStart = false, time.Time{}
+	cur.Preview, cur.Duration = preview, duration
+	denied := cur.Denied || isDenial(preview) // 未执行:拒绝必须显示失败态,不能伪装成功
 	failed := isErr || denied || commandFailed(name, preview)
-	tv.cur.IsErr, tv.cur.Denied = failed, denied
+	cur.IsErr, cur.Denied = failed, denied
 	if denied && strings.HasPrefix(preview, "用户拒绝") {
-		tv.cur.Output = "" // 拒绝说明已在行内,展开没有更多信息
+		cur.Output = "" // 拒绝说明已在行内,展开没有更多信息
 	}
 	// #65:明细在完成这一刻定稿(编辑的快照就是当时那份),历史与 Ctrl-O
 	// 共用同一份;只有真的有明细才挂箭头/进历史。即使布局不在也要记账,
 	// 之后回看才不会少一条。
 	cfg := cardConfig()
-	if cur := tv.cur; cur.tail != nil {
+	if cur.CommandTail {
 		tv.finishTailLocked(cur)
 		if tv.trans == cur.trans {
 			return true
@@ -274,27 +286,27 @@ func (tv *toolView) Finish(name string, input map[string]any, preview string, is
 		cur.lineModeCompletion = true
 		return false
 	}
-	tv.finishDiffLocked(tv.cur, cfg)
-	details := toolcard.Details(cfg, tv.cur.State)
-	base := toolcard.DoneLine(cfg, tv.cur.State)
-	tv.rememberLocked(tv.cur, base, details)
+	tv.finishDiffLocked(cur, cfg)
+	details := toolcard.Details(cfg, cur.State)
+	base := toolcard.DoneLine(cfg, cur.State)
+	tv.rememberLocked(cur, base, details)
 	if !tv.enabledLocked() {
 		// 固定布局不在(比如授权期间缩到 line-mode):完成态已记在 cur/history,
 		// 由调用方打历史行。开跑时落下的块还在旧 transcript 里,布局回来会和
 		// 历史行画成两行——只从账本撤掉(不在屏上,不写屏)。
-		if c := tv.cur; c.trans != nil {
-			c.trans.dropBlock(c.id)
-			c.lineModeCompletion = true
+		if cur.trans != nil {
+			cur.trans.dropBlock(cur.id)
+			cur.lineModeCompletion = true
 		}
 		return false
 	}
 	// 完成行统一走组件的 Title:生命周期态(等待/拒绝/未执行)由它选字形与
 	// 配色,避免把「拒绝」按完成态画成带耗时的成功行(#65 状态支)。
-	title := toolcard.Title(cfg, tv.cur.State)
-	if tv.cur.inline != nil {
-		tv.trans.replaceToolBody(tv.cur.id, title, nil, tv.cur.inline, tv.termWidth(), true)
+	title := toolcard.Title(cfg, cur.State)
+	if cur.inline != nil {
+		tv.trans.replaceToolBody(cur.id, title, nil, cur.inline, tv.termWidth(), true)
 	} else {
-		tv.trans.updateBlock(tv.cur.id, title, tv.termWidth())
+		tv.trans.updateBlock(cur.id, title, tv.termWidth())
 	}
 	return true
 }
@@ -307,7 +319,7 @@ func (tv *toolView) Toggle() {
 		return
 	}
 	cur := tv.cur
-	if cur != nil && cur.tail != nil && cur.trans == tv.trans {
+	if cur != nil && cur.CommandTail && cur.trans == tv.trans {
 		tv.toggleTailLocked(cur)
 		return
 	}
@@ -342,7 +354,7 @@ func (tv *toolView) collapseLocked() {
 	if cur == nil || !cur.Expanded {
 		return
 	}
-	if cur.tail != nil {
+	if cur.CommandTail {
 		tv.toggleTailLocked(cur)
 		return
 	}

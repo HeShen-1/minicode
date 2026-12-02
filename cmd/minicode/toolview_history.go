@@ -121,6 +121,13 @@ func (tv *toolView) ResetHistory() {
 	}
 	tv.mu.Lock()
 	tv.generation++
+	if tv.cur != nil {
+		tv.cur.tail.discardBuffer()
+	}
+	for _, entry := range tv.history {
+		entry.pendingTail.discardBuffer()
+	}
+	tv.active = nil
 	tv.history, tv.histBytes, tv.cur = nil, 0, nil
 	tv.mu.Unlock()
 }
@@ -245,11 +252,7 @@ func (tv *toolView) dropOldestLocked() {
 	tv.history[0] = toolBlockInfo{} // #98:淘汰后也从底层数组释放快照引用。
 	tv.history = tv.history[1:]
 	tv.histBytes -= old.size
-	if tail := old.pendingTail; tail != nil {
-		tail.mu.Lock()
-		tail.buffer = nil
-		tail.mu.Unlock()
-	}
+	old.pendingTail.discardBuffer()
 	if old.inlineTranscript != nil {
 		old.inlineTranscript.replaceToolBody(old.ID, old.base, nil, nil, 0, old.inlineTranscript == tv.trans)
 	} else if old.base != "" && tv.trans != nil {

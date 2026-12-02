@@ -2,8 +2,12 @@
 package tailbox
 
 import (
+	"bytes"
 	"cmp"
 	"slices"
+	"unicode"
+
+	"github.com/rivo/uniseg"
 )
 
 const (
@@ -31,6 +35,13 @@ type lineSlot struct {
 	length    int
 	truncated bool
 	order     uint64
+}
+
+// 诊断优先级取决于留下的可见字；排版空白和孤立零宽符照常进入合并环。
+func (line *lineSlot) hasVisibleText() bool {
+	return bytes.IndexFunc(line.data[:line.length], func(r rune) bool {
+		return !unicode.IsSpace(r) && uniseg.StringWidth(string(r)) > 0
+	}) >= 0
 }
 
 // Buffer 由宿主为每个任务持有。零值可用,同一实例的读写由宿主串行化。
@@ -73,7 +84,7 @@ func (b *Buffer) commit(f *framer) {
 	dst.length, dst.truncated, dst.order = f.line.length, f.line.truncated, b.order
 	b.next = (b.next + 1) % len(b.complete)
 	b.count = min(b.count+1, len(b.complete))
-	if len(b.diagnostics) > 0 && f == &b.streams[Stderr] && dst.length > 0 {
+	if len(b.diagnostics) > 0 && f == &b.streams[Stderr] && dst.hasVisibleText() {
 		err := &b.diagnostics[b.errNext]
 		copy(err.data[:], dst.data[:dst.length])
 		err.length, err.order, err.truncated = dst.length, dst.order, dst.truncated
@@ -124,7 +135,7 @@ func (b *Buffer) FailureSnapshot(limit int) []Line {
 	recent := b.recentSlots(&slots)
 	limit = min(limit, detailLines)
 	chosen := make(map[uint64]*lineSlot, limit)
-	if line := &b.streams[Stderr].line; line.order != 0 {
+	if line := &b.streams[Stderr].line; line.hasVisibleText() {
 		chosen[line.order] = line
 	}
 	for i := range len(b.diagnostics) {

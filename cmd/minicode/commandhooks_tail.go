@@ -40,10 +40,10 @@ func (h *commandHooks) ProcessStarted(jobID int) {
 	}
 	h.tv.mu.Lock()
 	defer h.tv.mu.Unlock()
-	if b.card != h.tv.cur {
+	if b.card != h.tv.active {
 		return
 	}
-	b.card.tail, b.card.CommandTail = b.tail, true
+	b.card.CommandTail = true
 	b.started = time.Now()
 	b.card.RunningElapsed = time.Nanosecond
 	b.timer = time.AfterFunc(streamThrottle, func() { h.tickTail(jobID) })

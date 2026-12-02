@@ -25,6 +25,14 @@ type commandTail struct {
 
 func newCommandTail() *commandTail { return &commandTail{buffer: tailbox.NewDetailBuffer()} }
 
+func (tail *commandTail) discardBuffer() {
+	if tail != nil {
+		tail.mu.Lock()
+		tail.buffer = nil
+		tail.mu.Unlock()
+	}
+}
+
 type tailBody struct {
 	lines     []tailbox.Line
 	opts      tailbox.Options
@@ -158,9 +166,7 @@ func (tv *toolView) completeBackgroundTail(b *commandBind, bgID, exitCode int) {
 	// 历史已淘汰,只更新仍属于该代记录本的标题。
 	tail.setBackgroundStatus(cur)
 	cur.Output = ""
-	tail.mu.Lock()
-	tail.buffer = nil
-	tail.mu.Unlock()
+	tail.discardBuffer()
 	cur.trans.replaceBody(cur.id, toolcard.DoneLine(cardConfig(), cur.State), nil, nil, tv.termWidth(), cur.trans == tv.trans, true)
 }
 

@@ -82,7 +82,7 @@ func (tv *toolView) redrawLocked(cur *liveTool) {
 	if !tv.enabledLocked() {
 		return
 	}
-	if cur.tail != nil {
+	if cur.CommandTail {
 		if tv.trans == cur.trans {
 			tv.paintTailLocked(cur)
 		}
