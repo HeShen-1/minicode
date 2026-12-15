@@ -22,7 +22,7 @@ import (
 // 布局回来按最新状态补画——不留「等待确认」的残行,也不把已完成的工具
 // 画回运行中。
 func TestToolLineStatesSurviveLayoutLoss(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	oldTTY := statusTTY
 	statusTTY = true // 真实流程是 TTY:布局不在时的历史行按 TTY 口径(未执行/扣等待)
 	t.Cleanup(func() { statusTTY = oldTTY })
@@ -106,13 +106,13 @@ func TestToolLineStatesSurviveLayoutLoss(t *testing.T) {
 // ⏎ 仍是一次允许,落槌后换行;布局在落槌前回来 → 重画模态。line-mode 里
 // 挂着的文本问询遇到布局出现 → 也换成模态。
 func TestPermissionAskFollowsLayoutChanges(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	req := permission.Request{Tool: "run_command", Action: permission.ActionExecute, Command: "echo hi"}
 	alt := &altLayout{height: 24, width: 80}
 
 	// 模态 →(缩到 line-mode)文本三段式 → 落槌
 	f := newAltFixture(t)
-	f.box.th = theme.Spectrum()
+	f.box.th = theme.Eclipse()
 	f.box.active = true
 	src := &lineSource{out: f.buf, box: f.box, parser: newInputParser()}
 	if !f.box.OpenPermission(req, "命令默认逐条确认") {
@@ -152,7 +152,7 @@ func TestPermissionAskFollowsLayoutChanges(t *testing.T) {
 
 	// 模态 → 文本三段式 →(落槌前布局回来)重画模态
 	f = newAltFixture(t)
-	f.box.th = theme.Spectrum()
+	f.box.th = theme.Eclipse()
 	f.box.active = true
 	f.box.OpenPermission(req, "原因甲")
 	f.screen()
@@ -176,9 +176,9 @@ func TestPermissionAskFollowsLayoutChanges(t *testing.T) {
 
 	// line-mode 里挂着的文本问询 → 布局出现 → 换成模态
 	f = newAltFixture(t)
-	f.box.th = theme.Spectrum()
+	f.box.th = theme.Eclipse()
 	altLess := newInputBox(f.buf, func() int { return 80 })
-	altLess.th = theme.Spectrum()
+	altLess.th = theme.Eclipse()
 	if altLess.OpenPermission(req, "原因乙") {
 		t.Fatal("line-mode 不该弹模态")
 	}
@@ -195,7 +195,7 @@ func TestPermissionAskFollowsLayoutChanges(t *testing.T) {
 // 锁序与并发:权限状态切换(问询挂起/落槌、布局摘掉/接回)与 transcript 的
 // 别的写者(正文、工具行、改窗重排、回看)同时进行。go test -race 下干净。
 func TestToolLineStatesRaceWithTranscriptWriters(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	var buf syncBuf
 	tr := newTranscript(&buf, 2, 15)
 	tr.setAnchored(true)

@@ -107,7 +107,7 @@ func render(cfg Config, s State, w int) string {
 			return renderEffortSeg(s.Effort, cfg.Tick) // 彩色+旋转帧(#33)
 		case "mode":
 			m := string(s.Mode)
-			// v2 药丸:非 plain 主题且显式开启时,档位走徽章出口(与 spectrum
+			// v2 药丸:非 plain 主题且显式开启时,档位走徽章出口(与 eclipse
 			// 的 StatusChips 同款;chipSeg 优先,不会叠两层)。plain 不开,
 			// 走原彩色/无色分支,字节不变。
 			if cfg.TTY && t.StatusModePill && m != "default" {

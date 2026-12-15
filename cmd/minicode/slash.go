@@ -400,8 +400,16 @@ func runSlash(q string, st *slashState) bool {
 			name = strings.TrimSpace(name)
 			t, ok := st.themes[name]
 			if !ok {
-				fmt.Fprintf(st.out, "未知主题 %s。/theme 查看可用清单。\n", name)
+				fmt.Fprintf(st.out, "未知主题 %s。可用主题: %s。\n", name, strings.Join(sortedThemeNames(st.themes), ", "))
 				return true
+			}
+			// #108：管道内仍校验主题名，渲染固定走 plain。
+			if st.src != nil && !st.src.IsTTY() {
+				if name != "plain" {
+					fmt.Fprintln(st.out, "交互终端才能切换主题。")
+					return true
+				}
+				t = theme.Plain()
 			}
 			SetStatusTheme(t)
 			if st.banner != nil {

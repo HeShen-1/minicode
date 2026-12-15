@@ -21,7 +21,7 @@ import (
 const bannerFallbackWidth = 80
 
 // newBannerFn 返回横幅行函数:card 主题且 TTY → 欢迎卡(事实现取);
-// 其余(plain / phosphor / wordmark / 非 TTY 一行)交主题层,字节不变。
+// 其余(plain / 自定义字标 / 非 TTY 一行)交主题层,字节不变。
 // rec 是当前会话记录器(其文件不算「上次」);mcpMgr 可为 nil。
 func newBannerFn(base string, rec *sessions.Recorder, mcpMgr *mcp.Manager, uiCfg config.UISpec, src *lineSource) func(theme.BannerInfo) []string {
 	return func(info theme.BannerInfo) []string {

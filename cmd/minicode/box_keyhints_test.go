@@ -30,10 +30,10 @@ func hintFrameAt(t *testing.T, width int, keyHints bool, buffer string, cursor i
 	var out bytes.Buffer
 	b := newInputBox(&out, func() int { return width })
 	b.alt = &altLayout{height: 24, width: width}
-	b.th = theme.Spectrum()
+	b.th = theme.Eclipse()
 	b.active = true
 	b.SetKeyHints(keyHints)
-	b.DrawPrompt(theme.Spectrum(), buffer, cursor)
+	b.DrawPrompt(theme.Eclipse(), buffer, cursor)
 	v := newVT(width, 24)
 	v.feed(out.String())
 	var lines []string
@@ -129,10 +129,10 @@ func TestBorderHintsOffAndLineMode(t *testing.T) {
 	}
 	var out bytes.Buffer
 	b := newInputBox(&out, func() int { return 80 })
-	b.th = theme.Spectrum()
+	b.th = theme.Eclipse()
 	b.active = true
 	b.SetKeyHints(true)
-	b.DrawPrompt(theme.Spectrum(), "")
+	b.DrawPrompt(theme.Eclipse(), "")
 	if s := ansi.Strip(out.String()); strings.Contains(s, "键位面板") || strings.Contains(s, "选字") {
 		t.Fatalf("line-mode 不得出现键位提示: %q", s)
 	}
@@ -156,10 +156,10 @@ func TestBorderHintsUseBorderColor(t *testing.T) {
 	var out bytes.Buffer
 	b := newInputBox(&out, func() int { return 80 })
 	b.alt = &altLayout{height: 24, width: 80}
-	b.th = theme.Spectrum()
+	b.th = theme.Eclipse()
 	b.active = true
 	b.SetKeyHints(true)
-	b.DrawPrompt(theme.Spectrum(), "")
+	b.DrawPrompt(theme.Eclipse(), "")
 	raw := out.String()
 	i := strings.Index(raw, "键位面板")
 	if i < 0 {

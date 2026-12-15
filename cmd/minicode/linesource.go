@@ -85,8 +85,8 @@ type lineSource struct {
 	hintTimer *time.Timer   // 提示消失定时器(与守卫窗口同长)
 }
 
-// newLineSource 造行源并探测终端:termios 可读可写才进 cbreak。
-func newLineSource(in *os.File, out io.Writer) *lineSource {
+// newLineSource 造行源。#108：宿主输出到终端且 termios 可读可写才进 cbreak。
+func newLineSource(in *os.File, out io.Writer, enableTTY bool) *lineSource {
 	src := &lineSource{
 		in:          in,
 		out:         out,
@@ -107,8 +107,10 @@ func newLineSource(in *os.File, out io.Writer) *lineSource {
 		history:     newPromptHistory(),
 		parser:      newInputParser(),
 	}
-	src.restore = enableCbreak(in.Fd()) // nil = 非 TTY 或 ioctl 失败 → Scanner 路径
-	if src.restore != nil {             // 历史只服务交互路径:评测/管道不碰用户 home
+	if enableTTY {
+		src.restore = enableCbreak(in.Fd()) // ioctl 失败时留在 Scanner 路径
+	}
+	if src.restore != nil { // 历史只服务交互路径:评测/管道不碰用户 home
 		src.gate = newReaderGate() // TTY 才需要让位闸(评审 P1)
 		src.proto = newTerminalProtocol(out)
 		src.proto.Enable() // 开启 paste/键盘协议;非 TTY 一行序列都不写(#36)

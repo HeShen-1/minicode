@@ -56,7 +56,7 @@ func TestStreamPrinterThinkingPlaceholder(t *testing.T) {
 // 富主题:思考行换成品牌字形 + 中文占位;plain 不在富路径。
 func TestStreamPrinterThinkingRich(t *testing.T) {
 	var buf bytes.Buffer
-	p := &streamPrinter{w: &buf, tty: true, th: theme.Spectrum(), rich: true, flow: &turnFlow{}}
+	p := &streamPrinter{w: &buf, tty: true, th: theme.Eclipse(), rich: true, flow: &turnFlow{}}
 	p.ThinkingDelta("内心活动")
 	out := tui.Strip(buf.String())
 	if !strings.Contains(out, "思考中…") || strings.Contains(out, "(thinking…)") {
@@ -72,7 +72,7 @@ func TestStreamPrinterThinkingRich(t *testing.T) {
 func TestStreamPrinterGapAfterTools(t *testing.T) {
 	var buf bytes.Buffer
 	flow := &turnFlow{}
-	p := &streamPrinter{w: &buf, tty: true, th: theme.Spectrum(), rich: true, flow: flow}
+	p := &streamPrinter{w: &buf, tty: true, th: theme.Eclipse(), rich: true, flow: flow}
 	p.TextDelta("开头")
 	if strings.HasPrefix(buf.String(), "\n") {
 		t.Fatal("没有工具行时不得补空行")

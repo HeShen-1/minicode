@@ -285,7 +285,7 @@ func TestRenderTranscriptViewDiffHintStaysOnScreen(t *testing.T) {
 // 在里面又套了一层 overlay,它退出时把这里的按键路由一并关掉:之后按键
 // 全漏进输入框,查看器只剩画面(事件循环永远等不到退出)。
 func TestTranscriptViewerSurvivesFullDiff(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	base := t.TempDir()
 	if err := os.WriteFile(filepath.Join(base, "a.txt"), []byte("old\n"), 0o644); err != nil {
 		t.Fatal(err)

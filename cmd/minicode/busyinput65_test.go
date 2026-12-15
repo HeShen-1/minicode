@@ -21,9 +21,9 @@ import (
 // 忙时 Enter = 入队:不回显(消息还没发出去),队列行说明何时发送;真正
 // 发出去的那一刻才按普通提交回显,按入队顺序逐条来。
 func TestBusyEnterQueuesWithoutEchoAndEchoesWhenSent(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	f := newAltFixture(t)
-	f.box.DrawPrompt(theme.Spectrum(), "first")
+	f.box.DrawPrompt(theme.Eclipse(), "first")
 	f.screen()
 	src := &lineSource{out: f.buf, box: f.box, parser: newInputParser()}
 	src.history = newPromptHistory()
@@ -108,7 +108,7 @@ func TestQueueLineFits80Columns(t *testing.T) {
 	var buf bytes.Buffer
 	b := newInputBox(&buf, func() int { return 80 })
 	b.alt = &altLayout{height: 24, width: 80}
-	b.DrawPrompt(theme.Spectrum(), "")
+	b.DrawPrompt(theme.Eclipse(), "")
 	buf.Reset()
 	items := []string{strings.Repeat("很长的一条排队消息", 6), "短", "第三条", "第四条"}
 	b.ShowQueue(items, 1)
@@ -175,7 +175,7 @@ func TestBusySpinnerScheduleAndCancel(t *testing.T) {
 	}
 
 	// alt-screen:转轮是一个账本块,追加经过锚定,落在正文区而不是输入框
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	f := newAltFixture(t)
 	fmt.Fprintln(f.tr.writer(), "  ✔ bash(go test) → exit 0")
 	f.screen()
@@ -198,7 +198,7 @@ func TestBusySpinnerScheduleAndCancel(t *testing.T) {
 func TestBusySpinnerGeneratingKeepsLineModeAlive(t *testing.T) {
 	var buf syncBuf
 	busy := newBusySpinner(&buf, true)
-	p := &streamPrinter{w: &buf, tty: true, th: theme.Spectrum(), busy: busy}
+	p := &streamPrinter{w: &buf, tty: true, th: theme.Eclipse(), busy: busy}
 	busy.Start()
 	p.ThinkingDelta("想") // 以前:任何输出都清转轮
 	p.TextDelta("段落还没到齐")
@@ -243,7 +243,7 @@ func TestBusySpinnerGeneratingKeepsLineModeAlive(t *testing.T) {
 // 进度输出(agent.Out)落屏前先冲出流式正文:「我先读一下文件」排在工具行
 // 前面,而不是等下一问才出现在工具行后面。
 func TestProgressOutFlushesStreamedTextFirst(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	f := newAltFixture(t)
 	p := f.printer()
 	chrome := &replChrome{w: f.buf, flush: p.Flush}
@@ -301,7 +301,7 @@ func TestLineModeSpinnerYieldsToPromptAndTyping(t *testing.T) {
 // 无框主题 / 矮屏(line-mode,没有队列行):忙时回车后另起一行留一句状态,发送
 // 时留一行「提示符 + 原文」——排队语义同样可见,回答挨着它的问题。
 func TestLineModeQueueStatusAndEcho(t *testing.T) {
-	withTheme(t, theme.Paperwhite())
+	withTheme(t, theme.Eclipse().Overlay(theme.Theme{InputFrame: "none"}))
 	var out syncBuf
 	src := &lineSource{out: &out, parser: newInputParser()}
 	src.history = newPromptHistory()
@@ -310,7 +310,7 @@ func TestLineModeQueueStatusAndEcho(t *testing.T) {
 	if got := tui.Strip(out.String()); !strings.Contains(got, "已排队 1 条 · 本轮结束后按序发送") {
 		t.Fatalf("line-mode 入队后应留一句状态, got %q", got)
 	}
-	if strings.Contains(tui.Strip(out.String()), "▏ later question") {
+	if strings.Contains(tui.Strip(out.String()), "❯ later question") {
 		t.Fatal("入队时不回显成提问行")
 	}
 	src.dispatch([]inputEvent{{Kind: evLine, Text: "second one"}})
@@ -325,10 +325,10 @@ func TestLineModeQueueStatusAndEcho(t *testing.T) {
 	src.EchoQueued(second)
 	src.EchoQueued("   ") // 空行入队:发送时不回显
 	got := tui.Strip(out.String())
-	if strings.Count(got, "▏ later question") != 1 || strings.Count(got, "▏ second one") != 1 {
+	if strings.Count(got, "❯ later question") != 1 || strings.Count(got, "❯ second one") != 1 {
 		t.Fatalf("发送时应各留一行提问(提示符字形 + 原文), got %q", got)
 	}
-	if strings.Index(got, "▏ later question") > strings.Index(got, "▏ second one") {
+	if strings.Index(got, "❯ later question") > strings.Index(got, "❯ second one") {
 		t.Fatalf("按入队顺序回显, got %q", got)
 	}
 

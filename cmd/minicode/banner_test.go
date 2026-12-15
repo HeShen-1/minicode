@@ -44,15 +44,15 @@ func stripAll(lines []string) []string {
 }
 
 func TestBannerDispatchCardOnTTY(t *testing.T) {
-	_, fn := bannerFixture(t, theme.Spectrum())
+	_, fn := bannerFixture(t, theme.Eclipse())
 	got := stripAll(fn(ttyInfo))
 	if len(got) != 5 {
 		t.Fatalf("card 主题 TTY 必须 5 行, got %d: %q", len(got), got)
 	}
-	if !strings.HasPrefix(got[0], "╭") || !strings.HasSuffix(got[0], "╮") ||
-		!strings.HasPrefix(got[1], "│") || !strings.HasSuffix(got[1], "│") ||
-		!strings.HasPrefix(got[2], "│") || !strings.HasSuffix(got[2], "│") ||
-		!strings.HasPrefix(got[3], "╰") || !strings.HasSuffix(got[3], "╯") {
+	if !strings.HasPrefix(got[0], " ▄█▛▀▘    ╭") || !strings.HasSuffix(got[0], "╮") ||
+		!strings.HasPrefix(got[1], "▐█  ▟█▙   │") || !strings.HasSuffix(got[1], "│") ||
+		!strings.HasPrefix(got[2], "▐█  ▜█▛   │") || !strings.HasSuffix(got[2], "│") ||
+		!strings.HasPrefix(got[3], " ▀█▙▄▖    ╰") || !strings.HasSuffix(got[3], "╯") {
 		t.Fatalf("前 4 行必须是卡片边框/内容: %q", got)
 	}
 	// 非 git、无会话、无指令文件:两格空,版本在;提示行只剩键位面板 + /init。
@@ -65,39 +65,39 @@ func TestBannerDispatchCardOnTTY(t *testing.T) {
 }
 
 func TestBannerDispatchWordmarkAndPipe(t *testing.T) {
-	_, fn := bannerFixture(t, theme.Phosphor())
+	_, fn := bannerFixture(t, theme.Plain())
 	info := ttyInfo
 	got := fn(info)
-	want := theme.Phosphor().BannerLines(info)
+	want := theme.Plain().BannerLines(info)
 	if len(got) != len(want) {
-		t.Fatalf("phosphor 必须仍是字标: %d vs %d", len(got), len(want))
+		t.Fatalf("plain 必须仍是字标: %d vs %d", len(got), len(want))
 	}
 	for i := range want {
 		if got[i] != want[i] {
-			t.Fatalf("phosphor 字标 row %d 字节变了", i)
+			t.Fatalf("plain 字标 row %d 字节变了", i)
 		}
 	}
 
-	_, fn = bannerFixture(t, theme.Spectrum())
+	_, fn = bannerFixture(t, theme.Eclipse())
 	info.IsTTY = false
 	got = fn(info)
-	want = theme.Spectrum().BannerLines(info)
+	want = theme.Plain().BannerLines(info)
 	if len(got) != 1 || len(want) != 1 || got[0] != want[0] {
 		t.Fatalf("非 TTY 必须是历史一行: %q", got)
 	}
 
 	// wordmark 覆盖后欢迎态与今天逐字节相同。
-	_, fn = bannerFixture(t, theme.Spectrum().Overlay(theme.Theme{Banner: "wordmark"}))
+	_, fn = bannerFixture(t, theme.Eclipse().Overlay(theme.Theme{Banner: "wordmark"}))
 	info.IsTTY = true
 	got = fn(info)
-	want = theme.Spectrum().Overlay(theme.Theme{Banner: "wordmark"}).BannerLines(info)
+	want = theme.Eclipse().Overlay(theme.Theme{Banner: "wordmark"}).BannerLines(info)
 	if len(got) != len(want) || got[0] != want[0] || got[4] != want[4] {
 		t.Fatalf("banner = wordmark 必须逐字节相同: %q", got)
 	}
 }
 
 func TestBannerFactsFromDisk(t *testing.T) {
-	base, fn := bannerFixture(t, theme.Spectrum())
+	base, fn := bannerFixture(t, theme.Eclipse())
 	run := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command("git", args...)
@@ -145,7 +145,7 @@ func TestBannerFactsFromDisk(t *testing.T) {
 }
 
 // reprintTheme 走闭包:重印后重新登记 5 个横幅块 ID。alt 布局下首问能收起;
-// line-mode(矮屏 / 纸白)横幅直接写屏进 scrollback,CollapseBanner 按既有契约是 no-op
+// line-mode(矮屏 / 无框主题)横幅直接写屏进 scrollback,CollapseBanner 按既有契约是 no-op
 // (box_state.go:「line-mode 字标是直接打到屏幕的历史字节,这里 no-op」),本票不动收起机制,
 // 这里钉住的是「照样登记 5 块、账本不被收起动」。
 func TestBannerReprintRegistersCardIDs(t *testing.T) {
@@ -158,7 +158,7 @@ func TestBannerReprintRegistersCardIDs(t *testing.T) {
 		return r, &buf
 	}
 	t.Run("alt layout", func(t *testing.T) {
-		_, fn := bannerFixture(t, theme.Spectrum())
+		_, fn := bannerFixture(t, theme.Eclipse())
 		r, buf := newScreen(t, fn)
 		alt := wideBodyLayout(80, 24)
 		r.alt, r.trans = &alt, newTranscript(buf, alt.regionTop(), alt.bodyBottom())
@@ -175,7 +175,7 @@ func TestBannerReprintRegistersCardIDs(t *testing.T) {
 		}
 	})
 	t.Run("line-mode", func(t *testing.T) {
-		_, fn := bannerFixture(t, theme.Spectrum())
+		_, fn := bannerFixture(t, theme.Eclipse())
 		r, buf := newScreen(t, fn)
 		// 没有 alt:transcript 从第 1 行起(publish 在 line-mode 给输入框的 alt 就是 nil)。
 		r.trans = newTranscript(buf, 1, 24)

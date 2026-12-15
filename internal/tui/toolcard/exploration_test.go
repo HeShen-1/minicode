@@ -9,7 +9,7 @@ import (
 )
 
 func TestExplorationShowsSignificantPatternCharacters(t *testing.T) {
-	cfg := Config{Theme: theme.Spectrum()}
+	cfg := Config{Theme: theme.Eclipse()}
 	for _, tc := range []struct{ pattern, shown string }{
 		{"Draft:", "Draft:"},
 		{"a b", "a b"},

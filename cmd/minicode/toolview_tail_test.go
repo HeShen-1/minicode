@@ -23,7 +23,7 @@ type tailFixture struct {
 
 func startTail(t *testing.T, out io.Writer, lines int) *tailFixture {
 	t.Helper()
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	tr := newTranscript(out, 1, 10)
 	tv := newToolView(tr, func() int { return 80 }, t.TempDir())
 	tv.commandTailLines = lines
@@ -100,9 +100,9 @@ func TestTailAdmissionAndDenial(t *testing.T) {
 		fixed         bool
 		lines         int
 	}{
-		{"task", "make check", theme.Spectrum(), true, 4}, {"run_command", "different", theme.Spectrum(), true, 4},
-		{"run_command", "make check", theme.Plain(), true, 4}, {"run_command", "make check", theme.Paperwhite(), true, 4},
-		{"run_command", "make check", theme.Spectrum(), false, 4}, {"run_command", "make check", theme.Spectrum(), true, 0},
+		{"task", "make check", theme.Eclipse(), true, 4}, {"run_command", "different", theme.Eclipse(), true, 4},
+		{"run_command", "make check", theme.Plain(), true, 4}, {"run_command", "make check", theme.Eclipse().Overlay(theme.Theme{InputFrame: "none"}), true, 4},
+		{"run_command", "make check", theme.Eclipse(), false, 4}, {"run_command", "make check", theme.Eclipse(), true, 0},
 	} {
 		withTheme(t, tc.th)
 		tv := newToolView(nil, nil, "")
@@ -117,7 +117,7 @@ func TestTailAdmissionAndDenial(t *testing.T) {
 			t.Fatalf("admitted %+v", tc)
 		}
 	}
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	tv := newToolView(newTranscript(io.Discard, 1, 15), nil, "")
 	tv.commandTailLines = 4
 	in := map[string]any{"command": "make check"}
@@ -309,7 +309,7 @@ func TestTailNarrowTitleAndBodyReflow(t *testing.T) {
 }
 
 func TestTailStartFailure(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	tv := newToolView(newTranscript(io.Discard, 1, 10), nil, "")
 	tv.commandTailLines = 4
 	in := map[string]any{"command": "ls"}
@@ -327,7 +327,7 @@ func TestTailStartFailure(t *testing.T) {
 }
 
 func TestTailExcludedChildDrainsLegacyPreview(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	tv := newToolView(newTranscript(io.Discard, 1, 10), nil, "")
 	tv.commandTailLines = 4
 	tv.Start("task", map[string]any{"prompt": "inspect"})

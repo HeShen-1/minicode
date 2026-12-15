@@ -1,8 +1,8 @@
 // repl_setup.go — REPL 前端装配(#59 拆自 repl.go:783 行逼近 800 红线,
 // 按本波 slash.go / rewindCtl 的拆法先拆再继续)。
 // 这里集中「终端侧」的装配:screen 单一输出管线、lineSource/cbreak、
-// [ui] 配置落地(退出守卫/粘贴折叠/键位行/双 Esc)、通知、改窗、主题自动
-// 探测、边框输入框与固定布局;repl() 只消费装好的 frontend。
+// [ui] 配置落地(退出守卫/粘贴折叠/键位行/双 Esc)、通知、改窗、
+// 主题选择、边框输入框与固定布局;repl() 只消费装好的 frontend。
 package main
 
 import (
@@ -11,6 +11,8 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/charmbracelet/x/term"
 
 	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/history"
@@ -24,7 +26,6 @@ type replFrontend struct {
 	sel      config.Selection
 	model    llm.LanguageModel
 	agentCfg config.AgentSpec // [agent] 段:构造模型时已用到 api_retries,主循环继续用其余字段
-	cur      theme.Theme
 	themes   map[string]theme.Theme
 	uiCfg    config.UISpec
 	scr      *screen
@@ -86,13 +87,13 @@ func setupReplFrontendBody(themeFlag string) (*replFrontend, error) {
 	}
 	fe.agentCfg = agentCfg
 	history.SetLimits(agentCfg.ToolOutputMaxLines, agentCfg.ToolOutputMaxChars) // 工具输出封顶口
-	cur, themes, err := config.LoadTheme(themeFlag)
-	ttyDefaultTheme := themeFlag == "" && config.ThemeKey() == "" // 未显式选择:TTY 默认进设计世界
+	// #108：只有交互终端选择主题；管道仍校验配置并使用 plain。
+	tty := term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd())
+	cur, themes, err := config.LoadTheme(themeFlag, tty)
 	if err != nil {
 		return fe, fmt.Errorf("主题配置: %w", err)
 	}
-	fe.cur, fe.themes = cur, themes
-	SetStatusTheme(cur)
+	fe.themes = themes
 	model, err := llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL, sel.APIKeyEnv, llm.WithRetries(agentCfg.APIRetries))
 	if err != nil {
 		return fe, fmt.Errorf("provider 构造: %w", err)
@@ -108,8 +109,12 @@ func setupReplFrontendBody(themeFlag string) (*replFrontend, error) {
 	// 自己回显才有这些键;非 TTY(管道/评测/测试)退回逐行 Scanner,
 	// 非交互路径零 TTY 假设。退出前必须还原终端:cbreak 不还原,
 	// 等于把无回显的终端留给用户 shell。
-	fe.src = newLineSource(os.Stdin, fe.scr.writer())
+	fe.src = newLineSource(os.Stdin, fe.scr.writer(), tty)
 	fe.cleanups = append(fe.cleanups, fe.src.Restore)
+	if !fe.src.IsTTY() { // cbreak 装配失败时也使用纯文本基线。
+		cur = theme.Plain()
+	}
+	SetStatusTheme(cur)
 	// #56:[keys] 键位配置启动期校验并装进 parser(非法配置点名报错)。
 	keyActions, err := loadKeyActions()
 	if err != nil {
@@ -149,16 +154,6 @@ func setupReplFrontendBody(themeFlag string) (*replFrontend, error) {
 	}
 	// 边框输入框(#31):真终端 + 主题带框才装配;管道/评测/测试路径
 	// box 恒为 nil,回显逐字节保持历史行为。
-	if ttyDefaultTheme && fe.src.IsTTY() { // TTY 默认主题;管道/评测仍 plain
-		want := "spectrum" // #56:探测失败/关闭 → 维持现状
-		if uiCfg.ThemeAuto && detectBackgroundLight(fe.src.in, fe.scr.writer(), 150*time.Millisecond) {
-			want = "paperwhite" // 亮色终端 → 纸白
-		}
-		if t, ok := themes[want]; ok {
-			fe.cur = t
-			SetStatusTheme(t)
-		}
-	}
 	if fe.src.IsTTY() && (statusTheme.InputFrame == "round" || statusTheme.InputFrame == "double") {
 		fe.bx = newInputBox(fe.scr.writer(), fe.src.Width)
 		fe.bx.vis = fe.src.Height() // 菜单/子框窗口行数预算(#33):全屏给全高

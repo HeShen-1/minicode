@@ -11,7 +11,7 @@ import (
 )
 
 func TestRenderUnicodeSeparators(t *testing.T) {
-	th, _ := theme.Builtin("spectrum")
+	th := theme.Eclipse()
 	for _, sep := range []rune{'\u2028', '\u2029'} {
 		for _, width := range []int{10, 40, 52, 60, 80} {
 			for _, heavy := range []bool{false, true} {
@@ -40,7 +40,7 @@ func TestRender(t *testing.T) {
 	plain, _ := theme.Builtin("plain")
 	plain.Colors.Dim = "#123456"
 	plain.Colors.Err = "#987654"
-	spectrum, _ := theme.Builtin("spectrum")
+	eclipse := theme.Eclipse()
 	lines := []Line{{Text: "zero"}, {Text: "中é👩‍💻1️⃣"}, {Text: "last"}}
 	for _, tc := range []struct {
 		name  string
@@ -48,14 +48,14 @@ func TestRender(t *testing.T) {
 		opts  Options
 		want  []string
 	}{
-		{"running", lines, Options{Theme: spectrum, Width: 80, MaxLines: 2}, []string{"  └─ 中é👩‍💻1️⃣", "  │  last"}},
-		{"collapsed", lines, Options{Theme: spectrum, Width: 80, MaxLines: 2, Collapsed: true}, nil},
-		{"error", lines, Options{Theme: spectrum, Width: 80, MaxLines: 6, IsError: true}, []string{"  └─ zero", "  │  中é👩‍💻1️⃣", "  │  last"}},
+		{"running", lines, Options{Theme: eclipse, Width: 80, MaxLines: 2}, []string{"  └─ 中é👩‍💻1️⃣", "  │  last"}},
+		{"collapsed", lines, Options{Theme: eclipse, Width: 80, MaxLines: 2, Collapsed: true}, nil},
+		{"error", lines, Options{Theme: eclipse, Width: 80, MaxLines: 6, IsError: true}, []string{"  └─ zero", "  │  中é👩‍💻1️⃣", "  │  last"}},
 		{"plain", lines, Options{Theme: plain, Width: 80, MaxLines: 1, IsError: true}, []string{"  └─ last"}},
-		{"narrow", lines, Options{Theme: spectrum, Width: 3, MaxLines: 2}, []string{"…", "…"}},
-		{"no columns", lines, Options{Theme: spectrum, Width: 1, MaxLines: 2}, []string{"", ""}},
-		{"no output", nil, Options{Theme: spectrum, Width: 80, MaxLines: 2}, nil},
-		{"disabled", lines, Options{Theme: spectrum, Width: 80}, nil},
+		{"narrow", lines, Options{Theme: eclipse, Width: 3, MaxLines: 2}, []string{"…", "…"}},
+		{"no columns", lines, Options{Theme: eclipse, Width: 1, MaxLines: 2}, []string{"", ""}},
+		{"no output", nil, Options{Theme: eclipse, Width: 80, MaxLines: 2}, nil},
+		{"disabled", lines, Options{Theme: eclipse, Width: 80}, nil},
 		{"emoji cluster", []Line{{Text: "yo👩‍💻end"}}, Options{Theme: plain, Width: 11, MaxLines: 1}, []string{"  └─ yo…"}},
 		{"combining cluster", []Line{{Text: "éééend"}}, Options{Theme: plain, Width: 10, MaxLines: 1}, []string{"  └─ ééé…"}},
 		{"bounded prefix", []Line{{Text: "abcd👩‍", Truncated: true}}, Options{Theme: plain, Width: 80, MaxLines: 1}, []string{"  └─ abcd…"}},
@@ -80,11 +80,11 @@ func TestRender(t *testing.T) {
 }
 
 func TestRenderInterleavedThemes(t *testing.T) {
-	spectrum, _ := theme.Builtin("spectrum")
-	phosphor, _ := theme.Builtin("phosphor")
+	eclipse := theme.Eclipse()
+	custom := theme.Eclipse().Overlay(theme.Theme{Colors: theme.Colors{Err: "#123456"}})
 	lines := []Line{{Text: "中文1️⃣👩‍💻"}}
-	a := Options{Theme: spectrum, Width: 52, MaxLines: 1}
-	b := Options{Theme: phosphor, Width: 52, MaxLines: 1, IsError: true}
+	a := Options{Theme: eclipse, Width: 52, MaxLines: 1}
+	b := Options{Theme: custom, Width: 52, MaxLines: 1, IsError: true}
 	rowA, rowB := Render(lines, a)[0], Render(lines, b)[0]
 	if rowA == rowB || !strings.Contains(rowA, "\x1b[38;") || !strings.Contains(rowB, "\x1b[38;") {
 		t.Fatalf("expected distinct theme foregrounds: %q, %q", rowA, rowB)

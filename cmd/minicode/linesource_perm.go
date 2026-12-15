@@ -104,7 +104,7 @@ func (s *lineSource) askPermission(a permAsker, req permission.Request, reason s
 	}
 	s.mu.Unlock()
 	if !modal {
-		// 行模式(paperwhite/无框):退回文本三段式,按键仍由读循环
+		// 行模式(如无框主题):退回文本三段式,按键仍由读循环
 		// 的 modal 路由收,不抢 stdin。非 TTY 不会走到这里(main 仍走行通道)。
 		fmt.Fprint(s.outLock(), permPromptText(req, reason))
 	}

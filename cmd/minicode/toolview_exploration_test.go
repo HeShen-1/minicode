@@ -20,7 +20,7 @@ type explorationFixture struct {
 
 func newExplorationFixture(t *testing.T, out io.Writer) explorationFixture {
 	t.Helper()
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	tr := newTranscript(out, 1, 12)
 	tr.setAnchored(true)
 	tv := newToolView(tr, nil, t.TempDir())
@@ -178,7 +178,7 @@ func TestExplorationBoundariesAndEligibility(t *testing.T) {
 				f.tv.groupExploration = false
 			}
 			if tc == "line frame" {
-				withTheme(t, theme.Paperwhite())
+				withTheme(t, theme.Eclipse().Overlay(theme.Theme{InputFrame: "none"}))
 			}
 			if tc == "plain" {
 				withTheme(t, theme.Plain())

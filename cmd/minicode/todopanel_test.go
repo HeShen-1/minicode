@@ -19,7 +19,7 @@ func TestTodoPanel(t *testing.T) {
 	if got := todoPanel(store); got != "" {
 		t.Fatalf("plain 应零输出, got %q", got)
 	}
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	got := todoPanel(store)
 	if !strings.Contains(got, "step2") || !strings.Contains(got, "1/2") {
 		t.Fatalf("富主题面板不对: %q", got)
@@ -38,7 +38,7 @@ func TestTodoPanelLines(t *testing.T) {
 		{Content: "active item", Status: todos.InProgress},
 		{Content: "pending item", Status: todos.Pending},
 	})
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	joined := strings.Join(todoPanelLines(store), "\n")
 	for _, want := range []string{"done item", "active item", "pending item", "1/3"} {
 		if !strings.Contains(joined, want) {

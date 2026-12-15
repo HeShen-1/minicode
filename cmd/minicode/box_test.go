@@ -41,9 +41,9 @@ func TestMenuKeycapColorOnlyWhenSet(t *testing.T) {
 	if strings.Contains(ansi.Strip(plain), "⏎") {
 		t.Fatalf("plain 不应画键位提示: %q", plain)
 	}
-	sp := join(renderBoxRows(theme.Spectrum(), 60, "/s", menuState{}, 4, pickerState{}, gaugeState{}))
+	sp := join(renderBoxRows(theme.Eclipse(), 60, "/s", menuState{}, 4, pickerState{}, gaugeState{}))
 	if !strings.Contains(ansi.Strip(sp), "⏎") {
-		t.Fatalf("spectrum 选中行应有 ⏎ 提示: %q", ansi.Strip(sp))
+		t.Fatalf("eclipse 选中行应有 ⏎ 提示: %q", ansi.Strip(sp))
 	}
 }
 
@@ -69,8 +69,8 @@ func TestRenderBoxRowsSkeleton(t *testing.T) {
 		t.Fatalf("round 底边, got %q", rows[2])
 	}
 
-	ph := theme.Phosphor() // double + INPUT 标签(带 SGR,断言前剥色)
-	rows = renderBoxRows(ph, 40, "你好", menuState{}, 4, pickerState{}, gaugeState{})
+	double := theme.Eclipse().Overlay(theme.Theme{InputFrame: "double", InputLabel: "INPUT", PromptGlyph: "▸ "})
+	rows = renderBoxRows(double, 40, "你好", menuState{}, 4, pickerState{}, gaugeState{})
 	if top := ansi.Strip(rows[0]); !strings.HasPrefix(top, "╔") || !strings.Contains(top, "INPUT") || !strings.HasSuffix(top, "╗") {
 		t.Fatalf("double 顶边嵌标签, got %q", top)
 	}
@@ -164,17 +164,17 @@ func TestCollapseRichPromptAccentAndGap(t *testing.T) {
 	b.alt = &altLayout{height: 30, width: 80}
 	b.trans = newTranscript(&buf, b.alt.regionTop(), b.alt.regionBottom())
 
-	b.DrawPrompt(theme.Spectrum(), "")
+	b.DrawPrompt(theme.Eclipse(), "")
 	b.Collapse("first")
 	if got := ansi.Strip(b.trans.lines[0]); got != "❯ first" {
 		t.Fatalf("回显应带提示词字形, got %q", got)
 	}
-	accent := fgStyle(theme.Spectrum().Colors.Accent).Render("❯ ")
+	accent := fgStyle(theme.Eclipse().Colors.Accent).Render("❯ ")
 	if !strings.Contains(buf.String(), accent) {
 		t.Fatalf("富主题回显字形应着 Accent, got %q", buf.String())
 	}
 
-	b.DrawPrompt(theme.Spectrum(), "")
+	b.DrawPrompt(theme.Eclipse(), "")
 	b.Collapse("second")
 	if len(b.trans.lines) != 3 || b.trans.lines[1] != "" {
 		t.Fatalf("新提问前应恰好补一个空行, got %q", b.trans.lines)
@@ -204,7 +204,7 @@ func TestInputBoxDispatchFlow(t *testing.T) {
 	}
 	defer func() { inR.Close(); inW.Close() }()
 	var out bytes.Buffer
-	src := newLineSource(inR, &out)
+	src := newLineSource(inR, &out, true)
 	src.EnableBox(newInputBox(&out, func() int { return 40 }))
 	src.DrawPromptBox() // 等待输入态:画框(空缓冲 → 占位符)
 	if drawn := out.String(); !strings.Contains(drawn, "╭") || !strings.Contains(drawn, `试试:帮我看看这个仓库的结构`) {
@@ -296,7 +296,7 @@ func TestDispatchTabCompletesInBox(t *testing.T) {
 	}
 	defer func() { inR.Close(); inW.Close() }()
 	var out bytes.Buffer
-	src := newLineSource(inR, &out)
+	src := newLineSource(inR, &out, true)
 	src.EnableBox(newInputBox(&out, func() int { return 60 }))
 	src.DrawPromptBox()
 	out.Reset()

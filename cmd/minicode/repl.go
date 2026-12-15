@@ -27,7 +27,7 @@ import (
 
 // repl 与 eval 走同一条配置路径:LoadSecretEnv(兜底 env)→ config.Load(选 provider)
 // → llm.NewProvider(protocol 决定适配器)。密钥只在环境变量里,不落盘。
-// 主题(themeFlag --theme > toml > plain)在 provider 之后装载:主题错误
+// 主题配置在 provider 选择之后装载(#108):主题错误
 // 与配置错误同待遇——启动即报错点名,绝不静默回落。
 func repl(mode permission.Mode, resumeID, themeFlag string) error {
 	// 前端装配(#59 拆到 repl_setup.go):终端侧一次装好,失败即返回;
@@ -609,7 +609,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		case src.UseBox():
 			// 收框序列已自带行分隔(Collapse 光标落在回显下一行)
 		case src.IsTTY():
-			fmt.Fprint(scr.writer(), "\n") // TTY 无框(paperwhite):补行分隔,无前缀
+			fmt.Fprint(scr.writer(), "\n") // TTY 无框主题:补行分隔,无前缀
 		default:
 			fmt.Fprint(scr.writer(), answerPrefix(line)) // 管道:历史口径
 		}

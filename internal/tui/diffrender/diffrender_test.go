@@ -23,18 +23,19 @@ func TestRenderThemeAndLanguage(t *testing.T) {
 		{Kind: '+', NewNo: 10, Text: "def f(): # comment"},
 		{Kind: ' ', OldNo: 9, NewNo: 11, Text: "context"},
 	}
-	spectrum, paperwhite := theme.Spectrum(), theme.Paperwhite()
+	eclipse := theme.Eclipse()
+	custom := eclipse.Overlay(theme.Theme{SyntaxKeyword: "#123456"})
 	for _, tc := range []struct {
 		name                     string
 		th                       theme.Theme
 		lang                     string
 		coloredGo, coloredPython bool
 	}{
-		{"spectrum go", spectrum, "go", true, false},
-		{"paperwhite python", paperwhite, "py", true, true},
+		{"eclipse go", eclipse, "go", true, false},
+		{"custom python", custom, "py", true, true},
 		{"plain python", theme.Plain(), "py", false, false},
-		{"spectrum without language", spectrum, "", false, false},
-		{"spectrum go again", spectrum, "go", true, false},
+		{"eclipse without language", eclipse, "", false, false},
+		{"eclipse go again", eclipse, "go", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rows := diffrender.Render(lines, diffrender.Options{Theme: tc.th, Lang: tc.lang, WithNo: true})
@@ -93,7 +94,7 @@ func TestRenderWidth(t *testing.T) {
 		{59, "+中👩‍💻文"},
 		{5, "+中…"},
 	} {
-		opts := diffrender.Options{Theme: theme.Spectrum(), WithNo: true, Width: tc.width}
+		opts := diffrender.Options{Theme: theme.Eclipse(), WithNo: true, Width: tc.width}
 		row := diffrender.Render(lines, opts)[0]
 		plain := ansi.Strip(row)
 		if !strings.HasPrefix(plain, tc.prefix) || !strings.HasSuffix(plain, "…") || ansi.StringWidth(row) > tc.width {
@@ -108,7 +109,7 @@ func TestRenderWidth(t *testing.T) {
 
 // #97:ASCII 起始的 keycap 和原始 TAB 都曾让终端行越过宽度预算。
 func TestRenderWidthKeycapsAndTabs(t *testing.T) {
-	spectrum, plain := theme.Spectrum(), theme.Plain()
+	eclipse, plain := theme.Eclipse(), theme.Plain()
 	for _, tc := range []struct {
 		name  string
 		th    theme.Theme
@@ -116,11 +117,11 @@ func TestRenderWidthKeycapsAndTabs(t *testing.T) {
 		width int
 		want  string
 	}{
-		{"keycap narrow", spectrum, "1️⃣abc", 3, "+…"},
-		{"keycaps with line numbers", spectrum, strings.Repeat("1️⃣", 30), 60, "   38 │ +" + strings.Repeat("1️⃣", 25) + "…"},
-		{"tab spectrum", spectrum, "\t中", 4, "+  …"},
+		{"keycap narrow", eclipse, "1️⃣abc", 3, "+…"},
+		{"keycaps with line numbers", eclipse, strings.Repeat("1️⃣", 30), 60, "   38 │ +" + strings.Repeat("1️⃣", 25) + "…"},
+		{"tab eclipse", eclipse, "\t中", 4, "+  …"},
 		{"tab plain", plain, "\t中", 4, "+  …"},
-		{"only the change marker fits", spectrum, "x", 1, "+"},
+		{"only the change marker fits", eclipse, "x", 1, "+"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := diffrender.Options{Theme: tc.th, WithNo: true, Width: tc.width}
@@ -140,7 +141,7 @@ func TestRenderWidthKeycapsAndTabs(t *testing.T) {
 
 // #97:词法段关闭 SGR 后,差异前景仍应覆盖普通正文。
 func TestRenderSyntaxKeepsDiffForeground(t *testing.T) {
-	th := theme.Spectrum()
+	th := theme.Eclipse()
 	lines := []diff.Line{
 		{Kind: '+', Text: "var value = \"abc\" + tail // note"},
 		{Kind: '-', Text: "var value = \"abc\" + tail // note"},
@@ -181,7 +182,7 @@ func TestRenderEscapesSourceControls(t *testing.T) {
 	sgr := regexp.MustCompile("\x1b\\[[0-9;]*m")
 	onlyForeground := regexp.MustCompile("^\x1b\\[(?:38;2;[0-9]+;[0-9]+;[0-9]+|0?)m$")
 	for _, width := range []int{0, 32} {
-		for _, th := range []theme.Theme{theme.Spectrum(), theme.Plain()} {
+		for _, th := range []theme.Theme{theme.Eclipse(), theme.Plain()} {
 			rows := diffrender.Render(lines, diffrender.Options{Theme: th, Width: width})
 			want := []string{"+^[[41mdanger42m", "@@ ^[[41mdanger", "…^[[41mdanger"}
 			for i, row := range rows {
@@ -203,7 +204,7 @@ func TestRenderEscapesSourceControls(t *testing.T) {
 
 // #97:颜色重置可能把 Unicode 前置字符与后续关键字分成两个簇。
 func TestRenderWidthAfterSyntaxColor(t *testing.T) {
-	th := theme.Spectrum()
+	th := theme.Eclipse()
 	line := diff.Line{Kind: '+', NewNo: 38, Text: "\u0600var abc" + strings.Repeat("x", 45)}
 	opts := diffrender.Options{Theme: th, Width: 60, WithNo: true, Lang: "go"}
 	row := diffrender.Render([]diff.Line{line}, opts)[0]
@@ -220,7 +221,7 @@ func TestRenderWidthAfterSyntaxColor(t *testing.T) {
 
 // #98:裁剪只改变可见范围,不改变标识符和省略号的词法归属。
 func TestRenderTruncatesAfterTokenizing(t *testing.T) {
-	th := theme.Spectrum()
+	th := theme.Eclipse()
 	for _, legacy := range []bool{false, true} {
 		opts := diffrender.Options{Theme: th, Width: 8, Lang: "go", LegacyToolDetail: legacy}
 		id := diffrender.Render([]diff.Line{{Kind: '+', Text: "returnValue"}}, opts)[0]
@@ -238,7 +239,7 @@ func TestRenderTruncatesAfterTokenizing(t *testing.T) {
 
 func TestRenderKeepsFittingCombiningText(t *testing.T) {
 	text := strings.Repeat("a\u0301", 96) + "x"
-	opts := diffrender.Options{Theme: theme.Spectrum(), Width: 112}
+	opts := diffrender.Options{Theme: theme.Eclipse(), Width: 112}
 	row := diffrender.Render([]diff.Line{{Kind: '+', Text: text}}, opts)[0]
 	if ansi.Strip(row) != "+"+text {
 		t.Errorf("fitting graphemes were truncated: %q", row)
@@ -249,7 +250,7 @@ func TestRenderMixedUnicodeTerminalWidth(t *testing.T) {
 	source := strings.Repeat("1️⃣\t中👩‍💻\u0600var ", 32)
 	clean := strings.Repeat("1️⃣    中👩‍💻var ", 32)
 	for _, width := range []int{40, 52, 60, 80} {
-		opts := diffrender.Options{Theme: theme.Spectrum(), Lang: "go", Width: width - 1}
+		opts := diffrender.Options{Theme: theme.Eclipse(), Lang: "go", Width: width - 1}
 		row := diffrender.Render([]diff.Line{{Kind: '+', Text: source}}, opts)[0]
 		body := strings.TrimSuffix(strings.TrimPrefix(ansi.Strip(row), "+"), "…")
 		if !strings.HasPrefix(ansi.Strip(row), "+") || !strings.HasSuffix(ansi.Strip(row), "…") ||
@@ -279,7 +280,7 @@ func TestCompactPreviewWindow(t *testing.T) {
 		{Kind: '+', NewNo: 1000, Text: "distant"},
 	}
 	for _, width := range []int{60, 59} {
-		opts := diffrender.Options{Theme: theme.Spectrum(), Width: width}
+		opts := diffrender.Options{Theme: theme.Eclipse(), Width: width}
 		rows := diffrender.Compact(lines, opts, 4)
 		if len(rows) != 4 || rows[3] != "…" {
 			t.Fatalf("want three preview rows and one omission: %q", rows)
@@ -299,7 +300,7 @@ func TestCompactPreviewWindow(t *testing.T) {
 		}
 	}
 	plainTheme := theme.Plain()
-	plainTheme.DiffDel = theme.Spectrum().DiffDel // #98:同名主题覆盖也应保持 plain 输出。
+	plainTheme.DiffDel = theme.Eclipse().DiffDel // #98:同名主题覆盖也应保持 plain 输出。
 	plain := diffrender.Compact(lines[4:5], diffrender.Options{Theme: plainTheme, Width: 60}, 6)
 	if !slices.Equal(plain, []string{"-old"}) {
 		t.Errorf("short plain preview: %q", plain)
@@ -308,7 +309,7 @@ func TestCompactPreviewWindow(t *testing.T) {
 
 func BenchmarkRenderLongLine(b *testing.B) {
 	lines := []diff.Line{{Kind: '+', Text: strings.Repeat("x", 2<<20)}}
-	opts := diffrender.Options{Theme: theme.Spectrum(), Width: 80}
+	opts := diffrender.Options{Theme: theme.Eclipse(), Width: 80}
 	b.ResetTimer()
 	for range b.N {
 		diffrender.Render(lines, opts)
@@ -317,7 +318,7 @@ func BenchmarkRenderLongLine(b *testing.B) {
 
 // #97:工具卡保留 #56 的嵌套 SGR 字节,供回看与历史淘汰复用。
 func TestRenderLegacyToolDetail(t *testing.T) {
-	th := theme.Spectrum()
+	th := theme.Eclipse()
 	add := lipgloss.NewStyle().Foreground(lipgloss.Color(th.DiffAdd))
 	for _, tc := range []struct {
 		lang, text string

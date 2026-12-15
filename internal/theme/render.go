@@ -314,9 +314,8 @@ func (t Theme) BannerLines(info BannerInfo) []string {
 			"minicode 已启动 (provider=%s, model=%s, profile=%s, mode=%s, 目录=%s)。输入问题,Ctrl-C 或 exit 退出。",
 			info.Provider, info.Model, info.Profile, info.Mode, info.Dir)}
 	}
-	// TTY 字标统一的是「形态」(#33:和霓虹款一样只留 minicode+版本号),
-	// 配色仍归各主题:自带渐变用渐变(spectrum),否则 Accent 实心
-	// (phosphor 绿、paperwhite 墨、plain 无色)。
+	// TTY 字标只留 minicode 和版本号(#33)。配色由主题决定(#108):
+	// 有渐变令牌时用渐变，其余用 Accent，空色令牌保持无色。
 	n := len(blockBanner)
 	solid := styleOf(t.Colors.Accent)
 	lines := make([]string, 0, n)
@@ -342,8 +341,7 @@ func (i BannerInfo) dirShort() string {
 	return i.Dir
 }
 
-// blockBanner 是 "MINICODE" 的 5 行点阵字模(磷光 boot 横幅用;程序内查表,
-// 不依赖终端字体)。字模由设计规格页(.claude/tui-preview.html 方向 A)固化为常量。
+// blockBanner 是 "MINICODE" 的 5 行点阵字模，沿用 #33 的字标形态。
 var blockBanner = []string{
 	"█   █ ███ █   █ ███  ███  ███  ███  ████",
 	"██ ██  █  ██  █  █  █    █   █ █  █ █   ",

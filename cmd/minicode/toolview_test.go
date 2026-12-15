@@ -17,7 +17,7 @@ import (
 // 实时工具行:开始就落运行行,完成原地改写同一行(不新增行);
 // Ctrl-O 展开/收起最近一次输出。
 func TestToolViewLiveRowAndToggle(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	var buf bytes.Buffer
 	tr := newTranscript(&buf, 2, 21)
 	tv := newToolView(tr, func() int { return 80 }, t.TempDir())
@@ -61,7 +61,7 @@ func TestToolViewLiveRowAndToggle(t *testing.T) {
 
 // write_file 展开显示 diff;plain / 无 alt-screen 不启用实时行。
 func TestToolViewWriteDiff(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	base := t.TempDir()
 	path := filepath.Join(base, "a.txt")
 	if err := os.WriteFile(path, []byte("old line\n"), 0o644); err != nil {
@@ -87,7 +87,7 @@ func TestToolViewWriteDiff(t *testing.T) {
 
 // #98:实时明细与历史回看共用 #97 的字节,紧凑预览和全屏另有独立样式。
 func TestToolViewGoDiffPreservesLegacyBytes(t *testing.T) {
-	th := theme.Spectrum()
+	th := theme.Eclipse()
 	withTheme(t, th)
 	var buf bytes.Buffer
 	tr := newTranscript(&buf, 2, 21)
@@ -113,7 +113,7 @@ func TestToolViewGoDiffPreservesLegacyBytes(t *testing.T) {
 
 // 没有可展开内容(空输出/拒绝)就不进历史、不挂箭头;查看器不能给假提示。
 func TestToolViewEmptyOutputHasNoHistory(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	var buf bytes.Buffer
 	tr := newTranscript(&buf, 2, 21)
 	tv := newToolView(tr, func() int { return 80 }, t.TempDir())
@@ -130,7 +130,7 @@ func TestToolViewEmptyOutputHasNoHistory(t *testing.T) {
 
 // 超长输出只留明细上限,避免一次工具把查看器刷爆。
 func TestToolViewLongOutputIsCapped(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	var buf bytes.Buffer
 	tr := newTranscript(&buf, 2, 21)
 	tv := newToolView(tr, func() int { return 80 }, t.TempDir())
@@ -160,7 +160,7 @@ func TestToolViewLongOutputIsCapped(t *testing.T) {
 
 // 内存边界:历史条数封顶,被淘汰的旧行同时收回行尾箭头。
 func TestToolViewHistoryEvictsOldestAndDropsArrow(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	var buf bytes.Buffer
 	tr := newTranscript(&buf, 2, 21)
 	tv := newToolView(tr, func() int { return 80 }, t.TempDir())
@@ -188,7 +188,7 @@ func TestToolViewHistoryEvictsOldestAndDropsArrow(t *testing.T) {
 
 // #98:比较不可信时保明细,全屏入口如实降级。
 func TestToolViewHistoryDropsUnknownDiffSnapshot(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	var buf bytes.Buffer
 	tr := newTranscript(&buf, 2, 21)
 	tv := newToolView(tr, func() int { return 80 }, t.TempDir())
@@ -216,7 +216,7 @@ func TestToolViewHistoryDropsUnknownDiffSnapshot(t *testing.T) {
 // 整文件,历史条目如实标记「无完整 diff」。对外行为见
 // TestToolViewOversizeEditDoesNotFabricateWholeFileDiff。
 func TestToolViewOversizeEditSkipsSnapshotAndReadBack(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	base := t.TempDir()
 	path := filepath.Join(base, "big.txt")
 	if err := os.WriteFile(path, []byte("needle\n"+strings.Repeat("x", toolSnapshotMax)), 0o644); err != nil {
@@ -253,7 +253,7 @@ func TestToolViewOversizeEditSkipsSnapshotAndReadBack(t *testing.T) {
 
 // 失败命令仍保留真实退出码与 stderr/stdout 供回看,但行是失败字形。
 func TestToolViewFailedCommandKeepsOutput(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	var buf bytes.Buffer
 	tr := newTranscript(&buf, 2, 21)
 	tv := newToolView(tr, func() int { return 80 }, t.TempDir())
@@ -291,7 +291,7 @@ func TestToolViewDisabledForPlain(t *testing.T) {
 
 // 用户拒绝不是「成功」:工具行要落失败字形,且不能给出文件已变的 diff。
 func TestToolViewDeniedWriteHasNoDiff(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	base := t.TempDir()
 	path := filepath.Join(base, "a.txt")
 	if err := os.WriteFile(path, []byte("old\n"), 0o644); err != nil {
@@ -317,8 +317,8 @@ func TestToolViewDeniedWriteHasNoDiff(t *testing.T) {
 
 // 运行行没有耗时:模板尾部不能留悬空分隔符。
 func TestRenderToolRunningNoDanglingDuration(t *testing.T) {
-	withTheme(t, theme.Spectrum())
-	line := tui.Strip(theme.Spectrum().RenderToolRunning("run_command", map[string]any{"command": "ls"}))
+	withTheme(t, theme.Eclipse())
+	line := tui.Strip(theme.Eclipse().RenderToolRunning("run_command", map[string]any{"command": "ls"}))
 	if !strings.Contains(line, "运行中") {
 		t.Fatalf("运行行应标注运行中, got %q", line)
 	}
@@ -336,9 +336,7 @@ func TestStreamAtNoDanglingSeparator(t *testing.T) {
 		th   theme.Theme
 		want string
 	}{
-		{"phosphor", theme.Phosphor(), "│ TOOL │ ·· bash(tail -f x) → chunk line"},
-		{"paperwhite", theme.Paperwhite(), "  … bash(tail -f x) → chunk line"},
-		{"spectrum", theme.Spectrum(), "  ◐ bash(tail -f x) → chunk line"},
+		{"eclipse", theme.Eclipse(), "  ◐ bash(tail -f x) → chunk line"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -367,7 +365,7 @@ func TestStreamAtNoDanglingSeparator(t *testing.T) {
 func TestToolViewHyperlinksKeepRawInput(t *testing.T) {
 	setLinkContext(t.TempDir(), true) // 链接化开:污染才会显形
 	defer setLinkContext("", false)
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	base := t.TempDir()
 	if err := os.WriteFile(filepath.Join(base, "a.go"), []byte("old\n"), 0o644); err != nil {
 		t.Fatal(err)

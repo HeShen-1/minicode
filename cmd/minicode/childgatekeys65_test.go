@@ -88,7 +88,7 @@ func TestChildAskNonTTYHintFollowsChildGate(t *testing.T) {
 			defer inR.Close()
 			defer inW.Close()
 			var out strings.Builder
-			src := newLineSource(inR, &out) // 非 TTY:restore 为 nil
+			src := newLineSource(inR, &out, true) // 非 TTY:restore 为 nil
 			lines := make(chan string, 1)
 			mode := func() permission.Mode { return tc.mode }
 			ask := askDecision(src, lines, mode)

@@ -22,16 +22,16 @@ import (
 // displayWidth 去 SGR 后的显示宽度。
 func displayWidth(s string) int { return uniseg.StringWidth(tui.Strip(s)) }
 
-// spectrum 主题的语义色(RenderToolLine/RenderToolDenied 的 SGR 里出现)。
+// eclipse 主题的语义色(RenderToolLine/RenderToolDenied 的 SGR 里出现)。
 const (
-	spectrumWarn = "38;2;255;200;136"
-	spectrumErr  = "38;2;255;140;172"
-	spectrumOk   = "38;2;189;252;119"
+	eclipseWarn = "38;2;245;166;49"
+	eclipseErr  = "38;2;242;107;122"
+	eclipseOk   = "38;2;124;224;195"
 )
 
 // 同一条命令:问询挂起时写「等待确认」,批准后才是「运行中」,耗时不含等人。
 func TestToolLineAwaitApproveThenRun(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	f := newAltFixture(t)
 	tv := newToolView(f.tr, func() int { return 80 }, t.TempDir())
 	in := map[string]any{"command": "sleep 2"}
@@ -65,7 +65,7 @@ func TestToolLineAwaitApproveThenRun(t *testing.T) {
 	if line = strings.TrimSpace(line); !strings.HasPrefix(line, "✔") || !strings.Contains(line, "exit 0") || !strings.Contains(line, "1.0s") {
 		t.Fatalf("耗时只算真正执行的 1s, got %q", line)
 	}
-	if !strings.Contains(raw, spectrumOk) {
+	if !strings.Contains(raw, eclipseOk) {
 		t.Fatalf("完成行应用 Ok 色, got %q", raw)
 	}
 }
@@ -73,7 +73,7 @@ func TestToolLineAwaitApproveThenRun(t *testing.T) {
 // 拒绝与规则拒绝 = 未执行:失败字形、Warn 色、不显示耗时;非零退出码 =
 // 执行失败:失败字形、Err 色、带耗时。绝不把失败画成成功。
 func TestToolLineDeniedAndFailedStates(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	f := newAltFixture(t)
 	tv := newToolView(f.tr, func() int { return 80 }, t.TempDir())
 	in := map[string]any{"command": "make check"}
@@ -89,7 +89,7 @@ func TestToolLineDeniedAndFailedStates(t *testing.T) {
 	if line = strings.TrimSpace(line); !strings.HasPrefix(line, "✖") || !strings.Contains(line, "用户拒绝执行该命令。") {
 		t.Fatalf("拒绝应显示未执行与原因, got %q", line)
 	}
-	if !strings.Contains(raw, spectrumWarn) || strings.Contains(raw, spectrumErr) || strings.Contains(raw, spectrumOk) {
+	if !strings.Contains(raw, eclipseWarn) || strings.Contains(raw, eclipseErr) || strings.Contains(raw, eclipseOk) {
 		t.Fatalf("未执行用 Warn 色(区别于执行失败的 Err 色), got %q", raw)
 	}
 	if strings.Contains(line, "90") || strings.Contains(line, "ms") {
@@ -103,7 +103,7 @@ func TestToolLineDeniedAndFailedStates(t *testing.T) {
 	tv.Start("run_command", in)
 	tv.Finish("run_command", in, "错误: 权限拒绝: plan 档只读:段 \"make check\" 不在只读白名单", true, time.Millisecond)
 	raw, line = lastRaw(), lastLine(f.tr)
-	if line = strings.TrimSpace(line); !strings.HasPrefix(line, "✖") || !strings.Contains(line, "权限拒绝") || !strings.Contains(raw, spectrumWarn) || strings.Contains(line, "ms") {
+	if line = strings.TrimSpace(line); !strings.HasPrefix(line, "✖") || !strings.Contains(line, "权限拒绝") || !strings.Contains(raw, eclipseWarn) || strings.Contains(line, "ms") {
 		t.Fatalf("规则拒绝应按未执行显示, got %q", raw)
 	}
 
@@ -114,7 +114,7 @@ func TestToolLineDeniedAndFailedStates(t *testing.T) {
 	if line = strings.TrimSpace(line); !strings.HasPrefix(line, "✖") || !strings.Contains(line, "exit 3") || !strings.Contains(line, "2ms") {
 		t.Fatalf("非零退出码应显示失败态与耗时, got %q", line)
 	}
-	if !strings.Contains(raw, spectrumErr) || strings.Contains(raw, spectrumOk) {
+	if !strings.Contains(raw, eclipseErr) || strings.Contains(raw, eclipseOk) {
 		t.Fatalf("执行失败用 Err 色, got %q", raw)
 	}
 }
@@ -150,7 +150,7 @@ func TestCommandFailedAndDenialDetection(t *testing.T) {
 
 // 未执行行的主题渲染:失败字形 + Warn 色、没有耗时与悬空分隔符。
 func TestThemeRendersWaitingAndDeniedToolLines(t *testing.T) {
-	for name, th := range map[string]theme.Theme{"spectrum": theme.Spectrum(), "phosphor": theme.Phosphor(), "paperwhite": theme.Paperwhite()} {
+	for name, th := range map[string]theme.Theme{"eclipse": theme.Eclipse(), "custom": theme.Eclipse().Overlay(theme.Theme{ToolGlyphErr: "!"})} {
 		in := map[string]any{"command": "rm x"}
 		waiting := th.RenderToolWaiting("run_command", in)
 		if plain := tui.Strip(waiting); !strings.Contains(plain, "等待确认") || strings.Contains(plain, "运行中") {
@@ -190,9 +190,9 @@ func (l *permObsTap) PermissionResolved(allow bool) {
 
 // 权限问询端在挂起/落槌时通知观察者;子代理冒泡的问询不改主工具(task)行。
 func TestAskDecisionNotifiesPermissionObserver(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	f := newAltFixture(t)
-	f.box.th = theme.Spectrum()
+	f.box.th = theme.Eclipse()
 	f.box.active = true
 	src := &lineSource{out: f.buf, box: f.box, parser: newInputParser()}
 	src.restore = func() {} // 伪装 TTY
@@ -262,9 +262,9 @@ func TestAskDecisionNotifiesPermissionObserver(t *testing.T) {
 
 // default 档按 a 之后的范围提示进正文流(回看里也在),不再顺着光标写进输入行。
 func TestAlwaysScopeHintLandsInTranscript(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	f := newAltFixture(t)
-	f.box.DrawPrompt(theme.Spectrum(), "")
+	f.box.DrawPrompt(theme.Eclipse(), "")
 	before := f.screen()
 
 	src := &lineSource{out: f.buf, box: f.box, parser: newInputParser()}
@@ -292,7 +292,7 @@ func TestAlwaysScopeHintLandsInTranscript(t *testing.T) {
 
 // 提示在一行内(80 列):固定布局下它进正文流,折行会多占一行。
 func TestAlwaysScopeHintFitsOneLineAt80(t *testing.T) {
-	line := tui.Strip(theme.Spectrum().RenderWhisper("  [提示] default 档「总是允许」只在本会话生效,不写入配置;要写入请切 work 档"))
+	line := tui.Strip(theme.Eclipse().RenderWhisper("  [提示] default 档「总是允许」只在本会话生效,不写入配置;要写入请切 work 档"))
 	if w := displayWidth(line); w > 79 {
 		t.Fatalf("提示宽 %d 超出 80 列正文宽度: %q", w, line)
 	}
@@ -337,7 +337,7 @@ func TestLegacyToolLineDenialAndWaitingTime(t *testing.T) {
 	oldTTY := statusTTY
 	statusTTY = true // 历史路径的新口径只在交互 TTY 上生效
 	t.Cleanup(func() { statusTTY = oldTTY })
-	for name, th := range map[string]theme.Theme{"paperwhite": theme.Paperwhite(), "phosphor": theme.Phosphor()} {
+	for name, th := range map[string]theme.Theme{"eclipse": theme.Eclipse(), "custom": theme.Eclipse().Overlay(theme.Theme{ToolGlyphErr: "!"})} {
 		withTheme(t, th)
 		var buf bytes.Buffer
 		c := replChrome{w: &buf, clock: &permClock{}}
@@ -385,7 +385,7 @@ func TestLegacyToolLineDenialAndWaitingTime(t *testing.T) {
 
 	// 非 TTY(管道/评测)即便显式选了个性主题,也保持历史渲染:失败字形照旧由
 	// 工具层的 isErr 决定,耗时原样,拒绝行不换样式。
-	withTheme(t, theme.Paperwhite())
+	withTheme(t, theme.Eclipse())
 	statusTTY = false
 	buf.Reset()
 	c = replChrome{w: &buf, clock: &permClock{}}
@@ -398,7 +398,7 @@ func TestLegacyToolLineDenialAndWaitingTime(t *testing.T) {
 	}
 	buf.Reset()
 	c.ToolCalled("run_command", map[string]any{"command": "ls"}, "[exit 3]\n", false, time.Second)
-	if got := tui.Strip(buf.String()); !strings.Contains(got, theme.Paperwhite().ToolGlyphOk) {
+	if got := tui.Strip(buf.String()); !strings.Contains(got, theme.Eclipse().ToolGlyphOk) {
 		t.Fatalf("非 TTY 的历史路径不按退出码改失败字形, got %q", got)
 	}
 }

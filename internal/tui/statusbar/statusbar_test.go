@@ -68,10 +68,10 @@ func TestStatusLineV2Tokens(t *testing.T) {
 		t.Fatalf("plain 的 git 段必须保留文字标签: %q", got)
 	}
 
-	got := Render(Config{Theme: theme.Phosphor(), TTY: true}, st, 0)[0]
+	got := Render(Config{Theme: theme.Eclipse(), TTY: true}, st, 0)[0]
 	stripped := ansi.Strip(got)
-	if !strings.Contains(stripped, "⌁ main") || strings.Contains(stripped, "git main") {
-		t.Fatalf("phosphor 的 git 字形应替掉文字标签: %q", stripped)
+	if !strings.Contains(stripped, "⎇ main") || strings.Contains(stripped, "git main") {
+		t.Fatalf("eclipse 的 git 字形应替掉文字标签: %q", stripped)
 	}
 	if p := pillSGR(t, got, " work "); !p.reverse || p.hasBg {
 		t.Fatalf("mode 药丸默认应为反色药丸、无底色: %+v in %q", p, got)
@@ -87,22 +87,22 @@ func TestStatusLineChipReverse(t *testing.T) {
 	// 固定布局顶栏会吞掉 model 段,这里要它出场(IdentityInHeader=false)。
 	tty := func(th theme.Theme) Config { return Config{Theme: th, TTY: true} }
 
-	// spectrum 默认:model 徽章是反色药丸;档位药丸按档位着色(#79:work = Ok 绿,
-	// 不再被 StatusChips["mode"] 的固定粉抢先),同样是反色药丸(无 48;)。
-	sp := theme.Spectrum()
+	// eclipse 默认:model 徽章是反色药丸;档位药丸按档位着色(#79:work = Ok 绿,
+	// 不再被 StatusChips["mode"] 的固定色抢先),同样是反色药丸(无 48;)。
+	sp := theme.Eclipse()
 	sp.StatusSegments = []string{"model", "mode"}
 	got := Render(tty(sp), st, 0)[0]
-	for text, fg := range map[string]string{" glm ": "38;2;111;227;255", " work ": "38;2;189;252;119"} {
+	for text, fg := range map[string]string{" glm ": "38;2;141;216;248", " work ": "38;2;124;224;195"} {
 		p := pillSGR(t, got, text)
 		if !p.reverse || p.hasBg || !strings.Contains(p.sgr, fg) {
-			t.Errorf("spectrum 默认徽章 %q 应为反色药丸(段色 %s): %+v", text, fg, p)
+			t.Errorf("eclipse 默认徽章 %q 应为反色药丸(段色 %s): %+v", text, fg, p)
 		}
 	}
 
 	// 设 chip_bg:出 48;2; 且值 = 段色 15% 混 chip_bg 85%,无反色。
 	solid := sp.Overlay(theme.Theme{Name: "solid", ChipBg: "#1E1E2E"})
 	got = Render(tty(solid), st, 0)[0]
-	for text, bg := range map[string]string{" glm ": "48;2;41;59;77", " work ": "48;2;53;62;56"} {
+	for text, bg := range map[string]string{" glm ": "48;2;46;57;76", " work ": "48;2;43;58;68"} {
 		p := pillSGR(t, got, text)
 		if p.reverse || !p.hasBg || !strings.Contains(p.sgr, bg) {
 			t.Errorf("chip_bg 实心底徽章 %q: %+v, want %s", text, p, bg)
@@ -115,8 +115,8 @@ func TestStatusLineChipReverse(t *testing.T) {
 		th   theme.Theme
 		want string
 	}{
-		{"spectrum", theme.Spectrum(), spectrumNonTTYBaseline},
-		{"phosphor", theme.Phosphor(), phosphorNonTTYBaseline},
+		{"with chips", customChipTheme(), customChipNonTTYBaseline},
+		{"without chips", customLabelTheme(), customLabelNonTTYBaseline},
 	} {
 		if got := Render(Config{Theme: c.th}, st, 0)[0]; got != c.want {
 			t.Errorf("%s 非 TTY 基线逐字节不一致:\n got %q\nwant %q", c.name, got, c.want)
@@ -124,7 +124,7 @@ func TestStatusLineChipReverse(t *testing.T) {
 	}
 
 	// 非 TTY + chip_bg 非空:只有 ChipStyle 生效——出底色、无反色,段文本不加内边距。
-	got = Render(Config{Theme: theme.Spectrum().Overlay(theme.Theme{Name: "solid", ChipBg: "#1E1E2E"})}, st, 0)[0]
+	got = Render(Config{Theme: customChipTheme().Overlay(theme.Theme{Name: "solid", ChipBg: "#1E1E2E"})}, st, 0)[0]
 	for text, bg := range map[string]string{"glm": "48;2;41;59;77", "work": "48;2;63;48;77"} {
 		p := pillSGR(t, got, text)
 		if p.reverse || !p.hasBg || !strings.Contains(p.sgr, bg) || p.txt != text {
@@ -133,16 +133,16 @@ func TestStatusLineChipReverse(t *testing.T) {
 	}
 }
 
-// #79:spectrum 档位药丸按档位着色(work=Ok plan=Warn yolo=Err),default 不画药丸。
-func TestStatusLineSpectrumModePillByMode(t *testing.T) {
-	sp := theme.Spectrum()
+// #79:eclipse 档位药丸按档位着色(work=Ok plan=Warn yolo=Err),default 不画药丸。
+func TestStatusLineEclipseModePillByMode(t *testing.T) {
+	sp := theme.Eclipse()
 	sp.StatusSegments = []string{"mode"}
 	cfg := Config{Theme: sp, TTY: true}
 	st := State{Mode: permission.ModeWork}
 	for mode, fg := range map[permission.Mode]string{
-		permission.ModeWork: "38;2;189;252;119",
-		permission.ModePlan: "38;2;255;200;136",
-		permission.ModeYolo: "38;2;255;140;172",
+		permission.ModeWork: "38;2;124;224;195",
+		permission.ModePlan: "38;2;245;166;49",
+		permission.ModeYolo: "38;2;242;107;122",
 	} {
 		st.Mode = mode
 		p := pillSGR(t, Render(cfg, st, 0)[0], " "+string(mode)+" ")
@@ -162,12 +162,26 @@ func TestStatusLineSpectrumModePillByMode(t *testing.T) {
 	}
 }
 
-// 非 TTY(TTY=false)逐字节基线:改前 spectrum 的 model 徽章带写死的深紫底,
-// 按 #76「非 TTY 只在 chip_bg 非空时带底色」该底色随之去掉(其余字节不动);
-// phosphor 不设 StatusChips,与改前完全一致。
-const spectrumNonTTYBaseline = "\x1b[38;2;94;85;128m\x1b[38;2;143;135;184mriver@host\x1b[m · \x1b[38;2;143;135;184m~/p\x1b[m · \x1b[38;2;94;85;128m⎇ \x1b[m\x1b[38;2;143;135;184mmain\x1b[m · \x1b[38;2;111;227;255mglm\x1b[m · \x1b[38;2;94;85;128mctx \x1b[m\x1b[38;2;143;135;184m0\x1b[m · \x1b[38;2;255;156;255mwork\x1b[m\x1b[m"
+// #108：保留原逐字节断言，以自定义令牌构造同样的输入。
+func customChipTheme() theme.Theme {
+	return theme.Eclipse().Overlay(theme.Theme{
+		StatusLabelColor: "#5E5580", StatusValueColor: "#8F87B8",
+		TurnLine:    theme.Eclipse().TurnLine,
+		StatusChips: map[string]string{"model": "#6FE3FF", "mode": "#FF9CFF"},
+	})
+}
 
-const phosphorNonTTYBaseline = "\x1b[38;2;29;107;59m\x1b[38;2;46;158;87mriver@host\x1b[m │ \x1b[38;2;46;158;87m~/p\x1b[m │ \x1b[38;2;29;107;59m⌁ \x1b[m\x1b[38;2;46;158;87mmain\x1b[m │ \x1b[38;2;46;158;87mglm\x1b[m │ \x1b[38;2;29;107;59mctx \x1b[m\x1b[38;2;46;158;87m0\x1b[m │ \x1b[38;2;46;158;87mwork\x1b[m\x1b[m"
+func customLabelTheme() theme.Theme {
+	return theme.Theme{
+		StatusSegments: []string{"host", "cwd", "git", "model", "ctx", "effort", "mode"},
+		StatusSep:      " │ ", StatusGitGlyph: "⌁",
+		StatusLabelColor: "#1D6B3B", StatusValueColor: "#2E9E57",
+	}
+}
+
+const customChipNonTTYBaseline = "\x1b[38;2;94;85;128m\x1b[38;2;143;135;184mriver@host\x1b[m · \x1b[38;2;143;135;184m~/p\x1b[m · \x1b[38;2;94;85;128m⎇ \x1b[m\x1b[38;2;143;135;184mmain\x1b[m · \x1b[38;2;111;227;255mglm\x1b[m · \x1b[38;2;94;85;128mctx \x1b[m\x1b[38;2;143;135;184m0\x1b[m · \x1b[38;2;255;156;255mwork\x1b[m\x1b[m"
+
+const customLabelNonTTYBaseline = "\x1b[38;2;29;107;59m\x1b[38;2;46;158;87mriver@host\x1b[m │ \x1b[38;2;46;158;87m~/p\x1b[m │ \x1b[38;2;29;107;59m⌁ \x1b[m\x1b[38;2;46;158;87mmain\x1b[m │ \x1b[38;2;46;158;87mglm\x1b[m │ \x1b[38;2;29;107;59mctx \x1b[m\x1b[38;2;46;158;87m0\x1b[m │ \x1b[38;2;46;158;87mwork\x1b[m\x1b[m"
 
 type pillInfo struct {
 	sgr            string

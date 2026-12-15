@@ -6,7 +6,7 @@ import (
 )
 
 func TestSyntaxThemeTokensConfig(t *testing.T) {
-	writeToml(t, "[themes.mine]\nbase = \"spectrum\"\nsyntax_keyword = \"#FF0000\"\nsyntax_string = \"#00FF00\"\nsyntax_comment = \"#0000FF\"\nselection = \"#FFFFFF\"\n")
+	writeToml(t, "[themes.mine]\nbase = \"eclipse\"\nsyntax_keyword = \"#FF0000\"\nsyntax_string = \"#00FF00\"\nsyntax_comment = \"#0000FF\"\nselection = \"#FFFFFF\"\n")
 	themes, err := AvailableThemes()
 	if err != nil {
 		t.Fatal(err)

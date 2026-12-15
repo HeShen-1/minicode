@@ -36,7 +36,7 @@ minicode 是用 Go 单模块实现的终端编程助手。在交互终端里通�
 
 ## Brand Commitments
 
-项目名为 minicode。CLI 面向用户的输出使用中文，代码标识符与提交信息使用英文。内置主题为 `plain`、`phosphor`、`paperwhite` 和 `spectrum`，后三者分别采用磷光 CRT、纸白印刷和光谱全彩的视觉风格。 [TUI 外观规格](.claude/tui-preview.html)
+项目名为 minicode。CLI 面向用户的输出使用中文，代码标识符与提交信息使用英文。内置主题为 `eclipse` 和 `plain`。交互终端默认用弦月夜 `eclipse`，在宽屏欢迎卡旁以霜银和暖金呈现「弦月抱日」。`plain` 保留管道和评测的既有输出。 [TUI 外观规格](.claude/tui-preview.html)
 
 ## Product Principles
 

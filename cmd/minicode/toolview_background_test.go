@@ -52,7 +52,7 @@ func startHandoff(t *testing.T, out string) (*altFixture, *toolView, blockID) {
 }
 
 func TestFinishBackgroundCurSettlesAndToggleKeepsCompletion(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	f, tv, id := startHandoff(t, "server line 1\nserver line 2\nserver line 3\n")
 	tv.FinishBackground(id, "bash", map[string]any{"command": "npm run dev"}, "后台 #3 完成 → exit 0", 0, 95*time.Second)
 
@@ -118,7 +118,7 @@ func TestFinishBackgroundCurSettlesAndToggleKeepsCompletion(t *testing.T) {
 
 // cur 已换到下一个工具:只能按块 ID 收口,历史记录同样要换。
 func TestFinishBackgroundSettlesHistoryWhenToolMovedOn(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	f, tv, id := startHandoff(t, "server line 1\nserver line 2\n")
 	tv.Start("grep", map[string]any{"pattern": "x"})
 	tv.FinishBackground(id, "bash", map[string]any{"command": "npm run dev"}, "后台 #3 完成 → exit 0", 0, 95*time.Second)
@@ -149,7 +149,7 @@ func TestFinishBackgroundSettlesHistoryWhenToolMovedOn(t *testing.T) {
 // Finish 没跑过(并发边角):没有历史记录,后台结束仍要把卡收口;耗时 0
 // 要给正值,否则卡看着还在跑。
 func TestFinishBackgroundWithoutFinishClosesCard(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	f := newAltFixture(t)
 	tv := newToolView(f.tr, func() int { return 80 }, t.TempDir())
 	input := map[string]any{"command": "npm run dev"}

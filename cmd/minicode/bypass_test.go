@@ -14,7 +14,7 @@ import (
 // alt-screen 下所有旁路输出都落 transcript 块,预打字只进输入框草稿区(#38)。
 // 顺序稳定:转轮块启停后不留残行,正文 / 工具行 / task 行按序落块。
 func TestAltBypassOutputsLandInTranscript(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	var transBuf, draftBuf bytes.Buffer
 	tr := newTranscript(&transBuf, 2, 21)
 
@@ -55,7 +55,7 @@ func TestAltBypassOutputsLandInTranscript(t *testing.T) {
 	// 预打字只写草稿区,不碰 transcript。
 	bx := newInputBox(&draftBuf, func() int { return 80 })
 	bx.alt = &altLayout{height: 30, width: 80}
-	bx.th = theme.Spectrum()
+	bx.th = theme.Eclipse()
 	bx.Draft("pretyped", 8)
 	if !strings.Contains(draftBuf.String(), "pretyped") {
 		t.Fatalf("草稿应显示在输入框区: %q", draftBuf.String())

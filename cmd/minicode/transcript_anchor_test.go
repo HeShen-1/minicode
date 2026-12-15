@@ -86,7 +86,7 @@ func (f *altFixture) screen() []string {
 // printer 固定布局下的流式打字机(正文边到边画)。
 func (f *altFixture) printer() *streamPrinter {
 	return &streamPrinter{
-		w: f.tr.writer(), tty: true, th: theme.Spectrum(),
+		w: f.tr.writer(), tty: true, th: theme.Eclipse(),
 		trans: f.tr, fixed: func() bool { return true }, width: func() int { return 80 },
 	}
 }
@@ -243,7 +243,7 @@ func TestStreamPrinterFinalLedgerMatchesParagraphBuffered(t *testing.T) {
 		"open-fence":  "```go\nfunc open() {",
 		"only-spaces": "   ",
 	}
-	th := theme.Spectrum()
+	th := theme.Eclipse()
 	feedRunes := func(p *streamPrinter, s string) {
 		for _, r := range s {
 			p.TextDelta(string(r))
@@ -271,7 +271,7 @@ func TestStreamPrinterFinalLedgerMatchesParagraphBuffered(t *testing.T) {
 // 流式定稿后的可见文字 = 原文去掉 markdown 标记后的全部文字(不丢字);
 // 任何一段都只出现一次(不重复)。
 func TestStreamPrinterLosesAndRepeatsNothing(t *testing.T) {
-	th := theme.Spectrum()
+	th := theme.Eclipse()
 	text := "第一段,**粗体** 与 `code`。\n\n- 甲\n- 乙\n\n```go\nfunc main() {}\n```\n\n## 小结\n\n收尾一段。"
 	var buf bytes.Buffer
 	tr := newTranscript(&buf, 2, 15)
@@ -363,7 +363,7 @@ func TestStreamPrinterScrolledBackOnlyLedger(t *testing.T) {
 func TestStreamPrinterLeavesFixedLayoutMidStream(t *testing.T) {
 	f := newAltFixture(t)
 	fixed := true
-	p := &streamPrinter{w: f.tr.writer(), tty: true, th: theme.Spectrum(),
+	p := &streamPrinter{w: f.tr.writer(), tty: true, th: theme.Eclipse(),
 		trans: f.tr, fixed: func() bool { return fixed }, width: func() int { return 80 }}
 	p.TextDelta("窗口缩掉之前已经流出的一段文字")
 	p.Flush()

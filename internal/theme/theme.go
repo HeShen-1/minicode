@@ -1,7 +1,7 @@
 // Package theme 是 minicode 的外观令牌系统(「配置即产品」的第一块落地):
 // 一切 REPL 铬件——提示词、回答前缀、工具/回合行、状态行、启动横幅、退出语——
-// 都从这里取颜色与字形。内置四主题:plain(与历史输出逐字节一致)、
-// phosphor(磷光 CRT)、paperwhite(纸白印刷)、spectrum(光谱全彩),
+// 都从这里取颜色与字形。内置 plain(与历史输出逐字节一致)与
+// eclipse(弦月夜交互主题,#108),
 // 用户主题在 .minicode.toml [themes.*] 派生/覆盖(config 包负责装载)。
 //
 // 设计约束:
@@ -38,12 +38,12 @@ type Colors struct {
 type Theme struct {
 	Name  string
 	Desc  string
-	Light bool // 明色终端主题(paperwhite);只是声明,不阻止在暗色终端用
+	Light bool // 明色终端主题;只是声明,不阻止在暗色终端用
 
 	Colors Colors
 
-	// Banner 启动横幅形态:line(今日一行)| quiet(纸白两行)| boot(磷光自检)
-	// | wordmark(光谱渐变字标)| card(欢迎卡:4 行双栏卡片 + 1 行提示,#93)
+	// Banner 启动横幅形态:line(今日一行)| quiet | boot
+	// | wordmark(可渐变字标)| card(欢迎卡:4 行双栏卡片 + 1 行提示,#93)
 	// | off。card 的分派在宿主(主题层不能 import 组件层,ADR-0001)。
 	Banner string
 	// BannerGradient 是 wordmark 的渐变色标(≥2 个颜色,从左到右插值)。
@@ -54,11 +54,11 @@ type Theme struct {
 
 	// EchoBar:提交回显走反色条(Claude Code 同款,#33);仅 plain 开。
 	EchoBar  bool
-	Answer   string // 回答前缀("" = 正文直接开始,纸白/光谱的世界观)
+	Answer   string // 回答前缀("" = 正文直接开始)
 	ExitLine string // 退出语
 
-	// 边框输入框(#31):InputFrame 形态,none = 传统行回显(纸白的世界观)。
-	// Placeholder 是空缓冲时框内的暗色占位;InputLabel 嵌在顶边(磷光的段落标签)。
+	// 边框输入框(#31):InputFrame 形态,none = 传统行回显。
+	// Placeholder 是空缓冲时框内的暗色占位;InputLabel 嵌在顶边。
 	InputFrame  string // none | round | double
 	Placeholder string
 	InputLabel  string
@@ -79,7 +79,7 @@ type Theme struct {
 	ToolGlyphRun      string
 	ToolDurationColor string
 
-	// 逐工具着色与底栏徽章(#33 光谱专属):nil = 不启用(单色世界)。
+	// 逐工具着色与底栏徽章(#33):nil = 不启用(单色世界)。
 	ToolColors  map[string]string
 	StatusChips map[string]string
 	TurnLine    string // 回合行模板,占位符 {turn} {max} {in} {out}
@@ -114,7 +114,7 @@ type Theme struct {
 
 	// #76/#77 徽章底色令牌(配置键 chip_bg):空 = 反色药丸(块 = 段色、字 = 终端
 	// 背景,不读终端底色——背景图/半透明下探测色不等于实际像素);非空 = 实心底
-	// 基色,背景 = 段色 15% 混入该色 85%。四个内置主题都不设。
+	// 基色,背景 = 段色 15% 混入该色 85%。内置主题都不设。
 	ChipBg string
 	// 输入光标令牌(alt-screen 藏了终端光标,由输入框在打字点自画):
 	// 格式 "<字形> [#颜色]",如 "█" 或 "▮ #FF60FF";空 = 主题色
@@ -126,7 +126,7 @@ type Theme struct {
 
 // ===== 内置主题 =====
 
-// Plain 是默认主题:颜色全空、模板 = 历史格式,渲染输出与主题系统引入前逐字节一致。
+// Plain 是非 TTY 的基线主题:颜色全空、模板 = 历史格式,渲染输出与主题系统引入前逐字节一致。
 func Plain() Theme {
 	return Theme{
 		Name:  "plain",
@@ -152,149 +152,59 @@ func Plain() Theme {
 	}
 }
 
-// Phosphor 磷光 CRT(极客风):单色磷光绿 + 开机自检 + 全大写段落标签。
-// 色板出处:.claude/tui-preview.html 方向 A。
-func Phosphor() Theme {
+// Eclipse 是弦月夜主题(#108):银色正文与暖金交互令牌沿用品牌图标配色。
+func Eclipse() Theme {
 	return Theme{
-		Name:  "phosphor",
-		Desc:  "磷光 CRT · 单色绿 · 开机自检(方向 A)",
+		Name:  "eclipse",
+		Desc:  "弦月夜 · 金日银月 · 深板岩夜空",
 		Light: false,
 		Colors: Colors{
-			Fg: "#43E87B", Dim: "#2E9E57", Faint: "#1D6B3B", Accent: "#33FF66",
-			Ok: "#B6FFC9", Warn: "#FFB000", Err: "#FF5555",
-		},
-		Banner:            "boot",
-		Prompt:            "▸ ",
-		PromptGlyph:       "▸ ",
-		InputFrame:        "double",
-		Placeholder:       "AWAITING INPUT ─ 试试问点什么",
-		InputLabel:        "INPUT",
-		MenuKeycapColor:   "#B6FFC9",
-		Answer:            "├─ ",
-		ExitLine:          "─ SYSTEM HALT",
-		ToolLine:          "│ TOOL │ {status} {name}({input}) → {preview} {duration}",
-		ToolGlyphOk:       "OK",
-		ToolGlyphErr:      "!!",
-		ToolGlyphRun:      "··",
-		ToolDurationColor: "#2E9E57",
-		TurnLine:          "├─ TURN {turn}/{max} · IN {in} · OUT {out}",
-		StatusSegments:    []string{"host", "cwd", "git", "model", "ctx", "effort", "mode"},
-		StatusSep:         " │ ",
-		StatusGitGlyph:    "⌁",
-		StatusModePill:    true,
-		FaintAttr:         false,
-		StatusLabelColor:  "#1D6B3B",
-		StatusValueColor:  "#2E9E57",
-		DiffAdd:           "#33FF66",
-		DiffDel:           "#FF5C5C",
-		DiffContext:       "#2E9E57",
-		DiffHunk:          "#33FF66",
-		DiffLineno:        "#1D6B3B",
-		SyntaxKeyword:     "#33FF66",
-		SyntaxString:      "#FFB000",
-		SyntaxComment:     "#1D6B3B",
-		Selection:         "#33FF66",
-	}
-}
-
-// Paperwhite 纸白(简约风):面向明色终端,墨色正文 + 耳语灰,动效近零。
-// 色板出处:.claude/tui-preview.html 方向 B。
-func Paperwhite() Theme {
-	return Theme{
-		Name:  "paperwhite",
-		Desc:  "纸白印刷 · 明色终端 · 耳语灰(方向 B)",
-		Light: true,
-		Colors: Colors{
-			Fg: "#191917", Dim: "#6E6E66", Faint: "#77776F", Accent: "#191917",
-			Ok: "#191917", Warn: "#B3423A", Err: "#B3423A",
-		},
-		Banner:            "card", // #93:欢迎卡;#33 的纸白字标仍可选(banner = "wordmark",无渐变=墨色实心)
-		Prompt:            "▏ ",
-		PromptGlyph:       "▏ ",
-		InputFrame:        "none", // 纸白的世界不画框:一条会呼吸的细线就是输入区
-		Placeholder:       "写点什么,或输入 / 命令",
-		MenuKeycapColor:   "#6E6E66",
-		Answer:            "", // 正文直接开始:纸白的世界观没有 "agent>" 这个声音
-		ExitLine:          "— 再见 —",
-		ToolLine:          "  {status} {name}({input}) → {preview} · {duration}",
-		ToolGlyphOk:       "·",
-		ToolGlyphErr:      "×",
-		ToolGlyphRun:      "…",
-		ToolDurationColor: "#6E6E66",
-		TurnLine:          "──────────────────────────\n  ¹ in {in} · out {out} · turn {turn}/{max}",
-		// 纸白的世界是安静脚注:不抄全套 CC 底栏,只留会话本身的事
-		StatusSegments:   []string{"host", "cwd", "git", "model", "ctx", "effort"},
-		StatusSep:        " · ",
-		StatusGitGlyph:   "⌁",
-		FaintAttr:        false,
-		StatusLabelColor: "#77776F",
-		StatusValueColor: "#6E6E66",
-		DiffAdd:          "#1B6E3C",
-		DiffDel:          "#B3261E",
-		DiffContext:      "#6E6E66",
-		DiffHunk:         "#191917",
-		DiffLineno:       "#A0A098",
-		SyntaxKeyword:    "#1B6E3C",
-		SyntaxString:     "#8A5A00",
-		SyntaxComment:    "#8A8A82",
-		Selection:        "#191917",
-	}
-}
-
-// Spectrum 光谱(全彩动效):深紫夜 + 霓虹四色,渐变只上品牌字标。
-// 色板出处:.claude/tui-preview.html 方向 C。
-func Spectrum() Theme {
-	return Theme{
-		Name:  "spectrum",
-		Desc:  "光谱霓虹 · 深紫夜 · 渐变字标(方向 C)",
-		Light: false,
-		// 文本禁紫(#33 反馈):正文/强调/次级走中性或青系,渐变去紫段
-		Colors: Colors{
-			Fg: "#DDE4F2", Dim: "#8A94A8", Faint: "#5A6578", Accent: "#5CE0FF",
-			Ok: "#BDFC77", Warn: "#FFC888", Err: "#FF8CAC",
+			Fg: "#E2EAF4", Dim: "#8A99AE", Faint: "#526278", Accent: "#FFD166",
+			Ok: "#7CE0C3", Warn: "#F5A631", Err: "#F26B7A",
 		},
 		Banner:            "card", // #93:欢迎卡;渐变色标留给 banner = "wordmark"
-		BannerGradient:    []string{"#00E5FF", "#FF60FF", "#B8FF5C"},
+		BannerGradient:    []string{"#F5F9FF", "#C4D3E6", "#FFD166"},
 		Prompt:            "❯ ",
 		PromptGlyph:       "❯ ",
 		Answer:            "",
 		InputFrame:        "round",
 		Placeholder:       "想做什么?",
-		MenuKeycapColor:   "#5CE0FF",
+		MenuKeycapColor:   "#FFD166",
 		ExitLine:          "✦ bye",
 		ToolLine:          "  {status} {name}({input}) → {preview} · {duration}", // 状态圆 ◐ 独占行首:不再叠 ⌁ 闪电
 		ToolGlyphOk:       "✔",
 		ToolGlyphErr:      "✖",
 		ToolGlyphRun:      "◐",
-		ToolDurationColor: "#5A6578", // 耗时只是注脚:与 Faint 同色,不跟工具名抢焦点
+		ToolDurationColor: "#526278", // 耗时只是注脚:与 Faint 同色,不跟工具名抢焦点
 		TurnLine:          "  ✦ turn {turn}/{max} · in {in} out {out}",
-		ToolColors:        map[string]string{"grep": "#00E5FF", "bash": "#B8FF5C", "read_file": "#FF60FF", "edit_file": "#FF5C8A"},
-		StatusChips:       map[string]string{"mode": "#FF9CFF", "model": "#6FE3FF", "tokens": "#C9FCAA", "turn": "#FFD3A6"},
-		StatusSegments:    []string{"host", "cwd", "git", "model", "ctx", "effort", "mode"},
-		StatusSep:         " · ",
-		StatusGitGlyph:    "⎇",
-		StatusModePill:    true,
-		FaintAttr:         false,
-		StatusLabelColor:  "#5E5580",
-		StatusValueColor:  "#8F87B8",
-		DiffAdd:           "#7CFFB2",
-		DiffDel:           "#FF6B9D",
-		DiffContext:       "#8A94A8",
-		DiffHunk:          "#FF60FF",
-		DiffLineno:        "#5A6578",
-		SyntaxKeyword:     "#FF60FF",
-		SyntaxString:      "#FFD166",
-		SyntaxComment:     "#5A6578",
-		Selection:         "#FF60FF",
+		ToolColors: map[string]string{
+			"grep": "#8DD8F8", "glob": "#8DD8F8", "read_file": "#8DD8F8",
+			"bash": "#FFD166", "edit_file": "#F7A96B", "write_file": "#7CE0C3",
+		},
+		StatusChips:      map[string]string{"mode": "#FFD166", "model": "#8DD8F8", "tokens": "#7CE0C3", "turn": "#E2EAF4"},
+		StatusSegments:   []string{"host", "cwd", "git", "model", "ctx", "effort", "mode"},
+		StatusSep:        " · ",
+		StatusGitGlyph:   "⎇",
+		StatusModePill:   true,
+		FaintAttr:        false,
+		StatusLabelColor: "#526278",
+		StatusValueColor: "#8A99AE",
+		DiffAdd:          "#7CE0C3",
+		DiffDel:          "#F26B7A",
+		DiffContext:      "#8A99AE",
+		DiffHunk:         "#FFD166",
+		DiffLineno:       "#526278",
+		SyntaxKeyword:    "#FFD166",
+		SyntaxString:     "#7CE0C3",
+		SyntaxComment:    "#526278",
+		Selection:        "#FFD166",
 	}
 }
 
 // builtins 是内置主题注册表(名字 → 构造器;每次取拷贝,调用方可放心改)。
 var builtins = map[string]func() Theme{
-	"plain":      Plain,
-	"phosphor":   Phosphor,
-	"paperwhite": Paperwhite,
-	"spectrum":   Spectrum,
+	"plain":   Plain,
+	"eclipse": Eclipse,
 }
 
 // Builtin 按名取内置主题(值拷贝);不存在返回 ok=false。

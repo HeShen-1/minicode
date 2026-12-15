@@ -67,14 +67,13 @@ func assertRowWidth(t *testing.T, v boxView, width int) {
 }
 
 // alt-screen 藏了终端光标(?25l),输入框必须在打字点自画一个覆盖格光标。
-// 用户要求「所有主题通用」:内置四主题 + 任意自定义主题(不配 cursor 令牌)
+// 用户要求「所有主题通用」:内置主题 + 任意自定义主题(不配 cursor 令牌)
 // 都必须画出来——这正是未来新主题自动有光标的保证。
 func TestAltScreenDrawsCursorForEveryTheme(t *testing.T) {
 	custom := theme.Plain()
 	custom.Name = "custom-no-cursor-token"
 	themes := map[string]theme.Theme{
-		"plain": theme.Plain(), "phosphor": theme.Phosphor(),
-		"paperwhite": theme.Paperwhite(), "spectrum": theme.Spectrum(),
+		"plain": theme.Plain(), "eclipse": theme.Eclipse(),
 		"custom": custom,
 	}
 	for name, th := range themes {
@@ -103,9 +102,9 @@ func TestLineModeDoesNotDrawCursor(t *testing.T) {
 	for _, buf := range []string{"", "hi", "abcdefg"} {
 		var out bytes.Buffer
 		b := newInputBox(&out, func() int { return 12 })
-		b.th = theme.Spectrum()
+		b.th = theme.Eclipse()
 		b.active = true
-		b.DrawPrompt(theme.Spectrum(), buf)
+		b.DrawPrompt(theme.Eclipse(), buf)
 		got := out.String()
 		if strings.Contains(ansi.Strip(got), "█") || hasReverse(got) {
 			t.Fatalf("line-mode buf=%q 不得自画光标: %q", buf, got)
@@ -137,7 +136,7 @@ func TestCursorOverlaysTypingPoint(t *testing.T) {
 		{"full line, cursor inside", "abcdef", 3, "❯ abcdef", "d", 5},
 	}
 	for _, c := range cases {
-		v, row := cursorFrame(theme.Spectrum(), 12, boxInput{buffer: c.buf, cursor: c.cur})
+		v, row := cursorFrame(theme.Eclipse(), 12, boxInput{buffer: c.buf, cursor: c.cur})
 		text, cell, sgr := cursorRow(t, row)
 		if text != c.text {
 			t.Errorf("%s: 内容行应为 %q, got %q", c.name, c.text, text)
@@ -169,7 +168,7 @@ func TestCursorKeepsGraphemesWhole(t *testing.T) {
 		{"flag", "🇨🇳x", 0, "🇨🇳"},
 	}
 	for _, c := range cases {
-		v, row := cursorFrame(theme.Spectrum(), 40, boxInput{buffer: c.buf, cursor: c.cur})
+		v, row := cursorFrame(theme.Eclipse(), 40, boxInput{buffer: c.buf, cursor: c.cur})
 		text, cell, _ := cursorRow(t, row)
 		want := "❯ " + c.buf
 		if text != want || cell != c.cell {
@@ -183,7 +182,7 @@ func TestCursorKeepsGraphemesWhole(t *testing.T) {
 // 光标留在满行上覆盖最后一个 grapheme,不再顺延到下一行行首(那里是
 // 下一个字符的位置,不是打字点)。
 func TestCursorStaysOnFullRow(t *testing.T) {
-	v, row := cursorFrame(theme.Spectrum(), 12, boxInput{buffer: "abcdef\nx", cursor: 6})
+	v, row := cursorFrame(theme.Eclipse(), 12, boxInput{buffer: "abcdef\nx", cursor: 6})
 	text, cell, _ := cursorRow(t, row)
 	if text != "❯ abcdef" || cell != "f" {
 		t.Fatalf("满行行尾光标应覆盖 f, got text=%q cell=%q", text, cell)
@@ -196,7 +195,7 @@ func TestCursorStaysOnFullRow(t *testing.T) {
 
 // 空缓冲:提示符 + 覆盖空格 + 占位符(覆盖格不在行尾,整体比对)。
 func TestCursorEmptyBuffer(t *testing.T) {
-	th := theme.Spectrum()
+	th := theme.Eclipse()
 	v, row := cursorFrame(th, 40, boxInput{})
 	text, cell, _ := cursorRow(t, row)
 	if text != "❯   "+th.Placeholder {
@@ -227,8 +226,7 @@ func TestCursorColor(t *testing.T) {
 		th   theme.Theme
 		sgr  string
 	}{
-		{"spectrum: selection", theme.Spectrum(), "\x1b[7;38;2;255;96;255m"},
-		{"phosphor: selection", theme.Phosphor(), "\x1b[7;38;2;51;255;102m"},
+		{"eclipse: selection", theme.Eclipse(), "\x1b[7;38;2;255;209;102m"},
 		{"plain: reverse only", theme.Plain(), "\x1b[7m"},
 		{"custom token color", func() theme.Theme {
 			th := theme.Plain()
@@ -236,10 +234,11 @@ func TestCursorColor(t *testing.T) {
 			return th
 		}(), "\x1b[7;38;2;18;52;86m"},
 		{"accent fallback", func() theme.Theme {
-			th := theme.Spectrum()
+			th := theme.Eclipse()
 			th.Selection = ""
+			th.Colors.Accent = "#123456"
 			return th
-		}(), "\x1b[7;38;2;92;224;255m"},
+		}(), "\x1b[7;38;2;18;52;86m"},
 	}
 	for _, c := range cases {
 		_, row := cursorFrame(c.th, 20, boxInput{buffer: "abc", cursor: 1})
@@ -267,7 +266,7 @@ func TestCursorTokenGlyphNotRendered(t *testing.T) {
 // 覆盖格叠在已着色的片段(chip 标签)上:格内只留覆盖样式,格后原样式接回,
 // 标签后半截颜色不变。
 func TestCursorInsideChipLabel(t *testing.T) {
-	th := theme.Spectrum()
+	th := theme.Eclipse()
 	_, row := cursorFrame(th, 40, boxInput{buffer: "x[Pasted #12]y", cursor: 5})
 	text, cell, _ := cursorRow(t, row)
 	if text != "❯ x[Pasted #12]y" || cell != "t" {
@@ -278,21 +277,21 @@ func TestCursorInsideChipLabel(t *testing.T) {
 		t.Fatalf("应有覆盖格: %q", row)
 	}
 	after := row[i:]
-	if !strings.HasPrefix(after, "\x1b[7;38;2;255;96;255mt\x1b[m\x1b[38;2;90;101;120m") {
+	if !strings.HasPrefix(after, "\x1b[7;38;2;255;209;102mt\x1b[m\x1b[38;2;82;98;120m") {
 		t.Fatalf("覆盖格后应接回 chip 的 faint 样式, got %q", after)
 	}
 }
 
 // 长行软换行后光标仍在,fitTail 只补齐不截断,行宽不变。
 func TestCursorOnWrappedLongLine(t *testing.T) {
-	v, row := cursorFrame(theme.Spectrum(), 12, boxInput{buffer: "abcdefgh", cursor: 8})
+	v, row := cursorFrame(theme.Eclipse(), 12, boxInput{buffer: "abcdefgh", cursor: 8})
 	text, cell, sgr := cursorRow(t, row)
 	if text != "  gh" || cell != " " || !hasReverse(sgr) {
 		t.Fatalf("换行后行尾应为覆盖空格, got text=%q cell=%q row=%q", text, cell, row)
 	}
 	assertRowWidth(t, v, 12)
 	// 光标在换行后的行中:覆盖该字符。
-	v, row = cursorFrame(theme.Spectrum(), 12, boxInput{buffer: "abcdefgh", cursor: 7})
+	v, row = cursorFrame(theme.Eclipse(), 12, boxInput{buffer: "abcdefgh", cursor: 7})
 	if _, cell, _ := cursorRow(t, row); cell != "h" {
 		t.Fatalf("光标在 h 前应覆盖 h, got %q", row)
 	}
@@ -302,7 +301,7 @@ func TestCursorOnWrappedLongLine(t *testing.T) {
 // Validate:cursor 令牌非法值点名报错(字形段仍照旧校验,既有主题文件不受
 // 「字形不再渲染」影响)。
 func TestCursorTokenValidate(t *testing.T) {
-	th := theme.Spectrum()
+	th := theme.Eclipse()
 	th.Cursor = "█ #zzz"
 	if err := th.Validate(); err == nil || !strings.Contains(err.Error(), "cursor") {
 		t.Fatalf("非法颜色应点名 cursor, got %v", err)
@@ -350,15 +349,15 @@ func TestAltTerminalCursorStaysOnOverlayCell(t *testing.T) {
 		name, buffer, anchor string
 		cursor               int
 	}{
-		{"empty buffer", "", theme.Spectrum().Placeholder, 0},
+		{"empty buffer", "", theme.Eclipse().Placeholder, 0},
 		{"cursor mid-buffer", "abc", "abc", 1},
 		{"wide char before cursor", "中文x", "中文x", 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAltFixture(t)
-			f.box.DrawPrompt(theme.Spectrum(), tc.buffer, tc.cursor)
+			f.box.DrawPrompt(theme.Eclipse(), tc.buffer, tc.cursor)
 			f.screen()
-			v := renderBox(theme.Spectrum(), 79, boxInput{buffer: tc.buffer, cursor: tc.cursor, drawCursor: true})
+			v := renderBox(theme.Eclipse(), 79, boxInput{buffer: tc.buffer, cursor: tc.cursor, drawCursor: true})
 			row := v.rows[1+v.curRow]
 			wantCol := overlayCol(row)
 			if wantCol < 0 {

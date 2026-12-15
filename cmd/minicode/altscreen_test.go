@@ -18,7 +18,7 @@ func TestAltMenuShrinkLeavesNoStaleRows(t *testing.T) {
 	b.alt = &altLayout{height: 30, width: 80}
 	b.trans = newTranscript(&buf, b.alt.regionTop(), b.alt.regionBottom())
 	b.vis = 7 // alt 模式:菜单预算 5 行
-	b.DrawPrompt(theme.Spectrum(), "/")
+	b.DrawPrompt(theme.Eclipse(), "/")
 	if !strings.Contains(ansi.Strip(buf.String()), "/new 开新会话") {
 		t.Fatalf("斜杠菜单应出现: %q", ansi.Strip(buf.String()))
 	}

@@ -325,7 +325,7 @@ func TestDispatchPasteImage(t *testing.T) {
 	src = newSrc(config.PasteImageKey, no)
 	src.out = &out
 	src.box = newInputBox(&out, func() int { return 80 })
-	src.box.DrawPrompt(theme.Spectrum(), "")
+	src.box.DrawPrompt(theme.Eclipse(), "")
 	out.Reset() // 只看提示:DrawPrompt 的入场画不算
 	src.dispatch(feedAll(t, src.parser, "\x16"))
 	if !strings.Contains(out.String(), "剪贴板里没有图片") {

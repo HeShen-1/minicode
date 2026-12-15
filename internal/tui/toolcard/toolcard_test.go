@@ -16,8 +16,8 @@ import (
 // setLinkContext 那套手工换全局。断言去色文本与状态字形的 SGR 颜色,不逐
 // 字节(逐字节等价由宿主侧的既有断言、差分语料、黄金帧与实机帧作证,#87)。
 
-// spectrumCfg 固定用 spectrum 主题、链接关闭的 Config。
-func spectrumCfg() Config { return Config{Theme: theme.Spectrum()} }
+// eclipseCfg 固定用 eclipse 主题、链接关闭的 Config。
+func eclipseCfg() Config { return Config{Theme: theme.Eclipse()} }
 
 // sgr 把主题的 "#RRGGBB" 变成 lipgloss 实际发出的前景色参数,用来断言
 // 状态字形 / 轨道用的正是主题的那一级颜色。
@@ -27,7 +27,7 @@ func sgr(hex string) string {
 }
 
 func TestDiffSummary(t *testing.T) {
-	cfg := spectrumCfg()
+	cfg := eclipseCfg()
 	st := State{Name: "edit_file", Input: map[string]any{"path": "a.go"},
 		Preview: "替换 1 处 · ", Duration: 12 * time.Millisecond,
 		DiffStats: DiffStats{Changed: true, Added: 2, Removed: 1, CountsKnown: true}}
@@ -57,7 +57,7 @@ func TestDiffSummary(t *testing.T) {
 // 是真实可达的状态(PermissionResolved(false) 之后、Finish 之前):必须画成
 // 拒绝行,不能落进「耗时为 0 = 运行中」分支。
 func TestTitleBranches(t *testing.T) {
-	cfg := spectrumCfg()
+	cfg := eclipseCfg()
 	th := cfg.Theme
 	sleep := map[string]any{"command": "sleep 2"}
 	cases := []struct {
@@ -98,7 +98,7 @@ func TestTitleBranches(t *testing.T) {
 
 // 箭头只在有明细时出现:▸ 可展开 / ▾ 已展开;没有明细就没有箭头。
 func TestTitleArrow(t *testing.T) {
-	cfg := spectrumCfg()
+	cfg := eclipseCfg()
 	done := State{Name: "read_file", Input: map[string]any{"path": "notes.txt"}, Preview: "line1\nline2",
 		Duration: time.Millisecond, Output: "l1\nl2\n"}
 	blank, failed := done, done
@@ -128,7 +128,7 @@ func TestTitleArrow(t *testing.T) {
 // DoneLine 是不带箭头的完成行(宿主存进历史,明细被淘汰时用它收回箭头);
 // Title 的完成分支 = DoneLine + 箭头,展开只换箭头、完成行本身不变。
 func TestDoneLineHasNoArrow(t *testing.T) {
-	cfg := spectrumCfg()
+	cfg := eclipseCfg()
 	st := State{Name: "run_command", Input: map[string]any{"command": "ls"}, Preview: "[exit 0]\nhi\n",
 		Output: "hi\n", Duration: 2 * time.Second}
 	done := DoneLine(cfg, st)
@@ -149,7 +149,7 @@ func TestDoneLineHasNoArrow(t *testing.T) {
 // 的 " · ";修在主题层(RenderToolLine),这里钉住修后的整行。
 func TestStreamingTitleNoDanglingSeparator(t *testing.T) {
 	in := map[string]any{"command": "cat a.go"}
-	raw := StreamingTitle(Config{Theme: theme.Spectrum(), Links: true, LinkBase: "/proj"}, "run_command", in, "see b.go")
+	raw := StreamingTitle(Config{Theme: theme.Eclipse(), Links: true, LinkBase: "/proj"}, "run_command", in, "see b.go")
 	if got := tui.Strip(raw); got != "  ◐ bash(cat a.go) → see b.go" {
 		t.Fatalf("#85:流式行不该留悬空分隔符、应用运行字形, got %q", got)
 	}
@@ -163,7 +163,7 @@ func TestStreamingTitleNoDanglingSeparator(t *testing.T) {
 	if strings.Contains(raw, "file:///proj/b.go") {
 		t.Errorf("chunk 不该链接化, got %q", raw)
 	}
-	plain := StreamingTitle(spectrumCfg(), "run_command", in, "see b.go")
+	plain := StreamingTitle(eclipseCfg(), "run_command", in, "see b.go")
 	if strings.Contains(plain, "\x1b]8;;") {
 		t.Errorf("链接关闭时不该有 OSC 8, got %q", plain)
 	}
@@ -195,7 +195,7 @@ func TestHasDetails(t *testing.T) {
 
 // Details:降级行、diff 轨道与 30 行截断、输出轨道、输出里的 ANSI 剥掉。
 func TestDetails(t *testing.T) {
-	cfg := spectrumCfg()
+	cfg := eclipseCfg()
 	ready := Diff{OldKnown: true, NewKnown: true}
 	withLines := func(lines ...string) Diff { d := ready; d.Lines = lines; return d }
 	cases := []struct {
@@ -273,7 +273,7 @@ func TestTTYToolPreviewScope(t *testing.T) {
 		t.Fatalf("非命令工具维持原预览: %q", got)
 	}
 	// 主题层(含显式主题的管道路径)只取首行,不带真实输出。
-	pipe := tui.Strip(theme.Spectrum().RenderToolLine("run_command",
+	pipe := tui.Strip(theme.Eclipse().RenderToolLine("run_command",
 		map[string]any{"command": "python3 greet.py"}, "[exit 0]\nhello", false, time.Millisecond))
 
 	if !strings.Contains(pipe, "exit 0") || strings.Contains(pipe, "hello") {

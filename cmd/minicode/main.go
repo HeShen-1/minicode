@@ -48,7 +48,7 @@ func main() {
 	root.Flags().String("mode", "default", "权限档位: default|work|plan|yolo")
 	root.Flags().StringP("resume", "r", "", "恢复历史会话(id 见 minicode sessions,可用唯一前缀)")
 	root.Flags().BoolP("continue", "c", false, "续本项目最近会话(同 REPL /continue)")
-	root.Flags().String("theme", "", "主题: plain|phosphor|paperwhite|spectrum|自定义名(覆盖 .minicode.toml 的 theme 键)")
+	root.Flags().String("theme", "", "交互主题: eclipse|plain|自定义名(覆盖 .minicode.toml 的 theme 键)")
 	root.AddCommand(&cobra.Command{
 		Use:   "eval",
 		Short: "跑 25 任务评测集(改完 prompt/代码后回归)",

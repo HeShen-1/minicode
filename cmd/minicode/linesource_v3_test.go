@@ -33,7 +33,7 @@ func newTestSource(t *testing.T) (*lineSource, *bytes.Buffer) {
 	}
 	t.Cleanup(func() { inR.Close(); inW.Close() })
 	var out bytes.Buffer
-	src := newLineSource(inR, &out)
+	src := newLineSource(inR, &out, true)
 	src.EnableBox(newInputBox(&out, func() int { return 60 }))
 	src.DrawPromptBox()
 	return src, &out
@@ -114,7 +114,7 @@ func TestAskPermissionTextMode(t *testing.T) {
 	}
 	defer func() { inR.Close(); inW.Close() }()
 	var out bytes.Buffer
-	src := newLineSource(inR, &out) // 非 TTY:不装配 box,走文本路径
+	src := newLineSource(inR, &out, true) // 非 TTY:不装配 box,走文本路径
 
 	got := make(chan bool, 1)
 	go func() {
@@ -142,7 +142,7 @@ func TestAskPermissionModalEscDenies(t *testing.T) {
 	b := newInputBox(&out, func() int { return 80 })
 	b.alt = &altLayout{height: 30, width: 80}
 	b.trans = newTranscript(&out, b.alt.regionTop(), b.alt.regionBottom())
-	b.th = theme.Spectrum()
+	b.th = theme.Eclipse()
 	b.active = true
 	src := &lineSource{out: &out, box: b, parser: newInputParser()}
 	src.history = newPromptHistory()
@@ -177,7 +177,7 @@ func TestAskDecisionAlwaysSessionOnlyInDefault(t *testing.T) {
 		inR, inW, _ := os.Pipe()
 		defer inW.Close()
 		var out bytes.Buffer
-		src := newLineSource(inR, &out)
+		src := newLineSource(inR, &out, true)
 		lines := make(chan string, 1)
 		return src, lines, &out
 	}
@@ -216,12 +216,12 @@ func TestAskDecisionAlwaysSessionOnlyInDefault(t *testing.T) {
 // OpenPermission,需 box.alt 在场。
 func TestAskPermissionDefaultAModalHint(t *testing.T) {
 	var out bytes.Buffer
-	src := newLineSource(nil, &out)
+	src := newLineSource(nil, &out, true)
 	src.restore = func() {} // 伪装 TTY(IsTTY = restore != nil)
 	b := newInputBox(&out, func() int { return 80 })
 	b.alt = &altLayout{height: 30, width: 80}
 	b.trans = newTranscript(&out, b.alt.regionTop(), b.alt.regionBottom())
-	b.th = theme.Spectrum()
+	b.th = theme.Eclipse()
 	src.EnableBox(b)
 	src.setPermMode(func() permission.Mode { return permission.ModeDefault })
 

@@ -134,7 +134,7 @@ func blockRowCount(rows []transcriptRow, id blockID) int {
 // 展开状态保留,按键照常可用。嵌套的全屏 diff 同样跟随,退出 diff 后查看器
 // 也按当前尺寸重画(那次通知是 diff 消费的)。
 func TestTranscriptViewerFollowsResizeWithoutKeys(t *testing.T) {
-	th := theme.Spectrum()
+	th := theme.Eclipse()
 	withTheme(t, th)
 	base := t.TempDir()
 	old := "var value = 1 // " + strings.Repeat("长", 50) + "\n" +
@@ -315,7 +315,7 @@ func TestReplScreenStaleSize(t *testing.T) {
 
 // 权限模态那条路径打开的 diff 不接改窗通知:通知照旧留给 REPL 主循环。
 func TestDiffViewerFromModalLeavesResizeForRepl(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	var buf bytes.Buffer
 	scr := newScreenProfile(&buf, colorprofile.TrueColor)
 	src, notify := newResizeAwareSrc(t, 80, 24)

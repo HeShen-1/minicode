@@ -12,7 +12,7 @@ import (
 
 func testToolView(t *testing.T) (*toolView, *transcript) {
 	t.Helper()
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	trans := newTranscript(&bytes.Buffer{}, 2, 40)
 	return newToolView(trans, func() int { return 80 }, "/tmp"), trans
 }

@@ -15,7 +15,7 @@ import (
 // #97:文本回退按请求提供的路径着色,不依赖权限模态仍挂起。
 func TestDiffViewerTextFallback(t *testing.T) {
 	const body = "+var beta = 2"
-	spectrum := theme.Spectrum()
+	eclipse := theme.Eclipse()
 	for _, tc := range []struct {
 		name        string
 		th          theme.Theme
@@ -23,8 +23,8 @@ func TestDiffViewerTextFallback(t *testing.T) {
 		colored     bool
 		lineNumbers bool
 	}{
-		{"Go", spectrum, "/tmp/a.go", true, true},
-		{"unknown extension", spectrum, "/tmp/a.txt", false, true},
+		{"Go", eclipse, "/tmp/a.go", true, true},
+		{"unknown extension", eclipse, "/tmp/a.txt", false, true},
 		{"plain", theme.Plain(), "/tmp/a.go", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -59,7 +59,7 @@ func TestDiffViewerTextFallback(t *testing.T) {
 						continue
 					}
 					row = strings.TrimPrefix(row, "\r\x1b[2K")
-					if strings.Contains(row, spectrum.HighlightSyntax("var", "go")) != tc.colored {
+					if strings.Contains(row, eclipse.HighlightSyntax("var", "go")) != tc.colored {
 						t.Errorf("unexpected Go keyword color in %q", row)
 					}
 					if tc.colored {

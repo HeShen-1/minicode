@@ -13,7 +13,7 @@ import (
 // R1(#65 组合复审):控件顶行落进正文区时滚动区必须收缩,正文后续 repaint
 // 不再抹掉队列行/多行草稿;控件收起后恢复 19 行紧凑正文。
 func TestReviewFinalControlsShrinkScrollRegion65(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	b, buf, alt, term := filledBodyFixture(t)
 
 	b.ShowQueue([]string{"queued one"}, 0)
@@ -50,7 +50,7 @@ func TestReviewFinalControlsShrinkScrollRegion65(t *testing.T) {
 // R5(#65 组合复审):/new、/theme 重印字标后下一问仍要收起字标——重印时
 // 必须重新登记 bannerIDs,否则 CollapseBanner 找不到块。
 func TestReviewFinalBannerRecollapsesAfterReprint65(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	var buf bytes.Buffer
 	r := &replScreen{bx: newInputBox(&buf, func() int { return 80 }),
 		src: &lineSource{restore: func() {}}}

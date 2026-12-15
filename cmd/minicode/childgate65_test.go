@@ -107,7 +107,7 @@ type r4Fixture struct {
 // 启动档位(子门停在它上面),main 是 Shift+Tab 之后主门的当前档位。
 func newR4Fixture(t *testing.T, startup, main permission.Mode, model *r4Model) *r4Fixture {
 	t.Helper()
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	dir := t.TempDir()
 	t.Setenv("MINI_AGENT_DIR", dir) // 授权持久化走真实的 AppendAllowCommands,只落在这个临时目录
 	if err := os.WriteFile(filepath.Join(dir, ".minicode.toml"), []byte("[permissions]\nallow_commands = [\"go test\"]\n"), 0o644); err != nil {
@@ -118,8 +118,8 @@ func newR4Fixture(t *testing.T, startup, main permission.Mode, model *r4Model) *
 		t.Fatal(err)
 	}
 	f := newAltFixture(t)
-	f.box.th = theme.Spectrum()
-	f.box.DrawPrompt(theme.Spectrum(), "")
+	f.box.th = theme.Eclipse()
+	f.box.DrawPrompt(theme.Eclipse(), "")
 	f.screen()
 	lines := make(chan string)
 	src := &lineSource{out: f.buf, box: f.box, parser: newInputParser(), modeKeys: make(chan struct{}, 1)}
@@ -415,7 +415,7 @@ func TestChildSessionGrantStaysWithThatSubAgent(t *testing.T) {
 
 // 子代理的事后说明也要在一行内(80 列):固定布局下它进正文流,折行会多占一行。
 func TestChildAlwaysNoteFitsOneLineAt80(t *testing.T) {
-	line := tui.Strip(theme.Spectrum().RenderWhisper("  " + r4ChildNote))
+	line := tui.Strip(theme.Eclipse().RenderWhisper("  " + r4ChildNote))
 	if w := displayWidth(line); w > 79 {
 		t.Fatalf("提示宽 %d 超出 80 列正文宽度: %q", w, line)
 	}

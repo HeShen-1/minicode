@@ -18,7 +18,7 @@ const (
 	testRed    = "\x1b[31m"
 	testGreen  = "\x1b[32m"
 	testReset  = "\x1b[0m"
-	testAccent = "92;224;255" // Spectrum 的 Accent(SGR 里出现)
+	testAccent = "255;209;102" // Eclipse 的 Accent(SGR 里出现)
 )
 
 // coloredFixture 一条带主题色的工具行 + 一条带 diff 色的长明细:行本身比屏宽长。
@@ -62,7 +62,7 @@ func TestBuildTranscriptRowsKeepsColor(t *testing.T) {
 // #69:带色的长行按显示宽度折成多个物理行,每段开头重放 SGR、结尾复位;
 // 帧的物理高度仍恰好等于屏高。
 func TestColoredLongRowWrapsWithResetPerRow(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	// 32 个 x 的红字:明细可用宽 20-4=16,应折成 2 段。
 	detail := testRed + strings.Repeat("x", 32) + testReset
 	tr, tools, id := coloredFixture(t, detail)
@@ -87,7 +87,7 @@ func TestColoredLongRowWrapsWithResetPerRow(t *testing.T) {
 	}
 
 	st := &transcriptViewState{rows: rows, expanded: map[blockID]bool{}, cursor: -1}
-	out := renderTranscriptView(st, 20, 10, theme.Spectrum(), "")
+	out := renderTranscriptView(st, 20, 10, theme.Eclipse(), "")
 	if n := framePhysicalRows(out, 20); n != 10 {
 		t.Fatalf("帧应恰好 10 行, got %d", n)
 	}
@@ -101,7 +101,7 @@ func TestColoredLongRowWrapsWithResetPerRow(t *testing.T) {
 // #69:搜索按剥色文本匹配;命中高亮在带色行上可见,高亮结束后行自己的颜色
 // 接着回来,不会把这一行的余下部分永久改色。
 func TestSearchHighlightOnColoredRow(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	row := testRed + "needle " + testReset + testGreen + "tail" + testReset
 	hi := highlightMatch(row, "needle", statusTheme)
 	if tui.Strip(hi) != "needle tail" {
@@ -127,7 +127,7 @@ func TestSearchHighlightOnColoredRow(t *testing.T) {
 		t.Fatalf("带色行应能命中, got %v", st.hits)
 	}
 	st.cursor = -1 // 不选中:选中行以反色代替命中色
-	out := renderTranscriptView(st, 80, 8, theme.Spectrum(), "")
+	out := renderTranscriptView(st, 80, 8, theme.Eclipse(), "")
 	lines := strings.Split(out, "\n")
 	var hit string
 	for _, ln := range lines[1:] {
@@ -153,7 +153,7 @@ func TestSearchHighlightOnColoredRow(t *testing.T) {
 
 // #69:n/N 与锚点在带色行上照常:命中跳转循环、查询重设回到第一条。
 func TestSearchNavigationOnColoredRows(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	detail := testRed + "needle one " + testReset + testGreen + strings.Repeat("y", 30) + testReset
 	tr, tools, id := coloredFixture(t, detail)
 	st := &transcriptViewState{expanded: map[blockID]bool{id: true}, cursor: id}
@@ -211,13 +211,13 @@ func TestDumpAndExportContainNoESC(t *testing.T) {
 
 // #69:选中块的第一行仍是反色强调,行内自己的颜色在反色之下保留,行尾复位。
 func TestSelectedColoredRowStaysColored(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	st := &transcriptViewState{
 		rows:     []transcriptRow{{text: testRed + "colored" + testReset, block: 1}},
 		expanded: map[blockID]bool{},
 		cursor:   1,
 	}
-	lines := strings.Split(renderTranscriptView(st, 40, 8, theme.Spectrum(), ""), "\n")
+	lines := strings.Split(renderTranscriptView(st, 40, 8, theme.Eclipse(), ""), "\n")
 	if !strings.HasPrefix(lines[0], "\x1b[7") || !strings.Contains(lines[0], testRed) {
 		t.Fatalf("选中行应反色且保留行色, got %q", lines[0])
 	}
@@ -265,7 +265,7 @@ func scanLinks(s string) (unterminated, open bool) {
 // 高亮范围必须正好是命中本身,命中之后行自己的颜色照常恢复。以前按字素
 // 前进下标,却按 rune 标记命中,高亮会落到命中右边一两个字上。
 func TestSearchHighlightAfterMultiruneClusters(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	accent := styleOpen(lipgloss.NewStyle().Foreground(lipgloss.Color(statusTheme.Colors.Accent)))
 	cases := []struct{ name, prefix string }{
 		{"emoji+VS16", "⚠️ warn"},
@@ -286,7 +286,7 @@ func TestSearchHighlightAfterMultiruneClusters(t *testing.T) {
 			t.Fatalf("%s: 应命中带色行, got %v", c.name, st.hits)
 		}
 		var line string
-		for _, ln := range strings.Split(renderTranscriptView(st, 80, 8, theme.Spectrum(), ""), "\n") {
+		for _, ln := range strings.Split(renderTranscriptView(st, 80, 8, theme.Eclipse(), ""), "\n") {
 			if strings.Contains(ansi.Strip(ln), "tail") {
 				line = ln
 			}
@@ -302,7 +302,7 @@ func TestSearchHighlightAfterMultiruneClusters(t *testing.T) {
 // 截断点落进 OSC 会留下一段没有终界的 OSC——终端把它后面的整帧都当成 OSC
 // 参数吞掉。截断之后链接也不能开着漏给后面的行。
 func TestViewerFrameNarrowKeepsOSCClosed(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	setLinkContext(t.TempDir(), true)
 	defer setLinkContext("", false)
 	line := statusTheme.DecorateToolRow(statusTheme.RenderToolLine("read_file",
@@ -318,7 +318,7 @@ func TestViewerFrameNarrowKeepsOSCClosed(t *testing.T) {
 		st := &transcriptViewState{expanded: map[blockID]bool{}, cursor: -1}
 		rebuildTranscriptView(st, tr, tools, width-2) // 与 runTranscriptViewer 同一口径
 		st.search("read_file")
-		frame := renderTranscriptView(st, width, 10, theme.Spectrum(), "")
+		frame := renderTranscriptView(st, width, 10, theme.Eclipse(), "")
 		var hit string
 		for _, ln := range strings.Split(frame, "\n") {
 			if unterminated, open := scanLinks(ln); unterminated || open {

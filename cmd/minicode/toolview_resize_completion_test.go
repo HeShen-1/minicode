@@ -13,7 +13,7 @@ import (
 )
 
 func TestInlineDiffKeepsScrollbackAnchor(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	var out bytes.Buffer
 	tr := newTranscript(&out, 2, 11)
 	tv := newToolView(tr, nil, t.TempDir())
@@ -42,7 +42,7 @@ func TestInlineDiffKeepsScrollbackAnchor(t *testing.T) {
 }
 
 func TestInlineDiffHistoryFollowsShortScreenTitle(t *testing.T) {
-	th := theme.Spectrum()
+	th := theme.Eclipse()
 	withTheme(t, th)
 	tty := statusTTY
 	statusTTY = true

@@ -27,7 +27,7 @@ func TestCaptureSnapshots(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"plain", "phosphor", "paperwhite", "spectrum"} {
+	for _, name := range []string{"plain", "eclipse"} {
 		th, ok := theme.Builtin(name)
 		if !ok {
 			t.Fatalf("no theme %q", name)

@@ -54,7 +54,7 @@ func TestTailReceiptFollowsToolStart(t *testing.T) {
 
 func TestResetDiscardsStartingAndRunningObservers(t *testing.T) {
 	for _, started := range []bool{false, true} {
-		withTheme(t, theme.Spectrum())
+		withTheme(t, theme.Eclipse())
 		tr := newTranscript(io.Discard, 1, 8)
 		tv := newToolView(tr, nil, t.TempDir())
 		tv.commandTailLines = 4

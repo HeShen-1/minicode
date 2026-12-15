@@ -132,7 +132,7 @@ func invariants(t *testing.T, w int, cfg Config, lines []string) {
 			t.Fatalf("line %d 显示宽度 = %d, want %d: %q", i, dw, W, ansi.Strip(lines[i]))
 		}
 	}
-	if W-2 < twoColInner {
+	if W < 72 {
 		for i := range 4 {
 			for _, s := range []string{"上次", "MCP", "v0"} {
 				if strings.Contains(ansi.Strip(lines[i]), s) {
@@ -162,8 +162,8 @@ func invariants(t *testing.T, w int, cfg Config, lines []string) {
 // 矩阵:宽度 × 事实 × 开关 × 主题,每例过全部不变量。
 func TestRenderInvariants(t *testing.T) {
 	vs := variants()
-	for _, th := range []theme.Theme{theme.Spectrum(), theme.Plain()} {
-		for _, w := range []int{160, 80, 62, 61, 40, 20, 3, 2, 1} {
+	for _, th := range []theme.Theme{theme.Eclipse(), theme.Plain()} {
+		for _, w := range []int{160, 80, 72, 71, 50, 49, 40, 20, 3, 2, 1} {
 			for _, f := range vs {
 				for _, hk := range []struct {
 					show bool
@@ -190,14 +190,14 @@ func stripped(w int, cfg Config, f Facts) []string {
 }
 
 func TestRenderCells(t *testing.T) {
-	cfg := Config{Theme: theme.Spectrum(), ShowKeyHints: true, HelpKey: "?"}
+	cfg := Config{Theme: theme.Eclipse(), ShowKeyHints: true, HelpKey: "?"}
 	t.Run("80 wide full", func(t *testing.T) {
 		got := stripped(80, cfg, fullFact())
 		want := []string{
-			"╭" + strings.Repeat("─", 39) + "┬" + strings.Repeat("─", 38) + "╮",
-			"│ ⎇ main +2 ~1" + strings.Repeat(" ", 26) + "│ 上次 · 修复后台收口 · 3h" + strings.Repeat(" ", 13) + "│",
-			"│ AGENTS.md 已载" + strings.Repeat(" ", 24) + "│ MCP 2 · v0.2.0" + strings.Repeat(" ", 23) + "│",
-			"╰" + strings.Repeat("─", 39) + "┴" + strings.Repeat("─", 38) + "╯",
+			" ▄█▛▀▘    ╭" + strings.Repeat("─", 34) + "┬" + strings.Repeat("─", 33) + "╮",
+			"▐█  ▟█▙   │ ⎇ main +2 ~1" + strings.Repeat(" ", 21) + "│ 上次 · 修复后台收口 · 3h" + strings.Repeat(" ", 8) + "│",
+			"▐█  ▜█▛   │ AGENTS.md 已载" + strings.Repeat(" ", 19) + "│ MCP 2 · v0.2.0" + strings.Repeat(" ", 18) + "│",
+			" ▀█▙▄▖    ╰" + strings.Repeat("─", 34) + "┴" + strings.Repeat("─", 33) + "╯",
 			"  ? 键位面板  /resume 续上次",
 		}
 		for i := range want {
@@ -213,37 +213,37 @@ func TestRenderCells(t *testing.T) {
 			}
 		}
 	})
-	t.Run("62 two columns", func(t *testing.T) {
-		got := stripped(62, cfg, fullFact())
-		if !strings.HasPrefix(got[0], "╭"+strings.Repeat("─", 30)+"┬") {
+	t.Run("72 two columns", func(t *testing.T) {
+		got := stripped(72, cfg, fullFact())
+		if !strings.HasPrefix(got[0], " ▄█▛▀▘    ╭"+strings.Repeat("─", 30)+"┬") {
 			t.Fatalf("内宽 60 分两栏: %q", got[0])
 		}
-		if !strings.HasPrefix(got[1], "│ ⎇ main +2 ~1") || !strings.Contains(got[1], "│ 上次 · 修复后台收口 · 3h") {
+		if !strings.HasPrefix(got[1], "▐█  ▟█▙   │ ⎇ main +2 ~1") || !strings.Contains(got[1], "│ 上次 · 修复后台收口 · 3h") {
 			t.Fatalf("row 2: %q", got[1])
 		}
 	})
-	t.Run("61 single column drops right facts", func(t *testing.T) {
-		got := stripped(61, cfg, fullFact())
+	t.Run("71 single column drops right facts", func(t *testing.T) {
+		got := stripped(71, cfg, fullFact())
 		if strings.Contains(got[0], "┬") {
 			t.Fatalf("内宽 59 不该分栏: %q", got[0])
 		}
-		if !strings.HasPrefix(got[1], "│ ⎇ main +2 ~1") || !strings.HasPrefix(got[2], "│ AGENTS.md 已载") {
+		if !strings.HasPrefix(got[1], "▐█  ▟█▙   │ ⎇ main +2 ~1") || !strings.HasPrefix(got[2], "▐█  ▜█▛   │ AGENTS.md 已载") {
 			t.Fatalf("左栏事实必须保留: %q / %q", got[1], got[2])
 		}
 	})
 	t.Run("missing facts leave blank cells", func(t *testing.T) {
 		f := fullFact()
 		f.Git = Git{Branch: "main"}
-		if r := stripped(80, cfg, f)[1]; !strings.HasPrefix(r, "│ ⎇ main  ") || strings.Contains(r, "+") || strings.Contains(r, "~") {
+		if r := stripped(80, cfg, f)[1]; !strings.HasPrefix(r, "▐█  ▟█▙   │ ⎇ main  ") || strings.Contains(r, "+") || strings.Contains(r, "~") {
 			t.Fatalf("clean 只显示分支名: %q", r)
 		}
 		f.Git = Git{}
-		if r := stripped(80, cfg, f)[1]; !strings.HasPrefix(r, "│"+strings.Repeat(" ", 39)+"│ 上次") {
+		if r := stripped(80, cfg, f)[1]; !strings.HasPrefix(r, "▐█  ▟█▙   │"+strings.Repeat(" ", 34)+"│ 上次") {
 			t.Fatalf("非 git 留空: %q", r)
 		}
 		f = fullFact()
 		f.Version, f.MCPServers = "", 0
-		if r := stripped(80, cfg, f)[2]; !strings.HasSuffix(r, "│"+strings.Repeat(" ", 38)+"│") {
+		if r := stripped(80, cfg, f)[2]; !strings.HasSuffix(r, "│"+strings.Repeat(" ", 33)+"│") {
 			t.Fatalf("MCP 与版本都缺留空: %q", r)
 		}
 		f.MCPServers, f.Version = 1, ""
@@ -256,14 +256,14 @@ func TestRenderCells(t *testing.T) {
 		}
 		f = fullFact()
 		f.Instructions = Instructions{}
-		if r := stripped(80, cfg, f)[2]; !strings.HasPrefix(r, "│"+strings.Repeat(" ", 39)+"│") {
+		if r := stripped(80, cfg, f)[2]; !strings.HasPrefix(r, "▐█  ▜█▛   │"+strings.Repeat(" ", 34)+"│") {
 			t.Fatalf("没指令文件留空: %q", r)
 		}
 	})
 	t.Run("truncated instruction", func(t *testing.T) {
 		f := fullFact()
 		f.Instructions = Instructions{Source: "CLAUDE.md", Truncated: true}
-		if r := stripped(80, cfg, f)[2]; !strings.HasPrefix(r, "│ CLAUDE.md 已载 · 已截断") {
+		if r := stripped(80, cfg, f)[2]; !strings.HasPrefix(r, "▐█  ▜█▛   │ CLAUDE.md 已载 · 已截断") {
 			t.Fatalf("row 3: %q", r)
 		}
 	})
@@ -337,19 +337,8 @@ func TestRenderCells(t *testing.T) {
 			}
 			return strings.TrimRight(strings.TrimSuffix(r[i:], "│"), " ")
 		}
-		// 栏宽与 Render 同一口径:双栏左 = inner/2、右 = inner − 左 − 1;单栏只有左 = inner。
-		leftCol := func(w int) int {
-			if w-2 < twoColInner {
-				return w - 2
-			}
-			return (w - 2) / 2
-		}
-		rightCol := func(w int) int {
-			if w-2 < twoColInner {
-				return 0
-			}
-			return (w - 2) - leftCol(w) - 1
-		}
+		// 测试宽度对应的栏宽（左 / 右），图标与间距已扣除。
+		widths := map[int][2]int{80: {34, 33}, 72: {30, 29}, 62: {50, 0}, 40: {38, 0}}
 		// 紧凑:… 占 1 格,边界上至多再让出 1 格给放不下的宽 grapheme;再多就是把状态当宽度了。
 		// 注:截点落进分隔点/运算符(" · " / " +" / " ~")时会因 trimDanglingSep 多让出至多 3 格,
 		// 这类边界用例不走 tight,改走精确字符串断言。
@@ -380,9 +369,9 @@ func TestRenderCells(t *testing.T) {
 		} {
 			f := fullFact()
 			f.Last = s
-			for _, w := range []int{80, 62, 40} {
+			for _, w := range []int{80, 72, 40} {
 				cell := sessionCell(w, f) // 纯 CJK 曾经在这里 panic(把 uniseg 的状态当宽度)
-				tight(name, w, rightCol(w), cell)
+				tight(name, w, widths[w][1], cell)
 				if name == "emoji" && strings.Contains(cell, "👨‍") {
 					t.Fatalf("%s @%d: 劈开了 ZWJ 家庭 emoji: %q", name, w, cell)
 				}
@@ -399,9 +388,9 @@ func TestRenderCells(t *testing.T) {
 			lines := Render(w, cfg, f)
 			invariants(t, w, cfg, lines)
 			r := ansi.Strip(lines[1])
-			i := len("│ ")
+			i := strings.Index(r, "│ ") + len("│ ")
 			left := strings.TrimRight(r[i:i+strings.Index(r[i:], "│")], " ")
-			tight("cjk-branch", w, leftCol(w), left)
+			tight("cjk-branch", w, widths[w][0], left)
 			if !strings.HasPrefix(left, "⎇ 功能分支功能分支") || !utf8.ValidString(left) {
 				t.Fatalf("CJK 分支 @%d: %q", w, left)
 			}
@@ -416,7 +405,7 @@ func sgr(colour string) string {
 }
 
 func TestRenderColours(t *testing.T) {
-	th := theme.Spectrum()
+	th := theme.Eclipse()
 	cfg := Config{Theme: th, ShowKeyHints: true, HelpKey: "?"}
 	f := fullFact()
 	f.Instructions = Instructions{Source: "AGENTS.md", Truncated: true}
@@ -440,7 +429,7 @@ func TestRenderColours(t *testing.T) {
 	if n := strings.Count(rest, "\x00"); n != 3 {
 		t.Fatalf("Warn 段数 = %d, want 3", n)
 	}
-	if !strings.HasPrefix(lines[0], faint+"╭") || !strings.HasPrefix(lines[4], "  "+dim) {
+	if !strings.Contains(lines[0], faint+"╭") || !strings.HasPrefix(lines[4], "  "+dim) {
 		t.Fatalf("边框 Faint / 提示行 Dim: %q / %q", lines[0], lines[4])
 	}
 	if !strings.Contains(lines[1], faint+"⎇") || !strings.Contains(lines[1], fg+" main") {

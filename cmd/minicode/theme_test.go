@@ -39,21 +39,20 @@ func TestPlainChromeUnchanged(t *testing.T) {
 
 // 换主题后:状态行分隔符/颜色变、提示词变、回答前缀变——热切对渲染即时生效。
 func TestThemedChromeRendersThemeTokens(t *testing.T) {
-	withTheme(t, theme.Phosphor())
+	withTheme(t, theme.Eclipse())
 	line := renderStatusLine(statusbar.State{Model: "glm", Profile: "default", Mode: permission.ModeYolo, TokensIn: 7, TokensOut: 8, CtxUsed: 7, Turn: 1, MaxTurns: 20})
-	if plain := ansi.Strip(line); !strings.Contains(plain, "glm │ ctx 7") {
-		t.Fatalf("phosphor 状态行用 │ 分隔, got %q", plain)
+	if plain := ansi.Strip(line); !strings.Contains(plain, "glm · ctx 7") {
+		t.Fatalf("eclipse 状态行用 · 分隔, got %q", plain)
 	}
 	if !strings.Contains(line, "\x1b[38;2;") {
-		t.Fatal("phosphor 状态行必须真彩色")
+		t.Fatal("eclipse 状态行必须真彩色")
 	}
 
-	withTheme(t, theme.Paperwhite())
-	if got := ansi.Strip(theme.Paperwhite().RenderPrompt()); got != "▏ " {
-		t.Fatalf("paperwhite 提示符, got %q", got)
+	if got := ansi.Strip(theme.Eclipse().RenderPrompt()); got != "❯ " {
+		t.Fatalf("eclipse 提示符, got %q", got)
 	}
 	if got := answerPrefix("hello"); got != "\n" {
-		t.Fatalf("paperwhite 回答前缀为空(正文直接开始), got %q", got)
+		t.Fatalf("eclipse 回答前缀为空(正文直接开始), got %q", got)
 	}
 	if got := answerPrefix("hello\n"); got != "" {
 		t.Fatalf("多行粘贴同样为空, got %q", got)
@@ -65,7 +64,7 @@ func TestRunSlashThemeListAndSwitch(t *testing.T) {
 	withTheme(t, theme.Plain())
 	var buf bytes.Buffer
 	captureStatusLine(t, &buf)
-	themes := map[string]theme.Theme{"plain": theme.Plain(), "phosphor": theme.Phosphor()}
+	themes := map[string]theme.Theme{"plain": theme.Plain(), "eclipse": theme.Eclipse()}
 	st := &slashState{
 		status: &statusbar.State{Mode: permission.ModeDefault},
 		themes: themes,
@@ -76,30 +75,38 @@ func TestRunSlashThemeListAndSwitch(t *testing.T) {
 		t.Fatal("/theme 必须本地消化")
 	}
 	out := buf.String()
-	if !strings.Contains(out, "当前主题:plain") || !strings.Contains(out, "phosphor") {
+	if !strings.Contains(out, "当前主题:plain") || !strings.Contains(out, "eclipse") {
 		t.Fatalf("清单必须含当前主题与全部可用主题, got %q", out)
 	}
 
 	buf.Reset()
-	if !runSlash("/theme phosphor", st) {
+	if !runSlash("/theme eclipse", st) {
 		t.Fatal("/theme <名> 必须本地消化")
 	}
-	if !strings.Contains(buf.String(), "已切换主题:phosphor") {
+	if !strings.Contains(buf.String(), "已切换主题:eclipse") {
 		t.Fatalf("热切成功文案, got %q", buf.String())
 	}
-	if statusTheme.Name != "phosphor" {
+	if statusTheme.Name != "eclipse" {
 		t.Fatalf("热切必须替换包级主题, got %s", statusTheme.Name)
 	}
 
+	for _, name := range []string{"nope", "spectrum", "paperwhite", "phosphor"} {
+		buf.Reset()
+		if !runSlash("/theme "+name, st) {
+			t.Fatalf("未知主题 %q 未消化", name)
+		}
+		if got := buf.String(); got != "未知主题 "+name+"。可用主题: eclipse, plain。\n" {
+			t.Errorf("未知主题报错: %q", got)
+		}
+		if statusTheme.Name != "eclipse" {
+			t.Fatal("失败的热切不得改变当前主题")
+		}
+	}
+	SetStatusTheme(theme.Plain())
+	st.src = &lineSource{}
 	buf.Reset()
-	if !runSlash("/theme nope", st) {
-		t.Fatal("未知主题同样本地消化")
-	}
-	if !strings.Contains(buf.String(), "未知主题 nope") {
-		t.Fatalf("未知主题报错, got %q", buf.String())
-	}
-	if statusTheme.Name != "phosphor" {
-		t.Fatal("失败的热切不得改变当前主题")
+	if !runSlash("/theme eclipse", st) || statusTheme.Name != "plain" {
+		t.Fatal("管道内不能切换渲染主题")
 	}
 }
 
@@ -123,7 +130,7 @@ func TestReplChromeToolAndTurnLines(t *testing.T) {
 // 富主题的逐模型轮次统计必须静默:本问结束由 repl 统一落收据,
 // 滚动区里不再每几行插一条 token 账。
 func TestReplChromeTurnStatsQuietInRich(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	var buf bytes.Buffer
 	tr := newTranscript(&buf, 2, 21)
 	c := replChrome{w: &buf, tool: newToolView(tr, func() int { return 80 }, t.TempDir())}

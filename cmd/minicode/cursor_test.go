@@ -54,7 +54,7 @@ func TestClosePermissionShowsCursorWithoutAlt(t *testing.T) {
 	b := newInputBox(&out, func() int { return 80 })
 	b.alt = &altLayout{height: 30, width: 80}
 	b.trans = newTranscript(&out, b.alt.regionTop(), b.alt.regionBottom())
-	b.th = theme.Spectrum()
+	b.th = theme.Eclipse()
 	b.active = true
 	if !b.OpenPermission(permission.Request{Tool: "edit_file", RelPath: "a.go"}, "需确认") {
 		t.Fatal("模态应能打开")

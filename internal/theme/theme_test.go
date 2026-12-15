@@ -1,6 +1,7 @@
 package theme
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,25 +42,30 @@ func TestPlainRendersHistoricalOutputByteForByte(t *testing.T) {
 // 非 plain 的思考行要有品牌字形与可读文案;plain 的 SGR2 历史形态由上一个
 // 测试锁死,这里只校验富主题分叉。
 func TestRenderThinkingBrandedForRichThemes(t *testing.T) {
-	for _, name := range []string{"spectrum", "phosphor", "paperwhite"} {
-		th, _ := Builtin(name)
-		got := ansi.Strip(th.RenderThinking())
-		if !strings.Contains(got, "思考中…") || strings.Contains(got, "(thinking…)") {
-			t.Fatalf("%s 思考行应品牌化, got %q", name, got)
-		}
+	got := ansi.Strip(Eclipse().RenderThinking())
+	if !strings.Contains(got, "思考中…") || strings.Contains(got, "(thinking…)") {
+		t.Fatalf("eclipse 思考行应品牌化, got %q", got)
 	}
 }
 
 // 纸白回合脚注是「细线 + 次行」,不是字面量 \n;模板里的转义必须是真换行。
-func TestPaperwhiteTurnLineIsTwoRows(t *testing.T) {
-	got := ansi.Strip(Paperwhite().RenderTurnLine(1, 20, 1244, 356))
+func TestCustomTurnLineIsTwoRows(t *testing.T) {
+	got := ansi.Strip(Eclipse().Overlay(Theme{TurnLine: "  ─ {turn}/{max}\n  ¹ in {in} · out {out}"}).RenderTurnLine(1, 20, 1244, 356))
 	if strings.Contains(got, `\n`) || !strings.Contains(got, "\n  ¹ in 1244 · out 356") {
-		t.Fatalf("纸白回合行应为两行脚注, got %q", got)
+		t.Fatalf("自定义回合行应为两行脚注, got %q", got)
 	}
 }
 
 // 内置主题必须全部通过校验(构造即正确)。
 func TestBuiltinsValidate(t *testing.T) {
+	if got := BuiltinNames(); !slices.Equal(got, []string{"eclipse", "plain"}) {
+		t.Fatalf("内置清单为 %v", got)
+	}
+	for _, name := range []string{"phosphor", "paperwhite", "spectrum"} {
+		if _, ok := Builtin(name); ok {
+			t.Errorf("旧主题 %q 仍然可用", name)
+		}
+	}
 	for _, n := range BuiltinNames() {
 		th, ok := Builtin(n)
 		if !ok {
@@ -76,7 +82,7 @@ func TestBuiltinsValidate(t *testing.T) {
 
 // Overlay:非零字段覆盖,零字段继承基座;显式标签色会关掉 faint 兼容位。
 func TestOverlayOverridesOnlySetFields(t *testing.T) {
-	base := Spectrum()
+	base := Eclipse()
 	got := base.Overlay(Theme{Name: "mine", Prompt: "» ", Colors: Colors{Accent: "#FF0000"}})
 	if got.Prompt != "» " {
 		t.Fatalf("覆盖 prompt: got %q", got.Prompt)
@@ -123,7 +129,7 @@ func TestValidateNamesTheBadToken(t *testing.T) {
 
 // Gradient:合法色标逐 rune 上色;非法/不足时降级为 Accent 纯色,绝不崩。
 func TestGradientColorsEveryRuneAndDegrades(t *testing.T) {
-	sp := Spectrum()
+	sp := Eclipse()
 	g := sp.Gradient("minicode")
 	if !strings.Contains(g, "\x1b[38;2;") {
 		t.Fatalf("wordmark 必须逐 rune 24-bit 上色, got %q", g)
@@ -138,22 +144,27 @@ func TestGradientColorsEveryRuneAndDegrades(t *testing.T) {
 	}
 }
 
-// 三款个性主题的签名元素各就各位(防未来改动悄悄磨平个性)。
-func TestThemeSignatures(t *testing.T) {
-	if p := Phosphor(); p.Banner != "boot" || p.StatusSep != " │ " || !strings.Contains(p.ToolLine, "│ TOOL │") {
-		t.Fatal("phosphor: boot 横幅 / │ 分隔 / TOOL 标签是签名")
+// #108：交互默认主题的字形、色板和字标渐变由规格锁定。
+func TestEclipseSignature(t *testing.T) {
+	th := Eclipse()
+	if th.Light || th.Banner != "card" || th.Prompt != "❯ " || th.PromptGlyph != "❯ " || th.Answer != "" {
+		t.Fatalf("eclipse 欢迎卡和提示符: %+v", th)
 	}
-	if pw := Paperwhite(); !pw.Light || pw.Answer != "" || pw.Banner != "card" {
-		t.Fatal("paperwhite: light / 空回答前缀 / card 欢迎卡横幅是签名(#93)")
+	want := Colors{
+		Fg: "#E2EAF4", Dim: "#8A99AE", Faint: "#526278", Accent: "#FFD166",
+		Ok: "#7CE0C3", Warn: "#F5A631", Err: "#F26B7A",
 	}
-	if s := Spectrum(); s.Banner != "card" || len(s.BannerGradient) < 2 || s.Prompt != "❯ " {
-		t.Fatal("spectrum: card 欢迎卡横幅 / 渐变色标 / ❯ 提示符是签名(#93)")
+	if th.Colors != want {
+		t.Errorf("色板 = %+v, want %+v", th.Colors, want)
+	}
+	if !slices.Equal(th.BannerGradient, []string{"#F5F9FF", "#C4D3E6", "#FFD166"}) {
+		t.Errorf("字标渐变 = %v", th.BannerGradient)
 	}
 }
 
 // card 进 banner 合法值枚举(#93):覆盖层上可用;字标仍可选。
 func TestBannerCardAccepted(t *testing.T) {
-	for _, base := range []Theme{Plain(), Phosphor(), Paperwhite(), Spectrum()} {
+	for _, base := range []Theme{Plain(), Eclipse()} {
 		if err := base.Overlay(Theme{Banner: "card"}).Validate(); err != nil {
 			t.Fatalf("%s + banner=card 必须合法: %v", base.Name, err)
 		}
@@ -198,7 +209,7 @@ func TestLineBannerMascotOnlyOnTTY(t *testing.T) {
 
 // 非 plain 主题把 "map[command:…] → \"[exit 0]\\n…\"" 压成可读的 bash/命令/exit 0。
 func TestPrettyToolLine(t *testing.T) {
-	sp := Spectrum()
+	sp := Eclipse()
 	line := ansi.Strip(sp.RenderToolLine("run_command",
 		map[string]any{"command": "git log --oneline"}, "[exit 0]\ncommit abc", false, 14*time.Millisecond))
 	if !strings.Contains(line, "bash") || !strings.Contains(line, "git log --oneline") ||
@@ -224,8 +235,7 @@ func TestPrettyToolLine(t *testing.T) {
 }
 
 // 没有耗时(duration <= 0,#85):{duration} 为空时模板尾部的分隔符必须一起收掉。
-// 之前带样式的空耗时让行尾只剩一对 SGR,phosphor 留下尾空格、paperwhite /
-// spectrum 留下 " · ",流式改写的运行行(#48)就以悬空分隔符结尾。
+// 流式改写的运行行(#48)不能以悬空分隔符结尾。
 func TestToolLineZeroDurationDropsSeparator(t *testing.T) {
 	in := map[string]any{"command": "cat a.go"}
 	cases := []struct {
@@ -236,9 +246,7 @@ func TestToolLineZeroDurationDropsSeparator(t *testing.T) {
 		tail  string // 原始行尾
 	}{
 		{"plain", Plain(), `  [tool] run_command(map[command:cat a.go]) → "see b.go"`, "", `"see b.go"`},
-		{"phosphor", Phosphor(), "│ TOOL │ ·· bash(cat a.go) → see b.go", "··", "see b.go\x1b[m"},
-		{"paperwhite", Paperwhite(), "  … bash(cat a.go) → see b.go", "…", "see b.go\x1b[m"},
-		{"spectrum", Spectrum(), "  ◐ bash(cat a.go) → see b.go", "◐", "see b.go\x1b[m"},
+		{"eclipse", Eclipse(), "  ◐ bash(cat a.go) → see b.go", "◐", "see b.go\x1b[m"},
 	}
 	for _, c := range cases {
 		raw := c.th.RenderToolLine("run_command", in, "see b.go", false, 0)
@@ -254,7 +262,7 @@ func TestToolLineZeroDurationDropsSeparator(t *testing.T) {
 		}
 	}
 	// 1ns 是宿主 toolView.FinishBackground 在耗时 <= 0 时用的下限(#86):必须仍渲染出耗时与完成字形。
-	sp := Spectrum()
+	sp := Eclipse()
 	if got := ansi.Strip(sp.RenderToolLine("run_command", in, "see b.go", false, time.Nanosecond)); !strings.HasSuffix(got, "see b.go · <1ms") || !strings.Contains(got, sp.ToolGlyphOk) {
 		t.Errorf("duration=1ns 应渲染 <1ms 与完成字形, got %q", got)
 	}
@@ -262,7 +270,7 @@ func TestToolLineZeroDurationDropsSeparator(t *testing.T) {
 
 // v2 工具行:状态字形与耗时只对含占位符的主题生效(plain 契约见上)。
 func TestToolLineStatusAndDuration(t *testing.T) {
-	sp := Spectrum()
+	sp := Eclipse()
 	ok := sp.RenderToolLine("grep", map[string]any{}, "12 files", false, 200*time.Millisecond)
 	if stripped := ansi.Strip(ok); !strings.Contains(stripped, sp.ToolGlyphOk) || !strings.Contains(stripped, "200ms") {
 		t.Fatalf("成功态应有 %q 与 200ms, got %q", sp.ToolGlyphOk, stripped)
@@ -275,8 +283,8 @@ func TestToolLineStatusAndDuration(t *testing.T) {
 	if stripped := ansi.Strip(run); !strings.Contains(stripped, sp.ToolGlyphRun) {
 		t.Fatalf("duration=0 应为运行态 %q, got %q", sp.ToolGlyphRun, stripped)
 	}
-	// 成功走 Ok 色(#BDFC77)、失败走 Err 色(#FF8CAC),24bit SGR 值不同。
-	if !strings.Contains(ok, "189;252;119") || !strings.Contains(errLine, "255;140;172") {
+	// 成功走 Ok 色(#7CE0C3)、失败走 Err 色(#F26B7A),24bit SGR 值不同。
+	if !strings.Contains(ok, "124;224;195") || !strings.Contains(errLine, "242;107;122") {
 		t.Fatalf("状态灯着色错误: ok=%q err=%q", ok, errLine)
 	}
 }
@@ -323,7 +331,7 @@ func TestCursorToken(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"█ #zzz", "█ red extra", "#FF0000", "██", "a█"} {
-		th := Spectrum()
+		th := Eclipse()
 		th.Cursor = bad
 		if err := th.Validate(); err == nil || !strings.Contains(err.Error(), "cursor") {
 			t.Errorf("cursor %q 应被点名拒绝, got %v", bad, err)
@@ -356,7 +364,7 @@ func TestChipStyle(t *testing.T) {
 
 // chip_bg 的 Overlay 继承与覆盖(#77):空继承基座,设值覆盖。
 func TestOverlayChipBg(t *testing.T) {
-	base := Spectrum().Overlay(Theme{ChipBg: "#1E1E2E"})
+	base := Eclipse().Overlay(Theme{ChipBg: "#1E1E2E"})
 	if got := base.Overlay(Theme{Name: "kid"}).ChipBg; got != "#1E1E2E" {
 		t.Fatalf("子主题未设 chip_bg 必须继承基座: got %q", got)
 	}
@@ -374,14 +382,14 @@ func TestOverlayChipBg(t *testing.T) {
 // 色名会让实心底静默退化成「无底色、无反色」,必须同样点名拒绝。
 func TestValidateNamesBadChipBg(t *testing.T) {
 	for _, bad := range []string{"nope", "1", "9", "255", "black", "default", "#12", "#GGHHII"} {
-		th := Spectrum().Overlay(Theme{Name: "mine", ChipBg: bad})
+		th := Eclipse().Overlay(Theme{Name: "mine", ChipBg: bad})
 		err := th.Validate()
 		if err == nil || !strings.Contains(err.Error(), `"mine"`) || !strings.Contains(err.Error(), "chip_bg") {
 			t.Errorf("非法 chip_bg %q 必须点名主题与字段, got %v", bad, err)
 		}
 	}
 	for _, good := range []string{"", "#1E1E2E", "#123"} { // 空 = 反色药丸;3 位与 6 位 hex 都能混色
-		if err := (Spectrum().Overlay(Theme{ChipBg: good})).Validate(); err != nil {
+		if err := (Eclipse().Overlay(Theme{ChipBg: good})).Validate(); err != nil {
 			t.Errorf("合法 chip_bg %q 应放行, got %v", good, err)
 		}
 	}

@@ -25,7 +25,7 @@ func inlineWrite(t *testing.T, tv *toolView, path, content string) {
 }
 
 func TestInlineDiffLifecycle(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	width := 80
 	tr := newTranscript(io.Discard, 2, 21)
 	tv := newToolView(tr, func() int { return width }, t.TempDir())
@@ -100,7 +100,7 @@ func TestInlineDiffLifecycle(t *testing.T) {
 }
 
 func TestInlineDiffZeroAndTrust(t *testing.T) {
-	withTheme(t, theme.Phosphor())
+	withTheme(t, theme.Eclipse())
 	tr := newTranscript(io.Discard, 2, 21)
 	tv := newToolView(tr, nil, t.TempDir())
 	tv.setInlineDiffLines(0)
@@ -146,12 +146,11 @@ func TestCaptureInlineDiffSnapshots(t *testing.T) {
 		fixed   bool
 		preview bool
 	}{
-		{"spectrum-80", theme.Spectrum(), 80, true, true},
-		{"spectrum-52", theme.Spectrum(), 52, true, true},
-		{"phosphor-80", theme.Phosphor(), 80, true, true},
-		{"paperwhite-80", theme.Paperwhite(), 80, false, false},
+		{"eclipse-80", theme.Eclipse(), 80, true, true},
+		{"eclipse-52", theme.Eclipse(), 52, true, true},
+		{"unframed-80", theme.Eclipse().Overlay(theme.Theme{InputFrame: "none"}), 80, false, false},
 		{"plain-80", theme.Plain(), 80, true, false},
-		{"spectrum-short", theme.Spectrum(), 80, false, false},
+		{"eclipse-short", theme.Eclipse(), 80, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			withTheme(t, tc.th)

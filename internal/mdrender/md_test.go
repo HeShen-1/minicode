@@ -26,12 +26,12 @@ func TestRenderStructures(t *testing.T) {
 		t.Fatalf("plain 零颜色序列, got %q", out)
 	}
 
-	sp := theme.Spectrum()
+	sp := theme.Eclipse()
 	out = Render("# H1\n\n## H2\n\n`code`", sp)
 	if !strings.Contains(out, "\x1b[1;") { // 加粗属性与颜色合并成单个 SGR
 		t.Fatalf("主题色板下标题加粗, got %q", out)
 	}
-	if !strings.Contains(out, "38;2;92;224;255mH1") { // H1 走 accent(与加粗合并成单个 SGR)
+	if !strings.Contains(out, "38;2;255;209;102mH1") { // H1 走 accent(与加粗合并成单个 SGR)
 		t.Fatalf("H1 用 accent 色, got %q", out)
 	}
 	if !strings.Contains(out, "code") || strings.Contains(out, "`") {
@@ -107,7 +107,7 @@ func TestRenderTableOrderedListTask(t *testing.T) {
 
 // 表格单元格内含行内标记(粗体/行内码)时,对齐按显示宽度算,不被 SGR 序列干扰。
 func TestRenderTableCellInline(t *testing.T) {
-	out := Render("| a | b |\n|---|---|\n| `x` | **y** |", theme.Spectrum())
+	out := Render("| a | b |\n|---|---|\n| `x` | **y** |", theme.Eclipse())
 	lines := strings.Split(out, "\n")
 	if len(lines) != 3 {
 		t.Fatalf("got %q", out)

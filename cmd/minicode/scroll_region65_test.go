@@ -24,7 +24,7 @@ type scrollFixture struct {
 
 func newScrollFixture(t *testing.T) *scrollFixture {
 	t.Helper()
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	f := &scrollFixture{vt: newVT(80, 24), buf: &syncBuf{}}
 	alt := wideBodyLayout(80, 24)
 	f.tr = newTranscript(f.buf, alt.regionTop(), alt.bodyBottom())
@@ -62,7 +62,7 @@ func TestRegionShrinkFirstFrameKeepsLedgerAndBox(t *testing.T) {
 	for i := 0; i < 40; i++ {
 		f.tr.writeLines([]string{fmt.Sprintf("line-%02d", i)})
 	}
-	f.box.DrawPrompt(theme.Spectrum(), "")
+	f.box.DrawPrompt(theme.Eclipse(), "")
 	f.screen()
 	f.box.ShowQueue([]string{"排队一"}, 0)
 	f.screen()
@@ -139,7 +139,7 @@ func TestViewerExitRestoresLedgerBottomWhenDraftGone(t *testing.T) {
 // newScrollRepl 只留 N2 需要的最小夹具：TTY REPL + 满账本 + 队列行。
 func newScrollRepl(t *testing.T, out *syncBuf) (*replScreen, *lineSource) {
 	t.Helper()
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	scr := newScreenProfile(out, colorprofile.TrueColor)
 	src := &lineSource{out: scr.writer(), parser: newInputParser(), restore: func() {}}
 	box := newInputBox(scr.writer(), src.Width)

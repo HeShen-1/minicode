@@ -23,7 +23,7 @@ type uiSpec struct {
 	Hyperlinks      *bool  `toml:"hyperlinks"`           // #46:OSC 8 文件链接;nil/true=开
 	TaskProgress    *bool  `toml:"task_progress"`        // #49:子代理实时进度块;nil/true=开
 	EscEscUndo      *bool  `toml:"esc_esc_undo"`         // #58:空闲空缓冲双 Esc 撤销;nil/true=开
-	ThemeAuto       *bool  `toml:"theme_auto"`           // #56:未显式选主题时 OSC 11 探测亮暗;nil/true=开
+	ThemeAuto       *bool  `toml:"theme_auto"`           // #108：旧配置仍可读取，主题选择已不探测背景。
 	PasteImage      string `toml:"paste_image"`          // 图片粘贴:off|key|auto;空=auto(每次粘贴探一次剪贴板)
 
 	CommandTailLines *int  `toml:"command_tail_lines"`
@@ -117,10 +117,6 @@ func LoadUI() (UISpec, error) {
 	if fc.UI.EscEscUndo != nil {
 		escEscUndo = *fc.UI.EscEscUndo
 	}
-	themeAuto := true
-	if fc.UI.ThemeAuto != nil {
-		themeAuto = *fc.UI.ThemeAuto
-	}
 	pasteImage := strings.TrimSpace(strings.ToLower(fc.UI.PasteImage))
 	if pasteImage == "" {
 		pasteImage = PasteImageAuto
@@ -142,7 +138,6 @@ func LoadUI() (UISpec, error) {
 		Hyperlinks:      hyperlinks,
 		TaskProgress:    taskProgress,
 		EscEscUndo:      escEscUndo,
-		ThemeAuto:       themeAuto,
 		PasteImage:      pasteImage,
 
 		CommandTailLines: commandTailLines,
@@ -165,7 +160,6 @@ type UISpec struct {
 	Hyperlinks      bool
 	TaskProgress    bool
 	EscEscUndo      bool
-	ThemeAuto       bool
 	PasteImage      string // off|key|auto
 
 	CommandTailLines int

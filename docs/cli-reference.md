@@ -10,7 +10,7 @@
 | --- | --- |
 | 启动交互会话 | `minicode` |
 | 从只读探索开始 | `minicode --mode plan` |
-| 指定主题 | `minicode --theme spectrum` |
+| 指定主题 | `minicode --theme eclipse` |
 | 续本项目最近一次会话 | `minicode -c` 或 `minicode --continue` |
 | 列出会话并选择一个恢复 | `minicode sessions`，然后 `minicode --resume <id 或唯一前缀>` |
 | 查看最近 7 天用量 | `minicode stats --days 7`，默认窗口为 30 天 |
@@ -69,7 +69,7 @@ deny_commands = ["git push --force"]
 protect_paths = ["*.env", ".git/**"]
 ```
 
-收到确认时，`y` 允许一次，`a` 请求记住授权，`N` 拒绝。命令授权在 `work` 档会写入项目的允许规则，**该规则只在 `work` 档参与自动放行**；`default` 档保持逐条确认，`a` 只在本会话内记住同一条命令，不写入配置。危险名单中的命令每次单独确认。子任务（`task`）的授权按启动时的 `--mode` 判定，不随 `Shift+Tab` 变化；它的确认框同样按该档位标明范围，并且不提示切档，`default` 档下的「总是允许」只在这一次子任务内生效。全屏模式下，确认框的「总是允许」选项会标明这次授权的范围（仅本会话、写入配置或仅此一次）；命令等待确认、执行中和被拒绝时，工具行分别写「等待确认」「运行中」和拒绝原因，耗时只计实际执行的时间。关闭命令尾盒时，命令完成的工具行会把退出码之后的第一条真实输出拼在状态后面（例如 `exit 0 · hello`），不必展开就能看到实际结果。**这些生命周期字形与真实输出预览只在交互 TTY 的固定布局（非 plain 主题）里出现**；管道 / 非 TTY 即使显式 `--theme spectrum` 或用 TOML 指定主题，也保持原有工具行文本（如 `exit 0 · 10ms`、非零退出仍显示退出码），plain 输出逐字节不变。 [命令判定顺序](../internal/permission/execute.go) · [授权处理](../internal/permission/gate.go)
+收到确认时，`y` 允许一次，`a` 请求记住授权，`N` 拒绝。命令授权在 `work` 档会写入项目的允许规则，**该规则只在 `work` 档参与自动放行**；`default` 档保持逐条确认，`a` 只在本会话内记住同一条命令，不写入配置。危险名单中的命令每次单独确认。子任务（`task`）的授权按启动时的 `--mode` 判定，不随 `Shift+Tab` 变化；它的确认框同样按该档位标明范围，并且不提示切档，`default` 档下的「总是允许」只在这一次子任务内生效。全屏模式下，确认框的「总是允许」选项会标明这次授权的范围（仅本会话、写入配置或仅此一次）；命令等待确认、执行中和被拒绝时，工具行分别写「等待确认」「运行中」和拒绝原因，耗时只计实际执行的时间。关闭命令尾盒时，命令完成的工具行会把退出码之后的第一条真实输出拼在状态后面（例如 `exit 0 · hello`），不必展开就能看到实际结果。**这些生命周期字形与真实输出预览只在交互 TTY 的固定布局（非 plain 主题）里出现**；管道 / 非 TTY 即使显式 `--theme eclipse` 或用 TOML 指定主题，也保持原有工具行文本（如 `exit 0 · 10ms`、非零退出仍显示退出码），plain 输出逐字节不变。 [命令判定顺序](../internal/permission/execute.go) · [授权处理](../internal/permission/gate.go)
 
 内置 `glob`、`grep` 用于搜索，`read_file`、`write_file` 和 `edit_file` 处理工作目录内的文件。`edit_file` 需要先读取目标文件，再按原文做精确替换。`run_command` 运行非交互 Shell 命令，`/tasks` 可查看转入后台的任务；模型侧用 `list_background_tasks` 查状态、`task_output` 读回完整输出。`task` 可委派隔离的子任务并把报告交回主会话，子任务仅使用其可用的工具集，委派深度为一层。
 
@@ -137,7 +137,7 @@ Linux 终端支持逐键编辑。终端高度足够且主题带输入框时，�
 | 引用文件 | 在提问中输入 `@path` 或 `@path#L20-45`，把文件或指定行段附到本次请求 |
 | 让模型看图 | `@shot.png`，或让它 `read_file` 一个图片文件（png / jpg / jpeg / gif / webp / svg）。模型收到的是图片本身，不是文本 |
 
-`[ui]` 控制界面行为。`resize_debounce_ms` 默认 50 毫秒，`0` 使用默认值。`task_progress`、`esc_esc_undo`、`theme_auto` 默认开启。`context_window` 可覆盖底栏用于显示上下文占用的 token 容量，GLM 的内置显示值为 1,000,000。`show_key_hints` 默认开启：带框主题的输入框底边框右端显示四条键位提示（键位面板、切换档位、工具输出、`Shift+拖拽 选字`），键名跟随 `[keys]`，窗口窄时从右往左整条省略；设为 `false` 底边框恢复纯横线。行模式（非固定布局）不显示。
+`[ui]` 控制界面行为。`resize_debounce_ms` 默认 50 毫秒，`0` 使用默认值。`task_progress` 和 `esc_esc_undo` 默认开启。`context_window` 可覆盖底栏用于显示上下文占用的 token 容量，GLM 的内置显示值为 1,000,000。`show_key_hints` 默认开启：带框主题的输入框底边框右端显示四条键位提示（键位面板、切换档位、工具输出、`Shift+拖拽 选字`），键名跟随 `[keys]`，窗口窄时从右往左整条省略；设为 `false` 底边框恢复纯横线。行模式（非固定布局）不显示。
 
 `[ui].command_tail_lines` 设置主会话模型命令的运行尾行数。默认 `4`，允许 `3`–`5`；显式 `0` 同时关闭运行和失败尾盒，恢复首输出摘要。仅 TTY 固定布局（圆角或双线输入框、高度至少 16 行、非 plain）启用。运行中按 `Ctrl+O` 临时折叠或继续查看最新输出。成功后只显示退出码与耗时；非零退出时，尾盒为最近含可见文字的 stderr 诊断优先保留最多 6 行，余位用最近的合并输出补齐，按实际收到的顺序显示。没有 stderr 时显示 stdout。忙时可展开最多 30 行明细，同一批诊断各保留一次。无输出的失败只显示退出状态；中断保留最近收到的最多 6 行。超时转后台先收起，到真实退出后更新原卡。权限等待与拒绝没有尾盒。
 
@@ -171,7 +171,11 @@ tool_view = "alt+o"
 
 ## 主题
 
-`/theme` 列出可用主题，`/theme <名>` 在会话中切换。启动时 `--theme` 优先于 `.minicode.toml` 顶层的 `theme`。未指定时，交互终端默认选择 `spectrum`，自动探测到浅色背景时选 `paperwhite`。`plain` 提供基线外观，`phosphor` 使用磷光 CRT 风格。
+内置主题有弦月夜 `eclipse` 和纯文本基线 `plain`。`/theme` 列出可用主题，`/theme <名>` 在交互会话中切换。启动时 `--theme` 优先于 `.minicode.toml` 顶层的 `theme`。交互终端默认用 `eclipse`，管道和评测使用 `plain`。旧配置键 `[ui].theme_auto` 仍可读取，已退出主题选择流程。
+
+旧主题名 `spectrum`、`paperwhite` 和 `phosphor` 已移除。更新启动参数、`theme` 或 `[themes.<名>].base` 时，可选 `eclipse` 或 `plain`；旧名会触发列出可用主题的错误。
+
+`eclipse` 默认显示欢迎卡。终端至少 50 列时，卡片左侧显示 4×8「弦月抱日」，银月取 `colors.fg`，金日取 `colors.accent`。欢迎区宽度封顶 80 列。设 `[ui].show_key_hints = false` 可隐藏欢迎卡的第 5 行。
 
 在 `[themes.<名>]` 下从内置主题派生，只填写需要修改的字段。
 
@@ -179,7 +183,7 @@ tool_view = "alt+o"
 theme = "mine"
 
 [themes.mine]
-base = "spectrum"
+base = "eclipse"
 prompt = "❯ "
 tool_glyph_ok = "✔"
 tool_glyph_err = "✖"
@@ -194,7 +198,7 @@ cursor = "▮ #FFD166"          # 输入光标(反色覆盖格)的块色;字形�
 accent = "#FF60FF"
 ```
 
-工具行模板支持 `{status}` 和 `{duration}`，`tool_glyph_run` 可更换运行中与等待确认的标记，`tool_glyph_err` 同时用于执行失败和未执行（拒绝）。`input_frame`、`placeholder` 可改输入框，`status_segments` 可调状态行顺序。diff 颜色由 `diff_add`、`diff_del`、`diff_context`、`diff_hunk`、`diff_lineno` 控制，`diff_linenoe` 是行号颜色的兼容拼写。`status_mode_pill` 开启后档位显示为药丸，_spectrum_ 的 model / tokens / turn 徽章同款：默认反色药丸（块为段色、字为终端背景色，块内左右各留一格），按档位着色（work = Ok 绿 / plan = Warn 橙 / yolo = Err 粉红，default 不画药丸），适配背景图；浅色终端由 paperwhite 接管，不画药丸。设置 `chip_bg`（只接受 `#RGB` / `#RRGGBB`）则改为实心底（段色 15% 混入 `chip_bg`），写错会点名主题与 `chip_bg` 报错。`cursor` 定制全屏模式下的输入光标块色（反色覆盖格：光标覆盖在打字点的字符上，`"█"` 或 `"█ #FF60FF"`；缺省自动取主题的 selection/accent 色，plain 用纯反色；字形段仅为兼容旧主题文件保留，不再渲染），全屏模式下所有主题都会显示光标，行模式沿用终端光标。 [主题字段](../internal/config/theme.go) · [TUI 外观规格](../.claude/tui-preview.html)
+工具行模板支持 `{status}` 和 `{duration}`，`tool_glyph_run` 可更换运行中与等待确认的标记，`tool_glyph_err` 同时用于执行失败和未执行（拒绝）。`input_frame`、`placeholder` 可改输入框，`status_segments` 可调状态行顺序。diff 颜色由 `diff_add`、`diff_del`、`diff_context`、`diff_hunk`、`diff_lineno` 控制，`diff_linenoe` 是行号颜色的兼容拼写。`status_mode_pill` 开启后档位显示为药丸，与 `eclipse` 的状态徽章使用同一种反色样式（块为段色、字为终端背景色，块内左右各留一格），按档位着色（work = Ok 绿 / plan = Warn 橙 / yolo = Err 粉红，default 不画药丸）。设置 `chip_bg`（只接受 `#RGB` / `#RRGGBB`）则改为实心底（段色 15% 混入 `chip_bg`），写错会点名主题与 `chip_bg` 报错。`cursor` 定制全屏模式下的输入光标块色（反色覆盖格：光标覆盖在打字点的字符上，`"█"` 或 `"█ #FFD166"`；缺省自动取主题的 selection/accent 色，plain 用纯反色；字形段仅为兼容旧主题文件保留，不再渲染），全屏模式下所有主题都会显示光标，行模式沿用终端光标。 [主题字段](../internal/config/theme.go) · [TUI 外观规格](../.claude/tui-preview.html)
 
 开发主题时，可在修改前后分别设置 `MINICODE_CAPTURE=before`、`MINICODE_CAPTURE=after`，运行 `go test -count=1 -run TestCaptureSnapshots ./cmd/minicode`。两次的 ANSI 样本按阶段和主题名保存在 `test/results/` 下。
 

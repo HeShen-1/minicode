@@ -69,9 +69,9 @@ func TestSearchTranscriptRowsAndHighlight(t *testing.T) {
 		t.Fatalf("中文命中, got %v", got)
 	}
 
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	hi := highlightMatch("say hello now", "hello", statusTheme)
-	if !strings.Contains(hi, "92;224;255") || tui.Strip(hi) != "say hello now" {
+	if !strings.Contains(hi, "255;209;102") || tui.Strip(hi) != "say hello now" {
 		t.Fatalf("命中应 Accent 高亮且文本不变, got %q", hi)
 	}
 }

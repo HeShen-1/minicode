@@ -21,7 +21,7 @@ func TestPickerPreviewBoundToPrefix(t *testing.T) {
 
 // #80:预览行只在有预览时占行;无预览的候选框行数与未设回调时一致。
 func TestRenderBoxRowsPreviewRows(t *testing.T) {
-	th := theme.Spectrum()
+	th := theme.Eclipse()
 	open := pickerState{open: true, sel: 0, items: []string{"a", "b"}}
 	preview := []string{"p1", "p2", "p3"}
 	n := func(p pickerState) int {

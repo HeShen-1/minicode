@@ -21,7 +21,7 @@ func TestLineSourceScannerPath(t *testing.T) {
 	}
 	defer func() { inR.Close(); outR.Close() }()
 
-	src := newLineSource(inR, outW)
+	src := newLineSource(inR, outW, true)
 	if src.restore != nil {
 		t.Fatal("非 TTY 不得进入 cbreak 模式")
 	}
@@ -53,7 +53,7 @@ func TestLineSourceDispatch(t *testing.T) {
 	}
 	defer func() { inR.Close(); inW.Close(); outR.Close(); outW.Close() }()
 
-	src := newLineSource(inR, outW)
+	src := newLineSource(inR, outW, true)
 	lineCh := make(chan string, 1)
 	modeCh := make(chan struct{}, 1)
 	go func() { lineCh <- (<-src.Lines()) }()
@@ -107,7 +107,7 @@ func TestLineSourceModeKeyCoalesce(t *testing.T) {
 	}
 	defer func() { inR.Close(); inW.Close(); outR.Close(); outW.Close() }()
 
-	src := newLineSource(inR, outW)
+	src := newLineSource(inR, outW, true)
 	for i := 0; i < 10; i++ {
 		src.dispatch([]inputEvent{{Kind: evShiftTab}})
 	}
@@ -130,7 +130,7 @@ func TestLineSourceCurrentBuffer(t *testing.T) {
 	}
 	defer func() { inR.Close(); inW.Close(); outR.Close(); outW.Close() }()
 
-	src := newLineSource(inR, outW)
+	src := newLineSource(inR, outW, true)
 	if src.Current() != "" {
 		t.Fatalf("初始缓冲应为空, got %q", src.Current())
 	}

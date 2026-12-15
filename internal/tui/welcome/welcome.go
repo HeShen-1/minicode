@@ -55,22 +55,30 @@ type Facts struct {
 }
 
 const (
-	maxWidth    = 80 // 卡片封顶列数(#93 细化):≥ 81 列的任何改窗都不撕卡片
-	twoColInner = 60 // 内宽 ≥ 60 才分两栏,否则整栏丢右栏(不折行、不增高)
-	ellipsis    = "…"
+	maxWidth     = 80 // 欢迎区封顶列数(#93)
+	twoColInner  = 60 // 内宽 ≥ 60 才分两栏,否则整栏丢右栏(不折行、不增高)
+	iconMinWidth = 50
+	iconWidth    = 8
+	iconGap      = "  "
+	ellipsis     = "…"
 )
 
 // seg 一段着色文本:colour 为空(plain)则不着色。
 type seg struct{ colour, text string }
 
 // Render 渲染欢迎卡:恒 5 行(ShowKeyHints 关时 4 行),宽 = min(w, 80);
-// w ≤ 0 返回 nil。前 4 行每行显示宽度恒等于卡片宽,提示行左对齐不补齐。
+// w ≤ 0 返回 nil。前 4 行铺满宽度,提示行左对齐不补齐。
 func Render(w int, cfg Config, f Facts) []string {
 	if w <= 0 {
 		return nil
 	}
 	W := min(w, maxWidth)
-	inner := max(W-2, 0)
+	cardWidth := W
+	if W >= iconMinWidth {
+		// #108：先给图标留列，再按卡片内宽分栏，避免主体折行。
+		cardWidth -= iconWidth + len(iconGap)
+	}
+	inner := max(cardWidth-2, 0)
 	two := inner >= twoColInner
 	left := inner
 	if two {
@@ -116,10 +124,25 @@ func Render(w int, cfg Config, f Facts) []string {
 		row(instrSegs(c, f), miscSegs(c, f)),
 		styled(c.Faint, border("╰", "┴", "╯", left, right, two)),
 	}
+	if W >= iconMinWidth {
+		for i, icon := range sunMoonIcon(c) {
+			lines[i] = icon + iconGap + lines[i]
+		}
+	}
 	if cfg.ShowKeyHints {
 		lines = append(lines, hintLine(W, cfg, f, c))
 	}
 	return lines
+}
+
+// sunMoonIcon 沿用 docs/assets/icon.md 的四分块字形(#108)。颜色随主题派生。
+func sunMoonIcon(c theme.Colors) [4]string {
+	return [4]string{
+		" " + styled(c.Fg, "▄█▛▀▘") + "  ",
+		styled(c.Fg, "▐█") + "  " + styled(c.Accent, "▟█▙") + " ",
+		styled(c.Fg, "▐█") + "  " + styled(c.Accent, "▜█▛") + " ",
+		" " + styled(c.Fg, "▀█▙▄▖") + "  ",
+	}
 }
 
 // styled 单段着色:颜色令牌为空(plain)或文本为空 → 原样,零 SGR。

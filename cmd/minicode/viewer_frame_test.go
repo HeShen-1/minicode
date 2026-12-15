@@ -62,7 +62,7 @@ var viewerSizes = [][2]int{{80, 24}, {80, 16}, {100, 24}, {100, 40}, {120, 30}, 
 // 80 列终端里折成两行,整帧多出一行,靠终端滚动把首行(正是 [ 键警示)
 // 挤出屏幕;宽度再窄,搜索行也跟着丢。
 func TestRenderTranscriptViewFrameFitsScreen(t *testing.T) {
-	for _, th := range []theme.Theme{theme.Plain(), theme.Spectrum(), theme.Phosphor(), theme.Paperwhite()} {
+	for _, th := range []theme.Theme{theme.Plain(), theme.Eclipse()} {
 		withTheme(t, th)
 		for name, st := range viewerFrameStates(60) {
 			for _, wh := range viewerSizes {
@@ -79,7 +79,7 @@ func TestRenderTranscriptViewFrameFitsScreen(t *testing.T) {
 // 顶部行的取舍:图例折行(80 列)时 [ 键警示行让位,正文行数与图例不折行
 // 时持平;图例一行放得下(100 列)时警示行回来。搜索行任何时候都在。
 func TestRenderTranscriptViewTipYieldsToWrappedLegend(t *testing.T) {
-	for _, th := range []theme.Theme{theme.Plain(), theme.Spectrum()} {
+	for _, th := range []theme.Theme{theme.Plain(), theme.Eclipse()} {
 		withTheme(t, th)
 		st := viewerFrameStates(60)
 		narrow := renderTranscriptView(st["plain"], 80, 24, statusTheme, viewerTip)

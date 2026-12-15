@@ -61,8 +61,8 @@ func TestUsageAndModelsTabsRender(t *testing.T) {
 func TestStatusTabLines(t *testing.T) {
 	info := theme.BannerInfo{Version: "9.9", DirShort: "~/w/x"}
 	s := statusbar.State{GitBranch: "main", TokensIn: 5, TokensOut: 6, Turn: 1, MaxTurns: 20}
-	ls := statusTabLines(info, s, "spectrum")
-	if !anyContains(ls, "minicode v9.9") || !anyContains(ls, "main") || !anyContains(ls, "spectrum") {
+	ls := statusTabLines(info, s, "eclipse")
+	if !anyContains(ls, "minicode v9.9") || !anyContains(ls, "main") || !anyContains(ls, "eclipse") {
 		t.Fatalf("状态页要素, got %v", ls)
 	}
 }
@@ -75,11 +75,11 @@ func TestViewerV2ThemedChrome(t *testing.T) {
 	if !strings.Contains(ansi.Strip(p), "←→ 切换 · ↑↓ 滚动 · q/Esc/⏎ 退出") {
 		t.Fatalf("plain 图例文本应保持原样: %q", ansi.Strip(p))
 	}
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	s := renderViewer(tabs, 0, 0, 60, 8)
-	// 键位色 #5CE0FF = 92;224;255,激活 tab 前景 #5CE0FF 同理。
-	if !strings.Contains(s, "92;224;255") {
-		t.Fatalf("spectrum 图例/激活 tab 应着主题色, got %q", s)
+	// 键位色 #FFD166 = 255;209;102,激活 tab 前景 #FFD166 同理。
+	if !strings.Contains(s, "255;209;102") {
+		t.Fatalf("eclipse 图例/激活 tab 应着主题色, got %q", s)
 	}
 }
 

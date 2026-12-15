@@ -36,7 +36,7 @@ import (
 var statusTTY bool
 
 // statusInBox 框形态主题(#33):状态行钉在输入框下方随框渲染,
-// 独立 printStatus 静默(paperwhite 无框与管道路径保持打印)。
+// 独立 printStatus 静默(无框主题与管道路径保持打印)。
 var statusInBox bool
 
 // identityInHeader 固定布局顶栏已显示目录/模型(#65):底栏状态行跳过这两段,

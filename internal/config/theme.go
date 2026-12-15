@@ -3,10 +3,10 @@
 //
 // 配置形态(.minicode.toml):
 //
-//	theme = "phosphor"            # 选主题:内置名或自定义名;缺省 plain
+//	theme = "eclipse"             # 交互终端选主题:内置名或自定义名
 //
 //	[themes.mine]                 # 自定义主题:非零字段覆盖基座,其余继承
-//	base    = "spectrum"          # 基座(默认 plain);覆盖内置同名时记得写 base
+//	base    = "eclipse"           # 基座(默认 plain);覆盖内置同名时记得写 base
 //	light   = false
 //	prompt  = "❯ "
 //	banner  = "wordmark"       # line | quiet | boot | wordmark | card(欢迎卡 #93)| off
@@ -93,6 +93,12 @@ func themesFromSpec(specs map[string]themeSpec) (map[string]theme.Theme, error) 
 		if strings.TrimSpace(name) == "" {
 			return nil, fmt.Errorf("[themes.\"] 空主题名")
 		}
+		// #108：旧内置名显式报错，避免同名自定义配置继续选中已移除的名称。
+		switch name {
+		case "spectrum", "paperwhite", "phosphor":
+			return nil, fmt.Errorf("[themes.%s] 主题名 %q 已移除(内置主题: %s)",
+				name, name, strings.Join(theme.BuiltinNames(), ", "))
+		}
 		base := spec.Base
 		if base == "" {
 			base = "plain"
@@ -163,24 +169,23 @@ func AvailableThemes() (map[string]theme.Theme, error) {
 	return themesFromSpec(fc.Themes)
 }
 
-// LoadTheme 解析生效主题:优先级 override(--theme 旗标)> toml `theme` 键 > plain。
-// 返回 (生效主题, 全部可用主题):REPL 启动用前者,/theme 清单与热切用后者,
-// 一次装载两条路共用。未知主题名显式报错并列出可用名(错误即下一步指引)。
-func LoadTheme(override string) (theme.Theme, map[string]theme.Theme, error) {
-	themes, err := AvailableThemes()
+// LoadTheme 解析并校验主题选择:--theme > TOML theme > 交互默认 eclipse (#108)。
+// 管道也校验显式主题名，但渲染使用冻结的 plain。第二个返回值供 /theme 使用。
+func LoadTheme(override string, tty bool) (theme.Theme, map[string]theme.Theme, error) {
+	fc, err := loadFile()
+	if err != nil {
+		return theme.Theme{}, nil, err
+	}
+	themes, err := themesFromSpec(fc.Themes)
 	if err != nil {
 		return theme.Theme{}, nil, err
 	}
 	name := override
 	if name == "" {
-		fc, err := loadFile()
-		if err != nil {
-			return theme.Theme{}, nil, err
-		}
 		name = fc.Theme
 	}
 	if name == "" {
-		name = "plain"
+		name = "eclipse"
 	}
 	t, ok := themes[name]
 	if !ok {
@@ -191,14 +196,8 @@ func LoadTheme(override string) (theme.Theme, map[string]theme.Theme, error) {
 		slices.Sort(names)
 		return theme.Theme{}, nil, fmt.Errorf("主题 %q 不存在(可用: %s)", name, strings.Join(names, ", "))
 	}
-	return t, themes, nil
-}
-
-// ThemeKey 返回 toml 的 theme 键(未配置为空):TTY 默认主题判定用(#33)。
-func ThemeKey() string {
-	fc, err := loadFile()
-	if err != nil {
-		return ""
+	if !tty {
+		t = theme.Plain()
 	}
-	return fc.Theme
+	return t, themes, nil
 }

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>minicode TUI · 三个世界</title>
+<title>minicode TUI · 外观规格</title>
 <style>
   :root {
     --bg: #0A0B0E;
@@ -12,7 +12,7 @@
     --ink: #DAE0EA;
     --dim: #8B93A3;
     --line: #22262F;
-    --brand: #6B50FF;
+    --brand: #FFD166;
     color-scheme: dark;
   }
   * { box-sizing: border-box; }
@@ -26,7 +26,7 @@
     padding-right: max(16px, env(safe-area-inset-right, 0px));
     padding-block: 0 56px;
   }
-  ::selection { background: rgba(107,80,255,.38); color: #fff; }
+  ::selection { background: rgba(255,209,102,.3); color: #fff; }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-track { background: var(--bg); }
   ::-webkit-scrollbar-thumb { background: #262B36; border-radius: 6px; border: 2px solid var(--bg); }
@@ -78,18 +78,6 @@
   }
   .chip b { color: var(--ink); font-weight: 600; }
 
-  .axes { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 22px; margin: 4px 0 18px; max-width: 760px; }
-  .axis { display: grid; grid-template-columns: 34px 1fr 34px; align-items: center; gap: 8px; }
-  .axis span { font: 500 11px/1.2 ui-monospace, "JetBrains Mono", Menlo, monospace; color: var(--dim); }
-  .axis span:last-child { text-align: right; }
-  .track { position: relative; height: 2px; background: var(--line); border-radius: 2px; }
-  .track i {
-    position: absolute; top: 50%; left: var(--p);
-    width: 9px; height: 9px; border-radius: 50%;
-    background: var(--brand); box-shadow: 0 0 0 3px rgba(107,80,255,.18);
-    transform: translate(-50%, -50%);
-  }
-
   .termwrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
   .term {
     font: 12.5px/1.68 ui-monospace, "JetBrains Mono", "Cascadia Code", "Fira Code", Menlo, Consolas, "DejaVu Sans Mono", monospace;
@@ -99,194 +87,20 @@
     min-width: 100%;
   }
 
-  /* ============ A · PHOSPHOR ============ */
-  .crt-hold { position: relative; }
-  .crt-frame {
-    border: 4px double #1E5A34;
-    border-radius: 10px;
-    background: #050A06;
-    overflow: hidden;
-    box-shadow: inset 0 0 46px rgba(0,0,0,.5);
+  /* #108：示意底色由预览提供，终端主题只设置前景色。 */
+  .eclipse-screen {
+    background: #121A27;
+    color: #E2EAF4;
   }
-  .crt-title {
-    position: absolute; top: -5px; left: 18px; z-index: 3;
-    background: #0A0F0B;
-    color: #2E9E57;
-    font: 700 11px/1 ui-monospace, "JetBrains Mono", Menlo, monospace;
-    letter-spacing: .16em;
-    padding: 2px 9px;
-  }
-  .crt { position: relative; color: var(--a-fg, #43E87B); min-width: 620px; }
-  .crt::after {
-    content: ""; position: absolute; inset: 0; pointer-events: none;
-    background: repeating-linear-gradient(0deg, rgba(0,0,0,.20) 0 1px, transparent 1px 3px);
-  }
-  .crt .flick { animation: crtflick 7s steps(1) infinite; }
-  @keyframes crtflick {
-    0%, 96.4%, 97.6%, 100% { opacity: 1; }
-    96.8% { opacity: .955; }
-    97.1% { opacity: 1; }
-    97.3% { opacity: .97; }
-  }
-  .a-dim  { color: #2E9E57; }
-  .a-mid  { color: #38B86A; }
-  .a-hi   { color: #B6FFC9; }
-  .a-amb  { color: #FFB000; }
-  .a-red  { color: #FF5555; }
-  .a-glow { text-shadow: 0 0 8px rgba(67,232,123,.5); }
-  .a-glow-amb { color: #FFB000; text-shadow: 0 0 8px rgba(255,176,0,.45); }
-  .a-topbar {
-    display: flex; flex-wrap: wrap; gap: 0;
-    background: #0E2416; border-bottom: 1px solid #143820;
-    color: #2E9E57;
-    font: 600 11px/1 ui-monospace, "JetBrains Mono", Menlo, monospace;
-    margin: -16px -20px 12px;
-    padding: 7px 14px;
-    letter-spacing: .04em;
-    white-space: nowrap;
-  }
-  .a-topbar b { background: #33FF66; color: #04130A; font-weight: 700; padding: 2px 8px; margin: -2px 8px -2px 0; border-radius: 2px; }
-  .a-topbar .a-tb-dim { color: #1D6B3B; }
-  .a-keys {
-    display: flex; gap: 14px; flex-wrap: wrap;
-    background: #2BD46A; color: #04130A;
-    font: 700 11px/1 ui-monospace, "JetBrains Mono", Menlo, monospace;
-    letter-spacing: .08em;
-    margin: 12px -20px -18px;
-    padding: 8px 14px;
-    border-radius: 0 0 5px 5px;
-    white-space: nowrap;
-  }
-  .a-cursor { animation: ablink 1.06s steps(1) infinite; background: #33FF66; color: #050A06; }
-  @keyframes ablink { 0%, 55% { opacity: 1; } 56%, 100% { opacity: 0; } }
-  .a-menu-row { display: block; padding: 1px 8px; white-space: pre; }
-  .a-menu-row.sel { background: #33FF66; color: #04130A; }
-  .a-menu-row.sel .a-dim { color: #0A3A1E; }
+  .eclipse-faint { color: #526278; }
+  .eclipse-dim { color: #8A99AE; }
+  .eclipse-gold { color: #FFD166; }
+  .eclipse-sky { color: #8DD8F8; }
+  .eclipse-ok { color: #7CE0C3; }
+  .eclipse-warn { color: #F5A631; }
+  .eclipse-err { color: #F26B7A; }
 
-  /* ============ B · PAPERWHITE ============ */
-  .paperwrap { overflow-x: auto; border: 1px solid #ECECE5; border-radius: 12px; background: #FAFAF8; }
-  .paper {
-    color: #191917;
-    font: 13px/1.8 ui-monospace, "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
-    padding: 26px 30px 24px;
-    white-space: pre;
-    width: max-content;
-    min-width: 100%;
-    min-width: 520px;
-  }
-  .p-serif {
-    font-family: "Noto Serif CJK SC", "Noto Serif SC", "Source Serif 4", Georgia, "Times New Roman", serif;
-    font-size: 15px;
-  }
-  .p-dim { color: #6E6E66; }
-  .p-faint { color: #77776F; }
-  .p-hair { color: #E3E3DC; }
-  .p-err { color: #B3423A; }
-  .p-caret { color: #191917; animation: pbreathe 2.2s ease-in-out infinite; }
-  @keyframes pbreathe { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
-
-  /* ============ C · SPECTRUM ============ */
-  .neonwrap {
-    overflow-x: auto; border: 1px solid #221A38; border-radius: 12px;
-    background: #0B0714; position: relative;
-  }
-  .neonwrap::before {
-    content: ""; position: absolute; inset: 0; pointer-events: none;
-    background: radial-gradient(120% 60% at 20% 0%, rgba(107,80,255,.16), transparent 60%);
-  }
-  .neon {
-    position: relative;
-    color: #EAE6FF;
-    font: 12.5px/1.7 ui-monospace, "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
-    padding: 20px 22px 18px;
-    white-space: pre;
-    width: max-content;
-    min-width: 100%;
-    min-width: 620px;
-  }
-  .n-dim { color: #8F87B8; }
-  .n-pri { color: #9F8AFF; }
-  .n-sec { color: #FF7CFF; }
-  .n-cy  { color: #5CE0FF; }
-  .n-lime{ color: #BDFC77; }
-  .n-amb { color: #FFC888; }
-  .n-pink{ color: #FF8CAC; }
-  .gradwm {
-    font-weight: 800; letter-spacing: .04em; font-size: 27px; line-height: 1.1;
-    background: linear-gradient(90deg, #6B50FF, #FF60FF, #00E5FF, #B8FF5C, #6B50FF);
-    background-size: 300% 100%;
-    -webkit-background-clip: text; background-clip: text; color: transparent;
-    animation: wmmove 6s linear infinite;
-  }
-  @keyframes wmmove { from { background-position: 0% 0; } to { background-position: 300% 0; } }
-  .meter { display: inline-block; vertical-align: -2px; width: 120px; height: 5px; border-radius: 4px; background: rgba(255,255,255,.08); overflow: hidden; }
-  .meter i {
-    display: block; height: 100%; width: 42%; border-radius: 4px;
-    background: linear-gradient(90deg, #6B50FF, #FF60FF, #00E5FF, #B8FF5C);
-    background-size: 220% 100%;
-    animation: metersheen 2.8s ease-in-out infinite;
-  }
-  @keyframes metersheen { 0%, 100% { background-position: 0% 0; } 50% { background-position: 100% 0; } }
-  .chip2 { border: 1px solid currentColor; border-radius: 6px; padding: 1px 7px; font-weight: 600; }
-  .shimmer {
-    background: linear-gradient(90deg, transparent 20%, rgba(0,229,255,.22) 50%, transparent 80%);
-    background-size: 200% 100%;
-    animation: sweep 1.8s linear infinite;
-    border-radius: 4px;
-  }
-  @keyframes sweep { from { background-position: 120% 0; } to { background-position: -80% 0; } }
-  .eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; vertical-align: -1px; }
-  .eq i {
-    width: 3px; border-radius: 1px; transform-origin: bottom;
-    animation: eqb .9s ease-in-out infinite;
-  }
-  .eq i:nth-child(1) { height: 7px;  background: #FF60FF; animation-delay: 0s; }
-  .eq i:nth-child(2) { height: 11px; background: #00E5FF; animation-delay: .12s; }
-  .eq i:nth-child(3) { height: 5px;  background: #B8FF5C; animation-delay: .24s; }
-  .eq i:nth-child(4) { height: 10px; background: #6B50FF; animation-delay: .36s; }
-  .eq i:nth-child(5) { height: 6px;  background: #FFB86C; animation-delay: .48s; }
-  @keyframes eqb { 0%, 100% { transform: scaleY(.35); } 50% { transform: scaleY(1); } }
-  .n-input {
-    display: inline-block; border: 1px solid #2A2140; border-radius: 10px;
-    padding: 7px 12px; min-width: 380px;
-    animation: glowcycle 8s linear infinite;
-  }
-  @keyframes glowcycle {
-    0%, 100% { box-shadow: 0 0 12px rgba(107,80,255,.28); border-color: #6B50FF; }
-    33%      { box-shadow: 0 0 12px rgba(255,96,255,.26); border-color: #B14EFF; }
-    66%      { box-shadow: 0 0 12px rgba(0,229,255,.24);  border-color: #1FB9D8; }
-  }
-  .ph-cycle { position: relative; display: inline-block; min-width: 21ch; vertical-align: bottom; }
-  .ph-cycle span { position: absolute; left: 0; top: 0; opacity: 0; animation: phc 9s infinite; }
-  .ph-cycle span:nth-child(1) { animation-delay: 0s; }
-  .ph-cycle span:nth-child(2) { animation-delay: 3s; }
-  .ph-cycle span:nth-child(3) { animation-delay: 6s; }
-  @keyframes phc { 0% { opacity: 0; } 5%, 28% { opacity: 1; } 33%, 100% { opacity: 0; } }
-  .sparkle { display: inline-block; color: #B8FF5C; animation: pop 2.6s ease-in-out infinite; }
-  @keyframes pop { 0%, 100% { transform: scale(.85); opacity: .75; } 18% { transform: scale(1.25); opacity: 1; } 30% { transform: scale(1); } }
-  .n-status { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; white-space: nowrap; }
-  .n-status b {
-    font: 600 11px/1 ui-monospace, "JetBrains Mono", Menlo, monospace;
-    padding: 5px 9px; border-radius: 7px; font-weight: 600;
-  }
-  /* 状态栏徽章 = 反色药丸(#76):块 = 段色,字 = 终端模拟的背景色,块内左右各 1 格空白
-     (padding 对应);内边距与反色仅 TTY,非 TTY 逐字节不变。chip_bg 设 hex = 实心底
-     (段色 15% 混入该色),留空 = 反色药丸;四个内置主题都不设。概览页标签 .chip 不动。
-     ctx 段不是徽章(实现的 StatusChips 只有 mode / model / tokens / turn):不做块,
-     文字走状态栏普通值色,只有矩形进度条按档位上色。 */
-  .n-status b { color: #0B0714; }
-  /* 档位药丸按档位着色(#79):work = Ok #BDFC77 / plan = Warn #FFC888 / yolo = Err #FF8CAC;
-     default 档不画药丸。 */
-  .st-code { background: #BDFC77; }
-  .st-model{ background: #6FE3FF; }
-  .st-q    { background: #FFD3A6; }
-  .st-ctxtext { font: 600 11px/1 ui-monospace, "JetBrains Mono", Menlo, monospace; padding: 5px 0; color: #8F87B8; }
-  /* ctx 矩形进度条(2026-11-23):0–40% 绿 / 41–60% 黄 / 61–100% 红;色仅 TTY */
-  .st-ctxbar-ok   { color: #B8FF5C; }
-  .st-ctxbar-warn { color: #FFC888; }
-  .st-ctxbar-err  { color: #FF6B6B; }
-
-  /* second-state panels + notes */
+  /* 注释栏 */
   .after { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 18px; margin-top: 16px; }
   @media (max-width: 900px) { .after { grid-template-columns: 1fr; } }
   .state-label {
@@ -315,9 +129,6 @@
   .swatches { display: flex; flex-wrap: wrap; gap: 6px 10px; }
   .sw { display: inline-flex; align-items: center; gap: 5px; font: 500 11px/1 ui-monospace, "JetBrains Mono", Menlo, monospace; color: var(--dim); }
   .sw i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; border: 1px solid rgba(255,255,255,.14); }
-  .motion-row { display: flex; justify-content: space-between; gap: 10px; font: 500 11px/1.7 ui-monospace, "JetBrains Mono", Menlo, monospace; color: var(--dim); }
-  .motion-row b { color: var(--ink); font-weight: 600; }
-
   section.vs { padding-block: 52px 0; }
   h2.vs-h { font: 700 25px/1.2 system-ui, sans-serif; margin: 0 0 14px; }
   .matrix { overflow-x: auto; }
@@ -326,18 +137,9 @@
   th { font: 600 12px/1 ui-monospace, "JetBrains Mono", Menlo, monospace; color: var(--dim); letter-spacing: .06em; }
   td:first-child { color: var(--dim); white-space: nowrap; }
   td b { color: var(--ink); }
-  .verdict {
-    margin-top: 22px;
-    border: 1px solid color-mix(in srgb, var(--brand) 45%, transparent);
-    border-radius: 12px; padding: 18px 20px; background: var(--panel);
-  }
-  .verdict p { margin: 0; color: var(--ink); }
-  .verdict p + p { color: var(--dim); margin-top: 7px; }
-  .verdict p + p b { color: var(--ink); }
-
   footer.colophon { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--dim); font-size: 12.5px; }
 
-  /* #106：沿用光谱主题的工具前景色、状态字形与树轨。 */
+  /* #106：工具前景色、状态字形与树轨随当前主题。 */
   #exploration-group { max-width: 780px; margin-top: 52px; padding-top: 0; }
   #exploration-group, #exploration-group [id] { scroll-margin-top: 64px; }
   #exploration-group .tagline a { white-space: nowrap; }
@@ -345,10 +147,10 @@
   #exploration-group .state-label { line-height: 1.5; text-transform: none; }
   #exploration-group .exploration-sub { margin: 26px 0 0; font-size: 17px; }
   .exploration-screen {
-    --exploration-dim: #8A94A8;
-    color: #DDE4F2;
-    background: #0B0714;
-    border-color: #221A38;
+    --exploration-dim: #8A99AE;
+    color: #E2EAF4;
+    background: #121A27;
+    border-color: #22262F;
   }
   .exploration-screen .term {
     width: auto;
@@ -358,8 +160,8 @@
     overflow-wrap: anywhere;
   }
   .exploration-dim { color: var(--exploration-dim); }
-  .exploration-grep { color: #00E5FF; }
-  .exploration-read { color: #FF60FF; }
+  .exploration-grep { color: #8DD8F8; }
+  .exploration-read { color: #8DD8F8; }
   .exploration-narrow { width: fit-content; max-width: 100%; }
   .exploration-viewer .term { white-space: normal; }
   .exploration-viewer details > summary {
@@ -387,318 +189,72 @@
     #exploration-group, #exploration-group [id] { scroll-margin-top: 195px; }
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation: none !important; }
-    .ph-cycle span:nth-child(1) { opacity: 1; position: static; }
-    .ph-cycle span:nth-child(2), .ph-cycle span:nth-child(3) { display: none; }
-  }
 </style>
 </head>
 <body>
 
 <header class="masthead">
-  <h1>TUI 三个世界</h1>
-  <p class="lede">上一版三个方向互相妥协,这版把风格轴拉满:<b>A 磷光</b>(复古 CRT 极客)、<b>B 纸白</b>(印刷级留白)、<b>C 光谱</b>(全彩渐变全动效)。同一段会话(banner → 提问 → 工具 → 回答 → 输入 → 状态)在每个世界里完整演一遍,并附<b>第二状态、色板、动效规格与落地要点</b>。选定即按此页出实现票。</p>
+  <h1>minicode TUI 外观规格</h1>
+  <p class="lede">弦月夜（<code>eclipse</code>）是交互终端的默认主题。<code>plain</code> 保留管道、评测与显式选用时的既有纯文本基线。</p>
 </header>
 
 <nav class="pin" aria-label="章节">
   <a href="#exploration-group">第 6 刀 · 探索归组 #106</a>
-  <a href="#phosphor">A 磷光 · 极客</a>
-  <a href="#paper">B 纸白 · 简约</a>
-  <a href="#spectrum">C 光谱 · 全彩动效</a>
-  <a href="#vs">对比与建议</a>
+  <a href="#eclipse">弦月夜 #108</a>
+  <a href="#welcome93">欢迎卡</a>
+  <a href="#diff-tokens">diff 令牌</a>
+  <a href="#syntax-selection">词法与选中令牌</a>
   <a href="#grammar">交互语法</a>
   <a href="#v2">v2 精致行式规范</a>
   <a href="#layout65">布局 #65 · 欢迎与工作态</a>
 </nav>
 
-<!-- ================================================================ A -->
-<section class="dir" id="phosphor">
-  <div class="dir-head"><span class="dir-tag">A</span><h2>磷光 Phosphor <small>· 极客风</small></h2></div>
-  <p class="tagline">1980s 实验室 CRT:单色磷光绿、开机自检、tmux 状态条、全大写段落标签。<b>一屏一台仪器</b>,信息以仪表的方式陈列,不解释、不寒暄。</p>
-  <div class="chips">
-    <span class="chip">世界观 <b>VT220 / htop / tmux</b></span>
-    <span class="chip">主题 <b>纯暗 · 绿磷光</b></span>
-    <span class="chip">迁移成本 <b>低(纯 ANSI)</b></span>
-    <span class="chip">个性 <b>最强怀旧</b></span>
+<!-- #108：弦月夜 -->
+<section class="dir" id="eclipse">
+  <div class="dir-head"><h2>弦月夜 <small>eclipse</small></h2></div>
+  <p class="tagline">弦月夜 · 金日银月 · 深板岩夜空。霜银用于正文，暖金用于交互焦点，工具状态以青、琥珀与日蚀赤区分。预览底色为深板岩，实际运行沿用终端背景。</p>
+  <div class="termwrap eclipse-screen">
+    <pre class="term"><span class="eclipse-gold">❯ </span>查看项目结构
+  <span class="eclipse-ok">✔</span> <span class="eclipse-sky">glob</span><span class="eclipse-dim">(docs/*.md) → docs/cli-reference.md · </span><span class="eclipse-faint">1ms</span>
+CLI 参考位于 docs/cli-reference.md。
+  ✦ turn <span class="eclipse-dim">1</span> · in <span class="eclipse-dim">1244</span> out <span class="eclipse-dim">356</span>
+<span class="eclipse-faint">╭──────────────────────────────────────────────╮</span>
+<span class="eclipse-faint">│</span> <span class="eclipse-gold">❯</span> <span class="eclipse-dim">想做什么?</span>                                  <span class="eclipse-faint">│</span>
+<span class="eclipse-faint">╰──────────────────────────────────────────────╯</span>
+<span class="eclipse-dim">river@host · ⎇ main · glm-5.3 · ctx 0</span></pre>
   </div>
-  <div class="axes" aria-label="风格坐标">
-    <div class="axis"><span>复古</span><div class="track"><i style="--p:8%"></i></div><span>现代</span></div>
-    <div class="axis"><span>单色</span><div class="track"><i style="--p:12%"></i></div><span>彩色</span></div>
-    <div class="axis"><span>静</span><div class="track"><i style="--p:28%"></i></div><span>动</span></div>
-  </div>
-
-  <div class="termwrap" style="border:none; background:none; padding:12px 0 0;">
-    <div class="crt-hold">
-    <span class="crt-title">╡ MINICODE · TTY0 ╞</span>
-    <div class="crt-frame">
-      <div class="term crt"><div class="flick">
-<span class="a-topbar"><b>[0] minicode*</b><span>1:agent</span><span>2:tools</span><span class="a-tb-dim">│</span><span>glm-5.3-flash</span><span class="a-tb-dim">│</span><span>MEM 42%</span><span class="a-tb-dim">│</span><span>14:32:05</span></span><span class="a-dim">[00.02] CFG   config.toml · 3 tools armed</span>
-<span class="a-dim">[00.03] LLM   glm-5.3-flash linked · 1M ctx</span>
-<span class="a-dim">[00.03] TUI   phosphor renderer ok · 60fps</span>
-<span class="a-glow">█   █ ███ █   █ ███  ███  ███  ███  ████ </span><span class="a-mid">
-██ ██  █  ██  █  █  █    █   █ █  █ █
-</span><span class="a-glow">█ █ █  █  █ █ █  █  █    █   █ █  █ ███
-</span><span class="a-mid">█   █  █  █  ██  █  █    █   █ █  █ █
-</span><span class="a-glow">█   █ ███ █   █ ███  ███  ███  ███  ████ </span><span class="a-dim">
-PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
-<span class="a-dim">────────────────────────────────────────────</span>
-<span class="a-hi">▸ QUERY</span><span class="a-dim"> ────────────────────────────────────</span>
-  <span class="a-hi">这个仓库的结构是怎样的?</span>
-<span class="a-dim">│ TOOL │</span> <span class="a-amb a-glow-amb">grep</span><span class="a-dim">("func ", files_with_matches)</span>
-<span class="a-dim">├─ hit 12 files · 0.2s ·</span> <span class="a-hi">OK</span>
-<span class="a-dim">├─ 单模块 Go 项目</span>
-<span class="a-dim">│   ├─ cmd/minicode 是入口</span>
-<span class="a-dim">│   └─ internal/ 下 10 个包:config agent tools llm tui</span>
-<span class="a-dim">└─ eval 10/10 通过</span>
-<span class="a-dim">├─ TURN 001 · IN 1,244 · OUT 356 · 8.4S</span>
-<span class="a-hi">▸ INPUT</span> <span class="a-cursor"> </span><span class="a-dim">  ⠸ awaiting instructions</span></div>
-      <div class="a-keys"><span>^C QUIT</span><span>TAB MODE</span><span>/ CMDS</span><span>? HELP</span><span>⏎ SEND</span></div>
-      </div>
-    </div>
-    </div>
-  </div>
-
-  <div class="after">
-    <div>
-      <p class="state-label">第二状态 · 「/」命令菜单</p>
-      <div class="termwrap" style="max-width: 480px;">
-        <div class="term crt" style="min-width: 0;">
-<span class="a-dim">╔═ COMMANDS ════════════════════════╗</span>
-<span class="a-menu-row sel">› model    切换模型</span><span class="a-menu-row">  session  会话管理</span><span class="a-menu-row">  stats    用量统计</span><span class="a-menu-row">  exit     退出</span><span class="a-dim">╚═══════════════════════════════════╝</span>
-<span class="a-dim">↑↓ 选择 · ⏎ 确认 · ESC 收起</span></div>
-      </div>
-    </div>
-    <ul class="notes">
-      <li><b>开机自检</b>:启动 300ms 内打完 CFG/LLM/TUI 三行日志——仪器开机的心跳,之后永不打扰。</li>
-      <li><b>全大写段落标签</b>(QUERY / TOOL / TURN / INPUT)+ <code>▸</code> 引导符,扫读靠标签不靠颜色数量。</li>
-      <li><b>tmux 顶栏</b>扛全局状态(会话名、模型、内存、时钟),底栏反色键位栏扛操作提示。</li>
-      <li><b>双层树轨</b> <code>├─ └─ │</code> 组织回答结构,替代 markdown 渲染,零依赖。</li>
-      <li>错误态:整框边框转琥珀 <code>#FFB000</code>,顶栏打出 <code>ERR</code> 段——仪器的告警灯。</li>
-    </ul>
-  </div>
-
   <div class="specs">
-    <div class="spec"><h3>色板</h3>
+    <div class="spec"><h3>语义色板</h3>
       <div class="swatches">
-        <span class="sw"><i style="background:#050A06"></i>#050A06 屏底</span>
-        <span class="sw"><i style="background:#33FF66"></i>#33FF66 磷光</span>
-        <span class="sw"><i style="background:#43E87B"></i>#43E87B 正文</span>
-        <span class="sw"><i style="background:#2E9E57"></i>#2E9E57 暗绿</span>
-        <span class="sw"><i style="background:#FFB000"></i>#FFB000 告警</span>
-        <span class="sw"><i style="background:#FF5555"></i>#FF5555 错误</span>
+        <span class="sw"><i style="background:#E2EAF4"></i>Fg #E2EAF4</span>
+        <span class="sw"><i style="background:#8A99AE"></i>Dim #8A99AE</span>
+        <span class="sw"><i style="background:#526278"></i>Faint #526278</span>
+        <span class="sw"><i style="background:#FFD166"></i>Accent #FFD166</span>
+        <span class="sw"><i style="background:#7CE0C3"></i>Ok #7CE0C3</span>
+        <span class="sw"><i style="background:#F5A631"></i>Warn #F5A631</span>
+        <span class="sw"><i style="background:#F26B7A"></i>Err #F26B7A</span>
       </div>
     </div>
-    <div class="spec"><h3>字符词汇</h3>
-      <p>双线框 <code>╔ ═ ╡ ╞ ║ ╚ ╝</code> · 树轨 <code>├─ └─ │</code> · 引导 <code>▸ ›</code> · 光标 <b>反色覆盖格</b>(无专属字形,覆盖在打字点的字符上)· 转轮 <code>⠋⠙⠹⠸⠼⠴⠦⠧</code> · 分隔 <code>────</code></p>
-      <p class="muted">块字 banner 为 5 行点阵字模,程序内查表生成,不自带字体。</p>
+    <div class="spec"><h3>欢迎与输入</h3>
+      <p><code>light = false</code>，<code>banner = "card"</code>。可选字标渐变为 <code>#F5F9FF → #C4D3E6 → #FFD166</code>。</p>
+      <p><code>prompt</code> 与 <code>prompt_glyph</code> 皆为 <code>"❯ "</code>，回答前缀为空。圆角输入框占位为「想做什么?」，菜单键帽为 <code>#FFD166</code>，退出语为 <code>✦ bye</code>。</p>
     </div>
-    <div class="spec"><h3>动效规格</h3>
-      <p class="motion-row"><span><b>CRT 闪烁</b></span><span>7s 循环 · ±3% 亮度</span></p>
-      <p class="motion-row"><span><b>光标步进</b></span><span>1.06s steps · 无缓动</span></p>
-      <p class="motion-row"><span><b>字标辉光</b></span><span>4s 呼吸 · text-shadow</span></p>
-      <p class="muted">动效是"磷光余晖"的物理暗示,不是装饰;全部可 <code>--no-crt</code> 关闭。</p>
+    <div class="spec"><h3>工具与回合</h3>
+      <p><code>  {status} {name}({input}) → {preview} · {duration}</code>；状态字形为 <code>✔ / ✖ / ◐</code>，耗时色为 <code>#526278</code>。</p>
+      <p><code>grep / glob / read_file</code> 用 <code>#8DD8F8</code>，<code>bash</code> 用 <code>#FFD166</code>，<code>edit_file</code> 用 <code>#F7A96B</code>，<code>write_file</code> 用 <code>#7CE0C3</code>。</p>
+      <p><code>  ✦ turn {turn}/{max} · in {in} out {out}</code></p>
     </div>
-    <div class="spec"><h3>落地(Go)</h3>
-      <p>纯 ANSI SGR(1/2/32/33)+ lipgloss 前景色即可;扫描线用终端模拟器特性或省略。</p>
-      <p class="muted">零背景色块,ssh / tmux / scrollback 全环境最稳;工作量约 1 天。</p>
+    <div class="spec"><h3>状态栏</h3>
+      <p><code>host · cwd · git · model · ctx · effort · mode</code>，分隔符为 <code>" · "</code>，git 字形为 <code>⎇</code>，档位药丸开启。</p>
+      <p>徽章色 <code>mode #FFD166 / model #8DD8F8 / tokens #7CE0C3 / turn #E2EAF4</code>。标签 <code>#526278</code>，值 <code>#8A99AE</code>，<code>faint_attr = false</code>，<code>chip_bg</code> 与 <code>cursor</code> 为空。</p>
     </div>
-  </div>
-</section>
-
-<!-- ================================================================ B -->
-<section class="dir" id="paper">
-  <div class="dir-head"><span class="dir-tag">B</span><h2>纸白 Paperwhite <small>· 简约风</small></h2></div>
-  <p class="tagline">印刷品逻辑:<b>纸是底,墨是字,空行是节奏</b>。启动只有一行小字,工具调用是一句耳语,回答用衬线正文排版。没有状态栏——状态变化时才出现一行提示,然后退场。</p>
-  <div class="chips">
-    <span class="chip">世界观 <b>iA Writer / 印刷排版</b></span>
-    <span class="chip">主题 <b>纯明 · 纸白</b></span>
-    <span class="chip">迁移成本 <b>最低</b></span>
-    <span class="chip">个性 <b>安静克制</b></span>
-  </div>
-  <div class="axes" aria-label="风格坐标">
-    <div class="axis"><span>复古</span><div class="track"><i style="--p:62%"></i></div><span>现代</span></div>
-    <div class="axis"><span>单色</span><div class="track"><i style="--p:4%"></i></div><span>彩色</span></div>
-    <div class="axis"><span>静</span><div class="track"><i style="--p:8%"></i></div><span>动</span></div>
-  </div>
-
-  <div class="paperwrap">
-    <div class="paper">
-<span class="p-dim">MINICODE 0.2.0 — GLM-5.3-FLASH</span>
-
-<span class="p-faint">                                                                   </span>
-这个仓库的结构是怎样的?
-<span class="p-dim">读了 3 个文件 · 0.2 秒</span>
-
-<span class="p-serif">单模块 Go 项目。入口在 cmd/minicode;internal/ 下 10 个包,</span>
-<span class="p-serif">config → agent → tools → llm 是核心链路,评测 10/10 通过。</span>
-
-<span class="p-hair">──────────────────────────────────────────────────────</span>
-<span class="p-dim">¹  1,244 进 · 356 出 · 8.4 秒</span>
-
-<span class="p-dim">写点什么,或输入 / 命令</span> <span class="p-caret">▏</span>
-<span class="p-dim" style="font-style:italic;">plan</span></div>
-  </div>
-
-  <div class="after">
-    <div>
-      <p class="state-label">第二状态 · 权限询问与状态耳语</p>
-      <div class="paperwrap" style="max-width: 520px;">
-        <div class="paper" style="min-width:0;">
-
-<span class="p-serif">minicode 想运行 </span><span>go test ./...</span><span class="p-serif">。</span>
-<span class="p-dim">y 允许 · n 拒绝 · a 本次会话全部允许</span>
-
-<span class="p-hair">──────────────────────────────</span>
-<span class="p-dim">已切换到 plan 模式</span> <span class="p-faint">(3 秒后淡出)</span>
-</div>
-      </div>
-    </div>
-    <ul class="notes">
-      <li><b>启动一行</b>:版本与模型,小号大写灰字,其余交给空白。与 A 的开机自检、C 的渐变字标形成三个极端。</li>
-      <li><b>回答用衬线</b>:正文 15px/1.85 衬线,界面标签 11px 大写 mono——"书页 + 页边注"两种声音。</li>
-      <li><b>耳语式系统行</b>:工具调用、用量统计都是一句话小灰字;上标轮次号 <code>¹</code> 是唯一的计数语言。</li>
-      <li><b>状态栏不存在</b>:模式词(<code>plan</code> 斜体)随输入框出现,变更提示 3 秒淡出。界面只在需要时存在。</li>
-      <li><b>静是纪律</b>:动效预算 3 处、各 ≤200ms、不循环——光标呼吸、新行浮现、耳语淡出。</li>
-    </ul>
-  </div>
-
-  <div class="specs">
-    <div class="spec"><h3>色板</h3>
-      <div class="swatches">
-        <span class="sw"><i style="background:#FAFAF8"></i>#FAFAF8 纸</span>
-        <span class="sw"><i style="background:#191917"></i>#191917 墨</span>
-        <span class="sw"><i style="background:#6E6E66"></i>#6E6E66 注</span>
-        <span class="sw"><i style="background:#E3E3DC"></i>#E3E3DC 发丝线</span>
-        <span class="sw"><i style="background:#B3423A"></i>#B3423A 误(唯一彩色)</span>
-      </div>
-    </div>
-    <div class="spec"><h3>字体与版式</h3>
-      <p>正文 = 系统衬线 15px / 1.85;界面 = mono 11px 大写 +0.08em 间距;发丝线 1px 分隔"轮次"。</p>
-      <p class="muted">节奏:1 空行 = 换气,2 空行 = 换段;信息层级全部由留白承担。</p>
-    </div>
-    <div class="spec"><h3>动效预算</h3>
-      <p class="motion-row"><span><b>光标呼吸</b></span><span>2.2s · opacity .25↔1</span></p>
-      <p class="motion-row"><span><b>新行浮现</b></span><span>150ms · 一次性</span></p>
-      <p class="motion-row"><span><b>耳语淡出</b></span><span>200ms · 3s 后触发</span></p>
-      <p class="muted">无循环动效;这是设计约束,不是缺失。</p>
-    </div>
-    <div class="spec"><h3>落地(Go)</h3>
-      <p>零依赖路线:标准库 ANSI 前景 8 色即可表达;明色终端原生适配。</p>
-      <p class="muted">markdown 渲染走 glamour light 主题;工作量约半天,最省。</p>
-    </div>
-  </div>
-</section>
-
-<!-- ================================================================ C -->
-<section class="dir" id="spectrum">
-  <div class="dir-head"><span class="dir-tag">C</span><h2>光谱 Spectrum <small>· 全彩动效</small></h2></div>
-  <p class="tagline">synthwave × charmbracelet 最大化:<b>渐变字标、逐工具着色、实时计量条、会旋转的占位符、完成礼花</b>。颜色和动效全开——但正文永远高对比纯色,渐变只上 chrome,是纪律内的狂欢。</p>
-  <div class="chips">
-    <span class="chip">世界观 <b>crush × synthwave</b></span>
-    <span class="chip">主题 <b>深紫夜 · 霓虹</b></span>
-    <span class="chip">迁移成本 <b>高(需固定底栏)</b></span>
-    <span class="chip">个性 <b>最抢眼</b></span>
-  </div>
-  <div class="axes" aria-label="风格坐标">
-    <div class="axis"><span>复古</span><div class="track"><i style="--p:82%"></i></div><span>现代</span></div>
-    <div class="axis"><span>单色</span><div class="track"><i style="--p:96%"></i></div><span>彩色</span></div>
-    <div class="axis"><span>静</span><div class="track"><i style="--p:94%"></i></div><span>动</span></div>
-  </div>
-
-  <div class="neonwrap">
-    <div class="neon">
-<span class="gradwm">minicode</span>  <span class="n-dim">v0.2.0</span>
-<span class="n-dim">glm-5.3-flash · 1M · ~/w/P/minicode · </span><span class="meter"><i></i></span> <span class="n-lime">42%</span>
-
-<span class="chip2 n-sec">you ▸</span> 这个仓库的结构是怎样的?
-<span class="chip2 n-cy">grep</span> <span class="n-dim">"func " · </span><span class="n-cy">▁▃▅▇▅▃</span><span class="n-dim"> 12 files · 0.2s</span>
-<span class="p-serif" style="font-size:14.5px; color:#EAE6FF;">单模块 Go 项目:cmd/minicode 是入口,internal/ 下 10 个包,</span>
-<span class="p-serif" style="font-size:14.5px; color:#EAE6FF;">核心链路 config → agent → tools → llm,评测 10/10。</span>
-<span class="sparkle">✦</span> <span class="n-lime">turn 1 · in 1,244 · out 356 · 8.4s</span>
-
-<span class="n-input"><span class="ph-cycle"><span class="n-dim">想做什么?</span><span class="n-dim">Brrrrr…</span><span class="n-dim">Ready!</span></span></span>
-<div class="n-status"><b class="st-code"> work </b><b class="st-model"> glm-5.3-flash </b><span class="st-ctxtext"><span class="st-ctxbar st-ctxbar-warn">█████░░░░░</span> 42% ctx</span><b class="st-q"> 2 queued </b></div></div>
-  </div>
-
-  <div class="after">
-    <div>
-      <p class="state-label">第二状态 · 流式输出中</p>
-      <div class="neonwrap" style="max-width: 560px;">
-        <div class="neon" style="min-width:0;">
-<span class="eq"><i></i><i></i><i></i><i></i><i></i></span> <span class="n-sec">streaming</span> <span class="n-dim">· glm-5.3-flash · 58% ctx</span>
-<span class="shimmer">核心链路 config → agent → tools → llm,正在写 eval 结果</span><span class="n-cy">▓▓▓▓░░</span>
-<span class="chip2 n-amb">⌛ queued ▸ 把 eval 也跑一遍</span>
-<span class="n-dim">esc 打断 · ⏥ 排队一条新消息</span></div>
-      </div>
-    </div>
-    <ul class="notes">
-      <li><b>渐变字标</b> 300% 色带 6s 循环推移,四色路过紫→品红→青→柠;仅品牌元素可渐变,正文 <code>#EAE6FF</code> 永远纯色。</li>
-      <li><b>逐工具着色</b>:grep 青、bash 柠、read 品红、write 粉——颜色即工具语义,扫一眼就知道它在干什么。</li>
-      <li><b>实时计量</b>:ctx 条渐变充盈 + 光泽往复;流式时均衡器起舞,完成后 <code>✦</code> 礼花一次性弹出。</li>
-      <li><b>占位符轮换</b>(想做什么?/ Brrrrr… / Ready!)与输入框辉光 8s 变色循环,是 crush 家族的幽默感。</li>
-      <li><b>代价</b>:圆角盒 + 辉光 + 状态条需要固定底部区域(向 alt-screen 迈半步),line-mode 纯 scrollback 会碎。</li>
-    </ul>
-  </div>
-
-  <div class="specs">
-    <div class="spec"><h3>色板</h3>
-      <div class="swatches">
-        <span class="sw"><i style="background:#0B0714"></i>#0B0714 底</span>
-        <span class="sw"><i style="background:#171029"></i>#171029 面板</span>
-        <span class="sw"><i style="background:#6B50FF"></i>#6B50FF 主</span>
-        <span class="sw"><i style="background:#FF60FF"></i>#FF60FF 副</span>
-        <span class="sw"><i style="background:#00E5FF"></i>#00E5FF 青</span>
-        <span class="sw"><i style="background:#B8FF5C"></i>#B8FF5C 柠</span>
-        <span class="sw"><i style="background:#FFB86C"></i>#FFB86C 橙</span>
-        <span class="sw"><i style="background:#FF5C8A"></i>#FF5C8A 粉</span>
-      </div>
-    </div>
-    <div class="spec"><h3>渐变令牌</h3>
-      <p><code>brand</code> 90° #6B50FF→#FF60FF · <code>spectrum</code> #6B50FF→#00E5FF→#B8FF5C</p>
-      <p class="muted">纪律:渐变只上字标、计量条、徽章底;正文与代码永不渐变。</p>
-    </div>
-    <div class="spec"><h3>动效清单</h3>
-      <p class="motion-row"><span><b>字标推移</b></span><span>6s linear 循环</span></p>
-      <p class="motion-row"><span><b>计量光泽</b></span><span>2.8s ease 往复</span></p>
-      <p class="motion-row"><span><b>流式扫光</b></span><span>1.8s linear 循环</span></p>
-      <p class="motion-row"><span><b>均衡器</b></span><span>0.9s · 5 柱错峰</span></p>
-      <p class="motion-row"><span><b>框辉光变色</b></span><span>8s 三相循环</span></p>
-      <p class="motion-row"><span><b>占位符轮换</b></span><span>9s · 3 词</span></p>
-      <p class="motion-row"><span><b>完成礼花</b></span><span>0.6s 一次性 · 回弹</span></p>
-    </div>
-    <div class="spec"><h3>落地(Go)</h3>
-      <p>lipgloss 全量 + bubbletea(固定底部 composer 区 + alt-screen 半步)。</p>
-      <p class="muted">工作量约 2–3 天;demo、录屏、开源门面收益最大。</p>
-    </div>
-  </div>
-</section>
-
-<!-- ================================================================ VS -->
-<section class="vs" id="vs">
-  <h2 class="vs-h">对比与选择</h2>
-  <div class="matrix">
-    <table>
-      <tr><th>维度</th><th>A 磷光</th><th>B 纸白</th><th>C 光谱</th></tr>
-      <tr><td>一眼印象</td><td><b>一台仪器</b></td><td><b>一页纸</b></td><td><b>一场灯光秀</b></td></tr>
-      <tr><td>个性强度</td><td>最强怀旧</td><td>安静克制</td><td>最抢眼</td></tr>
-      <tr><td>信息密度</td><td>高(双栏+树轨)</td><td>低(留白扛层级)</td><td>中高(彩色分域)</td></tr>
-      <tr><td>动效量</td><td>3 处 · 皆可关</td><td>3 处 · ≤200ms</td><td>8+ 处 · 循环为主</td></tr>
-      <tr><td>实现成本</td><td>≈1 天(纯 ANSI)</td><td>≈半天(零依赖)</td><td>≈2–3 天(bubbletea)</td></tr>
-      <tr><td>scrollback 稳健性</td><td>最好</td><td>最好</td><td>需固定底部区</td></tr>
-      <tr><td>适用场景</td><td>ssh / 慢终端 / 深夜驾驶舱</td><td>白天工作 / 挂在旁边看 / 给同事演示</td><td>录屏 / 产品 demo / 项目门面</td></tr>
-    </table>
-  </div>
-  <div class="verdict">
-    <p>三个世界已拉到风格空间的三个角落:<b>年代感、色饱和、动效量三轴全部错开</b>,这次不存在"都差不多"的问题——只有"你要哪种性格"的问题。</p>
-    <p><b>按主场景选</b>:长期个人驾驶舱选 <b>A</b>(仪器感越用越顺眼);白天与他人共用屏幕选 <b>B</b>(衬线正文最体面);要当项目门面、录屏传播选 <b>C</b>(第一眼即记忆点)。不建议混搭——三个方向的语法互斥,A 的全大写标签进 C 会土,C 的渐变进 A 会脏;选定一个世界,一次做穿。</p>
   </div>
 </section>
 
 <!-- ================================================================ GRAMMAR -->
 <section class="vs" id="grammar">
   <h2 class="vs-h">交互语法 · 开源共性</h2>
-  <p class="tagline">外观性格来自三个世界;交互语法取 OpenCode / Codex / Claude Code / Crush 的共同子集(2026-11-18 官方文档+源码调研),四主题统一套用。架构结论:2026-11-19 用户改选<b>固定布局 alt-screen</b>——顶部 header 钉住身份、中间 transcript 滚动、底部输入框钉底;不引 bubbletea,用 ANSI 滚动区 + 绝对光标定位复用行式事件循环。非 TTY / 矮屏仍走老 line-mode。</p>
+  <p class="tagline">交互语法取 OpenCode / Codex / Claude Code / Crush 的共同子集(2026-11-18 官方文档+源码调研),两种主题共用。架构结论:2026-11-19 用户改选<b>固定布局 alt-screen</b>——顶部 header 钉住身份、中间 transcript 滚动、底部输入框钉底;不引 bubbletea,用 ANSI 滚动区 + 绝对光标定位复用行式事件循环。非 TTY / 矮屏仍走老 line-mode。</p>
   <div class="matrix">
     <table>
       <tr><th>键位</th><th>行为</th><th>出处(共性)</th></tr>
@@ -715,16 +271,15 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
   <ul class="notes">
     <li><b>菜单语法</b>:<code>/</code> 触发 → 输入即过滤 → ↑↓ 导航 → 选中行反色 → Enter 执行选中 → Esc 收起(留文本,再敲重新出现;关闭后 Enter 原样发送)</li>
     <li><b>权限问询三段式</b>:显示工具名+参数摘要+目标路径;选项 允许一次 / 总是允许 / 拒绝;↑↓+Enter 选择,y/a/n 直按保留;⏎=批准、Esc=拒绝是四家共性。</li>
-    <li><b>状态行钉在输入框下方</b>(#33 反馈):host/cwd/git/model/mode/tokens/turn 一行渲染在框底边之下(随框起落);去重 profile 段(mode 与 profile 同显 default 时只留一个)。框形态主题下不再单独打印状态行;paperwhite/管道保持原打印。</li>
+    <li><b>状态行钉在输入框下方</b>(#33 反馈):host/cwd/git/model/mode/tokens/turn 一行渲染在框底边之下(随框起落);去重 profile 段(mode 与 profile 同显 default 时只留一个)。框形态主题下不再单独打印状态行;无框主题 / 管道保持原打印。</li>
     <li><b>键位提示行移除</b>:框下不再常驻「/ 命令 · TAB 补全 · ⏎ 发送」。(2026-11-30 #67 翻案:提示改嵌进输入框底边框,见「输入框底边框键位提示」行。)</li>
     <li><b>字标信息行只留版本号</b>:vN.N.N 贴在点阵字标末行右侧,模型/目录/档位/退出提示全部移除(底栏/状态行已有)。</li>
     <li><b>/theme 上下选</b>:与 /sessions 同款候选子框(名字+一句话),⏎ 即热切;清单打印留非 TTY。</li>
     <li><b>/status、/usage 全屏查看器</b>(#33 反馈):alternate screen 四 tab 面板——status(运行状态)/usage(近 30 天用量+按天条+按模型)/overview(按天表格)/models(按模型聚合+占比条);←→ 或 Tab 切换、↑↓ 滚动、q/Esc/⏎ 退出并<b>还原屏幕,内容不进 scrollback</b>。/usage 直开用量 tab;非 TTY 退回文本报表(原 /stats 更名,CLI 子命令 <code>minicode stats</code> 不变)。</li>
     <li><b>输入框贴底</b>:首落位沉到屏幕底行再上移框高——框底贴终端底行,不滚屏不覆盖;/theme 换装后清屏重印横幅,框仍贴底。</li>
-    <li><b>spectrum 文本禁紫</b>(#33 反馈):正文/次级/强调走中性+青(#DDE4F2/#8A94A8/#5CE0FF),渐变去紫段(青→品红→柠);紫只留在主题历史里。</li>
     <li><b>/ 菜单全量滚动</b>:不再截断 4 条——全部命中命令进滚动窗口(选中居中,↑↓ 可达每一条),窗口高度按终端高自适应(去掉 100 列宽封顶,框随终端宽走)。</li>
-    <li><b>TTY 默认主题 = spectrum</b>(#33 反馈「只有白色」):显式选择(--theme/toml theme 键)之外,真终端默认进 spectrum;管道/评测仍 plain。启动字标 = 5 行 MINICODE 点阵、行级垂直渐变(取自 C 色标),版本/模型/目录信息行压轴——即对比图 2 的 ASCII 门面。</li>
-    <li><b>字标统一「形态」而非配色</b>(#33 反馈修订):所有主题 TTY 横幅 = 点阵 MINICODE + 末行版本,仅此两样;颜色归各主题——spectrum 自带渐变、phosphor 绿实心、paperwhite 墨实心、plain 无色;管道仍历史一行。</li>
+    <li><b>默认主题</b>（#108）：交互 TTY 默认用 <code>eclipse</code>，支持 <code>--theme</code> 与 TOML <code>theme</code> 显式选择。管道和评测使用 <code>plain</code>。</li>
+    <li><b>字标</b>：TTY 下沿用 5 行 MINICODE 点阵，末行带版本。<code>eclipse</code> 的渐变用于可选字标，默认显示欢迎卡。</li>
     <li><b>effort 横版数轴</b>(#33 反馈:LR 滑动):/effort 渲染强度五档数轴 <code>◐low ── medium ── high ── xhigh ── max</code>(off 不上轴,/effort off 关闭),←→/↑↓ 滑动(两端夹取),当前档着色+旋转帧;数轴自适应界面宽(分隔逐级压缩 " ── "→" ─ "→"─");五档只是思考程度(内部形状 1024/2048/3072/6144/12288),<b>不是 token 预算</b>——不改 max_tokens、不改上下文窗口;说明行显示「思考程度 · 浅/中/深/更深/最深」。</li>
     <li><b>常见命令补齐</b>(#33):/model(provider 子框上下选或 /model &lt;名|裸id&gt; 热切,元信息同源)、/clear(= /new,CC 同名)、/export(会话导出 markdown 落沙箱根)、/copy(最近回答 → OSC52 终端剪贴板,ssh/tmux 透传)、/compact(手动压缩历史为摘要)。</li>
     <li><b>菜单首尾相接回绕</b>:↑↓ 与 Tab 在命令列表两端循环(首行↑到末行、末行↓到首行);退出命令只留 /exit。</li>
@@ -736,7 +291,7 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
     <li><b>换档指示</b>:Shift+Tab 不打提示行——档位内联进状态行,非 default 档变色(work=Ok/plan=Warn/yolo=Err);状态行档位色仅 TTY,管道逐字节不动。</li>
     <li><b>Tab 补全</b>:补到完整命令名,不带尾随空格(空格不可见 = 像没反应)。</li>
     <li><b>/resume 子框</b>:无参 /resume 在输入框内开 8 行滚动候选(时间+摘要,选中反色),↑↓ 移动 ⏎ 取 ID,Esc 取消;/sessions 仍走清单打印。</li>
-    <li><b>回合标记</b>:回答一律无前缀直接开始;用户行用主题字形(plain <code>&gt; </code>、phosphor <code>▸ </code>、paperwhite <code>▏ </code>、spectrum <code>❯ </code>);管道/评测字节不动(plain = 历史输出)。</li>
+    <li><b>回合标记</b>:回答一律无前缀直接开始;用户行用主题字形(plain <code>&gt; </code>、eclipse <code>❯ </code>);管道/评测字节不动(plain = 历史输出)。</li>
   </ul>
 </section>
 
@@ -746,7 +301,7 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
   <p class="tagline">方向定为 <b>A 精致行式</b>:守 line-mode、不上 bubbletea / alt-screen;借 CC / Codex / OpenCode / Crush 的交互共性,<b>保 minicode 身份</b>(点阵字标、中文文案、四主题、自有字形)。三款个性主题各自升级结构、各用自己的字形与颜色表达同一套语义;<b>plain 完全不动</b>——颜色字段空、模板原样、输出逐字节一致,管道/评测/测试口径不变。</p>
   <div class="chips">
     <span class="chip">方向 <b>A 精致行式</b></span>
-    <span class="chip">作用面 <b>phosphor · paperwhite · spectrum</b></span>
+    <span class="chip">作用面 <b>eclipse 与自定义主题</b></span>
     <span class="chip">契约 <b>plain 逐字节 + eval 10/10</b></span>
     <span class="chip">交付 <b>B → D → C → E 分阶段</b></span>
   </div>
@@ -783,7 +338,7 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
         <td><b>输入编辑器</b></td>
         <td>←→ / Home / End / Delete / Ctrl-A·E·W·U·K 移动与编辑;<b>↑↓ 无菜单时翻提示历史</b>,多行时在行间移动;Shift/Alt+Enter 插入换行;Ctrl-R 反向搜索历史;<b>软换行</b>:长行按显示宽折进框内,光标跟随所在物理行。</td>
         <td>首行提示词字形,续行同宽空格缩进;框内一行缓冲 → 多物理行,框随内容向上长,输入框底部仍贴底;极窄终端退化为续行不缩进。</td>
-        <td>非 TTY / 无框主题(paperwhite)保持逐行回显;方向键不改变字节,多行仍可粘贴。</td>
+        <td>非 TTY / 无框主题保持逐行回显;方向键不改变字节,多行仍可粘贴。</td>
       </tr>
       <tr>
         <td><b>工具实时行</b></td>
@@ -827,7 +382,7 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
         <td><b>回合边界</b></td>
         <td>提交回显前补一个空行(空 transcript / 末行已空不重复补);提示词字形与输入框同色。<b>下一问的统计收据与上一问正文之间也保留一个空行</b>,两问不粘在一起。</td>
         <td>用户发言 = 块首;Accent 的 <code>❯</code> / <code>▸</code> / <code>▏</code> 是滚动区里唯一的强锚点。</td>
-        <td>plain 不加空行、不着色(逐字节历史)。paperwhite 无框路径不受影响。</td>
+        <td>plain 不加空行、不着色(逐字节历史)。自定义无框路径不受影响。</td>
       </tr>
       <tr>
         <td><b>思考行</b></td>
@@ -845,7 +400,7 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
         <td><b>回合统计</b></td>
         <td>富主题不再在每个模型轮次后插用量行;整问结束(非中断)由 REPL 统一落一条,<code>{turn}</code> = 本问用掉的 loop 轮次,<code>{in}/{out}</code> = 本问累计。无轮次上限时不显示分母;中断不落收据。</td>
         <td>收据前留一个空行,整行 Dim,复用 <code>turn_line</code> 模板;从「每隔几行一条账」变成「块尾一次结账」。</td>
-        <td>plain / paperwhite 仍按模型轮次输出 <code>turn_line</code>;无轮次上限时不显示分母。</td>
+        <td>plain 仍按模型轮次输出 <code>turn_line</code>;无轮次上限时不显示分母。</td>
       </tr>
       <tr>
         <td><b>重试提示</b></td>
@@ -855,14 +410,14 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
       </tr>
       <tr>
         <td><b>耗时</b></td>
-        <td>光谱主题的 <code>tool_duration_color</code> 从 Accent 青降到 Faint 灰。</td>
+        <td>弦月夜的 <code>tool_duration_color</code> 与 Faint 同为 <code>#526278</code>。</td>
         <td>工具行的焦点回到名字/结果;毫秒级耗时只做注脚,不抢眼。</td>
         <td>其他主题各自令牌不动;plain 无耗时占位符。</td>
       </tr>
     </table>
   </div>
   <ul class="notes">
-    <li><b>目标形态</b>(光谱):</li>
+    <li><b>目标形态</b>（弦月夜）:</li>
   </ul>
   <pre class="term" style="margin:0 0 18px">❯ 告诉我当前项目最近改动了什么
 
@@ -877,7 +432,7 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
   ✦ turn 3 · in 4122 out 761</pre>
   <ul class="notes">
     <li><b>不做</b>:不给正文加左侧竖轨(等宽终端里会与 markdown 引用/代码块打架);不把工具输出默认展开(逐行展开会淹没结论);不在正文中插分隔线(空行 + 块首字形已经足够)。</li>
-    <li><b>字节契约</b>:分块空行、回显着色、收据合并都以「富主题 + alt-screen」为门槛;plain、非 TTY、评测路径没有新增/删减任何字节。纸白不是 alt-screen,参与不了分块/回显着色,但思考行文案同步,回合脚注的 <code>\n</code> 字面量缺陷(应换行却打出反斜杠 n)一并修复。</li>
+    <li><b>字节契约</b>:分块空行、回显着色、收据合并都以「富主题 + alt-screen」为门槛;plain、非 TTY、评测路径没有新增/删减任何字节。无框主题沿用行模式。</li>
   </ul>
 </section>
 
@@ -891,47 +446,37 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
     <span class="chip">降级 <b>plain 纯前缀字符</b></span>
   </div>
   <div class="matrix" style="margin-top:14px">
-    <table>
-      <tr><th>令牌</th><th>作用</th><th>plain</th><th>phosphor 磷光</th><th>paperwhite 纸白</th><th>spectrum 光谱</th></tr>
+    <table data-theme-tokens>
+      <tr><th>令牌</th><th>作用</th><th>plain</th><th>eclipse 弦月夜</th></tr>
       <tr>
         <td><b>diff_add</b></td>
         <td>新增行(<code>+</code> 前缀 + 正文)</td>
         <td>无色,<code>+…</code></td>
-        <td><code>#33FF66</code></td>
-        <td><code>#1B6E3C</code></td>
-        <td><code>#7CFFB2</code></td>
+        <td><code>#7CE0C3</code></td>
       </tr>
       <tr>
         <td><b>diff_del</b></td>
         <td>删除行(<code>-</code> 前缀 + 正文)</td>
         <td>无色,<code>-…</code></td>
-        <td><code>#FF5C5C</code></td>
-        <td><code>#B3261E</code></td>
-        <td><code>#FF6B9D</code></td>
+        <td><code>#F26B7A</code></td>
       </tr>
       <tr>
         <td><b>diff_context</b></td>
         <td>上下文行(空格前缀,±3 行窗口)</td>
         <td>无色,空格前缀原样</td>
-        <td><code>#2E9E57</code></td>
-        <td><code>#6E6E66</code></td>
-        <td><code>#8A94A8</code></td>
+        <td><code>#8A99AE</code></td>
       </tr>
       <tr>
         <td><b>diff_hunk</b></td>
         <td>hunk 头 <code>@@ -a,b +c,d @@</code></td>
         <td>无色,原样 <code>@@ …</code></td>
-        <td><code>#33FF66</code> + 粗体</td>
-        <td><code>#191917</code> + 粗体</td>
-        <td><code>#FF60FF</code></td>
+        <td><code>#FFD166</code></td>
       </tr>
       <tr>
         <td><b>diff_lineno</b></td>
         <td>旧/新双行号栏(<code>12  13 │</code>)</td>
         <td>不输出行号(纯前缀行)</td>
-        <td><code>#1D6B3B</code></td>
-        <td><code>#A0A098</code></td>
-        <td><code>#5A6578</code></td>
+        <td><code>#526278</code></td>
       </tr>
     </table>
   </div>
@@ -946,62 +491,53 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
 
 <!-- ===================================================== SYNTAX / SELECTION -->
 <section class="vs" id="syntax-selection">
-  <h2 class="vs-h">syntax / selection 令牌 + 键位配置 + 亮暗探测(#56 · 2026-11-20 决策落地)</h2>
-  <p class="tagline">主题护城河的自然延伸:代码/正文的词法色与选中态走主题令牌;键位从硬编码升为<b>配置即产品</b>;未显式选主题时按终端背景色自动落 paperwhite / spectrum。plain / 非 TTY 零新字节。</p>
+  <h2 class="vs-h">syntax / selection 令牌 + 键位配置(#56 · 2026-11-20 决策落地)</h2>
+  <p class="tagline">代码和正文的词法色与选中态走主题令牌，键位可通过配置覆盖。</p>
   <div class="chips">
     <span class="chip">令牌 <b>syntax_keyword / syntax_string / syntax_comment / selection</b></span>
     <span class="chip">词法白名单 <b>md / go / py / ts</b>,其余纯文本</span>
     <span class="chip">配置 <b>[keys] action = "ctrl+j"</b></span>
-    <span class="chip">探测 <b>OSC 11 → paperwhite / spectrum</b></span>
   </div>
   <div class="matrix" style="margin-top:14px">
-    <table>
-      <tr><th>令牌</th><th>作用</th><th>plain</th><th>phosphor 磷光</th><th>paperwhite 纸白</th><th>spectrum 光谱</th></tr>
+    <table data-theme-tokens>
+      <tr><th>令牌</th><th>作用</th><th>plain</th><th>eclipse 弦月夜</th></tr>
       <tr>
         <td><b>syntax_keyword</b></td>
         <td>关键字(<code>func</code> <code>def</code> <code>const</code> <code>#</code> 标题等)</td>
         <td>无色,原样输出</td>
-        <td><code>#33FF66</code></td>
-        <td><code>#1B6E3C</code></td>
-        <td><code>#FF60FF</code></td>
+        <td><code>#FFD166</code></td>
       </tr>
       <tr>
         <td><b>syntax_string</b></td>
         <td>字符串字面量(<code>"…"</code> <code>'…'</code> <code>`…`</code>)</td>
         <td>无色,原样输出</td>
-        <td><code>#FFB000</code></td>
-        <td><code>#8A5A00</code></td>
-        <td><code>#FFD166</code></td>
+        <td><code>#7CE0C3</code></td>
       </tr>
       <tr>
         <td><b>syntax_comment</b></td>
         <td>注释(<code>//</code> <code>#</code> <code>/*…*/</code>)</td>
         <td>无色,原样输出</td>
-        <td><code>#1D6B3B</code></td>
-        <td><code>#8A8A82</code></td>
-        <td><code>#5A6578</code></td>
+        <td><code>#526278</code></td>
       </tr>
       <tr>
         <td><b>selection</b></td>
         <td>选中/焦点行底色(菜单、查看器选中行)</td>
         <td>反色 SGR(历史字节不变)</td>
-        <td><code>#33FF66</code> 前景 + 反色</td>
-        <td><code>#191917</code> 前景 + 反色</td>
-        <td><code>#FF60FF</code> 前景 + 反色</td>
+        <td><code>#FFD166</code> 前景 + 反色</td>
       </tr>
     </table>
   </div>
   <ul class="notes">
     <li><b>词法白名单</b>:按扩展名 <code>md / go / py / ts</code> 决定词法器,其余一律纯文本(no-op)。<code>internal/syntax</code> 是唯一实现;Ctrl-O 展开明细、全场 transcript 查看器、全屏 diff 的代码块共用它。非法颜色启动时点名报错。</li>
     <li><b>[keys] 键位配置</b>:<code>.minicode.toml</code> 的 <code>[keys]</code> 段以 <code>action = "ctrl+j"</code> 形式覆盖默认键;action 名即键位表的动作名(穷举校验),未知 action / 非法键序列 / 同键绑两个 action 启动时点名报错。模态内固定键(权限 <code>y/a/N</code>、菜单 <code>↑↓</code>、取消 <code>Esc</code>)不参与配置。<code>?</code> 面板、/help 与输入框底边框键位提示渲染改后的键(2026-11-23 撤掉的框底键位行于 2026-11-30 以底边框内嵌形态回归,#67;<code>[ui].show_key_hints</code> 重新成为有效开关,默认开;↑↓:空缓冲或在翻历史中 → 翻历史,非空多行 → 光标上下移行,非空单行 → 不生效)。</li>
-    <li><b>亮暗探测</b>:未显式选主题(<code>--theme</code> / toml 都无)且 TTY 支持时发 OSC 11 背景查询(带超时回退);亮色 → paperwhite,暗色 → spectrum,探测失败维持 spectrum。<code>[ui].theme_auto = false</code> 可关(默认开)。非 TTY 一个字节都不发。</li>
+    <li><b>主题选择</b>（#108）：未显式选择时，交互 TTY 直接用 <code>eclipse</code>，启动不发 OSC 11 背景查询。</li>
     <li><b>字节契约</b>:所有新增视觉只在 TTY + 非 plain 主题生效;plain / 管道 / 评测输出与历史逐字节一致,<code>make eval</code> 10/10 不变。</li>
   </ul>
 </section>
 
 <section class="vs" id="cursor-token">
   <h2 class="vs-h">输入光标 cursor(alt-screen 无光标修复 · 2026-11-24 决策落地 · 2026-11-30 #67 改为反色覆盖格)</h2>
-  <p class="tagline">alt-screen 进入时发 <code>?25l</code> 藏终端光标,但历史上没有任何代码再画光标——带框主题在 alt 下看不到打字点(只有纸白走 line-mode 幸免)。终端光标保持隐藏(重画不闪跳,输入法候选框位置现状正确),由输入框在打字点<b>自画主题化光标</b>。<b>所有主题通用</b>——不配令牌也有光标,未来新主题自动继承。<b>#67:光标是覆盖格</b>——不再往行里插块字符把右侧文字推开(看到的字符位置与提交后的不一致),而是给打字点所在的那一个 grapheme 施加高亮,<b>不插入字符、不移动任何字符</b>。</p>
+  <p class="tagline">alt-screen 进入时发 <code>?25l</code> 藏终端光标,但历史上没有任何代码再画光标——带框主题在 alt 下看不到打字点(行模式继续由终端绘制光标)。终端光标保持隐藏(重画不闪跳,输入法候选框位置现状正确),由输入框在打字点<b>自画主题化光标</b>。<b>所有主题通用</b>——不配令牌也有光标,未来新主题自动继承。<b>#67:光标是覆盖格</b>——不再往行里插块字符把右侧文字推开(看到的字符位置与提交后的不一致),而是给打字点所在的那一个 grapheme 施加高亮,<b>不插入字符、不移动任何字符</b>。</p>
   <div class="chips">
     <span class="chip">令牌 <b>cursor = "字形 [#颜色]"</b></span>
     <span class="chip">取色 <b>令牌色 → selection → accent → 纯反色</b></span>
@@ -1013,9 +549,7 @@ PHOSPHOR BUILD v0.2.0 · 60HZ · CRT-1</span>
     <table>
       <tr><th>主题</th><th>cursor 配置</th><th>实际渲染</th></tr>
       <tr><td>plain</td><td><i>未配</i></td><td>纯反色覆盖格(与菜单选中行同款,不引入新色)</td></tr>
-      <tr><td>phosphor 磷光</td><td><i>未配</i></td><td>反色覆盖格,块色 <code>#33FF66</code>(回落 selection)</td></tr>
-      <tr><td>paperwhite 纸白</td><td><i>未配</i></td><td>反色覆盖格,块色 <code>#191917</code>(回落 selection;常态走 line-mode 用终端光标)</td></tr>
-      <tr><td>spectrum 光谱</td><td><i>未配</i></td><td>反色覆盖格,块色 <code>#FF60FF</code>(回落 selection)</td></tr>
+      <tr><td>eclipse 弦月夜</td><td><i>未配</i></td><td>反色覆盖格，块色 <code>#FFD166</code>（回落 selection）</td></tr>
       <tr><td>自定义</td><td><code>cursor = "█ #FFD166"</code></td><td>反色覆盖格,块色 <code>#FFD166</code></td></tr>
     </table>
   </div>
@@ -1075,7 +609,7 @@ river@host · main · ctx 0 · default</pre>
         <td><b>输入框底边框键位提示</b>(#67)</td>
         <td>带框主题下,输入框底边框右端内嵌固定四条提示:<code>? 键位面板 · Shift+Tab 切换档位 · Ctrl-O 工具输出 · Shift+拖拽 选字</code>(顺序固定,不做上下文感知);前三个键名取自键位表当前绑定,跟随 <code>[keys]</code> 改键;「Shift+拖拽 选字」是终端原生手势,不可改绑。键名与 <code>?</code> 面板同源,条目短名是提示自己的。</td>
         <td>提示左侧至少 1 格横线 + 1 格空格,右侧 1 格空格贴右角,条目之间 2 格;颜色 = 边框色(与横线同暗)。放不下时从右往左整条省略,直到余下条目放得下这个留白;绝不折行、不截半条、不占额外行,输入框仍 3 行、滚动区几何不变。内容溢出时 <code>…</code> 落在右侧空格与右角之间,提示预算减一。</td>
-        <td><code>[ui].show_key_hints</code>(默认 <code>true</code>)为 <code>false</code> 时底边框是纯横线;行模式(非固定布局:纸白 / 窗口过小 / <code>[</code> 灌回后)不显示;非 TTY 零字节变化。宽度阈值(框宽 = 终端宽 − 1):≥69 放四条,≥52 放三条,否则两条;框宽下限 40,所以前两条(键位面板、切换档位)始终显示,最右的「Shift+拖拽 选字」最先被省掉。</td>
+        <td><code>[ui].show_key_hints</code>(默认 <code>true</code>)为 <code>false</code> 时底边框是纯横线;行模式(非固定布局:无框主题 / 窗口过小 / <code>[</code> 灌回后)不显示;非 TTY 零字节变化。宽度阈值(框宽 = 终端宽 − 1):≥69 放四条,≥52 放三条,否则两条;框宽下限 40,所以前两条(键位面板、切换档位)始终显示,最右的「Shift+拖拽 选字」最先被省掉。</td>
       </tr>
       <tr>
         <td><b>欢迎字标</b></td>
@@ -1109,7 +643,7 @@ river@host · main · ctx 0 · default</pre>
       </tr>
       <tr>
         <td><b>回看 / 恢复</b></td>
-        <td>PageUp/滚轮按块锚定,改窗不跳底;一打字回实时。/resume、/theme、Ctrl-L 按当前几何重画顶栏/正文/底栏。鼠标上报跟随布局(#68):固定布局开——滚轮滚对话区、选字按住 Shift 拖拽;行模式(纸白主题 / 终端过矮 / [` 灌回之后)本身不开——拖拽直接选字、滚轮滚终端原生 scrollback;从行模式打开的全屏面板(待办 / 键位 / diff 等)打开期间开(滚轮滚面板、选字同样按住 Shift),关闭即恢复行模式。</td>
+        <td>PageUp/滚轮按块锚定,改窗不跳底;一打字回实时。/resume、/theme、Ctrl-L 按当前几何重画顶栏/正文/底栏。鼠标上报跟随布局(#68):固定布局开——滚轮滚对话区、选字按住 Shift 拖拽;行模式(无框主题 / 终端过矮 / [` 灌回之后)本身不开——拖拽直接选字、滚轮滚终端原生 scrollback;从行模式打开的全屏面板(待办 / 键位 / diff 等)打开期间开(滚轮滚面板、选字同样按住 Shift),关闭即恢复行模式。</td>
         <td>offset 按视觉行夹取</td>
         <td>回看中新输出只记账不写屏(同 45300f6)。</td>
       </tr>
@@ -1209,7 +743,7 @@ river@host · main · ctx 0 · default</pre>
     <ul class="notes">
       <li><b>回看键位</b>:<code>↑↓/PgUp/PgDn/Home/End</code> 滚动、<code>/</code> 输入查询、<code>n/N</code> 跳命中、<code>v</code> 导出编辑、<code>[</code> 灌回主屏 scrollback；按 <code>[</code> 之后不再往主屏重复画固定布局。</li>
       <li><b>实测口径</b>:80×24 紧凑正文 19 行；64×18 正文 13 行、60×20 正文 15 行；diff 查看器随窗口缩放，退出后可继续打字。</li>
-      <li><b>字节契约</b>:plain / 非 TTY 输出与基线逐字节一致；即使管道里用 <code>--theme spectrum</code> 或 TOML 指定主题，也保留原有工具行文本（不拼真实输出、不把非零退出改画成失败字形）。本页所有变化只在交互式 TTY + 非 plain 主题生效。</li>
+      <li><b>字节契约</b>:plain / 非 TTY 输出与基线逐字节一致；即使管道里用 <code>--theme eclipse</code> 或 TOML 指定主题，也保留原有工具行文本（不拼真实输出、不把非零退出改画成失败字形）。本页所有变化只在交互式 TTY + 非 plain 主题生效。</li>
     </ul>
   </div>
 </section>
@@ -1217,47 +751,31 @@ river@host · main · ctx 0 · default</pre>
 <!-- ============================================================ WELCOME #93 -->
 <section class="vs" id="welcome93">
   <h2 class="vs-h">欢迎卡 #92 / #93 · 5 行卡片 + 提示行(2026-12-01 决策落地)</h2>
-  <p class="tagline">欢迎态的第一屏从「只认得出是 minicode」换成「知道这个工作区现在是什么样」:<strong>4 行双栏卡片 + 1 行欢迎专用提示替换 5 行字标</strong>,总高不变,首问提交即收起,工作态逐字节不变。卡片只放屏幕上别处没有的事实(git 脏不脏、上次聊到哪、指令文件载没载、几个 MCP、版本),<b>缺失即隐、绝不写「无」</b>;形态进既有 <code>banner</code> 枚举(新值 <code>card</code>),spectrum / paperwhite 默认用它,<code>wordmark</code> 仍可选;phosphor / plain / 非 TTY / 管道 / 评测逐字节不变。纯函数组件(ADR-0001):事实全部由宿主取好传入,组件不做 IO。</p>
-  <div class="chips">
-    <span class="chip">欢迎 <b>5 行字标 → 卡片 + 提示</b></span>
-    <span class="chip">高度 <b>不变,首问收起</b></span>
-    <span class="chip">事实 <b>只放别处没有的</b></span>
-    <span class="chip">配置 <b>banner = "card" / wordmark 可选</b></span>
+  <p class="tagline">弦月夜默认显示欢迎卡（#108）。宽度充足时，4×8「弦月抱日」像素图标与 4 行卡片并排，第 5 行显示快捷提示。首问提交后整块收起。</p>
+
+  <p class="state-label">80 列 · 图标 + 2 列间距 + 70 列双栏卡片</p>
+  <div class="termwrap eclipse-screen">
+    <pre class="term"> ▄█▛▀▘    <span class="eclipse-faint">╭──────────────────────────────────┬─────────────────────────────────╮</span>
+▐█  <span class="eclipse-gold">▟█▙</span>   <span class="eclipse-faint">│</span> <span class="eclipse-faint">⎇</span> main <span class="eclipse-warn">+2 ~1</span>                     <span class="eclipse-faint">│</span> <span class="eclipse-faint">上次 · </span>预览工具卡<span class="eclipse-faint"> · 8m</span>          <span class="eclipse-faint">│</span>
+▐█  <span class="eclipse-gold">▜█▛</span>   <span class="eclipse-faint">│</span> AGENTS.md <span class="eclipse-faint">已载</span>                   <span class="eclipse-faint">│</span> <span class="eclipse-faint">MCP </span>2<span class="eclipse-faint"> · </span>v0.2.0                  <span class="eclipse-faint">│</span>
+ ▀█▙▄▖    <span class="eclipse-faint">╰──────────────────────────────────┴─────────────────────────────────╯</span>
+<span class="eclipse-dim">  ? 键位面板  /resume 续上次</span></pre>
   </div>
 
-  <p class="state-label">欢迎态 · 80×24 · spectrum(正文可用 2..20,共 19 行,与 #65 字标形态完全相同;帧取自 tmux 实机 <code>10_welcome</code>,仅把沙箱目录与主机名换成示意值)</p>
-  <pre class="term" style="margin:0 0 18px">minicode · stub-scripted · ~/demo
-╭───────────────────────────────────────┬──────────────────────────────────────╮
-│ ⎇ main +2 ~1                          │                                      │
-│ AGENTS.md 已载                        │ v0.2.0                               │
-╰───────────────────────────────────────┴──────────────────────────────────────╯
-  ? 键位面板
-                                                    ← 14 行正文区(欢迎时留白;与字标同高)
-╭─────────────────────────────────────────────────────────────────────────────╮
-│ ❯   想做什么?                                                               │
-╰─────────── ? 键位面板  Shift+Tab 切换档位  Ctrl-O 工具输出  Shift+拖拽 选字 ╯
-river@host · ⎇ main · ctx 0 ·  yolo</pre>
-
-  <p class="state-label">欢迎态 · 160×40 · spectrum(卡片封顶 80 列、靠左;输入框仍满宽——≥ 81 列的任何改窗都不撕卡片)</p>
-  <pre class="term" style="margin:0 0 18px">minicode · stub-scripted · ~/demo
-╭───────────────────────────────────────┬──────────────────────────────────────╮
-│ ⎇ main +2 ~1                          │                                      │
-│ AGENTS.md 已载                        │ v0.2.0                               │
-╰───────────────────────────────────────┴──────────────────────────────────────╯
-  ? 键位面板
-                                                    ← 30 行正文区(欢迎时留白;与字标同高)
-╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ ❯   想做什么?                                                                                                                                               │
-╰─────────────────────────────────────────────────────────────────────────────────────────── ? 键位面板  Shift+Tab 切换档位  Ctrl-O 工具输出  Shift+拖拽 选字 ╯
-river@host · ⎇ main · ctx 0 ·  yolo</pre>
+  <p class="state-label">49 列 · 单栏卡片</p>
+  <div class="termwrap eclipse-screen">
+    <pre class="term"><span class="eclipse-faint">╭───────────────────────────────────────────────╮</span>
+<span class="eclipse-faint">│</span> <span class="eclipse-faint">⎇</span> main <span class="eclipse-warn">+2 ~1</span>                                  <span class="eclipse-faint">│</span>
+<span class="eclipse-faint">│</span> AGENTS.md <span class="eclipse-faint">已载</span>                                <span class="eclipse-faint">│</span>
+<span class="eclipse-faint">╰───────────────────────────────────────────────╯</span>
+<span class="eclipse-dim">  ? 键位面板</span></pre>
+  </div>
 
   <div class="matrix" style="margin-top:14px">
     <table>
       <tr><th>主题</th><th>banner 默认</th><th>欢迎态</th><th>换回字标</th></tr>
-      <tr><td><b>plain</b></td><td><code>line</code></td><td>历史一行,不变</td><td>—</td></tr>
-      <tr><td><b>phosphor</b></td><td><code>boot</code></td><td>开机字标,不变</td><td>—(已是字标)</td></tr>
-      <tr><td><b>paperwhite</b></td><td><code>card</code>(#93 起)</td><td>欢迎卡(line-mode 也输出;字形 <code>⌁</code>)</td><td><code>banner = "wordmark"</code>(墨色实心)</td></tr>
-      <tr><td><b>spectrum</b></td><td><code>card</code>(#93 起)</td><td>欢迎卡(字形 <code>⎇</code>)</td><td><code>banner = "wordmark"</code>(渐变)</td></tr>
+      <tr><td><b>plain</b></td><td><code>line</code></td><td>TTY 字标，非 TTY 历史一行</td><td>—</td></tr>
+      <tr><td><b>eclipse</b></td><td><code>card</code></td><td>欢迎卡（分支字形 <code>⎇</code>）</td><td><code>banner = "wordmark"</code>（渐变）</td></tr>
       <tr><td><b>自定义主题</b></td><td>继承基座</td><td>任一主题都可配 <code>banner = "card"</code></td><td>非法值照旧点名报错</td></tr>
     </table>
   </div>
@@ -1267,10 +785,10 @@ river@host · ⎇ main · ctx 0 ·  yolo</pre>
       <li><b>格子与事实</b>:左栏 = 工作区——第 1 行 <code>⎇ main +2 ~1</code>(干净时只分支名;非 git 留空),第 2 行 <code>AGENTS.md 已载</code>(超预算截断追加 <code> · 已截断</code>,Warn);右栏 = 这次启动——第 1 行 <code>上次 · &lt;名或首问摘要&gt; · &lt;距今&gt;</code>,第 2 行 <code>MCP 2 · v0.2.0</code>。没有上次 / 没配 MCP / 没载指令文件 → 对应格留空,不写「无」。</li>
       <li><b>口径</b>:git <code>+</code> = <code>??</code> + <code>A</code>,<code>~</code> = 其余改动(M / D / R / C / T / U);分支名与底栏同源(读 <code>.git/HEAD</code>,不 exec),脏计数一次 <code>git status --porcelain</code>;距今 <code>&lt;1m</code> / <code>Nm</code> / <code>Nh</code> / <code>Nd</code>,超过 7 天 <code>MM-DD</code>;上次会话 = 本项目最新一个会话文件的头(只读这一个文件,排除当前正在写的);MCP 只显示配了的个数,不显示「就绪」(server 懒启动)。</li>
       <li><b>提示行</b>:两个前导空格,顺序固定 <code>? 键位面板</code>(键名取当前绑定)、有上次才有的 <code>/resume 续上次</code>、没指令文件才有的 <code>/init 生成指令文件</code>;放不下时复用底边框的整条省略规则(从右丢整条,绝不截半条);整行 Dim 色,左对齐不补齐;受 <code>[ui].show_key_hints</code> 控制,关则整行不输出(卡片 4 行)。底边框提示不动,宽屏两处互补不重复。</li>
-      <li><b>几何</b>:宽 = min(终端宽, 80),内宽 ≥ 60 分两栏(各半 + <code>│</code> 分隔),&lt; 60 整栏丢右栏(只留左栏事实);恒 4 行卡片 + 1 行提示,不折行、不增高;各格按显示宽度尾部 <code>…</code>,grapheme 不劈开(CJK / emoji 安全)。80 封顶的理由:横幅块存原文、改窗后由 transcript 折行,封顶让 ≥ 81 列的任何改窗都不撕卡片(今天的 50 列字标靠同一性质活下来)。</li>
-      <li><b>配色</b>:只用既有令牌——边框与输入框边框同色(<code>Faint</code>),标签 <code>Faint</code>,值 <code>Fg</code>,非零脏计数与「已截断」<code>Warn</code>,提示行 <code>Dim</code>;没有任何背景填充(透明 / 极光 / 浅色终端都干净)。</li>
+      <li><b>几何</b>（#108）：<code>W = min(终端宽, 80)</code>。<code>W ≥ 50</code> 时，前 4 行为 8 列图标加 2 列间距，卡片宽 <code>W − 10</code>；更窄时卡片独占 <code>W</code> 列。卡片内宽（扣除两条边框）达到 60 列才分两栏，所以从终端宽 72 列开始显示右栏。内容在字符簇边界尾截，<code>W = 1</code> 保留单列角与竖边。</li>
+      <li><b>配色</b>:只用既有令牌——图标银月用 <code>Fg</code>、金日用 <code>Accent</code>，边框用 <code>Faint</code>,标签 <code>Faint</code>,值 <code>Fg</code>,非零脏计数与「已截断」<code>Warn</code>,提示行 <code>Dim</code>;没有任何背景填充(透明 / 极光 / 浅色终端都干净)。</li>
       <li><b>宿主分派</b>:主题层已被组件层反向依赖,不能再 import 组件包,所以「card 还是字标」的判断与事实获取都在宿主(<code>cmd/minicode/banner.go</code>);启动、<code>/new</code>、切主题重印各取一次事实、不缓存;三处横幅写入点(启动、<code>/new</code>、切主题)统一经它。横幅块仍按 ID 收起:5 块,首问提交即从正文移除。</li>
-      <li><b>字节契约</b>:非 TTY 分支在形态判断之前就返回,管道一行永不带卡片;plain / phosphor / 工作态帧逐字节不变。证据:黄金帧 plain / phosphor 逐字节相同,spectrum / paperwhite 只有前 5 行不同;tmux 12 组工具行写入 80/80、状态行 484/484、回合行 24/24 相同,格子比对掩掉横幅行后 96/96 无意外差异。</li>
+      <li><b>字节契约</b>：管道沿用历史单行横幅。内置 <code>plain</code> 沿用原有横幅；自定义 <code>plain</code> 基座启用欢迎卡时，图标使用空色令牌，零 SGR。</li>
     </ul>
   </div>
 </section>
@@ -1296,7 +814,7 @@ river@host · ⎇ main · ctx 0 ·  yolo</pre>
     <li>从首处增删附近取行。<code>[ui].inline_diff_lines</code> 默认 6，允许 4–8；省略提示计入物理行上限。长行按显示列宽在字符簇边界尾截。差异与词法色均用前景色。</li>
     <li>标题使用完整可信的行数统计。文件只有末尾换行变动时，在明细保留变更说明。设为 <code>0</code> 可关闭紧凑预览，可信的标题汇总仍显示。</li>
     <li>忙时 <code>Ctrl+O</code> 在紧凑预览与 30 行明细间切换；下一工具开始时恢复紧凑预览。空闲时 <code>Ctrl+O</code> 打开折叠的全场查看器，<code>Enter/Space</code> 展开明细，<code>d</code> 在可信快照上打开全屏 diff。</li>
-    <li><code>paperwhite</code> 行模式、矮屏、TTY <code>plain</code> 和管道输出保留原有工具行。</li>
+    <li>无框主题的行模式、矮屏、TTY <code>plain</code> 和管道输出保留原有工具行。</li>
   </ul>
 </section>
 
@@ -1331,69 +849,69 @@ river@host · ⎇ main · ctx 0 ·  yolo</pre>
 
 <section class="vs" id="exploration-group" aria-labelledby="exploration-title">
   <h2 class="vs-h" id="exploration-title">第 6 刀 · 连续探索归组 #106</h2>
-  <p class="tagline">光谱主题外观预览。先看单卡如何原位成组，再看 <a class="n-cy" href="#exploration-failures">失败与窄屏</a>、<a class="n-cy" href="#exploration-history">全场查看器</a>、<a class="n-cy" href="#exploration-off">关闭对照</a>。</p>
+  <p class="tagline">弦月夜主题外观预览。先看单卡如何原位成组，再看 <a class="eclipse-gold" href="#exploration-failures">失败与窄屏</a>、<a class="eclipse-gold" href="#exploration-history">全场查看器</a>、<a class="eclipse-gold" href="#exploration-off">关闭对照</a>。</p>
 
   <figure>
     <figcaption class="state-label">1 · 首个调用启动，立即显示单卡</figcaption>
-    <div class="termwrap exploration-screen"><pre class="term"><span class="n-cy">❯</span> 查看文档结构
-  <span class="n-amb">◐</span> <span class="n-cy">glob</span><span class="exploration-dim">(docs/*.md) → 运行中…</span></pre></div>
+    <div class="termwrap exploration-screen"><pre class="term"><span class="eclipse-gold">❯</span> 查看文档结构
+  <span class="eclipse-warn">◐</span> <span class="eclipse-sky">glob</span><span class="exploration-dim">(docs/*.md) → 运行中…</span></pre></div>
   </figure>
   <figure>
     <figcaption class="state-label">2 · 第二个调用刚启动，同一位置成组</figcaption>
-    <div class="termwrap exploration-screen"><pre class="term"><span class="n-cy">❯</span> 查看文档结构
-  <span class="n-amb">◐</span> 探索 2 项<span class="exploration-dim"> · </span><span class="n-lime">1 成功</span><span class="exploration-dim"> · </span><span class="n-amb">1 运行中</span>
-  <span class="exploration-dim">└─</span> <span class="n-amb">◐</span> <span class="exploration-grep">grep</span><span class="exploration-dim">(Draft:, path=docs/) → 运行中…</span></pre></div>
+    <div class="termwrap exploration-screen"><pre class="term"><span class="eclipse-gold">❯</span> 查看文档结构
+  <span class="eclipse-warn">◐</span> 探索 2 项<span class="exploration-dim"> · </span><span class="eclipse-ok">1 成功</span><span class="exploration-dim"> · </span><span class="eclipse-warn">1 运行中</span>
+  <span class="exploration-dim">└─</span> <span class="eclipse-warn">◐</span> <span class="exploration-grep">grep</span><span class="exploration-dim">(Draft:, path=docs/) → 运行中…</span></pre></div>
   </figure>
   <figure>
     <figcaption class="state-label">3 · 全部完成，收成一行（grep 返回「无匹配」，计为成功）</figcaption>
-    <div class="termwrap exploration-screen"><pre class="term"><span class="n-cy">❯</span> 查看文档结构
-  <span class="n-lime">✔</span> 探索 3 项<span class="exploration-dim"> · </span><span class="n-lime">3 成功</span></pre></div>
+    <div class="termwrap exploration-screen"><pre class="term"><span class="eclipse-gold">❯</span> 查看文档结构
+  <span class="eclipse-ok">✔</span> 探索 3 项<span class="exploration-dim"> · </span><span class="eclipse-ok">3 成功</span></pre></div>
   </figure>
 
   <h3 class="exploration-sub" id="exploration-failures">两次失败，各留一项</h3>
   <p class="tagline">同批调用依次为 <code>glob → grep → read_file（第 1 页）→ read_file（第 2 页）→ read_file（归档）</code>。主界面保留两次失败的工具、参数和原始错误，成功项收进计数。忙时按 <code>Ctrl+O</code>，组保持当前状态。</p>
   <figure>
     <figcaption class="state-label">80×24 · 保留失败顺序</figcaption>
-    <div class="termwrap exploration-screen"><pre class="term">  <span class="n-pink">✖</span> 探索 5 项<span class="exploration-dim"> · </span><span class="n-lime">3 成功</span><span class="exploration-dim"> · </span><span class="n-pink">2 失败</span>
-  <span class="exploration-dim">├─</span> <span class="n-pink">✖</span> <span class="exploration-grep">grep</span><span class="exploration-dim">(Draft:, path=docs/drafts/) → </span><span class="n-pink">错误: 路径不存在或不可读: docs/drafts/</span>
-  <span class="exploration-dim">└─</span> <span class="n-pink">✖</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/archive/terminal-layout.md) →</span>
-     <span class="n-pink">错误: 文件不存在或不可读: docs/archive/terminal-layout.md</span></pre></div>
+    <div class="termwrap exploration-screen"><pre class="term">  <span class="eclipse-err">✖</span> 探索 5 项<span class="exploration-dim"> · </span><span class="eclipse-ok">3 成功</span><span class="exploration-dim"> · </span><span class="eclipse-err">2 失败</span>
+  <span class="exploration-dim">├─</span> <span class="eclipse-err">✖</span> <span class="exploration-grep">grep</span><span class="exploration-dim">(Draft:, path=docs/drafts/) → </span><span class="eclipse-err">错误: 路径不存在或不可读: docs/drafts/</span>
+  <span class="exploration-dim">└─</span> <span class="eclipse-err">✖</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/archive/terminal-layout.md) →</span>
+     <span class="eclipse-err">错误: 文件不存在或不可读: docs/archive/terminal-layout.md</span></pre></div>
   </figure>
   <figure>
     <figcaption class="state-label">36×18 · 同一组按显示列宽折行</figcaption>
-    <div class="termwrap exploration-screen exploration-narrow"><pre class="term">  <span class="n-pink">✖</span> 探索 5 项<span class="exploration-dim"> · </span><span class="n-lime">3 成功</span><span class="exploration-dim"> · </span><span class="n-pink">2 失败</span>
-  <span class="exploration-dim">├─</span> <span class="n-pink">✖</span> <span class="exploration-grep">grep</span><span class="exploration-dim">(Draft:,</span>
+    <div class="termwrap exploration-screen exploration-narrow"><pre class="term">  <span class="eclipse-err">✖</span> 探索 5 项<span class="exploration-dim"> · </span><span class="eclipse-ok">3 成功</span><span class="exploration-dim"> · </span><span class="eclipse-err">2 失败</span>
+  <span class="exploration-dim">├─</span> <span class="eclipse-err">✖</span> <span class="exploration-grep">grep</span><span class="exploration-dim">(Draft:,</span>
   <span class="exploration-dim">│  </span><span class="exploration-dim">       path=docs/drafts/) →</span>
-  <span class="exploration-dim">│  </span><span class="n-pink">错误: 路径不存在或不可读:</span>
-  <span class="exploration-dim">│  </span><span class="n-pink">docs/drafts/</span>
-  <span class="exploration-dim">└─</span> <span class="n-pink">✖</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/archive/</span>
+  <span class="exploration-dim">│  </span><span class="eclipse-err">错误: 路径不存在或不可读:</span>
+  <span class="exploration-dim">│  </span><span class="eclipse-err">docs/drafts/</span>
+  <span class="exploration-dim">└─</span> <span class="eclipse-err">✖</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/archive/</span>
      <span class="exploration-dim">          terminal-layout.md) →</span>
-     <span class="n-pink">错误: 文件不存在或不可读:</span>
-     <span class="n-pink">docs/archive/terminal-layout.md</span></pre></div>
+     <span class="eclipse-err">错误: 文件不存在或不可读:</span>
+     <span class="eclipse-err">docs/archive/terminal-layout.md</span></pre></div>
   </figure>
 
   <h3 class="exploration-sub" id="exploration-history">全场查看器 · 逐调用回看</h3>
   <p class="tagline">终端空闲时按 <code>Ctrl+O</code> 打开查看器。在下方点击带 <code>▸</code> 的标题，或聚焦后按 <code>Enter</code> / <code>Space</code>，即可逐项展开明细。</p>
   <div class="termwrap exploration-screen exploration-viewer">
-    <div class="term"><div><span class="n-cy">❯</span> 查看文档结构</div><details>
-      <summary><span class="exploration-dim" aria-hidden="true"><span class="exploration-closed">▸</span><span class="exploration-open">▾</span></span><span><span class="n-lime">✔</span> <span class="n-cy">glob</span><span class="exploration-dim">(docs/*.md) → docs/guide.md · &lt;1ms</span></span></summary>
+    <div class="term"><div><span class="eclipse-gold">❯</span> 查看文档结构</div><details>
+      <summary><span class="exploration-dim" aria-hidden="true"><span class="exploration-closed">▸</span><span class="exploration-open">▾</span></span><span><span class="eclipse-ok">✔</span> <span class="eclipse-sky">glob</span><span class="exploration-dim">(docs/*.md) → docs/guide.md · &lt;1ms</span></span></summary>
       <div class="exploration-detail"><span class="exploration-dim">└─ </span>docs/guide.md</div>
     </details><details>
-      <summary><span class="exploration-dim" aria-hidden="true"><span class="exploration-closed">▸</span><span class="exploration-open">▾</span></span><span><span class="n-pink">✖</span> <span class="exploration-grep">grep</span><span class="exploration-dim">(Draft:, path=docs/drafts/) · &lt;1ms</span></span></summary>
+      <summary><span class="exploration-dim" aria-hidden="true"><span class="exploration-closed">▸</span><span class="exploration-open">▾</span></span><span><span class="eclipse-err">✖</span> <span class="exploration-grep">grep</span><span class="exploration-dim">(Draft:, path=docs/drafts/) · &lt;1ms</span></span></summary>
       <div class="exploration-detail"><span class="exploration-dim">└─ </span>错误: 路径不存在或不可读: docs/drafts/</div>
     </details><details>
-      <summary><span class="exploration-dim" aria-hidden="true"><span class="exploration-closed">▸</span><span class="exploration-open">▾</span></span><span><span class="n-lime">✔</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/guide.md, offset=1, limit=2) · &lt;1ms</span></span></summary>
+      <summary><span class="exploration-dim" aria-hidden="true"><span class="exploration-closed">▸</span><span class="exploration-open">▾</span></span><span><span class="eclipse-ok">✔</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/guide.md, offset=1, limit=2) · &lt;1ms</span></span></summary>
       <div class="exploration-detail"><span class="exploration-dim">└─ </span># 使用指南
    从新会话开始。
    [共 4 行,已读 1-2;继续读:offset=3]</div>
     </details><details>
-      <summary><span class="exploration-dim" aria-hidden="true"><span class="exploration-closed">▸</span><span class="exploration-open">▾</span></span><span><span class="n-lime">✔</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/guide.md, offset=3, limit=2) · &lt;1ms</span></span></summary>
+      <summary><span class="exploration-dim" aria-hidden="true"><span class="exploration-closed">▸</span><span class="exploration-open">▾</span></span><span><span class="eclipse-ok">✔</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/guide.md, offset=3, limit=2) · &lt;1ms</span></span></summary>
       <div class="exploration-detail"><span class="exploration-dim">└─ </span>## 工具输出
    Ctrl+O 打开全场查看器。</div>
     </details><details>
-      <summary><span class="exploration-dim" aria-hidden="true"><span class="exploration-closed">▸</span><span class="exploration-open">▾</span></span><span><span class="n-pink">✖</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/archive/terminal-layout.md) · &lt;1ms</span></span></summary>
+      <summary><span class="exploration-dim" aria-hidden="true"><span class="exploration-closed">▸</span><span class="exploration-open">▾</span></span><span><span class="eclipse-err">✖</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/archive/terminal-layout.md) · &lt;1ms</span></span></summary>
       <div class="exploration-detail"><span class="exploration-dim">└─ </span>错误: 文件不存在或不可读: docs/archive/terminal-layout.md</div>
-    </details><div class="exploration-keys"><span class="n-cy">↑↓/PgUp/PgDn/Home/End</span><span class="exploration-dim"> 滚动 · </span><span class="n-cy">Enter/Space</span><span class="exploration-dim"> 展开 · </span><span class="n-cy">/ n/N</span><span class="exploration-dim"> 搜索 · </span><span class="n-cy">[</span><span class="exploration-dim"> 灌回 scrollback · </span><span class="n-cy">v</span><span class="exploration-dim"> 编辑 · </span><span class="n-cy">q/Esc</span><span class="exploration-dim"> 退出</span></div></div>
+    </details><div class="exploration-keys"><span class="eclipse-gold">↑↓/PgUp/PgDn/Home/End</span><span class="exploration-dim"> 滚动 · </span><span class="eclipse-gold">Enter/Space</span><span class="exploration-dim"> 展开 · </span><span class="eclipse-gold">/ n/N</span><span class="exploration-dim"> 搜索 · </span><span class="eclipse-gold">[</span><span class="exploration-dim"> 灌回 scrollback · </span><span class="eclipse-gold">v</span><span class="exploration-dim"> 编辑 · </span><span class="eclipse-gold">q/Esc</span><span class="exploration-dim"> 退出</span></div></div>
   </div>
   <ul class="notes">
     <li>搜索、<code>v</code> 导出和 <code>[</code> 灌回都按当前行表取内容。收起时仍有所有标题，展开时加入对应明细。导出和灌回去掉 ANSI / OSC，灌回后继续使用行模式。</li>
@@ -1402,11 +920,11 @@ river@host · ⎇ main · ctx 0 ·  yolo</pre>
 
   <h3 class="exploration-sub" id="exploration-off">关闭对照 · 逐工具卡</h3>
   <p class="tagline">在 <code>[ui]</code> 中设 <code>group_exploration = false</code>。上面同一批调用恢复五张独立卡，按原顺序显示；卡片仍可按既有方式回看。</p>
-  <div class="termwrap exploration-screen"><pre class="term">  <span class="n-lime">✔</span> <span class="n-cy">glob</span><span class="exploration-dim">(docs/*.md) → docs/guide.md · &lt;1ms ▸</span>
-  <span class="n-pink">✖</span> <span class="exploration-grep">grep</span><span class="exploration-dim">(Draft:) → 错误: 路径不存在或不可读: docs/drafts/ · &lt;1ms ▸</span>
-  <span class="n-lime">✔</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/guide.md) → # 使用指南 · &lt;1ms ▸</span>
-  <span class="n-lime">✔</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/guide.md) → ## 工具输出 · &lt;1ms ▸</span>
-  <span class="n-pink">✖</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/archive/terminal-layout.md) →
+  <div class="termwrap exploration-screen"><pre class="term">  <span class="eclipse-ok">✔</span> <span class="eclipse-sky">glob</span><span class="exploration-dim">(docs/*.md) → docs/guide.md · &lt;1ms ▸</span>
+  <span class="eclipse-err">✖</span> <span class="exploration-grep">grep</span><span class="exploration-dim">(Draft:) → 错误: 路径不存在或不可读: docs/drafts/ · &lt;1ms ▸</span>
+  <span class="eclipse-ok">✔</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/guide.md) → # 使用指南 · &lt;1ms ▸</span>
+  <span class="eclipse-ok">✔</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/guide.md) → ## 工具输出 · &lt;1ms ▸</span>
+  <span class="eclipse-err">✖</span> <span class="exploration-read">read_file</span><span class="exploration-dim">(docs/archive/terminal-layout.md) →
      错误: 文件不存在或不可读: docs/archive/terminal-layout.md · &lt;1ms ▸</span></pre></div>
   <ul class="notes">
     <li><code>group_exploration</code> 缺省或为 <code>true</code> 时，主会话模型在非 <code>plain</code> 的 TTY 固定布局中启用，要求圆角或双线输入框且终端至少 16 行。</li>
@@ -1414,7 +932,7 @@ river@host · ⎇ main · ctx 0 ·  yolo</pre>
   </ul>
 </section>
 
-<footer class="colophon">规格均为设计推演值,选定方向后按本页色板/字符/动效表出实现票;终端字形以等宽字体渲染为准。v2 增量结构见「v2 精致行式规范」一节,v3 交互增量见「输入编辑器 · 工具实时行 · 权限模态」一节,v3.1 排版见「滚动区排版:回合块」一节,diff 令牌见「diff 令牌规范」一节,syntax/selection 与键位/亮暗探测见「syntax / selection 令牌 + 键位配置 + 亮暗探测」一节,输入光标见「输入光标令牌 cursor」一节,布局 #65 见「布局 #65 · 欢迎字标 → 工作态」一节,组合交互见「交互 #65 · 组合交付」一节。</footer>
+<footer class="colophon">主题与欢迎卡见 #108。终端字形以等宽字体渲染为准。</footer>
 
 </body>
 </html>

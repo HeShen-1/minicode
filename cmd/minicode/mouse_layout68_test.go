@@ -34,7 +34,7 @@ func newMouseFixture(t *testing.T, w, h int) *mouseFixture {
 	f := &mouseFixture{buf: &bytes.Buffer{}}
 	// 钉颜色档:控制序列不被当非 TTY 剥掉。
 	f.scr = newScreenProfile(f.buf, colorprofile.TrueColor)
-	f.src = newLineSource(in, f.scr.writer())
+	f.src = newLineSource(in, f.scr.writer(), true)
 	f.src.restore = func() {} // 伪装 TTY(IsTTY = restore != nil)
 	f.src.proto = newTerminalProtocol(f.scr.writer())
 	f.src.proto.Enable() // 与生产 TTY 启动同序:协议先开,布局随后落定

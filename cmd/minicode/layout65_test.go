@@ -123,14 +123,14 @@ func TestWideBodyGeometry65(t *testing.T) {
 // 单行输入紧凑:空缓冲框底对齐在 21..23,状态行落在第 24 行,
 // 不再占用旧几何的 16..20 五行空白。
 func TestCompactComposer65(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	var buf bytes.Buffer
 	b := newInputBox(&buf, func() int { return 80 })
 	alt := wideBodyLayout(80, 24)
 	b.alt = &alt
 	b.trans = newTranscript(&buf, alt.regionTop(), alt.bodyBottom())
 	b.SetStatusText("status-row")
-	b.DrawPrompt(theme.Spectrum(), "")
+	b.DrawPrompt(theme.Eclipse(), "")
 	got := ansi.Strip(buf.String())
 	if !strings.Contains(got, "status-row") {
 		t.Fatalf("状态行应在框下: %q", got)
@@ -148,7 +148,7 @@ func TestCompactComposer65(t *testing.T) {
 
 // 菜单临时向上扩展盖住正文尾部,收起后把行还给 transcript 并重画。
 func TestTransientMenuRestoresBody65(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	var buf bytes.Buffer
 	b := newInputBox(&buf, func() int { return 80 })
 	alt := wideBodyLayout(80, 24)
@@ -158,7 +158,7 @@ func TestTransientMenuRestoresBody65(t *testing.T) {
 	b.trans.writeLines([]string{"body-line"})
 
 	buf.Reset()
-	b.DrawPrompt(theme.Spectrum(), "/")
+	b.DrawPrompt(theme.Eclipse(), "/")
 	open := buf.String()
 	if b.topRow > alt.bodyBottom() || b.topRow <= alt.regionTop() {
 		t.Fatalf("菜单应临时盖住正文尾部但不压顶栏, top=%d", b.topRow)
@@ -278,7 +278,7 @@ func TestScrollbackAnchorWithWideBody65(t *testing.T) {
 // 填充满正文区并画出紧凑框的最终帧;返回可供逐行断言的模拟器。
 func filledBodyFixture(t *testing.T) (*inputBox, *bytes.Buffer, *altLayout, *miniTerm) {
 	t.Helper()
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	buf := &bytes.Buffer{}
 	b := newInputBox(buf, func() int { return 80 })
 	alt := wideBodyLayout(80, 24)
@@ -293,7 +293,7 @@ func filledBodyFixture(t *testing.T) (*inputBox, *bytes.Buffer, *altLayout, *min
 	b.trans.writeLines(markers)
 	term.feed(buf.String())
 	buf.Reset()
-	b.DrawPrompt(theme.Spectrum(), "")
+	b.DrawPrompt(theme.Eclipse(), "")
 	term.feed(buf.String())
 	buf.Reset()
 	return b, buf, &alt, term

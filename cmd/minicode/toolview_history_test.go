@@ -20,7 +20,7 @@ import (
 // #65:read → edit → run 之后,前面的编辑不能被后面的工具顶掉:每条历史
 // 各存各的当时快照,命令保留真实退出码与 stdout。
 func TestToolViewHistoryKeepsEachEditSnapshot(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	base := t.TempDir()
 	path := filepath.Join(base, "greet.py")
 	if err := os.WriteFile(path, []byte("print(\"helo\")\n"), 0o644); err != nil {
@@ -76,7 +76,7 @@ func TestToolViewHistoryKeepsEachEditSnapshot(t *testing.T) {
 // 当空文件——否则一次改一行会被写成整文件新增。没有可信快照就只给可
 // 识别的降级说明,diff 原文不进历史。
 func TestToolViewOversizeEditDoesNotFabricateWholeFileDiff(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	base := t.TempDir()
 	path := filepath.Join(base, "big.txt")
 	if err := os.WriteFile(path, []byte("needle\n"+strings.Repeat("x", toolSnapshotMax)), 0o644); err != nil {
@@ -120,7 +120,7 @@ func TestToolViewOversizeEditDoesNotFabricateWholeFileDiff(t *testing.T) {
 // 真实空文件/新建文件的写入仍应有可信 diff(空 → 内容),不能被大文件的
 // 降级逻辑误伤。
 func TestToolViewRealEmptyAndNewFileStillDiff(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	base := t.TempDir()
 	if err := os.WriteFile(filepath.Join(base, "empty.txt"), nil, 0o644); err != nil {
 		t.Fatal(err)
@@ -154,7 +154,7 @@ func TestToolViewRealEmptyAndNewFileStillDiff(t *testing.T) {
 // 块;最近一次工具连同它的快照文本一起放掉。重置时还在跑的工具,收口
 // 要返回 false,让调用方补打历史行——那一行不会从新账本里消失。
 func TestToolViewResetHistoryDropsLastTool(t *testing.T) {
-	withTheme(t, theme.Spectrum())
+	withTheme(t, theme.Eclipse())
 	base := t.TempDir()
 	if err := os.WriteFile(filepath.Join(base, "a.txt"), []byte("old\n"), 0o644); err != nil {
 		t.Fatal(err)

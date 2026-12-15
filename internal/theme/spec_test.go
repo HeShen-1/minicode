@@ -8,8 +8,7 @@ import (
 )
 
 // 规格一致性校验:AGENTS.md 规定「主题外观真值规格是 .claude/tui-preview.html,
-// 改主题先对规格」。此前没有任何自动校验,代码与规格悄悄分叉过(phosphor 的
-// selection 令牌:#56 同一提交里规格写 #33FF66、代码写 #B6FFC9,无人察觉)。
+// 改主题先对规格」。#108 将规格与实现一起收敛为 plain 和 eclipse。
 //
 // 做法:解析规格页里「令牌规范」两张表(diff_*、syntax_*、selection),把
 // snake_case 令牌名映射到 Theme 字段,逐主题比对 <code>#HEX</code>。
@@ -33,9 +32,11 @@ var tokenField = map[string]func(Theme) string{
 }
 
 // specThemeCols 令牌表表头里的主题列(顺序即列序,跳过前两列「令牌/作用」)。
-var specThemeCols = []string{"plain", "phosphor", "paperwhite", "spectrum"}
+var specThemeCols = []string{"plain", "eclipse"}
 
 var (
+	reTable  = regexp.MustCompile(`(?s)<table data-theme-tokens>(.*?)</table>`)
+	reHead   = regexp.MustCompile(`<th>([^<]*)</th>`)
 	reRow    = regexp.MustCompile(`(?s)<tr>\s*<td><b>([a-z_]+)</b></td>(.*?)</tr>`)
 	reCell   = regexp.MustCompile(`(?s)<td>(.*?)</td>`)
 	reHex    = regexp.MustCompile(`#[0-9A-Fa-f]{6}`)
@@ -43,7 +44,7 @@ var (
 )
 
 // parseSpecTokens 抽出规格页全部令牌表:令牌名 → 主题名 → 规格值("" = 无色)。
-// 两张表结构同构,一律按「首列 <b>令牌</b>」识别,不依赖表所在章节。
+// #108：只读取标记过的两张表，避免把同页的欢迎卡或键位表当成令牌表。
 func parseSpecTokens(t *testing.T) map[string]map[string]string {
 	t.Helper()
 	raw, err := os.ReadFile(specPath)
@@ -51,27 +52,42 @@ func parseSpecTokens(t *testing.T) map[string]map[string]string {
 		t.Fatalf("读规格页: %v", err)
 	}
 	out := map[string]map[string]string{}
-	for _, m := range reRow.FindAllStringSubmatch(string(raw), -1) {
-		name, body := m[1], m[2]
-		cells := reCell.FindAllStringSubmatch(body, -1)
-		// cells[0] 是「作用」列,之后按 specThemeCols 对位。
-		if len(cells) < 1+len(specThemeCols) {
-			continue // 非令牌表(键位/区表等)或行残缺
+	tables := reTable.FindAllStringSubmatch(string(raw), -1)
+	if len(tables) != 2 {
+		t.Fatalf("规格令牌表数量 = %d, want 2", len(tables))
+	}
+	for _, table := range tables {
+		head := reHead.FindAllStringSubmatch(table[1], -1)
+		if len(head) != 2+len(specThemeCols) {
+			t.Fatalf("令牌表列数 = %d, want %d", len(head), 2+len(specThemeCols))
 		}
-		vals := map[string]string{}
-		for i, th := range specThemeCols {
-			cell := cells[1+i][1]
-			if hex := reHex.FindString(cell); hex != "" {
-				vals[th] = strings.ToUpper(hex)
-				continue
+		for i, name := range specThemeCols {
+			if col := strings.Fields(head[i+2][1]); len(col) == 0 || col[0] != name {
+				t.Fatalf("主题列 %d = %q, want %q", i, head[i+2][1], name)
 			}
-			if reNoFill.MatchString(strings.TrimSpace(cell)) {
-				vals[th] = ""
-				continue
-			}
-			t.Fatalf("规格表格 %s / %s 看不懂(既无 #HEX 也非无色): %q", name, th, cell)
 		}
-		out[name] = vals
+		for _, m := range reRow.FindAllStringSubmatch(table[1], -1) {
+			name := m[1]
+			cells := reCell.FindAllStringSubmatch(m[2], -1)
+			if len(cells) != 1+len(specThemeCols) {
+				t.Fatalf("令牌 %s 的单元格数 = %d, want %d", name, len(cells), 1+len(specThemeCols))
+			}
+			if _, exists := out[name]; exists {
+				t.Fatalf("重复的规格令牌 %q", name)
+			}
+			vals := map[string]string{}
+			for i, th := range specThemeCols {
+				cell := cells[1+i][1]
+				if hex := reHex.FindString(cell); hex != "" {
+					vals[th] = strings.ToUpper(hex)
+				} else if reNoFill.MatchString(strings.TrimSpace(cell)) {
+					vals[th] = ""
+				} else {
+					t.Fatalf("规格表格 %s / %s 看不懂(既无 #HEX 也非无色): %q", name, th, cell)
+				}
+			}
+			out[name] = vals
+		}
 	}
 	if len(out) == 0 {
 		t.Fatal("规格页里一张令牌表都没解析到——表头结构变了?同步更新 parseSpecTokens")
@@ -97,7 +113,10 @@ func TestBuiltinThemesMatchSpec(t *testing.T) {
 		}
 		for _, name := range specThemeCols {
 			want := cols[name]
-			th, _ := Builtin(name)
+			th, ok := Builtin(name)
+			if !ok {
+				t.Fatalf("规格主题 %q 不在内置清单", name)
+			}
 			if got := normalizeColor(get(th)); got != want {
 				t.Errorf("%s.%s: 规格 %q, 代码 %q —— 改主题先对规格(AGENTS.md)", name, token, want, got)
 			}

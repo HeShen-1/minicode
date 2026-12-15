@@ -1,8 +1,8 @@
 // box_cursor.go — 输入框自画光标(alt-screen 无光标根因修复)。
 //
 // 背景:EnterAlt 发 ?25l 藏掉终端光标后,历史上没有任何代码再画光标,
-// alt-screen 带框主题(plain/phosphor/spectrum)全屏重绘时用户看不到
-// 打字点;只有 paperwhite(input_frame=none 走 line-mode)靠终端光标幸免。
+// alt-screen 带框主题全屏重绘时用户看不到打字点；
+// input_frame=none 走行模式，继续使用终端光标。
 // 规格见 .claude/tui-preview.html「输入光标」节。
 //
 // 方案(#67):终端光标保持隐藏(重画不闪跳、输入法候选框位置不变),由渲染层
