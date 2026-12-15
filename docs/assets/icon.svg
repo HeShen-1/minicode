@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="title desc">
+  <title id="title">minicode</title>
+  <desc id="desc">An organic tilted silver crescent moon embracing a radiant golden sun with twelve alternating sculpted sunbeams on a chamfered dark slate plate.</desc>
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="1" y2=".88" gradientUnits="objectBoundingBox">
+      <stop offset="0%" stop-color="#1a2c37"/>
+      <stop offset="60%" stop-color="#141c29"/>
+      <stop offset="100%" stop-color="#0d141e"/>
+    </linearGradient>
+    <linearGradient id="silver" x1=".1" y1=".05" x2=".85" y2=".95">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="38%" stop-color="#e2ebf6"/>
+      <stop offset="78%" stop-color="#a8bad0"/>
+      <stop offset="100%" stop-color="#6e829c"/>
+    </linearGradient>
+    <radialGradient id="gold" cx=".38" cy=".35" r=".68">
+      <stop offset="0%" stop-color="#fffbe0"/>
+      <stop offset="45%" stop-color="#ffd56b"/>
+      <stop offset="85%" stop-color="#f09a2b"/>
+      <stop offset="100%" stop-color="#c96b12"/>
+    </radialGradient>
+    <radialGradient id="sun-halo" cx=".5" cy=".5" r=".5">
+      <stop offset="0%" stop-color="#ffd166" stop-opacity=".45"/>
+      <stop offset="50%" stop-color="#f5a631" stop-opacity=".14"/>
+      <stop offset="100%" stop-color="#ffd166" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="moon-glow" cx=".5" cy=".5" r=".5">
+      <stop offset="0%" stop-color="#dce8f8" stop-opacity=".18"/>
+      <stop offset="100%" stop-color="#dce8f8" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 切角深板岩底板延续 docs/assets/minicode.svg；终端像素同源字形见 docs/assets/icon.md。 -->
+  <path d="M22 4H106L124 22V106L106 124H22L4 106V22Z" fill="url(#plate)" stroke="#465d69" stroke-width="2"/>
+  <path d="M16 28L28 16H44M84 16H100L112 28M16 100L28 112H44" fill="none" stroke="#49616e" stroke-width="1.4" opacity=".8"/>
+  <path d="M89 112H96M99 112H106" fill="none" stroke="#49616e" stroke-width="2" opacity=".8"/>
+
+  <!-- 弦月抱日 · 金日银月（斜月金冕） -->
+  <g id="emblem">
+    <circle cx="48" cy="70" r="38" fill="url(#moon-glow)"/>
+    <circle cx="74" cy="57" r="38" fill="url(#sun-halo)"/>
+    <g id="sun-rays">
+      <path d="M87 60.5L91.6 59.4L102.5 64.6L90.5 63.9Z" fill="url(#gold)" opacity=".95"/>
+      <path d="M83.5 66.5L86 67L89.2 72.2L84.2 68.8Z" fill="url(#gold)" opacity=".72"/>
+      <path d="M77.5 70L80.9 73.5L81.6 85.5L76.4 74.6Z" fill="url(#gold)" opacity=".95"/>
+      <path d="M70.5 70L71.2 72.4L68.4 77.8L68.7 71.7Z" fill="url(#gold)" opacity=".72"/>
+      <path d="M64.5 66.5L63.5 71.1L53.1 77.9L60.2 68.1Z" fill="url(#gold)" opacity=".95"/>
+      <path d="M61 60.5L59.3 62.3L53.2 62.6L58.7 59.8Z" fill="url(#gold)" opacity=".72"/>
+      <path d="M61 53.5L56.4 54.6L45.5 49.4L57.5 50.1Z" fill="url(#gold)" opacity=".95"/>
+      <path d="M64.5 47.5L62 47L58.8 41.8L63.8 45.2Z" fill="url(#gold)" opacity=".72"/>
+      <path d="M70.5 44L67.1 40.5L66.4 28.5L71.6 39.4Z" fill="url(#gold)" opacity=".95"/>
+      <path d="M77.5 44L76.8 41.6L79.6 36.2L79.3 42.3Z" fill="url(#gold)" opacity=".72"/>
+      <path d="M83.5 47.5L84.5 42.9L94.9 36.1L87.8 45.9Z" fill="url(#gold)" opacity=".95"/>
+      <path d="M87 53.5L88.7 51.7L94.8 51.4L89.3 54.2Z" fill="url(#gold)" opacity=".72"/>
+    </g>
+    <circle cx="74" cy="57" r="13.5" fill="url(#gold)"/>
+    <circle cx="74" cy="57" r="13" fill="none" stroke="#fff9de" stroke-width="1" opacity=".7"/>
+    <path d="M59 21C34 22 17 44 19 69C21 94 43 111 69 108C83 106 94 98 100 88C90 95 77 97 64 93C44 87 33 68 38 48C42 35 50 26 59 21Z" fill="url(#silver)"/>
+    <path d="M56 24C47 30 40 39 38 50C34 69 45 87 64 93C76 96 87 95 96 90" fill="none" stroke="#ffffff" stroke-width="1.2" stroke-linecap="round" opacity=".78"/>
+    <circle cx="98" cy="30" r="1.7" fill="#eef4fc" opacity=".88"/>
+    <circle cx="29" cy="28" r="1.2" fill="#ffd97d" opacity=".75"/>
+  </g>
+</svg>
