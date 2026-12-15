@@ -50,18 +50,18 @@ func writeConfig(t *testing.T, body string) {
 	}
 }
 
-// 无配置时交互走 eclipse，管道走 plain；显式 theme 键生效;--theme 旗标覆盖 toml。
+// 配置由 --theme、TOML theme 到 plain 基线依次取值，交互默认值由宿主决定。
 func TestLoadThemeSelectionPrecedence(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("MINI_AGENT_DIR", dir) // 无 toml
 	th, _, err := LoadTheme("", true)
-	if err != nil || th.Name != "eclipse" {
-		t.Fatalf("交互终端缺省必须 eclipse, got %s err=%v", th.Name, err)
+	if err != nil || th.Name != "plain" || ThemeKey() != "" {
+		t.Fatalf("未选主题时配置返回 plain 基线，got %s err=%v", th.Name, err)
 	}
 
 	writeConfig(t, "theme = \"plain\"\n")
 	th, _, err = LoadTheme("", true)
-	if err != nil || th.Name != "plain" {
+	if err != nil || th.Name != "plain" || ThemeKey() != "plain" {
 		t.Fatalf("toml theme 键必须生效, got %s err=%v", th.Name, err)
 	}
 

@@ -216,6 +216,16 @@ func Builtin(name string) (Theme, bool) {
 	return f(), true
 }
 
+// IsRemovedBuiltin 标记 #108 移除的主题名，供配置和斜杠命令给出迁移提示。
+func IsRemovedBuiltin(name string) bool {
+	switch name {
+	case "spectrum", "paperwhite", "phosphor":
+		return true
+	default:
+		return false
+	}
+}
+
 // BuiltinNames 列出内置主题名(排序稳定,给 /theme 清单用)。
 func BuiltinNames() []string {
 	names := make([]string, 0, len(builtins))

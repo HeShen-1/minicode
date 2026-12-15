@@ -126,9 +126,6 @@
   .spec p { margin: 0; font-size: 13px; color: var(--ink); }
   .spec p + p { margin-top: 5px; }
   .spec .muted { color: var(--dim); }
-  .swatches { display: flex; flex-wrap: wrap; gap: 6px 10px; }
-  .sw { display: inline-flex; align-items: center; gap: 5px; font: 500 11px/1 ui-monospace, "JetBrains Mono", Menlo, monospace; color: var(--dim); }
-  .sw i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; border: 1px solid rgba(255,255,255,.14); }
   section.vs { padding-block: 52px 0; }
   h2.vs-h { font: 700 25px/1.2 system-ui, sans-serif; margin: 0 0 14px; }
   .matrix { overflow-x: auto; }
@@ -224,30 +221,45 @@ CLI 参考位于 docs/cli-reference.md。
 <span class="eclipse-dim">river@host · ⎇ main · glm-5.3 · ctx 0</span></pre>
   </div>
   <div class="specs">
-    <div class="spec"><h3>语义色板</h3>
-      <div class="swatches">
-        <span class="sw"><i style="background:#E2EAF4"></i>Fg #E2EAF4</span>
-        <span class="sw"><i style="background:#8A99AE"></i>Dim #8A99AE</span>
-        <span class="sw"><i style="background:#526278"></i>Faint #526278</span>
-        <span class="sw"><i style="background:#FFD166"></i>Accent #FFD166</span>
-        <span class="sw"><i style="background:#7CE0C3"></i>Ok #7CE0C3</span>
-        <span class="sw"><i style="background:#F5A631"></i>Warn #F5A631</span>
-        <span class="sw"><i style="background:#F26B7A"></i>Err #F26B7A</span>
-      </div>
-    </div>
     <div class="spec"><h3>欢迎与输入</h3>
       <p><code>light = false</code>，<code>banner = "card"</code>。可选字标渐变为 <code>#F5F9FF → #C4D3E6 → #FFD166</code>。</p>
       <p><code>prompt</code> 与 <code>prompt_glyph</code> 皆为 <code>"❯ "</code>，回答前缀为空。圆角输入框占位为「想做什么?」，菜单键帽为 <code>#FFD166</code>，退出语为 <code>✦ bye</code>。</p>
     </div>
     <div class="spec"><h3>工具与回合</h3>
-      <p><code>  {status} {name}({input}) → {preview} · {duration}</code>；状态字形为 <code>✔ / ✖ / ◐</code>，耗时色为 <code>#526278</code>。</p>
-      <p><code>grep / glob / read_file</code> 用 <code>#8DD8F8</code>，<code>bash</code> 用 <code>#FFD166</code>，<code>edit_file</code> 用 <code>#F7A96B</code>，<code>write_file</code> 用 <code>#7CE0C3</code>。</p>
       <p><code>  ✦ turn {turn}/{max} · in {in} out {out}</code></p>
     </div>
     <div class="spec"><h3>状态栏</h3>
       <p><code>host · cwd · git · model · ctx · effort · mode</code>，分隔符为 <code>" · "</code>，git 字形为 <code>⎇</code>，档位药丸开启。</p>
-      <p>徽章色 <code>mode #FFD166 / model #8DD8F8 / tokens #7CE0C3 / turn #E2EAF4</code>。标签 <code>#526278</code>，值 <code>#8A99AE</code>，<code>faint_attr = false</code>，<code>chip_bg</code> 与 <code>cursor</code> 为空。</p>
+      <p>标签 <code>#526278</code>，值 <code>#8A99AE</code>，<code>faint_attr = false</code>，<code>chip_bg</code> 与 <code>cursor</code> 为空。</p>
     </div>
+  </div>
+  <h3>核心色板、工具与状态徽章令牌</h3>
+  <div class="matrix">
+    <table data-theme-tokens>
+      <tr><th>令牌</th><th>作用</th><th>plain</th><th>eclipse 弦月夜</th></tr>
+      <tr><td><b>fg</b></td><td>正文与图标银月</td><td>无色</td><td><code>#E2EAF4</code></td></tr>
+      <tr><td><b>dim</b></td><td>次要文字</td><td>无色</td><td><code>#8A99AE</code></td></tr>
+      <tr><td><b>faint</b></td><td>边框与标签</td><td>无色</td><td><code>#526278</code></td></tr>
+      <tr><td><b>accent</b></td><td>交互焦点与图标金日</td><td>无色</td><td><code>#FFD166</code></td></tr>
+      <tr><td><b>ok</b></td><td>成功，plain 用于 TTY 档位</td><td><code>green</code></td><td><code>#7CE0C3</code></td></tr>
+      <tr><td><b>warn</b></td><td>提示，plain 用于 TTY 档位</td><td><code>yellow</code></td><td><code>#F5A631</code></td></tr>
+      <tr><td><b>err</b></td><td>失败，plain 用于 TTY 档位</td><td><code>red</code></td><td><code>#F26B7A</code></td></tr>
+      <tr><td><b>tool_line</b></td><td>工具行模板</td><td><code>  [tool] {name}({input}) → {preview}</code></td><td><code>  {status} {name}({input}) → {preview} · {duration}</code></td></tr>
+      <tr><td><b>tool_glyph_ok</b></td><td>成功字形</td><td>不输出</td><td><code>✔</code></td></tr>
+      <tr><td><b>tool_glyph_err</b></td><td>失败字形</td><td>不输出</td><td><code>✖</code></td></tr>
+      <tr><td><b>tool_glyph_run</b></td><td>运行字形</td><td>不输出</td><td><code>◐</code></td></tr>
+      <tr><td><b>tool_duration_color</b></td><td>耗时</td><td>无色</td><td><code>#526278</code></td></tr>
+      <tr><td><b>tool_color_grep</b></td><td><code>grep</code></td><td>无色</td><td><code>#8DD8F8</code></td></tr>
+      <tr><td><b>tool_color_glob</b></td><td><code>glob</code></td><td>无色</td><td><code>#8DD8F8</code></td></tr>
+      <tr><td><b>tool_color_read_file</b></td><td><code>read_file</code></td><td>无色</td><td><code>#8DD8F8</code></td></tr>
+      <tr><td><b>tool_color_bash</b></td><td><code>bash</code></td><td>无色</td><td><code>#FFD166</code></td></tr>
+      <tr><td><b>tool_color_edit_file</b></td><td><code>edit_file</code></td><td>无色</td><td><code>#F7A96B</code></td></tr>
+      <tr><td><b>tool_color_write_file</b></td><td><code>write_file</code></td><td>无色</td><td><code>#7CE0C3</code></td></tr>
+      <tr><td><b>status_chip_mode</b></td><td>档位徽章默认色</td><td>无色</td><td><code>#FFD166</code></td></tr>
+      <tr><td><b>status_chip_model</b></td><td>模型徽章</td><td>无色</td><td><code>#8DD8F8</code></td></tr>
+      <tr><td><b>status_chip_tokens</b></td><td>token 徽章</td><td>无色</td><td><code>#7CE0C3</code></td></tr>
+      <tr><td><b>status_chip_turn</b></td><td>回合徽章</td><td>无色</td><td><code>#E2EAF4</code></td></tr>
+    </table>
   </div>
 </section>
 
@@ -285,7 +297,7 @@ CLI 参考位于 docs/cli-reference.md。
     <li><b>菜单首尾相接回绕</b>:↑↓ 与 Tab 在命令列表两端循环(首行↑到末行、末行↓到首行);退出命令只留 /exit。</li>
     <li><b>effort 视觉语言</b>(#33,参考 OpenCode/CC):off 灰(隐藏)、low 青 #5CE0FF、medium 琥珀 #FFC888、high 品红 #FF60FF;选择器行按档位着色;开启思考时底栏 effort 段带旋转帧(◐◓◑◒,400ms/帧 ticker 驱动框重画);ctx 段紧凑 k 记法(ctx 12.3k/1.7k,窗口已知时 <code>42% █████░░░░░</code>:10 格矩形进度条,0–40% 绿 / 41–60% 黄 / 61–100% 红,色仅 TTY,非 TTY 纯文本)保证六段在 100 列内全部可见。</li>
     <li><b>/new 真正新开</b>:TTY 清屏重印横幅(旧内容进 scrollback),token/turn 归零。</li>
-    <li><b>状态行统一六件套</b>:host·cwd·git·model·ctx·effort(+mode·turn),四主题同序;ctx = 窗口已知时 <code>42% █████░░░░░</code>(10 格矩形条,绿/黄/红分段,仅 TTY 上色) 否则 in/out 文本;effort 由 <code>/effort</code>(子框选择 off/low/medium/high/xhigh/max,只表达思考程度,热切即改 agent opts)驱动,off 不显示;上下文窗口与 effort 无关,默认取模型最大值(GLM = 1M),<code>[ui].context_window</code> 显式配置优先。</li>
+    <li><b>状态行默认段序</b>：<code>plain</code> 为 host · cwd · git · model · ctx · effort，<code>eclipse</code> 追加 mode。ctx = 窗口已知时 <code>42% █████░░░░░</code>(10 格矩形条,绿/黄/红分段,仅 TTY 上色) 否则 in/out 文本;effort 由 <code>/effort</code>(子框选择 off/low/medium/high/xhigh/max,只表达思考程度,热切即改 agent opts)驱动,off 不显示;上下文窗口与 effort 无关,默认取模型最大值(GLM = 1M),<code>[ui].context_window</code> 显式配置优先。</li>
     <li><b>/sessions 子框</b>:与 /resume 同一只候选子框(时间+摘要,↑↓/⏎/Esc),选中即续聊;清单打印只留给非 TTY。</li>
     <li><b>用量报表</b>:标题 Accent、标签 Dim、按天带 in 占比条(≤16 格)+ 千位分隔;参考 OpenCode/CC 的结构化报表。</li>
     <li><b>换档指示</b>:Shift+Tab 不打提示行——档位内联进状态行,非 default 档变色(work=Ok/plan=Warn/yolo=Err);状态行档位色仅 TTY,管道逐字节不动。</li>
@@ -298,7 +310,7 @@ CLI 参考位于 docs/cli-reference.md。
 <!-- ============================================================ V2 -->
 <section class="vs" id="v2">
   <h2 class="vs-h">v2 精致行式规范(2026-11-19 决策落地)</h2>
-  <p class="tagline">方向定为 <b>A 精致行式</b>:守 line-mode、不上 bubbletea / alt-screen;借 CC / Codex / OpenCode / Crush 的交互共性,<b>保 minicode 身份</b>(点阵字标、中文文案、四主题、自有字形)。三款个性主题各自升级结构、各用自己的字形与颜色表达同一套语义;<b>plain 完全不动</b>——颜色字段空、模板原样、输出逐字节一致,管道/评测/测试口径不变。</p>
+  <p class="tagline">v2 定义工具行、状态栏、输入框与查看器的结构。<code>eclipse</code> 用弦月夜的字形和色板呈现这套结构，<code>plain</code> 保留既有模板以及管道、评测与测试的字节契约。</p>
   <div class="chips">
     <span class="chip">方向 <b>A 精致行式</b></span>
     <span class="chip">作用面 <b>eclipse 与自定义主题</b></span>
@@ -316,7 +328,7 @@ CLI 参考位于 docs/cli-reference.md。
   </div>
   <div class="verdict">
     <p><b>数据来源(动心脏):</b><code>Chrome.ToolCalled</code> 扩展传入 <code>isErr</code> 与 <code>duration</code>(<code>a.Tools.Run</code> 外包 <code>time.Now()/Since</code>);新占位符只对非 plain 主题渲染。plain 字节不变 + <code>make eval</code> 10/10 是硬闸——遇红就地修到绿,不砍功能。</p>
-    <p><b>验收:</b>规格先行 → 真 TTY 字节 before/after 对照(gated harness <code>MINICODE_CAPTURE=before|after</code> + <code>.claude/capture/ansi2html.py</code>)→ 每阶段 <code>go build/vet/test</code> + <code>make eval</code>。三世界章节继续作为色板与字形真值,本节只规范 v2 的增量结构。</p>
+    <p><b>验收:</b>规格先行 → 真 TTY 字节 before/after 对照(gated harness <code>MINICODE_CAPTURE=before|after</code> + <code>.claude/capture/ansi2html.py</code>)→ 每阶段 <code>go build/vet/test</code> + <code>make eval</code>。色板与字形见 <a href="#eclipse">弦月夜及令牌表</a>。</p>
     <p><b>交互补正(2026-11-19):</b>最终选定<b>固定布局 alt-screen</b>(见「交互语法」节):header 钉顶、输出滚中间、输入框钉底,横幅与输出不再被贴底留白切开;alt-screen 下终端原生 scrollback 不可用,故 <code>PageUp/PageDown</code> 在 transcript 里翻页回看(transcript 保留全部行),一打字即回实时;老 line-mode 仅在非 TTY / 矮屏保留。effort 只选思考程度,不改 max_tokens、不谈 token 预算;上下文窗口恒为模型最大值(GLM = 1M),显式 <code>[ui].context_window</code> 优先。提交后到首段内容前显示「◐ 思考中…」转轮;工具行可读化为 <code>✔ bash git log … → exit 0</code>(非 plain 主题)。</p>
     <p><b>plain 基线的一次有意变更(2026-11-19):</b>提示词 <code>"你> "</code> → <code>"> "</code>(两条路径统一,TTY 字形本就是 <code>"> "</code>)。除这一处外 plain 的所有字节保持不变;变更之后 plain 仍与自身历史口径逐字节一致,确定性契约继续成立。BEFORE 快照保留的是变更前基线,AFTER 中 plain 的唯一差异即此提示词。</p>
   </div>
@@ -325,7 +337,7 @@ CLI 参考位于 docs/cli-reference.md。
 <!-- ============================================================ V3 -->
 <section class="vs" id="v3">
   <h2 class="vs-h">v3 输入编辑器 · 工具实时行 · 权限模态(2026-11-19 决策)</h2>
-  <p class="tagline">三件补齐「agent harness 手感」的交互:<b>输入框变成真行编辑器</b>、<b>工具行执行前就出现并在原地收口</b>、<b>权限确认进 alt-screen 模态</b>。视觉仍归四主题;plain / 非 TTY 只走安全降级,逐字节契约不动。</p>
+  <p class="tagline">三件补齐「agent harness 手感」的交互:<b>输入框变成真行编辑器</b>、<b>工具行执行前就出现并在原地收口</b>、<b>权限确认进 alt-screen 模态</b>。交互主题 <code>eclipse</code> 按当前布局渲染，<code>plain</code> 与非 TTY 路径保留既有字节契约。</p>
   <div class="chips">
     <span class="chip">输入 <b>光标 + 软换行 + 历史 + Ctrl-R</b></span>
     <span class="chip">工具 <b>运行行 → 原地完成 → Ctrl-O 展开</b></span>

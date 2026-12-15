@@ -90,13 +90,19 @@ func TestRunSlashThemeListAndSwitch(t *testing.T) {
 		t.Fatalf("热切必须替换包级主题, got %s", statusTheme.Name)
 	}
 
-	for _, name := range []string{"nope", "spectrum", "paperwhite", "phosphor"} {
+	st.themes["custom"] = theme.Eclipse().Overlay(theme.Theme{Name: "custom"})
+	for name, want := range map[string]string{
+		"nope":       "未知主题 nope。/theme 查看可用清单。\n",
+		"spectrum":   "未知主题 spectrum。可用主题: eclipse, plain。\n",
+		"paperwhite": "未知主题 paperwhite。可用主题: eclipse, plain。\n",
+		"phosphor":   "未知主题 phosphor。可用主题: eclipse, plain。\n",
+	} {
 		buf.Reset()
 		if !runSlash("/theme "+name, st) {
 			t.Fatalf("未知主题 %q 未消化", name)
 		}
-		if got := buf.String(); got != "未知主题 "+name+"。可用主题: eclipse, plain。\n" {
-			t.Errorf("未知主题报错: %q", got)
+		if got := buf.String(); got != want {
+			t.Errorf("未知主题报错 = %q, want %q", got, want)
 		}
 		if statusTheme.Name != "eclipse" {
 			t.Fatal("失败的热切不得改变当前主题")

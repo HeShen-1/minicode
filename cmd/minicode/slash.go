@@ -400,7 +400,12 @@ func runSlash(q string, st *slashState) bool {
 			name = strings.TrimSpace(name)
 			t, ok := st.themes[name]
 			if !ok {
-				fmt.Fprintf(st.out, "未知主题 %s。可用主题: %s。\n", name, strings.Join(sortedThemeNames(st.themes), ", "))
+				// #109：旧内置名需要迁移提示；其他未知名沿用历史字节。
+				if theme.IsRemovedBuiltin(name) {
+					fmt.Fprintf(st.out, "未知主题 %s。可用主题: %s。\n", name, strings.Join(theme.BuiltinNames(), ", "))
+				} else {
+					fmt.Fprintf(st.out, "未知主题 %s。/theme 查看可用清单。\n", name)
+				}
 				return true
 			}
 			// #108：管道内仍校验主题名，渲染固定走 plain。

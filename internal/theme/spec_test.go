@@ -1,6 +1,7 @@
 package theme
 
 import (
+	"html"
 	"os"
 	"regexp"
 	"strings"
@@ -10,9 +11,8 @@ import (
 // 规格一致性校验:AGENTS.md 规定「主题外观真值规格是 .claude/tui-preview.html,
 // 改主题先对规格」。#108 将规格与实现一起收敛为 plain 和 eclipse。
 //
-// 做法:解析规格页里「令牌规范」两张表(diff_*、syntax_*、selection),把
-// snake_case 令牌名映射到 Theme 字段,逐主题比对 <code>#HEX</code>。
-// 规格列写「无色」(plain)的,要求 Go 侧为空串。
+// 读取标记过的令牌表，把令牌名映射到 Theme 字段，逐主题比对具体值。
+// 色号忽略大小写；模板的文字与空格逐字节比对。
 
 // specPath 规格页相对本包的路径。
 const specPath = "../../.claude/tui-preview.html"
@@ -20,15 +20,37 @@ const specPath = "../../.claude/tui-preview.html"
 // tokenField 令牌名 → Theme 字段取值函数。新增令牌时两边都要登记,
 // 漏登记会被下面的「表里令牌全覆盖」断言点名。
 var tokenField = map[string]func(Theme) string{
-	"diff_add":       func(t Theme) string { return t.DiffAdd },
-	"diff_del":       func(t Theme) string { return t.DiffDel },
-	"diff_context":   func(t Theme) string { return t.DiffContext },
-	"diff_hunk":      func(t Theme) string { return t.DiffHunk },
-	"diff_lineno":    func(t Theme) string { return t.DiffLineno },
-	"syntax_keyword": func(t Theme) string { return t.SyntaxKeyword },
-	"syntax_string":  func(t Theme) string { return t.SyntaxString },
-	"syntax_comment": func(t Theme) string { return t.SyntaxComment },
-	"selection":      func(t Theme) string { return t.Selection },
+	"fg":                    func(t Theme) string { return t.Colors.Fg },
+	"dim":                   func(t Theme) string { return t.Colors.Dim },
+	"faint":                 func(t Theme) string { return t.Colors.Faint },
+	"accent":                func(t Theme) string { return t.Colors.Accent },
+	"ok":                    func(t Theme) string { return t.Colors.Ok },
+	"warn":                  func(t Theme) string { return t.Colors.Warn },
+	"err":                   func(t Theme) string { return t.Colors.Err },
+	"tool_line":             func(t Theme) string { return t.ToolLine },
+	"tool_glyph_ok":         func(t Theme) string { return t.ToolGlyphOk },
+	"tool_glyph_err":        func(t Theme) string { return t.ToolGlyphErr },
+	"tool_glyph_run":        func(t Theme) string { return t.ToolGlyphRun },
+	"tool_duration_color":   func(t Theme) string { return t.ToolDurationColor },
+	"tool_color_grep":       func(t Theme) string { return t.ToolColors["grep"] },
+	"tool_color_glob":       func(t Theme) string { return t.ToolColors["glob"] },
+	"tool_color_read_file":  func(t Theme) string { return t.ToolColors["read_file"] },
+	"tool_color_bash":       func(t Theme) string { return t.ToolColors["bash"] },
+	"tool_color_edit_file":  func(t Theme) string { return t.ToolColors["edit_file"] },
+	"tool_color_write_file": func(t Theme) string { return t.ToolColors["write_file"] },
+	"status_chip_mode":      func(t Theme) string { return t.StatusChips["mode"] },
+	"status_chip_model":     func(t Theme) string { return t.StatusChips["model"] },
+	"status_chip_tokens":    func(t Theme) string { return t.StatusChips["tokens"] },
+	"status_chip_turn":      func(t Theme) string { return t.StatusChips["turn"] },
+	"diff_add":              func(t Theme) string { return t.DiffAdd },
+	"diff_del":              func(t Theme) string { return t.DiffDel },
+	"diff_context":          func(t Theme) string { return t.DiffContext },
+	"diff_hunk":             func(t Theme) string { return t.DiffHunk },
+	"diff_lineno":           func(t Theme) string { return t.DiffLineno },
+	"syntax_keyword":        func(t Theme) string { return t.SyntaxKeyword },
+	"syntax_string":         func(t Theme) string { return t.SyntaxString },
+	"syntax_comment":        func(t Theme) string { return t.SyntaxComment },
+	"selection":             func(t Theme) string { return t.Selection },
 }
 
 // specThemeCols 令牌表表头里的主题列(顺序即列序,跳过前两列「令牌/作用」)。
@@ -39,12 +61,13 @@ var (
 	reHead   = regexp.MustCompile(`<th>([^<]*)</th>`)
 	reRow    = regexp.MustCompile(`(?s)<tr>\s*<td><b>([a-z_]+)</b></td>(.*?)</tr>`)
 	reCell   = regexp.MustCompile(`(?s)<td>(.*?)</td>`)
-	reHex    = regexp.MustCompile(`#[0-9A-Fa-f]{6}`)
+	reCode   = regexp.MustCompile(`^<code>([^<]*)</code>`)
+	reHex    = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 	reNoFill = regexp.MustCompile(`^无色|^反色 SGR|^不输出`) // plain 列的「无值」措辞
 )
 
 // parseSpecTokens 抽出规格页全部令牌表:令牌名 → 主题名 → 规格值("" = 无色)。
-// #108：只读取标记过的两张表，避免把同页的欢迎卡或键位表当成令牌表。
+// #108：只读取带令牌标记的表，避免把同页的欢迎卡或键位表当成令牌表。
 func parseSpecTokens(t *testing.T) map[string]map[string]string {
 	t.Helper()
 	raw, err := os.ReadFile(specPath)
@@ -53,8 +76,8 @@ func parseSpecTokens(t *testing.T) map[string]map[string]string {
 	}
 	out := map[string]map[string]string{}
 	tables := reTable.FindAllStringSubmatch(string(raw), -1)
-	if len(tables) != 2 {
-		t.Fatalf("规格令牌表数量 = %d, want 2", len(tables))
+	if len(tables) != 3 {
+		t.Fatalf("规格令牌表数量 = %d, want 3", len(tables))
 	}
 	for _, table := range tables {
 		head := reHead.FindAllStringSubmatch(table[1], -1)
@@ -77,13 +100,13 @@ func parseSpecTokens(t *testing.T) map[string]map[string]string {
 			}
 			vals := map[string]string{}
 			for i, th := range specThemeCols {
-				cell := cells[1+i][1]
-				if hex := reHex.FindString(cell); hex != "" {
-					vals[th] = strings.ToUpper(hex)
-				} else if reNoFill.MatchString(strings.TrimSpace(cell)) {
+				cell := strings.TrimSpace(cells[1+i][1])
+				if value := reCode.FindStringSubmatch(cell); value != nil {
+					vals[th] = normalizeToken(html.UnescapeString(value[1]))
+				} else if reNoFill.MatchString(cell) {
 					vals[th] = ""
 				} else {
-					t.Fatalf("规格表格 %s / %s 看不懂(既无 #HEX 也非无色): %q", name, th, cell)
+					t.Fatalf("规格表格 %s / %s 缺少令牌值: %q", name, th, cell)
 				}
 			}
 			out[name] = vals
@@ -95,14 +118,14 @@ func parseSpecTokens(t *testing.T) map[string]map[string]string {
 	return out
 }
 
-func normalizeColor(c string) string {
-	if c == "" {
-		return ""
+func normalizeToken(value string) string {
+	if reHex.MatchString(value) {
+		return strings.ToUpper(value)
 	}
-	return strings.ToUpper(c)
+	return value
 }
 
-// TestBuiltinThemesMatchSpec 内置主题的令牌色必须与规格页逐项相等。
+// TestBuiltinThemesMatchSpec 内置主题的令牌值必须与规格页逐项相等。
 func TestBuiltinThemesMatchSpec(t *testing.T) {
 	spec := parseSpecTokens(t)
 	for token, cols := range spec {
@@ -117,7 +140,7 @@ func TestBuiltinThemesMatchSpec(t *testing.T) {
 			if !ok {
 				t.Fatalf("规格主题 %q 不在内置清单", name)
 			}
-			if got := normalizeColor(get(th)); got != want {
+			if got := normalizeToken(get(th)); got != want {
 				t.Errorf("%s.%s: 规格 %q, 代码 %q —— 改主题先对规格(AGENTS.md)", name, token, want, got)
 			}
 		}

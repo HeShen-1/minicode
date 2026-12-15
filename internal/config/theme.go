@@ -94,8 +94,7 @@ func themesFromSpec(specs map[string]themeSpec) (map[string]theme.Theme, error) 
 			return nil, fmt.Errorf("[themes.\"] 空主题名")
 		}
 		// #108：旧内置名显式报错，避免同名自定义配置继续选中已移除的名称。
-		switch name {
-		case "spectrum", "paperwhite", "phosphor":
+		if theme.IsRemovedBuiltin(name) {
 			return nil, fmt.Errorf("[themes.%s] 主题名 %q 已移除(内置主题: %s)",
 				name, name, strings.Join(theme.BuiltinNames(), ", "))
 		}
@@ -169,23 +168,24 @@ func AvailableThemes() (map[string]theme.Theme, error) {
 	return themesFromSpec(fc.Themes)
 }
 
-// LoadTheme 解析并校验主题选择:--theme > TOML theme > 交互默认 eclipse (#108)。
-// 管道也校验显式主题名，但渲染使用冻结的 plain。第二个返回值供 /theme 使用。
+// LoadTheme 解析并校验主题选择:--theme > TOML theme > 配置基线 plain。
+// 交互默认主题由 REPL 选择(#108)，第二个返回值供 /theme 使用。
 func LoadTheme(override string, tty bool) (theme.Theme, map[string]theme.Theme, error) {
-	fc, err := loadFile()
-	if err != nil {
-		return theme.Theme{}, nil, err
-	}
-	themes, err := themesFromSpec(fc.Themes)
+	themes, err := AvailableThemes()
 	if err != nil {
 		return theme.Theme{}, nil, err
 	}
 	name := override
 	if name == "" {
+		// #109：沿用分别读取主题清单与选择键的顺序，旧配置的迁移提示也走这两次读取。
+		fc, err := loadFile()
+		if err != nil {
+			return theme.Theme{}, nil, err
+		}
 		name = fc.Theme
 	}
 	if name == "" {
-		name = "eclipse"
+		name = "plain"
 	}
 	t, ok := themes[name]
 	if !ok {
@@ -200,4 +200,13 @@ func LoadTheme(override string, tty bool) (theme.Theme, map[string]theme.Theme, 
 		t = theme.Plain()
 	}
 	return t, themes, nil
+}
+
+// ThemeKey 供宿主判断是否要用交互默认主题，沿用启动原有的配置读取。
+func ThemeKey() string {
+	fc, err := loadFile()
+	if err != nil {
+		return ""
+	}
+	return fc.Theme
 }

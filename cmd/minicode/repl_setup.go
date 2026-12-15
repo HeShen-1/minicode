@@ -90,6 +90,8 @@ func setupReplFrontendBody(themeFlag string) (*replFrontend, error) {
 	// #108：只有交互终端选择主题；管道仍校验配置并使用 plain。
 	tty := term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd())
 	cur, themes, err := config.LoadTheme(themeFlag, tty)
+	// #109：保留原有查询顺序，管道也需保留旧配置读取产生的迁移提示。
+	ttyDefaultTheme := themeFlag == "" && config.ThemeKey() == ""
 	if err != nil {
 		return fe, fmt.Errorf("主题配置: %w", err)
 	}
@@ -113,6 +115,8 @@ func setupReplFrontendBody(themeFlag string) (*replFrontend, error) {
 	fe.cleanups = append(fe.cleanups, fe.src.Restore)
 	if !fe.src.IsTTY() { // cbreak 装配失败时也使用纯文本基线。
 		cur = theme.Plain()
+	} else if ttyDefaultTheme {
+		cur = themes["eclipse"]
 	}
 	SetStatusTheme(cur)
 	// #56:[keys] 键位配置启动期校验并装进 parser(非法配置点名报错)。
