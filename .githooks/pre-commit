@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# 由 `make hooks` 启用（git config core.hooksPath .githooks）。
+# 执行秒级安全闸门（密钥与大文件拦截）与静态/架构门禁，避免违规内容进入提交。
+set -euo pipefail
+
+ROOT="$(git rev-parse --show-toplevel)"
+
+# 1. 暂存区安全与体积闸门（借鉴 Codex blob-size-policy 与 Pi 密钥纪律）
+max_blob_bytes=$((1024 * 1024)) # 1 MiB
+while IFS= read -r -d '' path; do
+	base="$(basename "$path")"
+	case "$base" in
+	secret.env | .env | .env.*)
+		if [[ "$base" != *.example ]]; then
+			echo "[pre-commit] 拦截密钥文件暂存: $path（密钥仅允许存在于 gitignored 本地环境）" >&2
+			exit 1
+		fi
+		;;
+	esac
+	if [[ "${MINICODE_ALLOW_LARGE_BLOB:-0}" != "1" ]]; then
+		size="$(git cat-file -s ":$path" 2>/dev/null || echo 0)"
+		if [[ "$size" -gt "$max_blob_bytes" ]]; then
+			echo "[pre-commit] 拦截大文件暂存: $path (${size} bytes > 1 MiB)；若确需提交请设置 MINICODE_ALLOW_LARGE_BLOB=1" >&2
+			exit 1
+		fi
+	fi
+done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+
+# 2. 秒级格式、AST 架构门禁与 vet
+exec "$ROOT/scripts/check.sh" --quick
