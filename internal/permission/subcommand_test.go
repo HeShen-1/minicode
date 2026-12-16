@@ -12,11 +12,11 @@ func TestGrantScope(t *testing.T) {
 		{"git commit -m x", "git commit"},
 		{"go test ./...", "go test"},
 		{"go build ./...", "go build"},
-		{"ls -la", "ls -la"},                         // 表外:参数即风险,原文
-		{"git", "git"},                               // 单词:原文
-		{"git -c x=y commit", "git -c x=y commit"},   // 全局旗标在前:原文
-		{"FOO=1 git commit -m x", "git commit"},      // env 赋值前缀被剥
-		{"echo 'unterminated", "echo 'unterminated"}, // 切分失败:原文
+		{"ls -la", "ls -la"},                               // 表外:参数即风险,原文
+		{"git", "git"},                                     // 单词:原文
+		{"git -c x=y commit", "git -c x=y commit"},         // 全局旗标在前:原文
+		{"FOO=1 git commit -m x", "FOO=1 git commit -m x"}, // env 赋值不扩大授权
+		{"echo 'unterminated", "echo 'unterminated"},       // 切分失败:原文
 	}
 	for _, c := range cases {
 		if got := grantScope(c.in); got != c.want {

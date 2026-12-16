@@ -107,7 +107,7 @@ func TestManagerDiscoverToolsCallAndWhitelist(t *testing.T) {
 	mgr := NewManager(cfg)
 	mgr.Discover()
 
-	defs := mgr.ToolDefs(nil) // 白名单 server:不弹窗(nil gate 的审计是 no-op)
+	defs := mgr.ToolDefs(permission.NewGate(permission.ModeDefault, permission.Rules{}, nil, nil))
 	if len(defs) != 1 || defs[0].Name != "mcp_fake_echo" {
 		t.Fatalf("工具注册名/数量错误: %+v", defs)
 	}
@@ -147,7 +147,7 @@ func TestEnsureSendsInitializedOnEveryConnection(t *testing.T) {
 		"fake": {Name: "fake", Command: "noop", TimeoutMS: 3000},
 	}})
 	mgr.Discover() // 第一条连接:发现清单后即停
-	if _, _, err := mgr.callTool("fake", "echo", map[string]any{"text": "hi"}); err != nil {
+	if _, _, err := mgr.callTool(t.Context(), "fake", "echo", map[string]any{"text": "hi"}); err != nil {
 		t.Fatalf("惰性重连后的调用失败: %v", err)
 	}
 	fakeMu.Lock()
@@ -180,7 +180,7 @@ func TestConcurrentPreheatAndCallSingleSpawn(t *testing.T) {
 	for i := 0; i < 8; i++ {
 		wg.Add(2)
 		go func() { defer wg.Done(); mgr.Preheat("fake") }()
-		go func() { defer wg.Done(); mgr.callTool("fake", "echo", map[string]any{"text": "x"}) }()
+		go func() { defer wg.Done(); mgr.callTool(t.Context(), "fake", "echo", map[string]any{"text": "x"}) }()
 	}
 	wg.Wait()
 	if n := fakeSpawns.Load(); n != 1 {

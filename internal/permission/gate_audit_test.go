@@ -74,7 +74,7 @@ func TestAuditPlanWriteDeny(t *testing.T) {
 // 未问、answer="-"。
 func TestAuditAskDefersToPrompt(t *testing.T) {
 	g, events := newAuditGate(ModeDefault, Rules{}, nil, nil) // ask=nil:不会真问
-	req := Request{Tool: "run_command", Action: ActionExecute, Command: "ls -la"}
+	req := Request{Tool: "run_command", Action: ActionExecute, Command: "go build"}
 	if d, _ := g.Check(req); d != Ask {
 		t.Fatalf("default 档命令应问, got %s", d)
 	}
@@ -93,7 +93,7 @@ func TestAuditAskDefersToPrompt(t *testing.T) {
 	if ev.Decision != Deny || ev.Asked || ev.Answer != "-" {
 		t.Fatalf("非交互拒绝应为 deny/未问/answer=-: %+v", ev)
 	}
-	if ev.Reason != reason || ev.Detail != "ls -la" || ev.Mode != ModeDefault {
+	if ev.Reason != reason || ev.Detail != "go build" || ev.Mode != ModeDefault {
 		t.Fatalf("终局事件上下文不全: %+v", ev)
 	}
 }
@@ -178,8 +178,8 @@ func TestAuditAlwaysWithoutPersistencePlain(t *testing.T) {
 		t.Fatalf("切分失败的 a 应放行")
 	}
 	ev := events()[0]
-	if ev.Answer != "a" || strings.Contains(ev.Reason, "持久化") {
-		t.Fatalf("切分失败的 a 不得报持久化: %+v", ev)
+	if ev.Answer != "y" || strings.Contains(ev.Reason, "持久化") {
+		t.Fatalf("切分失败的 a 只记本次放行: %+v", ev)
 	}
 	if ev.Detail != `echo "未闭合` {
 		t.Fatalf("detail 应保留切分失败命令原文: %+v", ev)

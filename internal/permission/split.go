@@ -420,3 +420,54 @@ func endsWithBlank(s string) bool {
 	}
 	return false
 }
+
+// commandWords 与 Split 分工：Split 校验引号、转义及分段，这里只还原字面参数边界，
+// 供拒绝规则和黑名单共用。保留空参数，绝不展开变量或执行替换。
+func commandWords(text string) []string {
+	fields := []string{} // nil 专指词法错误，不能按无黑名单命中处理。
+	var word strings.Builder
+	var quote byte
+	started := false
+	emit := func() {
+		if started {
+			fields = append(fields, word.String())
+			word.Reset()
+			started = false
+		}
+	}
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		switch {
+		case quote == 0 && (c == ' ' || c == '\t' || c == '\n'):
+			emit()
+		case c == quote && quote != 0:
+			quote = 0
+		case quote == 0 && (c == '\'' || c == '"'):
+			quote = c
+			started = true
+		case c == '\\' && quote != '\'':
+			if i+1 >= len(text) {
+				return nil
+			}
+			next := text[i+1]
+			// 双引号内只有少数特殊字符能被反斜杠转义。
+			if quote == '"' && strings.IndexByte("$\x60\"\\\n", next) < 0 {
+				word.WriteByte(c)
+				continue
+			}
+			i++
+			if next != '\n' {
+				word.WriteByte(next)
+				started = true
+			}
+		default:
+			word.WriteByte(c)
+			started = true
+		}
+	}
+	if quote != 0 {
+		return nil
+	}
+	emit()
+	return stripEnvAssigns(fields)
+}

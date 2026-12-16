@@ -21,7 +21,7 @@ const globMaxResults = 100
 // 语义跟 ripgrep --files -g 对齐:复用 permission.GlobMatch,** 吞任意层、
 // 无斜杠模式按基名任意层命中;默认无视 .gitignore(CC 的 Glob 同款,与 Grep 相反)。
 func NewGlob(base string, gate *permission.Gate) Tool {
-	base, _ = filepath.Abs(base)
+	base, baseErr := canonicalBase(base)
 	return Tool{
 		Name:            "glob",
 		Description:     "在工作目录内按 glob 模式递归查找文件(** 跨目录),按修改时间新→旧排序返回,最多 100 条。",
@@ -38,7 +38,10 @@ func NewGlob(base string, gate *permission.Gate) Tool {
 			},
 		},
 		Required: []string{"pattern"},
-		Run: func(_ context.Context, input map[string]any) (string, bool) {
+		Run: func(ctx context.Context, input map[string]any) (string, bool) {
+			if baseErr != nil {
+				return baseErr.Error(), true
+			}
 			pattern, _ := input["pattern"].(string)
 			if pattern == "" {
 				return "错误: 缺少 pattern 参数", true
@@ -47,18 +50,15 @@ func NewGlob(base string, gate *permission.Gate) Tool {
 			if scope == "" {
 				scope = "."
 			}
-			root, err := resolveIn(base, scope)
+			root, rel, err := resolveTarget(base, scope)
 			if err != nil {
 				return fmt.Sprintf("错误: %v", err), true
 			}
 			if info, err := os.Stat(root); err != nil || !info.IsDir() {
 				return fmt.Sprintf("错误: 目录不存在或不可读: %s", scope), true
 			}
-			rel, err := filepath.Rel(base, root)
-			if err != nil {
-				rel = scope
-			}
-			if d, reason := gate.Check(permission.Request{
+
+			if d, reason, _ := gate.CheckV2(ctx, permission.Request{
 				Tool: "glob", Action: permission.ActionRead,
 				AbsPath: root, RelPath: rel,
 			}); d == permission.Deny {

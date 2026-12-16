@@ -1,8 +1,11 @@
 package permission
 
 import (
+	"context"
+	"crypto/rand"
 	"fmt"
 	"os"
+	"slices"
 	"sync"
 )
 
@@ -14,11 +17,18 @@ type AskFunc func(req Request, reason string) (allow, always bool)
 // 工具在 Run 里只管 Check/Prompt,不感知档位与规则;谁来答是 REPL 的事(解耦,crush 形状)。
 // 失败哲学:门没装配(nil)或问询端为 nil → 拒绝,绝不静默放行。
 type Gate struct {
-	mode    Mode
-	rules   Rules
-	ask     AskFunc
-	persist func([]string) error  // 命令 always-allow 持久化到项目配置;nil = 只记会话
-	audit   func(PermissionAudit) // 审计 sink(#28);nil = 无审计,决策路径零变化
+	mode       Mode
+	parent     *Gate
+	parentID   string
+	generation uint64
+	prompt     PromptDecisionFunc
+	id         string
+	list       allowlist
+	sessionID  string
+	rules      Rules
+	ask        AskFunc
+	persist    func([]string) error  // 命令 always-allow 持久化到项目配置;nil = 只记会话
+	audit      func(PermissionAudit) // 审计 sink(#28);nil = 无审计,决策路径零变化
 
 	mu     sync.Mutex
 	grants map[string]bool
@@ -28,6 +38,7 @@ type Gate struct {
 func NewGate(mode Mode, rules Rules, ask AskFunc, persist func([]string) error) *Gate {
 	return &Gate{
 		mode:    mode,
+		id:      rand.Text(),
 		rules:   rules,
 		ask:     ask,
 		persist: persist,
@@ -41,6 +52,8 @@ func NewGate(mode Mode, rules Rules, ask AskFunc, persist func([]string) error) 
 // fail-safe 拒绝)。Ask 决策本身不即时上报:终局等 Prompt 落地,一次判定恰好
 // 一条事件。
 type PermissionAudit struct {
+	CallID   string
+	Response AskResponse
 	Tool     string   // 工具自报名,如 run_command
 	Action   Action   // read|write|execute
 	Mode     Mode     // 落槌时的权限档位
@@ -88,172 +101,265 @@ func auditOf(req Request, mode Mode, d Decision, asked bool, answer, reason stri
 	}
 }
 
-// SetMode 热切换档位(#24 Shift+Tab):REPL 键盘循环切档时调用,下一次
-// Check 决策立即按新档位走,已落的会话 grant 不受影响。并发安全:agent
-// 干活中切档与工具的 Check 并发,mode 与 grants 同锁保护。
 func (g *Gate) SetMode(m Mode) {
 	if g == nil {
 		return
 	}
 	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.mode != m && (g.prompt != nil || m == ModePlan) {
+		g.id = rand.Text()
+	}
 	g.mode = m
-	g.mu.Unlock()
 }
 
-// Mode 返回当前档位(状态行渲染、循环切换的起点)。
 func (g *Gate) Mode() Mode {
 	if g == nil {
 		return ModeDefault
+	}
+	if g.parent != nil {
+		return g.parent.Mode()
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.mode
 }
 
-// Check 决策一次调用:纯函数 DecideDetail + 会话 grant 提升(仅 Ask → Allow)。
-// Deny 永不被 grant 覆盖;黑名单从不落 grant,所以 yolo 下黑名单照样问。
-// 审计(#28):allow/deny 是终局,当场留痕;ask 不上报——终局等 Prompt 落地。
+type callIDKey struct{}
+
+func WithCallID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, callIDKey{}, id)
+}
+
+// FollowParent 仅在创建子门时绑定；子代理不能自行切到更宽松档位。
+func (g *Gate) FollowParent(parent *Gate) {
+	if parent == nil {
+		return
+	}
+	g.parent = parent
+	g.rules = parent.rules
+}
+
+// 调用者持子门锁，只从子到父取锁。子门授权独立，父门重置或换工作区时
+// 使其失效，即使新旧 sessionID 相同。换档只作废未决批准。
+func (g *Gate) syncParentLocked() {
+	p := g.parent
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if g.generation != p.generation {
+		clear(g.grants)
+		g.generation = p.generation
+	}
+	if g.parentID != p.id {
+		g.parentID = p.id
+		g.id = rand.Text()
+	}
+	g.mode, g.prompt, g.sessionID, g.list = p.mode, p.prompt, p.sessionID, p.list
+}
+
+func (g *Gate) SetPromptV2(fn PromptDecisionFunc) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.prompt = fn
+	g.id = rand.Text()
+}
+
+// SetWorkspace 绑定规范工作区；空 dir 使用用户目录。切换工作区使未决批准和会话授权失效。
+func (g *Gate) SetWorkspace(workspace, dir string) error {
+	l, err := workspaceList(workspace, dir)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.list = l
+	g.generation++
+	g.id = rand.Text()
+	clear(g.grants)
+	return err
+}
+
+func (g *Gate) ResetSessionGrants(sessionID ...string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	clear(g.grants)
+	g.generation++
+	g.id = rand.Text()
+	g.sessionID = ""
+	if len(sessionID) > 0 {
+		g.sessionID = sessionID[0]
+	}
+}
+
+func (g *Gate) decide(req Request, mode Mode) (Decision, string, AskResponse) {
+	d, reason := DecideDetail(mode, g.rules, req)
+	if mode == ModePlan && d == Ask {
+		return Deny, "plan 档禁止未确认只读的操作", AskResponse{}
+	}
+	if g.parent != nil && mode == ModePlan && req.Action == ActionExecute && !defaultReadOnly(req.Command) {
+		return Deny, "子代理受主门 plan 档限制", AskResponse{}
+	}
+	if d != Ask || !canRemember(req) {
+		return d, reason, AskResponse{}
+	}
+	rule := g.grantScopeOf(req.Command)
+	g.mu.Lock()
+	g.syncParentLocked()
+	granted, l := g.grants[rule], g.list
+	g.mu.Unlock()
+	if granted {
+		return Allow, "本会话已人工放行过相同调用", AskResponse{Decision: OutcomeAllowSession, RuleSummary: rule}
+	}
+	if l.path != "" {
+		if rules, err := l.read(); err == nil && slices.Contains(rules, rule) {
+			return Allow, "命中工作区用户白名单", AskResponse{Decision: OutcomeAllowAlways, RuleSummary: rule, Persisted: true}
+		}
+	}
+	return d, reason, AskResponse{}
+}
+
 func (g *Gate) Check(req Request) (Decision, string) {
 	if g == nil {
 		return Deny, "权限门未配置,拒绝执行(fail-safe)"
 	}
-	g.mu.Lock()
-	mode := g.mode
-	g.mu.Unlock()
-	d, reason := DecideDetail(mode, g.rules, req)
-	if d == Ask && g.hasGrant(req) {
-		d, reason = Allow, "本会话已人工放行过相同调用"
-		g.report(auditOf(req, mode, d, false, "-", reason))
-		return d, reason
-	}
+	mode := g.Mode()
+	d, reason, response := g.decide(req, mode)
 	if d != Ask {
-		g.report(auditOf(req, mode, d, false, "-", reason))
+		a := auditOf(req, mode, d, false, "-", reason)
+		a.Response = response
+		g.report(a)
 	}
 	return d, reason
 }
 
-// RecordAllow 记录一次外部来源的终局放行(#57:[mcp].allow 整 server 白名单)。
-// 白名单是"配置即信任",不弹窗,但决策照常落审计事件(与 Check 同款 sink)。
-func (g *Gate) RecordAllow(req Request, reason string) {
-	if g == nil {
-		return
-	}
-	g.report(auditOf(req, g.Mode(), Allow, false, "-", reason))
-}
-
-// Prompt 在 Ask 决策时问人;人选"总是"则落授权:
-//   - 命令 → 会话 grant + 切段逐条持久化到项目配置(default 档不持久化,只记会话;
-//     黑名单段/重定向段不落;切分失败不持久化;持久化失败只告警不回滚本次放行)
-//   - 文件 → 仅会话 grant(#14 故事 10:文件批准关会话即失效)
-//
-// 黑名单命令人工放行只对本次生效,不落任何授权(恒问是硬约束)。
 func (g *Gate) Prompt(req Request, reason string) bool {
 	if g == nil {
 		return false
 	}
-	if g.ask == nil {
-		// 没有问询端 = 非交互环境:拒绝(fail-safe,同评测的 EOF 语义)。
-		// 这也是终局(#28):未问的拒绝照记,切分失败降级这类"降级为问"
-		// 的最终归宿全在这条路径上。
-		g.report(auditOf(req, g.Mode(), Deny, false, "-", reason))
-		return false
-	}
-	allow, always := g.ask(req, reason)
-	if !allow {
-		// 人工拒绝:终局 deny(#28),原因就是问询时展示的那条。
-		g.report(auditOf(req, g.Mode(), Deny, true, "N", reason))
-		return false
-	}
-	if always {
-		persisted := g.grant(req)
-		// a 终局(#28):规则真落了项目配置时 reason 必须留痕——审计直接
-		// 看得出"这次批准写了配置";没落(黑名单恒问/切分失败/写盘失败)
-		// 就不虚报,reason 保持问询文案原样。
-		if persisted {
-			reason += ";allow 规则已持久化到项目配置"
-		}
-		g.report(auditOf(req, g.Mode(), Allow, true, "a", reason))
-	} else {
-		g.report(auditOf(req, g.Mode(), Allow, true, "y", reason))
-	}
-	return true
+	d, _, _ := g.promptRequest(context.Background(), req, reason, g.Mode())
+	return d == Allow
 }
 
-// grant 落授权,返回规则是否真的写进了项目配置(#28 审计要区分"a 落了配置"
-// 与"a 只本次放行")。execute:会话 grant 归一身份 + 尽力持久化各段;
-// write:仅会话 grant(以绝对路径为身份)。read 永不问,无需 grant。
-func (g *Gate) grant(req Request) bool {
-	switch req.Action {
-	case ActionExecute:
-		// 黑名单恒问:人工这次放行不产生任何授权。切段逐条查(整条 + 各段 +
-		// 管道链),任何一处命中都不落会话 grant、不落持久化(Review #2:以前
-		// 只查整条,管道链命中 curl|sh 会漏——会话 grant 让恒问命令永久放行,
-		// 还把裸 "sh" 这类段写进 allow_commands)。
-		segs, _ := Split(req.Command)
-		if _, hit := blacklistHit(req.Command, segs); hit {
-			return false
-		}
-		g.mu.Lock()
-		g.grants[grantKey(g, req)] = true
-		g.mu.Unlock()
-		if g.persist == nil || g.Mode() == ModeDefault { // nil persist = 调用方不想要持久化(只记会话)。default 档不持久化:
-			// 这档不读 allow_commands,写进配置的规则在 default 档也用不上;
-			// 「一律逐问、不动磁盘」是 default 档的安全基线——a 只落会话 grant
-			// (对齐 pi / OpenCode 的会话级「总是允许」)。要落配置请切 work 档。
-			return false
-		}
-		if len(segs) == 0 {
-			return false // 切不动的命令不写进配置(写进去也永远匹配不上)
-		}
-		// 逐段持久化:切段复用上面的结果,每段都能对上前缀规则
-		var ruleList []string
-		for _, seg := range segs {
-			if seg.Redirect {
-				continue // 重定向段永远问,写进 allow 也匹配不上
-			}
-			if _, hit := matchBlacklist(seg.Text); hit {
-				continue // 黑名单段写进 allow 也豁免不了,不写
-			}
-			ruleList = append(ruleList, g.grantScopeOf(seg.Text))
-		}
-		if len(ruleList) == 0 {
-			return false
-		}
-		if err := g.persist(ruleList); err != nil {
-			fmt.Fprintf(os.Stderr, "[permission] allow 规则持久化失败(本会话仍生效): %v\n", err)
-			return false
-		}
-		return true
-	case ActionWrite:
-		g.mu.Lock()
-		g.grants[grantKey(g, req)] = true
-		g.mu.Unlock()
-		return false // 文件批准仅本会话(#14):无配置可落,审计不报持久化
+// CheckV2 完成一次判定与必要的问询。自动放行时人工选择为空。
+func (g *Gate) CheckV2(ctx context.Context, req Request) (Decision, string, AskResponse) {
+	if g == nil {
+		return Deny, "权限门未配置,拒绝执行(fail-safe)", AskResponse{}
 	}
-	return false
+	mode := g.Mode()
+	d, reason, response := g.decide(req, mode)
+	if ctx.Err() != nil {
+		d, reason, response = Deny, ctx.Err().Error(), AskResponse{}
+	}
+	if d == Ask {
+		return g.promptRequest(ctx, req, reason, mode)
+	}
+	a := auditOf(req, mode, d, false, "-", reason)
+	a.CallID, _ = ctx.Value(callIDKey{}).(string)
+	a.Response = response
+	g.report(a)
+	return d, reason, response
 }
 
-// hasGrant 查会话授权。
-func (g *Gate) hasGrant(req Request) bool {
+func (g *Gate) promptRequest(ctx context.Context, req Request, reason string, mode Mode) (Decision, string, AskResponse) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.grants[grantKey(g, req)]
+	g.syncParentLocked()
+	fn := g.prompt
+	p := PromptRequest{GateID: g.id, SessionID: g.sessionID, Request: req, Reason: reason}
+	g.mu.Unlock()
+	p.CallID, _ = ctx.Value(callIDKey{}).(string)
+	p.CanRemember = canRemember(req)
+	if ctx.Err() != nil {
+		return Deny, ctx.Err().Error(), AskResponse{Decision: OutcomeDeny}
+	}
+	asked := fn != nil || g.ask != nil
+	answer := "-"
+	r := AskResponse{}
+	if asked {
+		answer = "N"
+		r.Decision = OutcomeDeny
+	}
+	if fn != nil {
+		choice, err := fn(ctx, p)
+		if err == nil {
+			switch choice.Decision {
+			case OutcomeAllowOnce, OutcomeAllowSession, OutcomeAllowAlways:
+				r.Decision = choice.Decision
+			}
+		}
+	} else if g.ask != nil {
+		if allow, always := g.ask(req, reason); allow {
+			r.Decision = OutcomeAllowOnce
+			if always {
+				answer = "a"
+				r.Decision = OutcomeAllowSession
+			}
+		}
+	}
+	d := Deny
+	g.mu.Lock()
+	g.syncParentLocked()
+	current := g.mode
+	if fn == nil {
+		mode = current
+	}
+	if ctx.Err() != nil || p.GateID != g.id || current != mode || mode == ModePlan || Decide(mode, g.rules, req) == Deny {
+		r.Decision = OutcomeDeny
+		reason = "权限请求已取消或失效"
+		answer = "N"
+	}
+	if r.Decision != "" && r.Decision != OutcomeDeny {
+		d = Allow
+		if !p.CanRemember {
+			r.Decision = OutcomeAllowOnce
+		} else {
+			r.RuleSummary = g.grantScopeOf(req.Command)
+		}
+		switch r.Decision {
+		case OutcomeAllowOnce:
+			answer = "y"
+		case OutcomeAllowSession:
+			g.grants[r.RuleSummary] = true
+			if fn != nil {
+				answer = "session"
+			}
+		case OutcomeAllowAlways:
+			answer = "always"
+		}
+	}
+	// 在锁内确定批准归属。磁盘读改写由 allowlist 自行串行，不能阻塞换档或会话重置。
+	list := g.list
+	g.mu.Unlock()
+	if r.Decision == OutcomeAllowAlways {
+		if list.path == "" || list.update(r.RuleSummary, false) != nil {
+			r.PersistErr = "用户白名单保存失败，仅本次放行"
+		} else {
+			r.Persisted = true
+		}
+		// 等待磁盘时可能已切到 plan 或换了会话。保留实际落盘结果，拒绝继续派发。
+		g.mu.Lock()
+		g.syncParentLocked()
+		if p.GateID != g.id || ctx.Err() != nil {
+			d, reason = Deny, "权限请求已取消或失效"
+		}
+		g.mu.Unlock()
+	}
+	if fn == nil && r.Decision == OutcomeAllowSession && g.persist != nil && mode != ModeDefault {
+		if err := g.persist([]string{r.RuleSummary}); err == nil {
+			r.Persisted = true
+			reason += ";allow 规则已持久化到项目配置"
+		} else {
+			r.PersistErr = "项目配置保存失败，本会话仍生效"
+			fmt.Fprintln(os.Stderr, r.PersistErr)
+		}
+	}
+	a := auditOf(req, mode, d, asked, answer, reason)
+	a.CallID, a.Response = p.CallID, r
+	g.report(a)
+	return d, reason, r
 }
 
-// grantScopeOf 用配置的归一表算命令的授权身份。不取 g.mu:hasGrant 持锁
-// 调用它(Mutex 不可重入,再 Lock 即死锁);rules 构造后只读,无需加锁。
 func (g *Gate) grantScopeOf(command string) string {
 	return grantScopeFor(g.rules.GrantScopeTools, command)
-}
-
-// grantKey 授权身份:命令用 grantScope 归一后的身份(工具+子命令形态取
-// 「git commit」,其余取命令全文;见 subcommand.go),文件用解析后的绝对路径。
-// 可在持锁路径内调用(不取锁)。
-func grantKey(g *Gate, req Request) string {
-	if req.Action == ActionExecute {
-		return "cmd\x00" + g.grantScopeOf(req.Command)
-	}
-	return "path\x00" + req.AbsPath
 }
 
 // auditDetail 摘要列:命令或路径,超 80 rune 截断——审计行保持 jq 可读,

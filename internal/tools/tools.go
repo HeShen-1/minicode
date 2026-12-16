@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/HeShen-1/minicode/internal/history"
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/permission"
 )
@@ -15,6 +16,7 @@ import (
 // Action 是工具自报的权限动作(#17,crush 形状):权限粒度跟着声明走,
 // permission 包不懂工具——read_file→read,write_file→write,run_command→execute。
 type Tool struct {
+	gate            *permission.Gate
 	Name            string
 	Description     string
 	Action          permission.Action
@@ -27,6 +29,7 @@ type Tool struct {
 
 // Registry 按名字分发工具调用;order 保住注册顺序(日志与测试稳定)。
 type Registry struct {
+	gate   *permission.Gate
 	byName map[string]Tool
 	order  []string
 }
@@ -34,6 +37,9 @@ type Registry struct {
 func NewRegistry(ts ...Tool) *Registry {
 	r := &Registry{byName: make(map[string]Tool, len(ts))}
 	for _, t := range ts {
+		if t.gate != nil {
+			r.gate = t.gate
+		}
 		r.byName[t.Name] = t
 		r.order = append(r.order, t.Name)
 	}
@@ -67,7 +73,10 @@ func (r *Registry) Run(ctx context.Context, name string, input map[string]any) (
 			result, isErr = fmt.Sprintf("错误: 工具 panic: %v", rec), true
 		}
 	}()
-	return t.Run(ctx, input)
+	if err := ctx.Err(); err != nil {
+		return canceled(err), true
+	}
+	return t.Run(r.withGate(ctx), input)
 }
 
 // RunRich 是 Tool 的可选扩展(#64):结果除文本外还带附属块(read_file 读图 →
@@ -89,12 +98,54 @@ func (r *Registry) RunBlocks(ctx context.Context, name string, input map[string]
 			blocks, isErr = []llm.Block{{Type: llm.BlockText, Text: fmt.Sprintf("错误: 工具 panic: %v", rec)}}, true
 		}
 	}()
+	ctx = r.withGate(ctx)
+	if err := ctx.Err(); err != nil {
+		return []llm.Block{{Type: llm.BlockText, Text: canceled(err)}}, true
+	}
 	if t.RunRich != nil {
 		if extra, err := t.RunRich(ctx, input); len(extra) > 0 {
 			return extra, err
 		}
 		// 返回空块(该路径不是图片)→ 回落普通 Run
 	}
+	if err := ctx.Err(); err != nil {
+		return []llm.Block{{Type: llm.BlockText, Text: canceled(err)}}, true
+	}
 	text, isErr := t.Run(ctx, input)
 	return []llm.Block{{Type: llm.BlockText, Text: text}}, isErr
+}
+
+func canceled(err error) string { return "工具调用已取消: " + err.Error() }
+
+type gateKey struct{}
+
+// 旧宿主在构造 task 时只传启动档位。在注册表边界把同组工具使用的主门传给子任务。
+func (r *Registry) withGate(ctx context.Context) context.Context {
+	if r.gate == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, gateKey{}, r.gate)
+}
+
+func ParentGate(ctx context.Context) *permission.Gate {
+	g, _ := ctx.Value(gateKey{}).(*permission.Gate)
+	return g
+}
+
+type rawKey struct{}
+
+// WithRawBytes 在截断发生的位置记录原始字节数，每个工具调用独占一个计数器。
+func WithRawBytes(ctx context.Context, n *int64) context.Context {
+	return context.WithValue(ctx, rawKey{}, n)
+}
+
+func RecordRawBytes(ctx context.Context, size int) {
+	if n, ok := ctx.Value(rawKey{}).(*int64); ok {
+		*n = int64(size)
+	}
+}
+
+func Truncate(ctx context.Context, text string) string {
+	RecordRawBytes(ctx, len(text))
+	return history.Truncate(text)
 }

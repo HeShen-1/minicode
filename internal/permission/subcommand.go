@@ -1,6 +1,9 @@
 package permission
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // subcommandTools 是「工具 + 子命令」形态的命令的内置默认归一表:授权身份
 // 取前两个词(git commit -m x → git commit),而非整条命令原文。
@@ -31,8 +34,7 @@ func grantScope(command string) string {
 //   - 命中归一表且第二个词不是旗标 → "工具 子命令"
 //   - 其余(含切分失败、非表内工具、子命令位是旗标)→ 原文不变
 //
-// 只看第一段:多段命令(`ls; git commit`)的后续段由 Split 的子命令替换
-// 语义各自判定,这里不替它们做归一。
+// 多段或无法可靠解析时，不用首段代表整条命令。
 func grantScopeFor(tools []string, command string) string {
 	table := subcommandTools
 	if len(tools) > 0 {
@@ -42,10 +44,10 @@ func grantScopeFor(tools []string, command string) string {
 		}
 	}
 	segs, err := Split(command)
-	if err != nil || len(segs) == 0 {
+	if err != nil || !simpleCommand(command, segs) {
 		return command
 	}
-	fields := stripEnvAssigns(strings.Fields(segs[0].Text))
+	fields := strings.Fields(segs[0].Text)
 	if len(fields) < 2 || !table[fields[0]] {
 		return command
 	}
@@ -53,4 +55,29 @@ func grantScopeFor(tools []string, command string) string {
 		return command // `git -c x commit`:全局旗标在前,身份退回整条(fail-safe)
 	}
 	return fields[0] + " " + fields[1]
+}
+
+// Split 会略过空段、注释和部分展开。记忆权限只接受能确定为单条命令的子集。
+func simpleCommand(cmd string, segs []Segment) bool {
+	if !utf8.ValidString(cmd) || len(segs) != 1 || segs[0].Redirect || segs[0].Join != "" {
+		return false
+	}
+	head := strings.Fields(segs[0].Text)[0]
+	switch head {
+	case "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "in", "!", "function", "select", "time":
+		return false
+	}
+	return !strings.ContainsAny(cmd, ";&|<>$\x60(){}\\\n\r\x00#") && !strings.Contains(head, "=")
+}
+
+func canRemember(req Request) bool {
+	if req.MCP || req.Action != ActionExecute {
+		return false
+	}
+	segs, err := Split(req.Command)
+	if err != nil || !simpleCommand(req.Command, segs) {
+		return false
+	}
+	_, hit := blacklistHit(req.Command, segs)
+	return !hit
 }

@@ -124,7 +124,7 @@ func TestRunCommandDeniedAndApproved(t *testing.T) {
 	dir := t.TempDir()
 	never := func(permission.Request, string) (bool, bool) { return false, false }
 	denied := NewRunCommand(dir, permission.NewGate(permission.ModeDefault, permission.Rules{}, never, nil))
-	out, isErr := denied.Run(context.Background(), map[string]any{"command": "ls"})
+	out, isErr := denied.Run(context.Background(), map[string]any{"command": "echo hi"})
 	if isErr || !strings.Contains(out, "用户拒绝") {
 		t.Fatalf("want deny-as-info, got isErr=%v out=%q", isErr, out)
 	}

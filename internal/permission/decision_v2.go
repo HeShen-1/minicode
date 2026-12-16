@@ -26,10 +26,12 @@ type AskResponse struct {
 
 // PromptRequest 将问询绑定到目标会话和工具调用，避免界面把迟到的批准送给下一条请求。
 type PromptRequest struct {
-	SessionID string
-	CallID    string
-	Request   Request
-	Reason    string
+	GateID      string
+	CanRemember bool
+	SessionID   string
+	CallID      string
+	Request     Request
+	Reason      string
 }
 
 // PromptDecisionFunc 同步获取一次人工决策。回调必须响应 ctx 取消；

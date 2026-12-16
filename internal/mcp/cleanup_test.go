@@ -58,7 +58,7 @@ func TestReadLoopIgnoresServerInitiatedRequests(t *testing.T) {
 	m := NewManager(config.MCPConfig{Servers: map[string]config.MCPServer{
 		"s": {Name: "s", Command: "fake", TimeoutMS: 2000},
 	}})
-	text, isErr, err := m.callTool("s", "echo", map[string]any{"text": "x"})
+	text, isErr, err := m.callTool(t.Context(), "s", "echo", map[string]any{"text": "x"})
 	if err != nil || isErr {
 		t.Fatalf("调用应成功: err=%v isErr=%v", err, isErr)
 	}

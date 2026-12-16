@@ -121,3 +121,58 @@ func TestDecideBlacklistRmLongFlagsNotFalsePositive(t *testing.T) {
 		}
 	}
 }
+
+func TestPushForceVariants(t *testing.T) {
+	for _, cmd := range []string{
+		"git push -uf origin main", "git push -fv origin main", "git push -fu",
+		"git push origin +main", "git push origin +HEAD:main", "git push -- origin +main",
+		"git -C repo push -uf origin main", "git -c 'key=a b' push +main",
+		"git push origin '+HEAD:main'", "git push origin -- +main",
+	} {
+		segs, err := Split(cmd)
+		_, hit := blacklistHit(cmd, segs)
+		if err != nil || !hit || canRemember(runRequest(cmd)) || Decide(ModeYolo, Rules{}, runRequest(cmd)) != Ask {
+			t.Errorf("%q missed force push", cmd)
+		}
+	}
+	for _, cmd := range []string{"git push -u origin main", "git push --follow-tags origin main", "git push -- origin -f", "git push -- origin --force", "git push origin main+fix", "git commit -m 'push -f'"} {
+		if d := Decide(ModeYolo, Rules{}, runRequest(cmd)); d != Allow {
+			t.Error(cmd, d)
+		}
+	}
+}
+
+func TestShellSpellingsRespectDenyAndBlacklist(t *testing.T) {
+	for _, tc := range []struct{ cmd, rule string }{
+		{"FOO=1 sudo rm -rf /", "sudo"},
+		{"FOO='a b' BAR=x /usr/bin/sudo whoami", "sudo"},
+		{"/usr/bin/git push --force", "git push"},
+		{"VAR=val /usr/bin/git push --force", "/usr/bin/git push"},
+		{"su\\do whoami", "sudo"},
+		{"git push --\\force", "git push --force"},
+		{"x='one two' g'i't p\"us\"h -fu", "git push"},
+		{"git -C 'a b' push -uf", "git push"},
+		{"VAR=x /usr/bin/git -C repo push -uf", "/usr/bin/git push"},
+		{"echo ok && FOO=x /bin/su\\do whoami", "sudo"},
+	} {
+		if d := Decide(ModeYolo, Rules{DenyCommands: []string{tc.rule}}, runRequest(tc.cmd)); d != Deny {
+			t.Errorf("%q missed deny %q: %s", tc.cmd, tc.rule, d)
+		}
+		if d := Decide(ModeYolo, Rules{}, runRequest(tc.cmd)); d != Ask {
+			t.Errorf("%q missed blacklist: %s", tc.cmd, d)
+		}
+	}
+	for _, cmd := range []string{"git push --force\\", "git push 'oops", "git push \"oops"} {
+		if d := Decide(ModeYolo, Rules{}, runRequest(cmd)); d != Ask || canRemember(runRequest(cmd)) {
+			t.Error(cmd, d)
+		}
+	}
+	for _, cmd := range []string{"git push '--\\force'", "git push \"--\\force\"", "git push 'origin -f'", "git push origin\\ -f"} {
+		if d := Decide(ModeYolo, Rules{}, runRequest(cmd)); d != Allow {
+			t.Error(cmd, d)
+		}
+	}
+	if d := Decide(ModeYolo, Rules{}, runRequest("/bin/cu\\rl url | /bin/s'h'")); d != Ask {
+		t.Error(d)
+	}
+}
