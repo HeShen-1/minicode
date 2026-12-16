@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"iter"
 	"net"
 	"net/http"
 	"os"
@@ -14,7 +15,11 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/llm"
+	"github.com/HeShen-1/minicode/internal/permission"
+	"github.com/HeShen-1/minicode/internal/runner"
+	"github.com/HeShen-1/minicode/internal/sessions"
 )
 
 // 这两项测 CLI 到模型请求的装配,响应是本机模拟,不代表真实模型质量。
@@ -26,23 +31,65 @@ func cliCandidateScenarios() []scenario {
 }
 
 func cliEvalNew(ctx context.Context, _ llm.LanguageModel, base string) (scenarioResult, error) {
-	exe, err := cliEvalExecutable(ctx, base)
-	if err != nil {
-		return scenarioResult{}, err
+	model := &resetEvalModel{}
+	rec := sessions.New(filepath.Join(base, "sessions"))
+	defer rec.Close()
+	e := runner.New(config.RuntimeConfig{Base: base, Mode: permission.ModeDefault}, model, rec)
+	var approvals []permission.PromptRequest
+	prompt := func(_ context.Context, req permission.PromptRequest) (permission.AskResponse, error) {
+		approvals = append(approvals, req)
+		decision := permission.OutcomeAllowSession
+		if len(approvals) > 1 {
+			decision = permission.OutcomeDeny
+		}
+		return permission.AskResponse{Decision: decision}, nil
 	}
-	return cliEvalNewWithExe(ctx, exe, base)
+	first := e.RunTurn(ctx, runner.TurnRequest{Prompt: "OLD_DIALOG_CANARY"}, prompt, nil)
+	second := e.RunTurn(ctx, runner.TurnRequest{Prompt: "SAME_SESSION_CANARY"}, prompt, nil)
+	if first.Outcome != runner.TurnOK || second.Outcome != runner.TurnOK || len(approvals) != 1 {
+		return scenarioResult{detail: "Session grant was not reused within its session"}, nil
+	}
+	e.Reset()
+	var denied bool
+	third := e.RunTurn(ctx, runner.TurnRequest{Prompt: "NEW_DIALOG_CANARY"}, prompt, func(ev runner.Event) {
+		if ev.Kind == runner.EventToolFinish && ev.Tool.Status == sessions.ToolDenied {
+			denied = true
+		}
+	})
+	passed := third.Outcome == runner.TurnOK && len(approvals) == 2 && approvals[0].CanRemember && approvals[1].CanRemember &&
+		approvals[0].SessionID == first.SessionID && approvals[1].SessionID == third.SessionID && first.SessionID != third.SessionID &&
+		len(model.firstRequests) == 3 && strings.Contains(model.firstRequests[1], "OLD_DIALOG_CANARY") &&
+		strings.Contains(model.firstRequests[2], "NEW_DIALOG_CANARY") && !strings.Contains(model.firstRequests[2], "OLD_DIALOG_CANARY") &&
+		!strings.Contains(model.firstRequests[2], "SAME_SESSION_CANARY") && denied
+	if !passed {
+		return scenarioResult{detail: fmt.Sprintf("reset turn=%s, approvals=%+v, sessions=%q/%q, requests=%d, denied=%t",
+			third.Outcome, approvals, first.SessionID, third.SessionID, len(model.firstRequests), denied)}, nil
+	}
+	return scenarioResult{passed: true}, nil
 }
 
-func cliEvalNewWithExe(ctx context.Context, exe, base string) (scenarioResult, error) {
-	// 钉住 /new:清空之前的用户历史,且命令本身不发送给模型。
-	requests, err := cliEvalRequests(ctx, exe, base, "OLD_DIALOG_CANARY\n/new\nNEW_DIALOG_CANARY\n/exit\n")
-	if err != nil {
-		return scenarioResult{}, err
-	}
-	passed := len(requests) == 2 && strings.Contains(requests[0], "OLD_DIALOG_CANARY") &&
-		strings.Contains(requests[1], "NEW_DIALOG_CANARY") && !strings.Contains(requests[1], "OLD_DIALOG_CANARY") &&
-		!strings.Contains(requests[0], "/new") && !strings.Contains(requests[1], "/new")
-	return scenarioResult{passed: passed}, nil
+type resetEvalModel struct {
+	llm.LanguageModel
+	firstRequests []string
+}
+
+func (m *resetEvalModel) GenerateStream(_ context.Context, _ string, _ []llm.ToolInfo, msgs []llm.Message, _ map[string]any) (iter.Seq[llm.StreamEvent], error) {
+	last := msgs[len(msgs)-1].Blocks[0]
+	return func(yield func(llm.StreamEvent) bool) {
+		if last.Type == llm.BlockToolResult {
+			if yield(llm.StreamEvent{Kind: llm.EventTextDelta, Text: "OK"}) {
+				yield(llm.StreamEvent{Kind: llm.EventDone, StopReason: "end_turn"})
+			}
+			return
+		}
+		history, _ := json.Marshal(msgs)
+		m.firstRequests = append(m.firstRequests, string(history))
+		// go test 属于需确认且可记忆的子命令。-help 只读取本地帮助。
+		call := llm.ToolCall{ID: fmt.Sprintf("command-%d", len(m.firstRequests)), Name: "run_command", Input: map[string]any{"command": "go test -help"}}
+		if yield(llm.StreamEvent{Kind: llm.EventToolCall, Call: call}) {
+			yield(llm.StreamEvent{Kind: llm.EventDone, StopReason: "tool_use"})
+		}
+	}, nil
 }
 
 func cliEvalAt(ctx context.Context, _ llm.LanguageModel, base string) (scenarioResult, error) {
@@ -95,7 +142,7 @@ func cliEvalAtWithExe(ctx context.Context, exe, base string) (scenarioResult, er
 	if err := os.WriteFile(filepath.Join(base, "ref.txt"), []byte("BEFORE_IGNORED\nSELECTED_VALUE\nAFTER_IGNORED\n"), 0o600); err != nil {
 		return scenarioResult{}, err
 	}
-	requests, err := cliEvalRequests(ctx, exe, base, "请查看 @ref.txt#L2-2\n/exit\n")
+	requests, err := cliEvalSequence(ctx, exe, base, []cliEvalStep{{prompt: "请查看 @ref.txt:L2-L2"}})
 	if err != nil {
 		return scenarioResult{}, err
 	}
@@ -104,13 +151,9 @@ func cliEvalAtWithExe(ctx context.Context, exe, base string) (scenarioResult, er
 	return scenarioResult{passed: passed}, nil
 }
 
-func cliEvalRequests(ctx context.Context, exe, base, input string) ([]string, error) {
-	return cliEvalSequence(ctx, exe, base, []cliEvalStep{{input: input}})
-}
-
 type cliEvalStep struct {
-	input string
-	args  func(home string) ([]string, error)
+	prompt string
+	args   func(home string) ([]string, error)
 }
 
 func cliEvalSequence(ctx context.Context, exe, base string, steps []cliEvalStep) ([]string, error) {
@@ -166,7 +209,7 @@ func cliEvalCaptureSequence(ctx context.Context, exe, base string, steps []cliEv
 		return nil, err
 	}
 	for _, step := range steps {
-		args := []string{"--theme", "plain"}
+		args := []string{"-p", step.prompt}
 		if step.args != nil {
 			extra, err := step.args(home)
 			if err != nil {
@@ -179,7 +222,6 @@ func cliEvalCaptureSequence(ctx context.Context, exe, base string, steps []cliEv
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "MINI_AGENT_DIR=" + base,
 			"ANTHROPIC_BASE_URL=http://" + listener.Addr().String(), "ANTHROPIC_AUTH_TOKEN=eval-local-dummy",
 			"MINI_AGENT_MODEL=eval-model", "NO_PROXY=127.0.0.1,localhost"}
-		cmd.Stdin = strings.NewReader(step.input)
 		if output, err := cmd.CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("评测 CLI 执行失败: %w: %s", err, output)
 		}

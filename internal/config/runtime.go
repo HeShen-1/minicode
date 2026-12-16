@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -349,6 +350,10 @@ func layerProvider(providers map[string]runtimeProvider, name string, src runtim
 }
 
 func (c RuntimeConfig) SystemPrompt(interactive bool) (string, []string, error) {
+	return c.SystemPromptContext(context.Background(), interactive)
+}
+
+func (c RuntimeConfig) SystemPromptContext(ctx context.Context, interactive bool) (string, []string, error) {
 	approval := "Requests requiring approval are denied."
 	if interactive {
 		approval = "Request approval when the permission policy requires it."
@@ -376,8 +381,17 @@ func (c RuntimeConfig) SystemPrompt(interactive bool) (string, []string, error) 
 	}
 	defer root.Close()
 	text, source, truncated, err := loadInstructions(c.Agent, root.ReadFile)
-	if err != nil || source == "" {
+	if err != nil {
 		return prompt, nil, err
 	}
-	return appendInstructions(prompt, text, source, truncated, nil), []string{filepath.Join(c.Base, source)}, nil
+	var sources []string
+	if source != "" {
+		prompt = appendInstructions(prompt, text, source, truncated, nil)
+		sources = append(sources, filepath.Join(c.Base, source))
+	}
+	if snapshot := gitSnapshot(ctx, c.Base); snapshot != "" {
+		prompt += "\n\n## Workspace Git status (working-tree data)\n" + snapshot
+		sources = append(sources, GitStatusSource)
+	}
+	return prompt, sources, nil
 }

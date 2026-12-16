@@ -108,15 +108,19 @@ func fixtureBudgetResult(r agent.RunResult, marker string) scenarioResult {
 }
 
 func fixtureCLIInstructions(ctx context.Context, base, marker string, truncated bool) (bool, error) {
-	// 真 CLI 自己加载项目配置与 AGENTS.md;本地模型模拟端只观察系统提示。
-	if err := os.WriteFile(filepath.Join(base, ".minicode.toml"), []byte("[agent]\nproject_instructions = true\ninstructions_budget = 400\n"), 0o600); err != nil {
-		return false, err
-	}
+	// 配额来自隔离 HOME 的全局配置。未授权的项目配置不能覆盖它。
 	exe, err := cliEvalExecutable(ctx, base)
 	if err != nil {
 		return false, err
 	}
-	requests, err := cliEvalCaptureSequence(ctx, exe, base, []cliEvalStep{{input: "请回答。\n/exit\n"}})
+	requests, err := cliEvalCaptureSequence(ctx, exe, base, []cliEvalStep{{prompt: "请回答。", args: func(home string) ([]string, error) {
+		dir := filepath.Join(home, ".config", "minicode")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, err
+		}
+		return nil, os.WriteFile(filepath.Join(dir, "config.toml"),
+			[]byte("[agent]\nproject_instructions = true\ninstructions_budget = 400\n"), 0o600)
+	}}})
 	if err != nil {
 		return false, err
 	}

@@ -12,8 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/HeShen-1/minicode/internal/config"
 )
 
 const auditVersion = 1
@@ -61,19 +59,16 @@ type AuditReport struct {
 	Tools       []ToolAuditEvent       `json:"tools"`
 	Usage       []UsageAuditEvent      `json:"usage"`
 	UsageByKind []UsageTotal           `json:"usage_by_kind"`
+	Warnings    []string               `json:"warnings,omitempty"`
 	UsageNote   string                 `json:"usage_note"`
 }
 
 func ReadAudit(r io.Reader, sessionID string, turn int) (AuditReport, error) {
 	report := AuditReport{Version: auditVersion, SessionID: sessionID, UserTurn: turn,
 		UsageNote: "Input includes cache read and cache write tokens. Cost is unknown when rates or usage are unavailable."}
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
-	for line := 1; sc.Scan(); line++ {
-		var row event
-		if err := json.Unmarshal(sc.Bytes(), &row); err != nil {
-			return report, fmt.Errorf("session line %d: %w", line, err)
-		}
+	reader := newEventReader(r)
+	var row event
+	for reader.next(&row) {
 		var err error
 		switch row.Type {
 		case "request_audit":
@@ -86,11 +81,12 @@ func ReadAudit(r io.Reader, sessionID string, turn int) (AuditReport, error) {
 			err = readAuditRow(row.Audit, turn, &report.Usage)
 		}
 		if err != nil {
-			return report, fmt.Errorf("session line %d: %w", line, err)
+			return report, fmt.Errorf("session line %d: %w", reader.line, err)
 		}
 	}
 	report.UsageByKind = usageTotals(report.Usage)
-	return report, sc.Err()
+	report.Warnings = reader.warnings
+	return report, reader.err
 }
 
 type UsageTotal struct {
@@ -147,47 +143,17 @@ func (p AuditPosition) position() AuditPosition { return p }
 // FindAuditSession supports opaque IDs and legacy session files. Validate cwd even
 // for legacy files whose directory slug may collide with another project.
 func FindAuditSession(root, cwd, id string) (string, error) {
-	if root == "" || strings.ContainsAny(id, `/\`) || strings.Contains(id, "..") {
-		return "", fmt.Errorf("invalid session ID or session directory")
+	if id != "" {
+		return ResolvePath(root, cwd, id)
 	}
-	canonical, err := config.CanonicalProject(cwd)
+	paths, err := sessionPaths(root, cwd)
 	if err != nil {
 		return "", err
 	}
-	var matches []string
-	var latest string
-	var latestAt time.Time
-	paths, err := projectSessionPaths(root, cwd, canonical)
-	if err != nil {
-		return "", err
+	if path := latestPath(paths, ""); path != "" {
+		return path, nil
 	}
-	for _, path := range paths {
-		stem := auditID(path)
-		if !strings.HasPrefix(stem, id) {
-			continue
-		}
-		meta, ok := auditMeta(path)
-		if !ok || !sessionMatches(meta, canonical) {
-			continue
-		}
-		if id != "" && stem == id {
-			return path, nil
-		}
-		matches = append(matches, path)
-		if latest == "" || meta.StartedAt.After(latestAt) || meta.StartedAt.Equal(latestAt) && stem > auditID(latest) {
-			latest, latestAt = path, *meta.StartedAt
-		}
-	}
-	switch {
-	case len(matches) == 0:
-		return "", fmt.Errorf("no matching session for this project")
-	case id == "":
-		return latest, nil
-	case len(matches) == 1:
-		return matches[0], nil
-	default:
-		return "", fmt.Errorf("ambiguous session ID %q (%d matches)", id, len(matches))
-	}
+	return "", fmt.Errorf("no matching session for this project")
 }
 
 func auditID(path string) string { return strings.TrimSuffix(filepath.Base(path), ".jsonl") }

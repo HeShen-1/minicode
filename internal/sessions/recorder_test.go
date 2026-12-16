@@ -46,7 +46,7 @@ func TestOpenWritesSessionMeta(t *testing.T) {
 	}
 	rec.Open(meta, "怎么解析 JSON 文件?")
 
-	wantPath := filepath.Join(root, "home-river-work-python-minicode", "20261116-153045_怎么解析-JSON-文件.jsonl")
+	wantPath := filepath.Join(root, "project-minicode-39aa49b891c3", "20261116-153045_session.jsonl")
 	if rec.Path() != wantPath {
 		t.Fatalf("session file at wrong path: got %q want %q", rec.Path(), wantPath)
 	}

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/HeShen-1/minicode/internal/llm"
 )
@@ -86,16 +87,17 @@ func TestResumeDropsDanglingToolCallTail(t *testing.T) {
 func TestResolvePath(t *testing.T) {
 	root, cwd := t.TempDir(), "/home/river/work/proj-x"
 	a := writeSession(t, root, cwd, "甲会话")
-	writeSession(t, root, cwd, "乙会话") // 同一时间戳:时间戳前缀命中两个文件,必然歧义
+	b := writeSession(t, root, cwd, "乙会话") // 同一时间戳:时间戳前缀命中两个文件,必然歧义
 
-	// 唯一前缀 = 时间戳 + 首个字:两个会话只差首字,带首字即唯一
-	uniquePrefix := a[:len(a)-len("会话")]
+	// 同秒会话共享时间戳，另建不同秒的会话验证唯一前缀。
+	c := trimJSONL(writeSessionAt(t, root, cwd, "third", ts.Add(2*time.Second)))
+	uniquePrefix := c[:15]
 	tsPrefix := a[:len("20261116-153045")]
 	cases := []struct {
 		name string
 		id   string
 		want string
-	}{{"exact stem", a, a}, {"stem with suffix", a + ".jsonl", a}, {"unique prefix", uniquePrefix, a}}
+	}{{"exact stem", a, a}, {"stem with suffix", a + ".jsonl", a}, {"unique prefix", uniquePrefix, c}, {"collision suffix", b, b}}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := ResolvePath(root, cwd, tc.id)

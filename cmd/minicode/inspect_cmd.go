@@ -89,6 +89,9 @@ func writeInspection(w io.Writer, report sessions.AuditReport) error {
 		fmt.Fprintf(&b, " · user turn %d", report.UserTurn)
 	}
 	fmt.Fprintf(&b, "\n%d requests · %d compactions · %d tools · %d usage records\n", len(report.Requests), len(report.Compactions), len(report.Tools), len(report.Usage))
+	for _, warning := range report.Warnings {
+		fmt.Fprintf(&b, "Warning: %s\n", warning)
+	}
 	for _, r := range report.Requests {
 		fmt.Fprintf(&b, "\nRequest %s  model=%q endpoint=%q capture=%s\n", auditPosition(r.AuditPosition), r.Model, r.RedactedEndpoint, r.CaptureMode)
 		if r.PrivateCaptureRef != "" {

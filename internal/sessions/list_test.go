@@ -34,7 +34,7 @@ func TestListNewestFirstWithTruthfulColumns(t *testing.T) {
 	old := writeSessionAt(t, root, cwd, "怎么解析 JSON 文件?", time.Date(2026, 11, 16, 15, 30, 45, 0, fixedTZ), q("怎么解析 JSON 文件?"))
 	newest := writeSessionAt(t, root, cwd, "跨项目会话怎么列出", time.Date(2026, 11, 16, 16, 0, 0, 0, fixedTZ), q("评测脚本怎么跑?"))
 	writeSessionAt(t, root, "/home/river/work/other-project", "别家项目的会话", ts)
-	junk := filepath.Join(root, ProjectSlug(cwd), "notes.txt")
+	junk := filepath.Join(root, projectDir(cwd), "notes.txt")
 	if err := os.WriteFile(junk, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -60,32 +60,20 @@ func TestListNewestFirstWithTruthfulColumns(t *testing.T) {
 	}
 }
 
-// 头部损坏/缺失的文件仍列出:时间戳与摘要回落到文件名,列表永不因一个坏文件而失败。
-func TestListFallsBackWhenHeadUnreadable(t *testing.T) {
+// 旧目录可碰撞，缺少元数据的文件无法验证项目归属。
+func TestListSkipsUnreadableMeta(t *testing.T) {
 	root, cwd := t.TempDir(), "/home/river/work/other-proj"
 	dir := filepath.Join(root, ProjectSlug(cwd))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "20261115-101010_垃圾会话.jsonl"), []byte("不是 JSON\n"), 0o600); err != nil {
+	path := filepath.Join(dir, "20261115-101010_垃圾会话.jsonl")
+	if err := os.WriteFile(path, []byte("不是 JSON\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-
 	rows, err := List(root, cwd)
-	if err != nil {
-		t.Fatalf("List must not fail on a corrupt head: %v", err)
-	}
-	if len(rows) != 1 {
-		t.Fatalf("want 1 row, got %d", len(rows))
-	}
-	if rows[0].ID != "20261115-101010_垃圾会话" {
-		t.Fatalf("row id = %q", rows[0].ID)
-	}
-	if !rows[0].StartedAt.Equal(time.Date(2026, 11, 15, 10, 10, 10, 0, time.Local)) {
-		t.Fatalf("fallback timestamp from filename, got %v", rows[0].StartedAt)
-	}
-	if rows[0].Summary != "垃圾会话" {
-		t.Fatalf("fallback summary from filename, got %q", rows[0].Summary)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("unverified session must be hidden: %v, %v", rows, err)
 	}
 }
 

@@ -168,7 +168,7 @@ func TestCollectUsageSkipsCorruptFiles(t *testing.T) {
 	// 一场坏文件:第一行是合法事件,第二行是垃圾 —— 整文件跳过
 	corrupt := filepath.Join(dir, "20261115-101010_垃圾会话.jsonl")
 	if err := os.WriteFile(corrupt, []byte(
-		`{"type":"session_meta","started_at":"2026-11-15T10:10:10+08:00"}`+"\n不是 JSON\n"), 0o600); err != nil {
+		`{"type":"session_meta","cwd":"/home/river/work/proj-x","started_at":"2026-11-15T10:10:10+08:00"}`+"\n不是 JSON\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// 非 .jsonl 文件:不进统计也不报警告

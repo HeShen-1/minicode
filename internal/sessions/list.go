@@ -24,6 +24,12 @@ type SessionInfo struct {
 	Name      string // #58:rename 事件覆盖的显示名;空 = 未重命名
 }
 
+type Info = SessionInfo
+
+func (r *Recorder) List(cwd string) ([]SessionInfo, error) {
+	return List(r.root, cwd)
+}
+
 // List 列出 cwd 对应项目的历史会话,新 → 旧。
 // 同时读取旧的目录 slug 与按规范路径存放的新会话。
 func List(root, cwd string) ([]SessionInfo, error) {
@@ -56,7 +62,7 @@ func readHead(path string) SessionInfo {
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	sc.Buffer(make([]byte, 64*1024), maxSessionLine)
 	gotSummary := false
 	for sc.Scan() {
 		raw := sc.Bytes()

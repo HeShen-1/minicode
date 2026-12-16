@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,23 +30,45 @@ func (r *Recorder) Fork() (string, error) {
 	if err := r.f.Sync(); err != nil {
 		return "", err
 	}
-	data, err := os.ReadFile(r.path)
+	src, err := os.Open(r.path)
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Dir(r.path)
-	stem := sessionIDFromPath(r.path)
-	newBase := fmt.Sprintf("%s-fork-%s.jsonl", stem, time.Now().Format("150405"))
+	defer src.Close()
+	meta, ok := auditMeta(r.path)
+	if !ok || !filepath.IsAbs(meta.Cwd) {
+		return "", errors.New("cannot verify the project of the session to fork")
+	}
+	cwd, err := canonicalWorkspace(meta.Cwd)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(r.root, projectDir(cwd))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if filepath.Dir(r.path) != dir {
+		if err := copyAttachmentRefs(src, dir); err != nil {
+			return "", err
+		}
+		if _, err := src.Seek(0, io.SeekStart); err != nil {
+			return "", err
+		}
+	}
+	now := time.Now()
+	newBase := now.Format("20060102-150405") + "_session-fork-" + now.Format("150405") + ".jsonl"
 	nf, newPath, err := r.openExclusive(dir, newBase)
 	if err != nil {
 		return "", err
 	}
-	if _, err := nf.Write(data); err != nil {
+	if _, err := io.Copy(nf, src); err != nil {
 		nf.Close()
+		os.Remove(newPath)
 		return "", err
 	}
 	if err := nf.Sync(); err != nil {
 		nf.Close()
+		os.Remove(newPath)
 		return "", err
 	}
 	old := r.f
@@ -58,11 +81,14 @@ func (r *Recorder) Fork() (string, error) {
 
 // Latest 返回本项目最近开始的会话 id(#52 --continue);无会话返回空串。
 func Latest(root, cwd string) string {
-	rows, err := List(root, cwd)
-	if err != nil || len(rows) == 0 {
+	paths, err := sessionPaths(root, cwd)
+	if err != nil {
 		return ""
 	}
-	return rows[0].ID // List 已按 StartedAt 新→旧排序
+	if path := latestPath(paths, ""); path != "" {
+		return sessionIDFromPath(path)
+	}
+	return ""
 }
 
 // Filter 按前缀 + 子序列(fuzzy)过滤会话列表(#52 /resume 子框内即时过滤)。
@@ -110,7 +136,7 @@ func Preview(root, cwd, id string) []string {
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	sc.Buffer(make([]byte, 64*1024), maxSessionLine)
 	type pvMsg struct {
 		role string
 		text string

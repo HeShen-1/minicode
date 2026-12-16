@@ -44,6 +44,36 @@ func Resume(root, cwd, id string) ([]llm.Message, error) {
 	return append(msgs, StaleHintMessage()), nil
 }
 
+// ResumeAdopted validates and replays a session before switching the active recorder.
+func (r *Recorder) ResumeAdopted(cwd, id string) (ReplayState, error) {
+	root := r.root
+	if id == "latest" {
+		id = Latest(root, cwd)
+		if id == "" {
+			return ReplayState{}, fmt.Errorf("no session to continue in this workspace")
+		}
+	}
+	path, err := ResolvePath(root, cwd, id)
+	if err != nil {
+		return ReplayState{}, err
+	}
+	var state ReplayState
+	err = r.adopt(path, func(f *os.File) (bool, error) {
+		var err error
+		state, err = ReplayWithDiagnostics(f)
+		return state.recoveredTail, err
+	})
+	if err != nil {
+		return state, err
+	}
+	trimmed := trimDanglingToolCalls(state.Messages)
+	if state.checkpointed || len(trimmed) != len(state.Messages) {
+		state.Messages = trimmed
+		r.Restore(trimmed, state.UserTurns, state.Usage.Input, state.Usage.Output, state.Usage.CacheRead, state.Usage.CacheCreation)
+	}
+	return state, nil
+}
+
 // trimDanglingToolCalls 裁掉末尾悬空的 assistant tool_call:Ctrl-C 中断
 // 会让会话停在"调用了工具但结果没回填"的状态,直发 API 必被拒。
 // 只裁尾部——中段的历史是已完成的对话,保持与原会话一致。
@@ -83,16 +113,23 @@ func ResolvePath(root, cwd, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var matches, ids []string
+	var matches, ids, exact []string
 	for _, path := range paths {
 		stem := auditID(path)
 		if stem == name {
-			return path, nil
+			exact = append(exact, path)
+			continue
 		}
 		if strings.HasPrefix(stem, name) {
 			matches = append(matches, path)
 			ids = append(ids, stem)
 		}
+	}
+	if len(exact) == 1 {
+		return exact[0], nil
+	}
+	if len(exact) > 1 {
+		return "", fmt.Errorf("ambiguous session ID %q (%d matches)", name, len(exact))
 	}
 	switch len(matches) {
 	case 0:

@@ -68,10 +68,20 @@ func runPrint(cmd *cobra.Command, args []string) error {
 	if len(values) != 1 || len(args) != 0 {
 		return usageError("provide exactly one --print <prompt> or --print -, with no positional arguments")
 	}
-	for _, conflict := range []string{"resume", "continue", "theme"} {
-		if f.Changed(conflict) {
-			return usageError("--print conflicts with --%s", conflict)
-		}
+	if f.Changed("theme") {
+		return usageError("--print conflicts with --theme")
+	}
+	resumeID, _ := f.GetString("resume")
+	continueSession, _ := f.GetBool("continue")
+	disabled, _ := f.GetBool("no-session")
+	if f.Changed("resume") && (strings.TrimSpace(resumeID) == "" || continueSession) {
+		return usageError("choose either --resume <session-id> or --continue")
+	}
+	if disabled && (resumeID != "" || continueSession) {
+		return usageError("--no-session conflicts with --resume and --continue")
+	}
+	if continueSession {
+		resumeID = "latest"
 	}
 	overrides := config.RuntimeOverrides{}
 	if f.Changed("mode") {
@@ -132,13 +142,18 @@ func runPrint(cmd *cobra.Command, args []string) error {
 	}
 	history.SetLimits(cfg.Agent.ToolOutputMaxLines, cfg.Agent.ToolOutputMaxChars)
 	root := ""
-	disabled, _ := f.GetBool("no-session")
 	if !disabled {
 		root = sessions.Dir()
 	}
 	rec := sessions.New(root)
 	defer rec.Close()
-	result := runner.New(cfg, model, rec).RunTurn(ctx, runner.TurnRequest{Prompt: prompt}, nil, func(event runner.Event) {
+	engine := runner.New(cfg, model, rec)
+	if resumeID != "" {
+		if _, err := engine.Resume(resumeID); err != nil {
+			return printContextError(ctx, cliError{2, err})
+		}
+	}
+	result := engine.RunTurn(ctx, runner.TurnRequest{Prompt: prompt}, nil, func(event runner.Event) {
 		if event.Kind == runner.EventStatus && event.Status != "running" {
 			fmt.Fprintln(cmd.ErrOrStderr(), event.Status)
 		}

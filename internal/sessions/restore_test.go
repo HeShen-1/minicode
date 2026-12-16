@@ -189,7 +189,7 @@ func TestPreviewHonorsRestore(t *testing.T) {
 	id := writeSession(t, root, cwd, "q1",
 		llm.Message{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "q1"}}},
 		llm.Message{Role: "assistant", Blocks: []llm.Block{{Type: llm.BlockText, Text: "a1"}}})
-	path := filepath.Join(root, ProjectSlug(cwd), id+".jsonl")
+	path := filepath.Join(root, projectDir(cwd), id+".jsonl")
 	rec := New(root)
 	if err := rec.Adopt(path); err != nil {
 		t.Fatalf("Adopt: %v", err)

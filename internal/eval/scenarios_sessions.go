@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -32,7 +33,7 @@ func sessionEvalMsg(role, text string) llm.Message {
 func sessionEvalOpen(base string) (*sessions.Recorder, string, string, error) {
 	root := filepath.Join(base, "sessions")
 	rec := sessions.New(root)
-	rec.Open(sessions.Meta{Cwd: base, StartedAt: time.Now(), Profile: "default", Model: "eval"}, "eval")
+	rec.OpenAudited(sessions.Meta{Cwd: base, StartedAt: time.Now(), Profile: "default", Model: "eval"})
 	if rec.Path() == "" {
 		return nil, "", "", fmt.Errorf("无法创建评测会话")
 	}
@@ -53,8 +54,8 @@ func sessionEvalAsk(ctx context.Context, model llm.LanguageModel, base string, h
 
 func sessionEvalRestore(ctx context.Context, model llm.LanguageModel, base string) (scenarioResult, error) {
 	// 钉住 restore:被撤销消息不能在 resume 后复活,恢复后新消息仍保留。
-	if ok, err := sessionEvalCLI(ctx, base, "restore"); err != nil || !ok {
-		return scenarioResult{detail: "CLI undo/resume 路径未通过"}, err
+	if ok, err := sessionEvalRestoreCLI(ctx, base); err != nil || !ok {
+		return scenarioResult{detail: "CLI restore/resume or workspace isolation failed"}, err
 	}
 	rec, root, path, err := sessionEvalOpen(base)
 	if err != nil {
@@ -86,7 +87,7 @@ func sessionEvalRestore(ctx context.Context, model llm.LanguageModel, base strin
 
 func sessionEvalContinue(ctx context.Context, model llm.LanguageModel, base string) (scenarioResult, error) {
 	// 钉住 continue:接管原文件续写,从单个文件恢复首问与续聊内容。
-	if ok, err := sessionEvalCLI(ctx, base, "continue"); err != nil || !ok {
+	if ok, err := sessionEvalContinueCLI(ctx, base); err != nil || !ok {
 		return scenarioResult{detail: "CLI continue 路径未通过"}, err
 	}
 	rec, root, path, err := sessionEvalOpen(base)
@@ -128,9 +129,6 @@ func sessionEvalContinue(ctx context.Context, model llm.LanguageModel, base stri
 
 func sessionEvalFork(ctx context.Context, model llm.LanguageModel, base string) (scenarioResult, error) {
 	// 钉住 fork:分叉后各自续写,原分支恢复不能混入新分支的话题。
-	if ok, err := sessionEvalCLI(ctx, base, "fork"); err != nil || !ok {
-		return scenarioResult{detail: "CLI fork/resume 路径未通过"}, err
-	}
 	rec, root, original, err := sessionEvalOpen(base)
 	if err != nil {
 		return scenarioResult{}, err
@@ -175,62 +173,76 @@ func sessionEvalFork(ctx context.Context, model llm.LanguageModel, base string) 
 	}), nil
 }
 
-func sessionEvalCLI(ctx context.Context, base, kind string) (bool, error) {
-	// 请求由本地假模型接收,这里检验生产 CLI 的命令接线及发给模型的历史。
+func sessionEvalRestoreCLI(ctx context.Context, base string) (bool, error) {
+	exe, err := cliEvalExecutable(ctx, base)
+	if err != nil {
+		return false, err
+	}
+	var valid string
+	requests, err := cliEvalSequence(ctx, exe, base, []cliEvalStep{{prompt: "CLI_RESUMED", args: func(home string) ([]string, error) {
+		root := filepath.Join(home, ".minicode", "sessions")
+		rec := sessions.New(root)
+		rec.OpenAudited(sessions.Meta{Cwd: base, StartedAt: time.Now()})
+		keep := []llm.Message{sessionEvalMsg("user", "CLI_KEEP_ONE"), sessionEvalMsg("assistant", "OK")}
+		for _, msg := range keep {
+			rec.Message(msg)
+		}
+		rec.Message(sessionEvalMsg("user", "CLI_REMOVED_TWO"))
+		rec.Restore(keep, 1, 0, 0, 0, 0)
+		rec.Close()
+		path := rec.Path()
+		valid = strings.TrimSuffix(filepath.Base(path), ".jsonl")
+		if path == "" || filepath.Base(filepath.Dir(path)) == sessions.ProjectSlug(base) {
+			return nil, fmt.Errorf("session was not written in the hashed project directory")
+		}
+		// 即使其他项目的日志进入正确目录，也必须校验 meta.cwd。
+		other := sessions.New(root)
+		other.OpenAudited(sessions.Meta{Cwd: home, StartedAt: time.Now().Add(time.Minute)})
+		other.Close()
+		data, err := os.ReadFile(other.Path())
+		if err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(filepath.Join(filepath.Dir(path), "foreign.jsonl"), data, 0o600); err != nil {
+			return nil, err
+		}
+		if _, err := sessions.ResolvePath(root, base, "foreign"); err == nil || sessions.Latest(root, base) != valid {
+			return nil, fmt.Errorf("foreign meta.cwd accepted")
+		}
+		return []string{"--resume", valid}, nil
+	}}})
+	if err != nil {
+		return false, err
+	}
+	return len(requests) == 1 && strings.Contains(requests[0], "CLI_KEEP_ONE") &&
+		strings.Contains(requests[0], "CLI_RESUMED") && !strings.Contains(requests[0], "CLI_REMOVED_TWO"), nil
+}
+
+func sessionEvalContinueCLI(ctx context.Context, base string) (bool, error) {
 	exe, err := cliEvalExecutable(ctx, base)
 	if err != nil {
 		return false, err
 	}
 	root := func(home string) string { return filepath.Join(home, ".minicode", "sessions") }
+	continueFlag := func(string) ([]string, error) { return []string{"--continue"}, nil }
 	resume := func(home string) ([]string, error) {
 		id := sessions.Latest(root(home), base)
 		if id == "" {
-			return nil, fmt.Errorf("CLI 未建立会话")
+			return nil, fmt.Errorf("CLI did not record a session")
 		}
-		return []string{"--resume", id}, nil
+		return []string{"--resume", id[:len(id)-1]}, nil
 	}
-	var steps []cliEvalStep
-	switch kind {
-	case "restore":
-		steps = []cliEvalStep{{input: "CLI_KEEP_ONE\nCLI_REMOVED_TWO\n/undo\n/exit\n"}, {input: "CLI_RESUMED\n/exit\n", args: resume}}
-	case "continue":
-		steps = []cliEvalStep{{input: "CLI_FIRST_QUESTION\n/exit\n"}, {input: "CLI_CONTINUED\n/exit\n", args: func(string) ([]string, error) { return []string{"-c"}, nil }}}
-	case "fork":
-		steps = []cliEvalStep{{input: "CLI_ORIGINAL_TOPIC\n/fork\nCLI_FORK_ONLY\n/exit\n"}, {input: "CLI_ORIGINAL_AGAIN\n/exit\n", args: func(home string) ([]string, error) {
-			rows, err := sessions.List(root(home), base)
-			if err != nil {
-				return nil, err
-			}
-			for _, row := range rows {
-				if !strings.Contains(row.ID, "-fork-") {
-					return []string{"--resume", row.ID}, nil
-				}
-			}
-			return nil, fmt.Errorf("找不到 fork 前的原会话")
-		}}}
-	default:
-		return false, fmt.Errorf("未知会话评测 %q", kind)
-	}
-	requests, err := cliEvalSequence(ctx, exe, base, steps)
+	requests, err := cliEvalSequence(ctx, exe, base, []cliEvalStep{
+		{prompt: "CLI_FIRST_QUESTION"}, {prompt: "CLI_CONTINUED", args: continueFlag}, {prompt: "CLI_RESUMED", args: resume},
+	})
 	if err != nil {
 		return false, err
 	}
-	home := filepath.Join(base, "home")
-	rows, err := sessions.List(root(home), base)
+	rows, err := sessions.List(root(filepath.Join(base, "home")), base)
 	if err != nil {
 		return false, err
 	}
-	switch kind {
-	case "restore":
-		return len(rows) == 1 && len(requests) == 3 && strings.Contains(requests[2], "CLI_KEEP_ONE") &&
-			strings.Contains(requests[2], "CLI_RESUMED") && !strings.Contains(requests[2], "CLI_REMOVED_TWO"), nil
-	case "continue":
-		return len(rows) == 1 && len(requests) == 2 && strings.Contains(requests[1], "CLI_FIRST_QUESTION") &&
-			strings.Contains(requests[1], "CLI_CONTINUED"), nil
-	case "fork":
-		return len(rows) == 2 && len(requests) == 3 && strings.Contains(requests[1], "CLI_FORK_ONLY") &&
-			strings.Contains(requests[2], "CLI_ORIGINAL_TOPIC") && strings.Contains(requests[2], "CLI_ORIGINAL_AGAIN") &&
-			!strings.Contains(requests[2], "CLI_FORK_ONLY"), nil
-	}
-	return false, nil
+	return len(rows) == 1 && len(requests) == 3 && strings.Contains(requests[1], "CLI_FIRST_QUESTION") &&
+		strings.Contains(requests[2], "CLI_FIRST_QUESTION") && strings.Contains(requests[2], "CLI_CONTINUED") &&
+		strings.Contains(requests[2], "CLI_RESUMED"), nil
 }

@@ -18,11 +18,11 @@ func TestLatestPicksNewestExcludingCurrent(t *testing.T) {
 	newest := writeSessionAt(t, root, cwd, "第三个问题", time.Date(2026, 11, 16, 16, 5, 0, 0, fixedTZ), llm.Message{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "第三个问题"}}})
 	writeSessionAt(t, root, "/home/river/work/other-project", "别家项目", time.Date(2026, 11, 17, 0, 0, 0, 0, fixedTZ))
 	writeSessionAt(t, root, cwd, "notes", time.Date(2026, 11, 10, 0, 0, 0, 0, fixedTZ))
-	junk := filepath.Join(root, ProjectSlug(cwd), "notes.txt")
+	junk := filepath.Join(root, projectDir(cwd), "notes.txt")
 	if err := os.WriteFile(junk, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(root, ProjectSlug(cwd))
+	dir := filepath.Join(root, projectDir(cwd))
 
 	got, ok := LatestSession(root, cwd, "")
 	if !ok || got.ID+".jsonl" != newest || got.Summary != "第三个问题" {

@@ -1,42 +1,17 @@
 package sessions
 
 import (
-	"strings"
 	"testing"
 	"time"
 )
 
 var ts = time.Date(2026, 11, 16, 15, 30, 45, 0, time.FixedZone("CST", 8*3600))
 
-func TestFileNameTimestampPlusSummary(t *testing.T) {
-	got := FileName(ts, "怎么解析 JSON 文件?")
-	if !strings.HasPrefix(got, "20261116-153045_") {
-		t.Fatalf("filename must start with timestamp, got %q", got)
-	}
-	if !strings.HasSuffix(got, ".jsonl") {
-		t.Fatalf("filename must end with .jsonl, got %q", got)
-	}
-	if strings.ContainsAny(got, "/:*?\"<>| ") {
-		t.Fatalf("filename must be filesystem-safe, got %q", got)
-	}
-	if !strings.Contains(got, "怎么解析-JSON-文件") {
-		t.Fatalf("summary should keep CJK/alnum and dash-separate the rest, got %q", got)
-	}
-}
-
-func TestFileNameCapsSummaryAt30Runes(t *testing.T) {
-	long := strings.Repeat("汉", 40)
-	got := FileName(ts, long)
-	summary := strings.TrimSuffix(strings.TrimPrefix(got, "20261116-153045_"), ".jsonl")
-	if n := len([]rune(summary)); n != 30 {
-		t.Fatalf("summary must be capped at 30 runes, got %d (%q)", n, summary)
-	}
-}
-
-func TestFileNameEmptyQuestion(t *testing.T) {
-	got := FileName(ts, "///")
-	if got != "20261116-153045_session.jsonl" {
-		t.Fatalf("unsanitizable question should fall back to 'session', got %q", got)
+func TestFileNameOmitsQuestion(t *testing.T) {
+	for _, question := range []string{"private prompt", "怎么解析 JSON 文件?", "///"} {
+		if got := FileName(ts, question); got != "20261116-153045_session.jsonl" {
+			t.Fatalf("unexpected session file name %q", got)
+		}
 	}
 }
 

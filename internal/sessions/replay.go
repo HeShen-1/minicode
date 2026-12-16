@@ -1,10 +1,11 @@
 package sessions
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 
 	"github.com/HeShen-1/minicode/internal/llm"
 )
@@ -15,48 +16,134 @@ import (
 // turn_start / turn_end)对历史无贡献,跳过。文件里任何工具调用都不会在这里
 // 执行——重放只重建对话,副作用永远来自磁盘上已发生的现实。
 func Replay(r io.Reader) ([]llm.Message, error) {
+	state, err := ReplayWithDiagnostics(r)
+	for _, warning := range state.Warnings {
+		fmt.Fprintf(os.Stderr, "[sessions] %s\n", warning)
+	}
+	return state.Messages, err
+}
+
+type ReplayState struct {
+	Messages       []llm.Message
+	Warnings       []string
+	Usage          llm.Usage
+	UserTurns      int
+	ManualAttempts int
+	recoveredTail  bool
+	checkpointed   bool
+}
+
+// ReplayWithDiagnostics 让宿主自行呈现恢复警告。
+func ReplayWithDiagnostics(r io.Reader) (ReplayState, error) {
+	var state ReplayState
 	var msgs []llm.Message
-	keep := -1 // #51:最后一条 rewind 标记的有效消息数;-1 = 从无标记(旧文件照常)
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64*1024), 16*1024*1024) // write_file 的消息行可以很大
-	line := 0
-	for sc.Scan() {
-		line++
-		var ev event
-		if err := json.Unmarshal(sc.Bytes(), &ev); err != nil {
-			return nil, fmt.Errorf("第 %d 行不是合法事件: %w", line, err)
+	var root *os.Root
+	if f, ok := r.(*os.File); ok {
+		if dir, err := os.OpenRoot(filepath.Dir(f.Name())); err == nil {
+			root = dir
+			defer root.Close()
 		}
+	}
+	var legacyUsage, auditedUsage llm.Usage
+	var hasAudit bool
+	keep := -1 // 最后一条 rewind 标记决定有效消息数。
+	reader := newEventReader(r)
+	var ev event
+	for reader.next(&ev) {
+		line := reader.line
+		restoreImages(root, &ev, func(err error) {
+			state.Warnings = append(state.Warnings, fmt.Sprintf("line %d: %v", line, err))
+		})
 		switch ev.Type {
 		case "message":
 			if ev.Message == nil {
-				return nil, fmt.Errorf("第 %d 行 message 事件缺载荷", line)
+				return state, fmt.Errorf("第 %d 行 message 事件缺载荷", line)
 			}
 			msgs = append(msgs, *ev.Message)
+			if ev.Message.Role == "user" && len(ev.Message.Blocks) > 0 && ev.Message.Blocks[0].Type != llm.BlockToolResult {
+				state.UserTurns++
+				state.ManualAttempts = 0
+			}
+		case "request_audit":
+			hasAudit = true
+		case "turn_end":
+			if !hasAudit && ev.Usage != nil {
+				addReplayUsage(&legacyUsage, *ev.Usage)
+			}
+		case "usage_audit":
+			var row UsageAuditEvent
+			if json.Unmarshal(ev.Audit, &row) == nil {
+				hasAudit = true
+				state.UserTurns = max(state.UserTurns, row.UserTurn)
+				if row.ModelTurn == 0 && row.UserTurn == state.UserTurns {
+					state.ManualAttempts = max(state.ManualAttempts, row.Attempt)
+				}
+				addReplayUsage(&auditedUsage, llm.Usage{
+					Input: countValue(row.Input), InputKnown: row.Input != nil,
+					Output: countValue(row.Output), OutputKnown: row.Output != nil,
+					CacheRead: countValue(row.CacheRead), CacheReadKnown: row.CacheRead != nil,
+					CacheCreation: countValue(row.CacheWrite), CacheCreationKnown: row.CacheWrite != nil,
+				})
+			}
 		case "compact":
 			spliced, err := splice(msgs, ev)
 			if err != nil {
-				return nil, fmt.Errorf("第 %d 行 compact 事件: %w", line, err)
+				return state, fmt.Errorf("第 %d 行 compact 事件: %w", line, err)
 			}
 			msgs = spliced
 		case "rewind": // #51:回退只声明有效前缀,历史行照旧保留在文件里
 			keep = ev.RewindKeep
+			if !hasAudit {
+				legacyUsage = rewindUsage(ev)
+			}
 		case "restore": // #53 B:undo/redo 恢复态整段直存——此后以它为真值,
 			// 更早 rewind 标记的 keep 不再权威(否则进程崩溃在 restore 与下一
 			// 条检查点之间时,会按旧条数把恢复态误截)。
 			if ev.Messages == nil {
-				return nil, fmt.Errorf("第 %d 行 restore 事件缺载荷", line)
+				return state, fmt.Errorf("第 %d 行 restore 事件缺载荷", line)
 			}
 			msgs = append(msgs[:0], ev.Messages...)
 			keep = -1
+			if !hasAudit {
+				legacyUsage = rewindUsage(ev)
+			}
 		}
 	}
-	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("读事件流: %w", err)
+	if reader.err != nil {
+		return state, fmt.Errorf("读事件流: %w", reader.err)
 	}
 	if keep >= 0 && keep < len(msgs) { // 最后一条标记决定当前有效历史
 		msgs = msgs[:keep]
 	}
-	return msgs, nil
+	state.Warnings = append(state.Warnings, reader.warnings...)
+	state.recoveredTail = reader.recoveredTail
+	state.checkpointed = keep >= 0
+	state.Messages = msgs
+	state.Usage = legacyUsage
+	addReplayUsage(&state.Usage, auditedUsage)
+	return state, nil
+}
+
+func rewindUsage(ev event) llm.Usage {
+	return llm.Usage{Input: ev.RewindIn, Output: ev.RewindOut, CacheRead: ev.RewindCacheRead, CacheCreation: ev.RewindCacheCreation}
+}
+
+func countValue(n *int) int {
+	if n == nil {
+		return 0
+	}
+	return *n
+}
+
+func addReplayUsage(total *llm.Usage, delta llm.Usage) {
+	total.Input += delta.Input
+	total.Output += delta.Output
+	total.CacheRead += delta.CacheRead
+	total.CacheCreation += delta.CacheCreation
+	total.InputKnown = total.InputKnown || delta.InputKnown || delta.Input > 0
+	total.OutputKnown = total.OutputKnown || delta.OutputKnown || delta.Output > 0
+	total.CacheReadKnown = total.CacheReadKnown || delta.CacheReadKnown || delta.CacheRead > 0
+	total.CacheCreationKnown = total.CacheCreationKnown || delta.CacheCreationKnown || delta.CacheCreation > 0
 }
 
 // splice 把 compact 事件落实为历史替换:msgs[:from] + replacement + msgs[to:]。
@@ -85,6 +172,29 @@ func ReadPaths(r io.Reader) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
+	return readPaths(msgs), nil
+}
+
+func (s ReplayState) ReadPaths() map[string]bool {
+	reads := make(map[string]bool)
+	pending := make(map[string]string)
+	for _, m := range s.Messages {
+		for _, b := range m.Blocks {
+			switch {
+			case b.Type == llm.BlockToolCall && b.Name == "read_file":
+				pending[b.ID], _ = b.Input["path"].(string)
+			case b.Type == llm.BlockToolResult:
+				if path := pending[b.ID]; path != "" && !b.IsError {
+					reads[path] = true
+				}
+				delete(pending, b.ID)
+			}
+		}
+	}
+	return reads
+}
+
+func readPaths(msgs []llm.Message) map[string]bool {
 	reads := make(map[string]bool)
 	for _, m := range msgs {
 		for _, b := range m.Blocks {
@@ -96,5 +206,5 @@ func ReadPaths(r io.Reader) (map[string]bool, error) {
 			}
 		}
 	}
-	return reads, nil
+	return reads
 }

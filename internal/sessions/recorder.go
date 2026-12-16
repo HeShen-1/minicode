@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,21 +37,22 @@ type event struct {
 	Type string    `json:"type"`
 	TS   time.Time `json:"ts"`
 	// session_meta 拍平列(仅 meta 事件填写;其余事件这些列全为零值 → omitempty 略去)
-	Cwd             string        `json:"cwd,omitempty"`
-	GitBranch       string        `json:"git_branch,omitempty"`
-	StartedAt       *time.Time    `json:"started_at,omitempty"`
-	Profile         string        `json:"profile,omitempty"`
-	Model           string        `json:"model,omitempty"`
-	ParentSessionID string        `json:"parent_session_id,omitempty"`
-	Turn            int           `json:"turn,omitempty"`
-	Usage           *llm.Usage    `json:"usage,omitempty"`
-	Message         *llm.Message  `json:"message,omitempty"`
-	Replaced        *span         `json:"replaced,omitempty"`
-	Messages        []llm.Message `json:"messages,omitempty"`
-	TodoItems       []todos.Item  `json:"todo_items,omitempty"` // #47:todo 事件载荷(jq 可读)
-	TaskID          int           `json:"task_id,omitempty"`    // #49:task_progress 摘要事件
-	TaskTurn        int           `json:"task_turn,omitempty"`
-	TaskSummary     string        `json:"task_summary,omitempty"`
+	Cwd             string          `json:"cwd,omitempty"`
+	GitBranch       string          `json:"git_branch,omitempty"`
+	StartedAt       *time.Time      `json:"started_at,omitempty"`
+	Profile         string          `json:"profile,omitempty"`
+	Model           string          `json:"model,omitempty"`
+	ParentSessionID string          `json:"parent_session_id,omitempty"`
+	Turn            int             `json:"turn,omitempty"`
+	Usage           *llm.Usage      `json:"usage,omitempty"`
+	Attachments     []AttachmentRef `json:"attachments,omitempty"`
+	Message         *llm.Message    `json:"message,omitempty"`
+	Replaced        *span           `json:"replaced,omitempty"`
+	Messages        []llm.Message   `json:"messages,omitzero"`
+	TodoItems       []todos.Item    `json:"todo_items,omitempty"` // #47:todo 事件载荷(jq 可读)
+	TaskID          int             `json:"task_id,omitempty"`    // #49:task_progress 摘要事件
+	TaskTurn        int             `json:"task_turn,omitempty"`
+	TaskSummary     string          `json:"task_summary,omitempty"`
 	// #51:rewind 检查点——最后一条标记决定保留多少消息/累计计数(绝对值)。
 	RewindKeep          int `json:"rewind_keep,omitempty"`
 	RewindTurns         int `json:"rewind_turns,omitempty"`
@@ -137,29 +139,33 @@ func (r *Recorder) Path() string {
 	return r.path
 }
 
-// Open 开会话文件:项目 slug 子目录 + 时间戳_首问摘要文件名,
-// 写入第一条 session_meta 事件。重复调用是 no-op——文件名取自首问,只开一次。
-func (r *Recorder) Open(meta Meta, firstQuestion string) {
-	r.open(meta, ProjectSlug(meta.Cwd), FileName(meta.StartedAt, firstQuestion), 0)
+// Open 保留旧宿主的签名。首问只写入消息事件。
+func (r *Recorder) Open(meta Meta, _ string) {
+	r.open(meta, 0)
 }
 
-// OpenAudited writes an opaque ID under the canonical project directory.
 func (r *Recorder) OpenAudited(meta Meta) {
-	r.open(meta, auditProjectDir(meta.Cwd), FileName(meta.StartedAt, ""), auditVersion)
+	r.open(meta, auditVersion)
 }
 
-func (r *Recorder) open(meta Meta, project, filename string, version int) {
+func (r *Recorder) open(meta Meta, version int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.f != nil || r.failed || r.root == "" {
 		return
 	}
-	dir := filepath.Join(r.root, project)
+	canonical, err := canonicalWorkspace(meta.Cwd)
+	if err != nil {
+		r.failLocked(err)
+		return
+	}
+	meta.Cwd = canonical
+	dir := filepath.Join(r.root, projectDir(canonical))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		r.failLocked(err)
 		return
 	}
-	f, path, err := r.openExclusive(dir, filename)
+	f, path, err := r.openExclusive(dir, FileName(meta.StartedAt, ""))
 	if err != nil {
 		r.failLocked(err)
 		return
@@ -183,23 +189,34 @@ func (r *Recorder) open(meta Meta, project, filename string, version int) {
 // JSONL(列表并成一条,resume 重放交错乱流,Review #8)——改为加 -N 后缀
 // 找空位,-2/-3… 时间戳前缀不变,sessions 列表与 resume 前缀匹配照常工作。
 func (r *Recorder) openExclusive(dir, base string) (*os.File, string, error) {
-	path := filepath.Join(dir, base)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND, 0o600)
-	if !errors.Is(err, os.ErrExist) {
-		return f, path, err
-	}
 	stem := strings.TrimSuffix(base, ".jsonl")
-	for i := 2; ; i++ {
-		path = filepath.Join(dir, fmt.Sprintf("%s-%d.jsonl", stem, i))
-		f, err = os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND, 0o600)
-		if !errors.Is(err, os.ErrExist) {
-			return f, path, err
+	for i := 1; ; i++ {
+		path := filepath.Join(dir, base)
+		if i > 1 {
+			path = filepath.Join(dir, fmt.Sprintf("%s-%d.jsonl", stem, i))
 		}
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND, 0o600)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return nil, path, err
+		}
+		if err := lockSession(f); err != nil {
+			f.Close()
+			os.Remove(path)
+			return nil, path, err
+		}
+		return f, path, nil
 	}
 }
 
 // writeLocked 序列化一行 JSON 事件、追加、fsync:进程崩溃不丢已写入历史。
 func (r *Recorder) writeLocked(ev event) {
+	if err := externalizeImages(filepath.Dir(r.path), &ev); err != nil {
+		r.failLocked(err)
+		return
+	}
 	data, err := json.Marshal(ev)
 	if err != nil {
 		r.failLocked(err)
@@ -294,6 +311,9 @@ func (r *Recorder) Checkpoint(keepMsgs, turns, in, out, cacheRead, cacheCreate i
 // 不破坏:被回退的段照旧留在文件里,restore 之后的重放以它为真值。
 // 计数列与 rewind 标记同款(绝对口径,stats/预览共用一套消费)。
 func (r *Recorder) Restore(restored []llm.Message, turns, in, out, cacheRead, cacheCreate int) {
+	if restored == nil {
+		restored = []llm.Message{}
+	}
 	r.emit(event{
 		Type: "restore", TS: time.Now(),
 		Messages:            restored,
@@ -311,39 +331,75 @@ func (r *Recorder) Restore(restored []llm.Message, turns, in, out, cacheRead, ca
 // 文件被关闭(其自身历史仍完整保留)。兼容无尾换行的合法文件(Scanner 能
 // 解析,但 O_APPEND 直接续写会粘行):先补一个换行再续。
 func (r *Recorder) Adopt(path string) error {
+	return r.adopt(path, func(f *os.File) (bool, error) {
+		reader := newEventReader(f)
+		var ev event
+		for reader.next(&ev) {
+		}
+		return reader.recoveredTail, reader.err
+	})
+}
+
+// adopt 持有文件锁后再重放，避免两个宿主从同一份旧历史并发续写。
+func (r *Recorder) adopt(path string, replay func(*os.File) (bool, error)) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.root == "" || r.failed {
 		return errors.New("会话记录已停用,无法续写")
 	}
-	if r.path == path {
-		return nil // 已在续写同一文件
+	f := r.f
+	same := r.path == path && f != nil
+	if !same {
+		var err error
+		f, err = os.OpenFile(path, os.O_RDWR|os.O_APPEND, 0o600)
+		if err != nil {
+			return err
+		}
+		if err := lockSession(f); err != nil {
+			f.Close()
+			return fmt.Errorf("session is unavailable for writing: %w", err)
+		}
+		defer func() {
+			if r.f != f {
+				f.Close()
+			}
+		}()
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0o600)
+	rf, err := os.Open(path)
 	if err != nil {
 		return err
 	}
-	// 尾字节不是换行:补上,避免续写事件粘进上一行(该行仍完整合法)。
-	// 写句柄上不能 ReadAt(EBADF),尾字节用独立只读句柄探。
-	if st, err := f.Stat(); err == nil && st.Size() > 0 {
+	defer rf.Close()
+	recoveredTail, err := replay(rf)
+	if err != nil {
+		return err
+	}
+	if size, err := rf.Seek(0, io.SeekEnd); err == nil && size > 0 {
 		var last [1]byte
-		needPad := false
-		if rf, err := os.Open(path); err == nil {
-			_, rerr := rf.ReadAt(last[:], st.Size()-1)
-			rf.Close()
-			needPad = rerr == nil && last[0] != '\n'
+		if _, err := rf.ReadAt(last[:], size-1); err != nil {
+			return err
 		}
-		if needPad {
-			if _, err := f.Write([]byte{'\n'}); err != nil {
-				f.Close()
+		padding := ""
+		if last[0] != '\n' {
+			padding = "\n"
+		}
+		if recoveredTail {
+			padding += "{\"type\":\"session_recovery\"}\n"
+		}
+		if padding != "" {
+			if _, err := f.WriteString(padding); err != nil {
+				return err
+			}
+			if err := f.Sync(); err != nil {
 				return err
 			}
 		}
 	}
-	old := r.f
-	r.f, r.path = f, path
-	if old != nil {
-		old.Close()
+	if !same {
+		if r.f != nil {
+			r.f.Close()
+		}
+		r.f, r.path = f, path
 	}
 	return nil
 }

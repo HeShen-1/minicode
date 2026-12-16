@@ -75,7 +75,9 @@ func TestRunnerPermissionDenial(t *testing.T) {
 					return permission.AskResponse{Decision: permission.OutcomeDeny}, nil
 				}
 			}
-			engine := New(config.RuntimeConfig{Base: base, Mode: permission.ModeDefault}, model, nil)
+			rec := sessions.New(t.TempDir())
+			defer rec.Close()
+			engine := New(config.RuntimeConfig{Base: base, Mode: permission.ModeDefault}, model, rec)
 			var deniedCall string
 			result := engine.RunTurn(context.Background(), TurnRequest{Prompt: "try the command"}, prompt, func(e Event) {
 				if e.Kind == EventToolFinish && e.Tool.Status == sessions.ToolDenied {

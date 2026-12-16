@@ -25,9 +25,11 @@ func (m turnModel) begin(ctx context.Context, system string, schemas []llm.ToolI
 	t.flushText()
 	cfg := t.engine.cfg
 	kind := sessions.UsageMain
+	instructionSources := t.instructionSources
 	switch {
 	case t.compacting:
 		kind = sessions.UsageCompact
+		instructionSources = []string{"built-in compaction prompt"}
 	case t.mainCalled:
 		kind = sessions.UsageRetry
 	case t.continuation:
@@ -39,7 +41,7 @@ func (m turnModel) begin(ctx context.Context, system string, schemas []llm.ToolI
 	t.position.Attempt++
 	preview := sessions.RequestAuditEvent{
 		AuditPosition: t.position, Model: cfg.Selection.Model, RedactedEndpoint: cfg.Selection.BaseURL,
-		ConfigSources: cfg.Sources, InstructionSources: t.instructionSources, SystemPromptBytes: len(system),
+		ConfigSources: cfg.Sources, InstructionSources: instructionSources, SystemPromptBytes: len(system),
 		SystemPromptDigest: digest([]byte(system)), MessageCount: len(msgs), CaptureMode: sessions.CapturePreview,
 		EffectiveOptions: map[string]any{"permission_mode": cfg.Mode, "language": cfg.Language, "project_trusted": cfg.Trusted,
 			"project_diagnostics": cfg.Warnings},
@@ -165,16 +167,23 @@ func (t *turn) addUsage(pos sessions.AuditPosition, model string, record llm.Usa
 		Input: knownCount(usage.Input, usage.InputKnown), Output: knownCount(usage.Output, usage.OutputKnown),
 		CacheRead: knownCount(usage.CacheRead, usage.CacheReadKnown), CacheWrite: knownCount(usage.CacheCreation, usage.CacheCreationKnown)}
 	total := &t.result.Usage
+	addUsage(total, usage)
+	t.engine.stateMu.Lock()
+	addUsage(&t.engine.usage, usage)
+	t.engine.stateMu.Unlock()
+	t.engine.rec.UsageAudit(row)
+	t.publish(Event{Kind: EventUsage, Usage: *total})
+}
+
+func addUsage(total *llm.Usage, usage llm.Usage) {
 	total.Input += usage.Input
 	total.Output += usage.Output
 	total.CacheRead += usage.CacheRead
 	total.CacheCreation += usage.CacheCreation
-	total.InputKnown = total.InputKnown || row.Input != nil
-	total.OutputKnown = total.OutputKnown || row.Output != nil
-	total.CacheReadKnown = total.CacheReadKnown || row.CacheRead != nil
-	total.CacheCreationKnown = total.CacheCreationKnown || row.CacheWrite != nil
-	t.engine.rec.UsageAudit(row)
-	t.publish(Event{Kind: EventUsage, Usage: *total})
+	total.InputKnown = total.InputKnown || knownCount(usage.Input, usage.InputKnown) != nil
+	total.OutputKnown = total.OutputKnown || knownCount(usage.Output, usage.OutputKnown) != nil
+	total.CacheReadKnown = total.CacheReadKnown || knownCount(usage.CacheRead, usage.CacheReadKnown) != nil
+	total.CacheCreationKnown = total.CacheCreationKnown || knownCount(usage.CacheCreation, usage.CacheCreationKnown) != nil
 }
 
 func knownCount(count int, known bool) *int {

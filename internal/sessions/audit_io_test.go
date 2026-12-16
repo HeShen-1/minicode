@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,7 +14,7 @@ import (
 func TestAuditedSessionCoexistsWithLegacyAndReplays(t *testing.T) {
 	root, cwd := t.TempDir(), t.TempDir()
 	message := llm.Message{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "private first question"}}}
-	legacy := writeSession(t, root, cwd, "legacy", message)
+	legacy := writeLegacyAuditFixture(t, root, cwd, "legacy")
 	rec := New(root)
 	rec.OpenAudited(Meta{Cwd: cwd, StartedAt: ts.AddDate(0, 0, 1), Model: "test"})
 	pos := AuditPosition{SessionID: auditID(rec.Path()), UserTurn: 1, ModelTurn: 1, Attempt: 1}
@@ -72,7 +73,7 @@ func TestInspectRejectsCollidingLegacyDirectory(t *testing.T) {
 	if err := os.Mkdir(other, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	id := writeSession(t, root, other, "another project")
+	id := writeLegacyAuditFixture(t, root, other, "another-project")
 	if _, err := FindAuditSession(root, cwd, id); err == nil {
 		t.Fatal("inspect exposed a colliding project's session")
 	}
@@ -88,7 +89,7 @@ func TestFindAuditSessionFromSymlinkedWorkspace(t *testing.T) {
 	if err := os.Symlink(physical, alias); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	legacy := writeSession(t, root, alias, "legacy via symlink")
+	legacy := writeLegacyAuditFixture(t, root, alias, "legacy-via-symlink")
 	rec := New(root)
 	rec.OpenAudited(Meta{Cwd: physical, StartedAt: ts.AddDate(0, 0, 1), Model: "test"})
 	rec.Close()
@@ -102,4 +103,21 @@ func TestFindAuditSessionFromSymlinkedWorkspace(t *testing.T) {
 			t.Errorf("FindAuditSession(%q, %q) = %q, %v; want %q", alias, tc.id, path, err, tc.want)
 		}
 	}
+}
+
+func writeLegacyAuditFixture(t *testing.T, root, cwd, name string) string {
+	t.Helper()
+	dir := filepath.Join(root, ProjectSlug(cwd))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(filepath.Join(dir, name+".jsonl"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := json.NewEncoder(f).Encode(event{Type: "session_meta", Cwd: cwd, StartedAt: &ts}); err != nil {
+		t.Fatal(err)
+	}
+	return name
 }

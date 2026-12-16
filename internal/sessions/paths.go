@@ -14,20 +14,16 @@ func sessionPaths(root, cwd string) ([]string, error) {
 	if root == "" {
 		return nil, nil
 	}
-	canonical := cwd
-	if physical, err := filepath.EvalSymlinks(cwd); err == nil {
-		canonical = physical
+	canonical, err := canonicalWorkspace(cwd)
+	if err != nil {
+		return nil, err
 	}
-	return projectSessionPaths(root, cwd, canonical)
-}
-
-func projectSessionPaths(root, cwd, canonical string) ([]string, error) {
-	dirs := []string{auditProjectDir(canonical), ProjectSlug(cwd)}
-	if legacy := ProjectSlug(canonical); legacy != dirs[1] {
+	dirs := []string{projectDir(canonical), auditProjectDir(canonical), ProjectSlug(cwd)}
+	if legacy := ProjectSlug(canonical); legacy != dirs[2] {
 		dirs = append(dirs, legacy)
 	}
 	var paths []string
-	for i, project := range dirs {
+	for _, project := range dirs {
 		dir := filepath.Join(root, project)
 		entries, err := os.ReadDir(dir)
 		if errors.Is(err, os.ErrNotExist) {
@@ -42,7 +38,7 @@ func projectSessionPaths(root, cwd, canonical string) ([]string, error) {
 			}
 			path := filepath.Join(dir, entry.Name())
 			meta, valid := auditMeta(path)
-			if (i == 0 || valid && meta.Cwd != "") && !sessionMatches(meta, canonical) {
+			if !valid || !sessionMatches(meta, canonical) {
 				continue
 			}
 			paths = append(paths, path)
@@ -51,13 +47,22 @@ func projectSessionPaths(root, cwd, canonical string) ([]string, error) {
 	return paths, nil
 }
 
+func canonicalWorkspace(cwd string) (string, error) {
+	abs, err := filepath.Abs(cwd)
+	if err != nil {
+		return "", err
+	}
+	physical, err := filepath.EvalSymlinks(abs)
+	if errors.Is(err, os.ErrNotExist) {
+		return abs, nil
+	}
+	return physical, err
+}
+
 func sessionMatches(meta event, cwd string) bool {
-	if meta.Cwd == "" {
+	if !filepath.IsAbs(meta.Cwd) {
 		return false
 	}
-	if meta.Cwd == cwd {
-		return true
-	}
-	canonical, err := filepath.EvalSymlinks(meta.Cwd)
+	canonical, err := canonicalWorkspace(meta.Cwd)
 	return err == nil && canonical == cwd
 }

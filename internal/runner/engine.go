@@ -20,21 +20,28 @@ import (
 
 // Engine owns conversation state for a single session.
 type Engine struct {
-	cfg      config.RuntimeConfig
-	model    llm.LanguageModel
-	rec      *sessions.Recorder
-	mu       sync.Mutex
-	messages []llm.Message
-	userTurn int
-	gate     *permission.Gate
-	ceiling  *permission.Gate
+	cfg            config.RuntimeConfig
+	model          llm.LanguageModel
+	rec            *sessions.Recorder
+	mu             sync.Mutex   // 序列化回合和会话变更。
+	stateMu        sync.RWMutex // 让宿主回调可读取状态。
+	reads          *tools.ReadTracker
+	usage          llm.Usage
+	sessionID      string
+	resumed        bool
+	resumeWarnings []string
+	manualAttempts int
+	messages       []llm.Message
+	userTurn       int
+	gate           *permission.Gate
+	ceiling        *permission.Gate
 }
 
 func New(cfg config.RuntimeConfig, model llm.LanguageModel, recorder *sessions.Recorder) *Engine {
 	if recorder == nil {
-		recorder = sessions.New("")
+		recorder = sessions.New(sessions.Dir())
 	}
-	return &Engine{cfg: cfg, model: model, rec: recorder}
+	return &Engine{cfg: cloneRuntime(cfg), model: model, rec: recorder, reads: tools.NewReadTracker()}
 }
 
 var _ Runner = (*Engine)(nil)
@@ -58,6 +65,7 @@ type turn struct {
 	modelErr           error
 	captureErr         error
 	permissions        map[string]permission.PermissionAudit
+	toolDetails        map[toolInvocation]toolDetails
 }
 
 func (e *Engine) RunTurn(parent context.Context, req TurnRequest, prompt PromptFunc, emit EventFunc) (result TurnResult) {
@@ -65,7 +73,7 @@ func (e *Engine) RunTurn(parent context.Context, req TurnRequest, prompt PromptF
 	defer cancel()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	t := &turn{engine: e, result: &result, emit: emit, prompt: prompt, permissions: make(map[string]permission.PermissionAudit)}
+	t := &turn{engine: e, result: &result, emit: emit, prompt: prompt, permissions: make(map[string]permission.PermissionAudit), toolDetails: make(map[toolInvocation]toolDetails)}
 	result.SessionID = req.SessionID
 	defer func() {
 		kind := EventTurnFinished
@@ -87,7 +95,7 @@ func (e *Engine) RunTurn(parent context.Context, req TurnRequest, prompt PromptF
 		result.Outcome, result.Err = TurnFailed, errors.New("empty user input")
 		return result
 	}
-	system, sources, err := e.cfg.SystemPrompt(prompt != nil)
+	system, sources, err := e.cfg.SystemPromptContext(ctx, prompt != nil)
 	if err != nil {
 		result.Outcome, result.Err = TurnFailed, err
 		return result
@@ -97,15 +105,35 @@ func (e *Engine) RunTurn(parent context.Context, req TurnRequest, prompt PromptF
 		return result
 	}
 	e.userTurn++
+	e.manualAttempts = 0
+	if e.resumed {
+		system += "\n" + sessions.StaleHintText
+		sources = append(sources, "session resume")
+	}
 	t.instructionSources = sources
 	e.rec.OpenAudited(sessions.Meta{Cwd: e.cfg.Base, StartedAt: time.Now(), Profile: "default", Model: e.cfg.Selection.Model})
 	if path := e.rec.Path(); path != "" {
 		result.SessionID = strings.TrimSuffix(filepath.Base(path), ".jsonl")
 	}
+	e.stateMu.Lock()
+	previousID := e.sessionID
+	e.sessionID = result.SessionID
+	e.stateMu.Unlock()
+	if result.SessionID != previousID {
+		for _, gate := range []*permission.Gate{e.gate, e.ceiling} {
+			if gate != nil {
+				gate.ResetSessionGrants(result.SessionID)
+			}
+		}
+	}
+	for _, warning := range e.resumeWarnings {
+		t.publish(Event{Kind: EventStatus, Status: warning})
+	}
+	e.resumeWarnings = nil
 	t.position = sessions.AuditPosition{SessionID: result.SessionID, UserTurn: e.userTurn}
 	e.setupGates(t)
 	t.publish(Event{Kind: EventStatus, Status: "running"})
-	message := llm.Message{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: req.Prompt}}}
+	message := llm.Message{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: expandReferences(e.cfg.Base, req.Prompt)}}}
 	for _, image := range req.Attachments {
 		message.Blocks = append(message.Blocks, llm.Block{Type: llm.BlockImage, Image: &image})
 	}
@@ -113,8 +141,11 @@ func (e *Engine) RunTurn(parent context.Context, req TurnRequest, prompt PromptF
 	e.rec.Message(message)
 
 	spec := e.cfg.Agent
-	command := tools.NewCommandRunner(tools.WithCommandTimeout(time.Duration(spec.CommandTimeoutMS)*time.Millisecond),
-		tools.WithInteractiveExtra(spec.InteractiveExtra))
+	commandOpts := []tools.CommandOption{tools.WithInteractiveExtra(spec.InteractiveExtra)}
+	if spec.CommandTimeoutMS > 0 {
+		commandOpts = append(commandOpts, tools.WithCommandTimeout(time.Duration(spec.CommandTimeoutMS)*time.Millisecond))
+	}
+	command := tools.NewCommandRunner(commandOpts...)
 	defer command.Background().KillAll()
 	registry := t.registry(command)
 	opts := map[string]any{}
