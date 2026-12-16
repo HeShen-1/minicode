@@ -18,6 +18,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/history"
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/theme"
+	"github.com/HeShen-1/minicode/internal/uiconfig"
 )
 
 // replFrontend 是装配产物:repl 主循环与后续装配(gate/工具/agent)从这里拿句柄。
@@ -89,9 +90,9 @@ func setupReplFrontendBody(themeFlag string) (*replFrontend, error) {
 	history.SetLimits(agentCfg.ToolOutputMaxLines, agentCfg.ToolOutputMaxChars) // 工具输出封顶口
 	// #108：只有交互终端选择主题；管道仍校验配置并使用 plain。
 	tty := term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd())
-	cur, themes, err := config.LoadTheme(themeFlag, tty)
+	cur, themes, err := uiconfig.LoadTheme(themeFlag, tty)
 	// #109：保留原有查询顺序，管道也需保留旧配置读取产生的迁移提示。
-	ttyDefaultTheme := themeFlag == "" && config.ThemeKey() == ""
+	ttyDefaultTheme := themeFlag == "" && uiconfig.ThemeKey() == ""
 	if err != nil {
 		return fe, fmt.Errorf("主题配置: %w", err)
 	}

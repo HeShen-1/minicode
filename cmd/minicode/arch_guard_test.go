@@ -7,7 +7,9 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -158,11 +160,13 @@ const archModulePrefix = "github.com/HeShen-1/minicode/"
 var coreSemanticPackages = map[string]bool{
 	"internal/agent":      true,
 	"internal/attach":     true,
+	"internal/config":     true,
 	"internal/diff":       true,
 	"internal/history":    true,
 	"internal/llm":        true,
 	"internal/mcp":        true,
 	"internal/permission": true,
+	"internal/runner":     true,
 	"internal/sessions":   true,
 	"internal/task":       true,
 	"internal/textcut":    true,
@@ -171,10 +175,15 @@ var coreSemanticPackages = map[string]bool{
 }
 
 var uiPresentationImportPrefixes = []string{
+	archModulePrefix + "internal/ui",
 	archModulePrefix + "internal/tui",
 	archModulePrefix + "internal/theme",
 	archModulePrefix + "internal/mdrender",
+	archModulePrefix + "internal/keybind",
+	archModulePrefix + "internal/syntax",
 	"charm.land/lipgloss",
+	"charm.land/bubbletea",
+	"charm.land/bubbles",
 }
 
 // agentForbiddenUpperImports 守住 AGENTS.md「internal/agent 是心脏」的解耦边界，
@@ -225,7 +234,7 @@ func matchImportPrefix(imp, prefix string) bool {
 
 // TestArchPackageDependencyDAG 机械守卫包依赖方向与语义/渲染边界：
 // 1) 任何 internal/** 不得反向依赖 cmd/；
-// 2) 核心数据/业务包不得导入 internal/tui*、internal/theme、internal/mdrender 或 lipgloss；
+// 2) 核心数据/业务包不得直接导入 UI 与渲染依赖；
 // 3) internal/agent 不得依赖 config/sessions/mcp/task/eval 等上层编排包。
 func TestArchPackageDependencyDAG(t *testing.T) {
 	walkInternalGoFiles(t, func(relPath, relPkg string, _ *token.FileSet, file *ast.File) {
@@ -253,6 +262,33 @@ func TestArchPackageDependencyDAG(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestArchCoreTransitiveUIDependencies 防止核心经共享包间接引入 UI，使用 Go
+// 构建图也能检查外部模块的传递依赖。完整导入路径避免误伤 regexp/syntax。
+func TestArchCoreTransitiveUIDependencies(t *testing.T) {
+	packages := make([]string, 0, len(coreSemanticPackages))
+	for pkg := range coreSemanticPackages {
+		packages = append(packages, "./"+pkg)
+	}
+	sort.Strings(packages)
+	args := append([]string{"list", "-f", "{{.ImportPath}}{{range .Deps}} {{.}}{{end}}"}, packages...)
+	cmd := exec.Command("go", args...)
+	cmd.Dir = filepath.Join("..", "..")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("读取 Go 依赖图失败: %v\n%s", err, out)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		pkg, deps, _ := strings.Cut(line, " ")
+		for _, dep := range strings.Fields(deps) {
+			for _, prefix := range uiPresentationImportPrefixes {
+				if matchImportPrefix(dep, prefix) {
+					t.Errorf("语义/渲染传递依赖违规: %s 依赖展示层 %q", pkg, dep)
+				}
+			}
+		}
+	}
 }
 
 // TestArchNoDirectStdoutInInternal 守卫三轨输出契约（Pipe / TTY Line-Mode / Alt-Screen）：

@@ -242,7 +242,7 @@ type fileConfig struct {
 	Theme           string                  `toml:"theme"`
 	Effort          string                  `toml:"effort"`
 	Agent           agentSpec               `toml:"agent"`
-	Themes          map[string]themeSpec    `toml:"themes"`
+	Themes          map[string]ThemeSpec    `toml:"themes"`
 	UI              uiSpec                  `toml:"ui"`
 	Keys            map[string]string       `toml:"keys"`        // #56:action = "ctrl+j"
 	MCP             map[string]any          `toml:"mcp"`         // #57:[mcp] allow + [mcp.<name>] 段;严格校验在 LoadMCP

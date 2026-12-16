@@ -1,19 +1,20 @@
 // keys.go — [keys] 段配置(#56):action = "ctrl+j"。未知 action / 非法键序列 /
 // 同键绑两个 action 启动时点名报错,绝不静默吞。
-package config
+package uiconfig
 
 import (
 	"fmt"
 	"sort"
 	"strings"
 
+	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/keybind"
 )
 
 // LoadKeys 返回 action → 规范键序列(默认 + 覆盖后的完整表)。
 // 无 toml / 无 [keys] → 全默认;非法配置 → 点名错误。
 func LoadKeys() (map[string]string, error) {
-	fc, err := loadFile()
+	fc, err := config.LoadLegacyUIConfig()
 	if err != nil {
 		return nil, err
 	}

@@ -1,4 +1,4 @@
-package config
+package uiconfig
 
 import (
 	"strings"
@@ -6,7 +6,7 @@ import (
 )
 
 func TestSyntaxThemeTokensConfig(t *testing.T) {
-	writeToml(t, "[themes.mine]\nbase = \"eclipse\"\nsyntax_keyword = \"#FF0000\"\nsyntax_string = \"#00FF00\"\nsyntax_comment = \"#0000FF\"\nselection = \"#FFFFFF\"\n")
+	writeConfig(t, "[themes.mine]\nbase = \"eclipse\"\nsyntax_keyword = \"#FF0000\"\nsyntax_string = \"#00FF00\"\nsyntax_comment = \"#0000FF\"\nselection = \"#FFFFFF\"\n")
 	themes, err := AvailableThemes()
 	if err != nil {
 		t.Fatal(err)
@@ -17,7 +17,7 @@ func TestSyntaxThemeTokensConfig(t *testing.T) {
 		t.Fatalf("令牌未装载: %+v", mine)
 	}
 
-	writeToml(t, "[themes.bad]\nbase = \"plain\"\nsyntax_keyword = \"not-a-color\"\n")
+	writeConfig(t, "[themes.bad]\nbase = \"plain\"\nsyntax_keyword = \"not-a-color\"\n")
 	if _, err := AvailableThemes(); err == nil || !strings.Contains(err.Error(), "syntax_keyword") {
 		t.Fatalf("非法颜色应点名报错, got %v", err)
 	}

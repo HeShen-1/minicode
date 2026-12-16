@@ -7,6 +7,7 @@ import (
 
 	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/keybind"
+	"github.com/HeShen-1/minicode/internal/uiconfig"
 )
 
 // keyBehavior 一条配置键被按下时要做的事(事件或缓冲操作)。
@@ -82,15 +83,15 @@ type keyLabelSwap struct {
 
 // keyLabelSwaps 启动期(loadKeyActions)构建一次,渲染层此后只读——
 // 面板/键位行每帧消费,不再每行读盘解析 toml(评审 #56 修复:原先
-// displayKeyLabel 每次调用 LoadKeys→loadFile,contextKeyHint 每按键 × 每键
+// displayKeyLabel 每次调用 LoadKeys→LoadLegacyUIConfig,contextKeyHint 每按键 × 每键
 // 一次磁盘 IO)。loadKeyActions 在 src.run() 起 goroutine 之前调用,写入
 // 先于一切并发读者(goroutine 创建即 happens-before)。
 var keyLabelSwaps []keyLabelSwap
 
 // loadKeyActions 从配置构造「规范键序列 → 行为」。启动期调用,非法配置已由
-// config.LoadKeys 点名报错;这里只做 action → 行为 的查表。
+// uiconfig.LoadKeys 点名报错;这里只做 action → 行为 的查表。
 func loadKeyActions() (map[string]keyBehavior, error) {
-	keys, err := config.LoadKeys()
+	keys, err := uiconfig.LoadKeys()
 	if err != nil {
 		return nil, err
 	}
