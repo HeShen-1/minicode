@@ -183,7 +183,7 @@ func (m *Model) View() tea.View {
 	// 活跃回合运行期（m.running）暂停填充，确保流式输出紧跟 prompt 且缩窗时绝不把实时尾部重复刷进 scrollback。
 	realUsed := countViewLines(aboveSections) + countViewLines(composerSections)
 	filler := 0
-	if !m.running && m.height >= 12 && realUsed < budget {
+	if !m.running && !m.committedSaturated && m.height >= 12 && realUsed < budget {
 		// 预留 1 行安全余量（m.height - 1），避免首次启动或后续提交将顶部启动头顶出主屏视口。
 		targetTotal := m.height - 1
 		maxFiller := max(0, targetTotal-realUsed)

@@ -57,19 +57,20 @@ type Model struct {
 	spinner spinner.Model
 	focus   focusState
 
-	slashPicker       slashPickerState
-	atPicker          atPickerState
-	attach            attachmentState
-	queuedPrompt      string
-	retainedDraft     string
-	queueOverflowWarn bool
-	lastCommitted     commitKind
-	committedLines    int
-	committedOverflow int
-	committedHistory  []string
-	lastFillerLines   int
-	pendingPrintSync  int
-	cursorSyncFlip    bool
+	slashPicker        slashPickerState
+	atPicker           atPickerState
+	attach             attachmentState
+	queuedPrompt       string
+	retainedDraft      string
+	queueOverflowWarn  bool
+	lastCommitted      commitKind
+	committedLines     int
+	committedScrolled  int
+	committedHistory   []string
+	committedSaturated bool
+	lastFillerLines    int
+	pendingPrintSync   int
+	cursorSyncFlip     bool
 
 	running              bool
 	turnID               int64

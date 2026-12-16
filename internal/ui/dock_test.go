@@ -120,3 +120,50 @@ func TestCommittedLinesRecountOnWidthChangeAndVerticalShrink(t *testing.T) {
 		t.Fatalf("re-expanding 8->36 should not re-emit full blank filler on top of scrolled rows, got %d lines", len(lines))
 	}
 }
+
+// 回归 R2-P1：257 行（1 行 41 个汉字 + 256 行 "x"）未触发饱和，41 -> 42 列重算必须精确为 258 行（2+256）。
+func TestCommittedLines257LinesCJKRecount41To42(t *testing.T) {
+	m := newTestModel(nil)
+	m.Update(tea.WindowSizeMsg{Width: 41, Height: 36})
+
+	block := strings.Repeat("中", 41) + strings.Repeat("\nx", 256)
+	_ = extractPrintText(m.commitPrintln(block))
+	if m.committedSaturated {
+		t.Fatal("257 lines must not saturate before maxTrackedCommittedLines=512")
+	}
+	if m.committedLines != 259 {
+		t.Fatalf("width=41 committedLines = %d, want 259 (3+256)", m.committedLines)
+	}
+
+	m.Update(tea.WindowSizeMsg{Width: 42, Height: 36})
+	if m.committedLines != 258 {
+		t.Fatalf("width=42 recounted committedLines = %d, want 258 (2+256)", m.committedLines)
+	}
+}
+
+// 回归 R2-P1：达到 maxTrackedCommittedLines（512 行）后进入饱和态，立即释放历史切片并在大终端空闲视图下永久关闭填充。
+func TestCommittedLinesSaturationFreesHistoryAndDisablesFiller(t *testing.T) {
+	m := newTestModel(nil)
+	m.Update(tea.WindowSizeMsg{Width: 140, Height: 36})
+
+	block := "x" + strings.Repeat("\nx", maxTrackedCommittedLines-1)
+	_ = extractPrintText(m.commitPrintln(block))
+	if !m.committedSaturated {
+		t.Fatalf("expected committedSaturated=true after %d lines", maxTrackedCommittedLines)
+	}
+	if len(m.committedHistory) != 0 {
+		t.Fatalf("expected committedHistory freed on saturation, got len=%d", len(m.committedHistory))
+	}
+
+	// 饱和后缩放窗口仍保持饱和且空闲大终端（140x36）不插入任何空白填充行。
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.Update(tea.WindowSizeMsg{Width: 140, Height: 36})
+	v := m.View()
+	if m.lastFillerLines != 0 {
+		t.Fatalf("saturated idle View expected lastFillerLines=0, got %d", m.lastFillerLines)
+	}
+	lines := strings.Split(ansi.Strip(v.Content), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("saturated 140x36 idle View expected 4 compact lines (zero filler), got %d:\n%s", len(lines), strings.Join(lines, "\n"))
+	}
+}

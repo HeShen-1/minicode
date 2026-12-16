@@ -7,7 +7,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-const maxTrackedCommittedLines = 256
+const maxTrackedCommittedLines = 512
 
 type cursorSyncMsg struct{}
 
@@ -56,17 +56,24 @@ func committedVisualRows(block string, width int) int {
 	return rows
 }
 
-// commitPrintln 统一封装所有主屏 scrollback 提交，记录有界历史以便缩扩窗时精确重算折行行数。
+// commitPrintln 统一封装所有主屏 scrollback 提交；在达到 maxTrackedCommittedLines 饱和前完整保留历史，
+// 以便缩扩窗时精确重算折行行数；饱和后立即释放历史缓冲并由 View 永久关闭底部空白填充。
 func (m *Model) commitPrintln(block string) tea.Cmd {
 	if block != "" {
-		for _, raw := range strings.Split(block, "\n") {
-			plain := ansi.Strip(raw)
-			m.committedLines += visualLineRows(plain, m.width)
-			m.committedHistory = append(m.committedHistory, plain)
-			if len(m.committedHistory) > maxTrackedCommittedLines {
-				drop := len(m.committedHistory) - maxTrackedCommittedLines
-				m.committedOverflow += drop
-				m.committedHistory = m.committedHistory[drop:]
+		if m.committedSaturated {
+			m.committedLines += committedVisualRows(block, m.width)
+		} else {
+			for _, raw := range strings.Split(block, "\n") {
+				plain := ansi.Strip(raw)
+				m.committedLines += visualLineRows(plain, m.width)
+				if !m.committedSaturated {
+					if len(m.committedHistory)+1 >= maxTrackedCommittedLines {
+						m.committedSaturated = true
+						m.committedHistory = nil
+					} else {
+						m.committedHistory = append(m.committedHistory, plain)
+					}
+				}
 			}
 		}
 		if !m.running {
@@ -77,10 +84,10 @@ func (m *Model) commitPrintln(block string) tea.Cmd {
 }
 
 func (m *Model) recountCommittedLines(width int) int {
-	if len(m.committedHistory) == 0 && m.committedOverflow == 0 {
+	if m.committedSaturated || (len(m.committedHistory) == 0 && m.committedScrolled == 0) {
 		return m.committedLines
 	}
-	total := m.committedOverflow
+	total := m.committedScrolled
 	for _, line := range m.committedHistory {
 		total += visualLineRows(line, width)
 	}
@@ -90,12 +97,16 @@ func (m *Model) recountCommittedLines(width int) int {
 // onResizeCommitted 在窗口尺寸变化后重算折行行数，并把缩窗前已滚动进入 scrollback 的填充行计入偏移。
 func (m *Model) onResizeCommitted(oldW, oldH, newW, newH int) {
 	m.pendingPrintSync = 0
+	if m.committedSaturated {
+		m.lastFillerLines = 0
+		return
+	}
 	if newW != oldW {
 		m.committedLines = m.recountCommittedLines(newW)
 	}
 	if newH < oldH && m.lastFillerLines > 0 {
 		scrolled := min(m.lastFillerLines, oldH-newH)
-		m.committedOverflow += scrolled
+		m.committedScrolled += scrolled
 		m.committedLines += scrolled
 		m.lastFillerLines = 0
 	}
