@@ -307,22 +307,19 @@ func TestBottomDockedPrimaryScreenLayout(t *testing.T) {
 		}
 	})
 
-	t.Run("mid-turn streaming 120x40 keeps active output above filler and composer docked", func(t *testing.T) {
+	t.Run("mid-turn streaming 120x40 stays compact above composer and re-docks on finish", func(t *testing.T) {
 		m := newTestModel(nil)
 		m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 		_ = extractPrintText(m.Init())
 		m.running = true
 		m.turnID = 60
-		m.committedLines += committedVisualRows(RenderUserPrompt("hello", m.width, m.pal), m.width)
+		_ = extractPrintText(m.commitPrintln(RenderUserPrompt("hello", m.width, m.pal)))
 
 		m.handleStreamItem(streamItem{turnID: 60, event: &runner.Event{Kind: runner.EventThinkingDelta, BlockID: "t1", Text: "analyzing architecture"}})
 		m.handleStreamItem(streamItem{turnID: 60, event: &runner.Event{Kind: runner.EventTextDelta, BlockID: "p1", Text: "Streaming answer line"}})
 
 		v := m.View()
 		lines := strings.Split(ansi.Strip(v.Content), "\n")
-		if len(lines) != 39-m.committedLines {
-			t.Fatalf("mid-turn View lines = %d, want %d (committed=%d)", len(lines), 39-m.committedLines, m.committedLines)
-		}
 		thinkIdx, streamIdx, dividerIdx := -1, -1, -1
 		divider := strings.Repeat("─", 120)
 		for i, l := range lines {
@@ -339,11 +336,24 @@ func TestBottomDockedPrimaryScreenLayout(t *testing.T) {
 		if thinkIdx < 0 || streamIdx < 0 || dividerIdx < 0 {
 			t.Fatalf("missing sections: think=%d stream=%d divider=%d\n%s", thinkIdx, streamIdx, dividerIdx, strings.Join(lines, "\n"))
 		}
-		if !(thinkIdx < streamIdx && streamIdx+2 < dividerIdx) {
-			t.Fatalf("expected active output at top above filler gap before divider: think=%d stream=%d divider=%d", thinkIdx, streamIdx, dividerIdx)
+		// 运行期暂停底部填充（filler==0），避免 140x36->140x8 缩窗把流式正文与空白行重复推入 scrollback；
+		// 流式尾部与顶部分隔线之间保持恰好 1 行呼吸空行。
+		if !(thinkIdx < streamIdx && dividerIdx == streamIdx+2) {
+			t.Fatalf("expected compact live stream with 1 breathing line before divider: think=%d stream=%d divider=%d", thinkIdx, streamIdx, dividerIdx)
 		}
 		if v.Cursor == nil || !strings.HasPrefix(lines[v.Cursor.Y], "› ") {
-			t.Fatalf("mid-turn cursor %+v did not align with docked input row", v.Cursor)
+			t.Fatalf("mid-turn cursor %+v did not align with input row", v.Cursor)
+		}
+
+		// 回合结束后恢复底部停靠布局。
+		_ = extractPrintText(m.finishTurn(&runner.TurnResult{Outcome: runner.TurnOK}))
+		vIdle := m.View()
+		idleLines := strings.Split(ansi.Strip(vIdle.Content), "\n")
+		if len(idleLines) != 39-m.committedLines {
+			t.Fatalf("post-turn idle View lines = %d, want %d (committed=%d)", len(idleLines), 39-m.committedLines, m.committedLines)
+		}
+		if vIdle.Cursor == nil || !strings.HasPrefix(idleLines[vIdle.Cursor.Y], "› ") {
+			t.Fatalf("post-turn idle cursor %+v did not align with docked input row", vIdle.Cursor)
 		}
 	})
 
@@ -414,6 +424,10 @@ func TestBottomDockedPrimaryScreenLayout(t *testing.T) {
 		// 6 个中文字符 = 12 显示列，在 10 列宽下折为 2 行。
 		if got := committedVisualRows("一二三四五六", 10); got != 2 {
 			t.Fatalf("6 CJK chars at width 10 = %d, want 2", got)
+		}
+		// 回归 P1：41 个中文字符（82 显示列）在 41 列终端下按 20+20+1 折为 3 行，而非 ceil(82/41)=2。
+		if got := committedVisualRows(strings.Repeat("中", 41), 41); got != 3 {
+			t.Fatalf("41 CJK chars at width 41 = %d, want 3", got)
 		}
 	})
 }

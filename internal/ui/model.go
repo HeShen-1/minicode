@@ -65,6 +65,9 @@ type Model struct {
 	queueOverflowWarn bool
 	lastCommitted     commitKind
 	committedLines    int
+	committedOverflow int
+	committedHistory  []string
+	lastFillerLines   int
 	pendingPrintSync  int
 	cursorSyncFlip    bool
 
@@ -150,7 +153,9 @@ func NewModel(cfg Config, progDone <-chan struct{}) *Model {
 func (m *Model) Init() tea.Cmd {
 	header := RenderHeader(m.cfg.ModelName, string(m.currentMode()), m.cfg.WorkDir, m.width, m.pal)
 	// 启动头后附加 1 行呼吸空行，避免底部输入分隔线直接紧贴启动头。
+	// Init 显式串联 cursorSyncCmd（仅翻转一次），清空 pendingPrintSync 避免与 printLineMessage 双重翻转抵消。
 	seq := []tea.Cmd{m.commitPrintln(header + "\n")}
+	m.pendingPrintSync = 0
 	if m.cfg.InitialPrompt != "" {
 		prompt := m.cfg.InitialPrompt
 		seq = append(seq, func() tea.Msg { return initialPromptMsg{prompt: prompt} })
@@ -185,11 +190,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.submitText(msg.prompt)
 
 	case cursorSyncMsg:
-		m.pendingPrintSync = 0
 		m.cursorSyncFlip = !m.cursorSyncFlip
 		return m, nil
 
-	case tea.ColorProfileMsg, tea.EnvMsg:
+	case tea.ColorProfileMsg, tea.EnvMsg, tea.FocusMsg, tea.BlurMsg,
+		tea.ModeReportMsg, tea.KeyboardEnhancementsMsg, tea.TerminalVersionMsg, tea.CursorPositionMsg:
 		return m, nil
 
 	case streamItem:
@@ -252,8 +257,10 @@ func (m *Model) resize(w, h int) {
 	if h < 6 {
 		h = 6
 	}
+	oldW, oldH := m.width, m.height
 	m.width = w
 	m.height = h
+	m.onResizeCommitted(oldW, oldH, w, h)
 	m.input.SetWidth(max(12, w-2))
 	m.input.MaxHeight = clampInputHeight(h)
 	if m.input.Height() > m.input.MaxHeight {

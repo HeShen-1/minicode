@@ -176,19 +176,14 @@ func (m *Model) View() tea.View {
 		composerSections = append(composerSections, pickerBlock)
 	}
 	if bottomBar != "" {
-		// Bubble Tea v2 insertAbove 写完行后把物理光标留在 View 顶部 (0,0)，若 View 字节完全相同
-		// 则 flushLocked 提前跳过 MoveTo；通过零宽 SGR 复位翻转迫使仅重定位光标而不闪烁重绘。
-		if hasInput && m.cursorSyncFlip {
-			bottomBar += "\x1b[0m"
-		}
 		composerSections = append(composerSections, bottomBar)
 	}
 
-	// 主屏底部贴底布局：在上方活跃输出与底部输入区之间填充动态空行，使启动与短对话时
-	// 输入区稳固停靠在终端底部，而活跃流式内容紧贴上方 scrollback；满屏或极矮视口自动归零。
+	// 主屏底部贴底布局：空闲/启动且未满屏时在底部输入区上方填充动态空白，使输入区稳固停靠在终端底部；
+	// 活跃回合运行期（m.running）暂停填充，确保流式输出紧跟 prompt 且缩窗时绝不把实时尾部重复刷进 scrollback。
 	realUsed := countViewLines(aboveSections) + countViewLines(composerSections)
 	filler := 0
-	if m.height >= 12 && realUsed < budget {
+	if !m.running && m.height >= 12 && realUsed < budget {
 		// 预留 1 行安全余量（m.height - 1），避免首次启动或后续提交将顶部启动头顶出主屏视口。
 		targetTotal := m.height - 1
 		maxFiller := max(0, targetTotal-realUsed)
@@ -200,11 +195,30 @@ func (m *Model) View() tea.View {
 			filler = maxFiller
 		}
 	}
+	m.lastFillerLines = filler
+
+	// Bubble Tea v2 insertAbove 写完行后把物理光标留在 View 顶部 (0,0)，若 View 字节完全相同
+	// 则 flushLocked 提前跳过 MoveTo；通过与色彩配置无关的不可见尾随空格翻转（Ascii/ANSI256/TrueColor 均生效）
+	// 迫使仅重定位光标而不闪烁重绘。
+	fillerSection := ""
+	if filler > 0 {
+		fillerSection = strings.Repeat("\n", filler-1)
+	}
+	if hasInput && m.cursorSyncFlip {
+		switch {
+		case bottomBar != "" && ansi.StringWidth(bottomBar) < m.width:
+			composerSections[len(composerSections)-1] = bottomBar + " "
+		case filler > 0:
+			fillerSection += " "
+		case bottomBar != "":
+			composerSections[len(composerSections)-1] = bottomBar + "\x1b[0m"
+		}
+	}
 
 	sections := make([]string, 0, len(aboveSections)+1+len(composerSections))
 	sections = append(sections, aboveSections...)
 	if filler > 0 {
-		sections = append(sections, strings.Repeat("\n", filler-1))
+		sections = append(sections, fillerSection)
 	}
 	cursorOffset = countViewLines(sections) + composerCursorOffset
 	sections = append(sections, composerSections...)
@@ -401,36 +415,4 @@ func countViewLines(sections []string) int {
 		total += strings.Count(s, "\n") + 1
 	}
 	return total
-}
-
-// committedVisualRows 计算一次 tea.Println(block) 在 width 列终端上实际占用的物理行数，
-// 与 Bubble Tea v2 insertAbove 的换行与超宽折行计数保持一致。
-func committedVisualRows(block string, width int) int {
-	if block == "" {
-		return 0
-	}
-	lines := strings.Split(block, "\n")
-	rows := len(lines)
-	if width <= 0 {
-		return rows
-	}
-	for _, line := range lines {
-		if w := ansi.StringWidth(line); w > width {
-			rows += (w - 1) / width
-		}
-	}
-	return rows
-}
-
-type cursorSyncMsg struct{}
-
-func cursorSyncCmd() tea.Msg { return cursorSyncMsg{} }
-
-// commitPrintln 统一封装所有主屏 scrollback 提交，保持 committedLines 与真实落盘行数单调一致。
-func (m *Model) commitPrintln(block string) tea.Cmd {
-	if block != "" {
-		m.committedLines += committedVisualRows(block, m.width)
-		m.pendingPrintSync++
-	}
-	return tea.Println(block)
 }
