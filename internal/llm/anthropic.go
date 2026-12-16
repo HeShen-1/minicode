@@ -178,10 +178,10 @@ func markLastUserCacheControl(msgs []anthropic.MessageParam) {
 // message_start → content_block_* → message_delta → message_stop。
 // 请求级失败走返回值 error;流中途失败走 EventError 事件(之后不再有 Done)。
 func (m *AnthropicModel) GenerateStream(ctx context.Context, system string, tis []ToolInfo, msgs []Message, opts map[string]any) (iter.Seq[StreamEvent], error) {
-	params := m.buildParams(system, tis, msgs, opts)
 	if err := checkOptions("anthropic", opts); err != nil {
 		return nil, err
 	}
+	params := m.buildParams(system, tis, msgs, opts)
 	stream := m.client.Messages.NewStreaming(ctx, params)
 	if err := stream.Err(); err != nil {
 		return nil, err

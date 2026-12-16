@@ -6,7 +6,7 @@
 // 三条设计口径(三家做法的交集):
 //   - 只重试已知的瞬时错误。认不准的一律立刻上抛:重试一个确定性错误只会把
 //     「马上报错」变成「干等三分钟再报错」。
-//   - 流式只在还没向调用方交出任何事件时重试,有输出后原样上抛——重放会让
+//   - 流式只在还没向调用方交出正文、思考或工具调用时重试,有输出后原样上抛——重放会让
 //     界面上出现半截重复的内容。
 //   - 等待可被调用方的 ctx 打断:Ctrl-C 之后不再多发一次请求。
 package llm
@@ -142,7 +142,10 @@ func plan(ctx context.Context, err error) (action, time.Duration) {
 				return actStop, 0
 			}
 		} else {
+			var ae *anthropic.Error
 			switch {
+			// SSE 建连后才报告的过载仍带 HTTP 200，只认 SDK 解析出的错误类型。
+			case status == http.StatusOK && errors.As(err, &ae) && ae.Type() == "overloaded_error":
 			case status == http.StatusRequestTimeout || status == http.StatusConflict:
 			case status == http.StatusTooManyRequests:
 				if quotaSignal.MatchString(body) {
@@ -241,12 +244,11 @@ func (p RetryPolicy) delay(attempt int, hint time.Duration) time.Duration {
 	return max(d, hint)
 }
 
-// retryState 一次模型调用的重试计数:非流式与流式共用,流式另记已交出的事件数。
+// retryState 一次模型调用的重试计数:非流式与流式共用。
 type retryState struct {
 	ctx     context.Context
 	policy  RetryPolicy
 	attempt int // 已重试的次数
-	emitted int // 流式:已经交给调用方的事件数
 }
 
 // wait 决定失败后是否重试:重试则通知、睡到点并返回 true;不重试时给出最终错误
@@ -326,7 +328,7 @@ func (r *retried) Generate(ctx context.Context, system string, tools []ToolInfo,
 }
 
 // GenerateStream 请求级失败(建连/非 200)在返回前重试完;流中途的失败在迭代时
-// 判定——一个事件都没交出去就重开,否则原样上抛。两段共用同一份重试计数。
+// 判定——尚无实际输出才可重开,否则原样上抛。两段共用同一份重试计数。
 func (r *retried) GenerateStream(ctx context.Context, system string, tools []ToolInfo, msgs []Message, opts map[string]any) (iter.Seq[StreamEvent], error) {
 	s := r.state(ctx)
 	open := func() (iter.Seq[StreamEvent], error) {
@@ -357,19 +359,32 @@ func (r *retried) GenerateStream(ctx context.Context, system string, tools []Too
 	}, nil
 }
 
-// pump 转发一条事件流。返回 true 表示遇到了「还没交出任何事件」的失败并且
-// 已经睡过,调用方应当重开一条流。
+// pump 返回 true 表示应重开流。首段输出之前只暂存最新累计用量，重试时
+// 由内层 accounted 单独记账，不把失败尝试的用量混入下一条流。
 func (s *retryState) pump(seq iter.Seq[StreamEvent], yield func(StreamEvent) bool) bool {
+	var pending StreamEvent
+	emitted := false
 	for ev := range seq {
-		if ev.Kind == EventError && s.emitted == 0 {
-			retry, final := s.wait(ev.Err)
-			if !retry {
-				yield(StreamEvent{Kind: EventError, Err: final})
+		if !emitted {
+			switch ev.Kind {
+			case EventUsage:
+				pending = ev
+				continue
+			case EventError:
+				retry, final := s.wait(ev.Err)
+				if retry {
+					return true
+				}
+				ev.Err = final
+			case EventTextDelta, EventThinkingDelta, EventThinking, EventToolCall:
+				emitted = true
 			}
-			return retry
+			if pending.Kind == EventUsage && !yield(pending) {
+				return false
+			}
+			pending = StreamEvent{}
 		}
-		s.emitted++
-		if !yield(ev) {
+		if !yield(ev) || ev.Kind == EventError || ev.Kind == EventDone {
 			return false
 		}
 	}

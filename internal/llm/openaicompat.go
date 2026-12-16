@@ -132,6 +132,7 @@ func (m *OpenAICompatModel) Generate(ctx context.Context, system string, tis []T
 	if err != nil {
 		return Result{}, err
 	}
+	observeRequest(httpReq)
 	resp, err := http.DefaultClient.Do(httpReq)
 	if err != nil {
 		return Result{}, fmt.Errorf("openai-compat: 请求失败: %w", err)
@@ -330,7 +331,6 @@ func (m *OpenAICompatModel) newChatHTTPPost(ctx context.Context, system string, 
 	if m.apiKey != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+m.apiKey)
 	}
-	observeRequest(httpReq)
 	return httpReq, nil
 }
 
@@ -370,6 +370,7 @@ func (m *OpenAICompatModel) GenerateStream(ctx context.Context, system string, t
 		return nil, err
 	}
 	httpReq.Header.Set("Accept", "text/event-stream")
+	observeRequest(httpReq)
 	resp, err := http.DefaultClient.Do(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("openai-compat: 请求失败: %w", err)

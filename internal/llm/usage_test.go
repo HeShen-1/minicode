@@ -34,3 +34,27 @@ func TestUsageObserverPhysicalAttempts(t *testing.T) {
 		t.Fatalf("attempts=%+v", got)
 	}
 }
+
+func TestUsageObserverCanceledConsumer(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var records []UsageRecord
+	ctx = WithUsageObserver(ctx, func(r UsageRecord) { records = append(records, r) })
+	ctx = WithUsageObserver(ctx, nil)
+	m := Accounted(&flakyModel{streams: [][]StreamEvent{{
+		{Kind: EventUsage, Usage: Usage{Input: 17}}, {Kind: EventTextDelta, Text: "part"}, {Kind: EventDone},
+	}}}, "main")
+	seq, err := m.GenerateStream(ctx, "", nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ev := range seq {
+		if ev.Kind == EventTextDelta {
+			cancel()
+			break
+		}
+	}
+	if len(records) != 1 || records[0].Outcome != "interrupted" || records[0].Usage.Input != 17 {
+		t.Fatalf("records=%+v", records)
+	}
+}

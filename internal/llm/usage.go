@@ -19,6 +19,9 @@ type retryAttemptKey struct{}
 
 // WithUsageObserver 订阅 Accounted 模型的逐次用量。允许宿主审计和本轮累计同时订阅。
 func WithUsageObserver(ctx context.Context, fn func(UsageRecord)) context.Context {
+	if fn == nil {
+		return ctx
+	}
 	if previous, _ := ctx.Value(usageObserverKey{}).(func(UsageRecord)); previous != nil {
 		return context.WithValue(ctx, usageObserverKey{}, func(r UsageRecord) { previous(r); fn(r) })
 	}
@@ -86,6 +89,9 @@ func (a accounted) GenerateStream(ctx context.Context, system string, tools []To
 				terminal = ev.Err
 			}
 			if !yield(ev) {
+				if terminal == io.ErrUnexpectedEOF && ctx.Err() != nil {
+					terminal = ctx.Err()
+				}
 				return
 			}
 		}

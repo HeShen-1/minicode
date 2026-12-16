@@ -420,3 +420,87 @@ func TestOpenAICompatHonorsServerHeaders(t *testing.T) {
 		t.Fatalf("Retry-After beyond the cap must stop at once: err=%v hits=%d", err, hits.Load())
 	}
 }
+
+// M1-1：message_start 计费但尚无输出；中断和流内过载都只应把成功那次交给上层。
+func TestAnthropicRetryAfterMessageStart(t *testing.T) {
+	for _, scenario := range []string{"truncated", "overloaded"} {
+		t.Run(scenario, func(t *testing.T) {
+			var hits atomic.Int32
+			inner, _ := localProtocol(t, "anthropic", func(w http.ResponseWriter, r *http.Request) {
+				if hits.Add(1) == 1 {
+					events := []sseEvent{{"message_start", `{"type":"message_start","message":{"type":"message","role":"assistant","usage":{"input_tokens":17}}}`}}
+					if scenario == "truncated" {
+						// 声明较大的正文，正常关闭连接即可稳定复现 unexpected EOF。
+						w.Header().Set("Content-Length", "4096")
+					} else {
+						events = append(events, sseEvent{"error", glmOverloaded})
+					}
+					writeSSE(w, events)
+					return
+				}
+				writeSSE(w, []sseEvent{
+					{"message_start", `{"type":"message_start","message":{"type":"message","role":"assistant","usage":{"input_tokens":23}}}`},
+					{"content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}`},
+					{"message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}`},
+					{"message_stop", `{"type":"message_stop"}`},
+				})
+			})
+			var attempts []UsageRecord
+			ctx := WithUsageObserver(context.Background(), func(r UsageRecord) { attempts = append(attempts, r) })
+			model := Accounted(&retried{inner: inner, policy: fastRetry(1)}, "main")
+			seq, err := model.GenerateStream(ctx, "sys", nil, hi, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := collect(t, seq)
+			if hits.Load() != 2 || len(got) != 3 || got[0].Kind != EventTextDelta || got[0].Text != "ok" ||
+				got[1].Kind != EventUsage || got[1].Usage.Input != 23 || got[1].Usage.Output != 2 || got[2].Kind != EventDone {
+				t.Fatalf("requests=%d events=%+v", hits.Load(), got)
+			}
+			if len(attempts) != 2 || attempts[0].CallKind != "main" || attempts[0].Outcome != "failed" ||
+				attempts[0].Usage.Input != 17 || !attempts[0].Usage.InputKnown ||
+				attempts[1].CallKind != "retry" || attempts[1].Outcome != "ok" || attempts[1].Usage != got[1].Usage {
+				t.Fatalf("usage=%+v", attempts)
+			}
+		})
+	}
+}
+
+func TestRetryUsageBeforeOutputKeepsCommittedAttempt(t *testing.T) {
+	for _, kind := range []string{EventTextDelta, EventThinkingDelta, EventThinking, EventToolCall} {
+		t.Run(kind, func(t *testing.T) {
+			inner := &flakyModel{streams: [][]StreamEvent{
+				{{Kind: EventUsage, Usage: Usage{Input: 10}}, {Kind: kind, Text: "first", Call: ToolCall{ID: "a"}}, {Kind: EventError, Err: overloaded()}},
+				{{Kind: EventDone}},
+			}}
+			seq, err := (&retried{inner: inner, policy: fastRetry(1)}).GenerateStream(context.Background(), "", nil, hi, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := collect(t, seq)
+			if inner.opens.Load() != 1 || len(got) != 3 || got[0].Usage.Input != 10 || got[1].Kind != kind || got[2].Kind != EventError {
+				t.Fatalf("opens=%d events=%+v", inner.opens.Load(), got)
+			}
+		})
+	}
+}
+
+func TestRetryUsageOnlyForFinalAttempt(t *testing.T) {
+	for _, terminal := range []StreamEvent{{Kind: EventDone}, {Kind: EventError, Err: overloaded()}} {
+		t.Run(terminal.Kind, func(t *testing.T) {
+			inner := &flakyModel{streams: [][]StreamEvent{
+				{{Kind: EventUsage, Usage: Usage{Input: 5}}, {Kind: EventError, Err: overloaded()}},
+				{{Kind: EventUsage, Usage: Usage{Input: 11}}, terminal},
+			}}
+			seq, err := (&retried{inner: inner, policy: fastRetry(1)}).GenerateStream(context.Background(), "", nil, hi, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := collect(t, seq)
+			if inner.opens.Load() != 2 || len(got) != 2 || got[0].Kind != EventUsage || got[0].Usage.Input != 11 ||
+				got[1].Kind != terminal.Kind || got[1].Err != terminal.Err {
+				t.Fatalf("opens=%d events=%+v", inner.opens.Load(), got)
+			}
+		})
+	}
+}

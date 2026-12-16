@@ -116,7 +116,7 @@ data: [DONE]
 					t.Fatal(err)
 				}
 				meta, _ := json.Marshal(c)
-				if !bytes.Equal(c.Payload, raw) || c.RedactedEndpoint != origin || c.Model != "model" {
+				if c.CaptureMode != "sent" || !bytes.Equal(c.Payload, raw) || c.RedactedEndpoint != origin || c.Model != "model" {
 					t.Fatalf("wire body, endpoint or model mismatch, request %d", i)
 				}
 				if c.SystemPromptBytes != len(sys) || c.SystemPromptDigest != fmt.Sprintf("%x", sha256.Sum256([]byte(sys))) ||
@@ -224,5 +224,35 @@ func TestProtocolOverflowAndUnsupportedOptions(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRequestObserverChainsAndHashesAllSystemBlocks(t *testing.T) {
+	var got []RequestCapture
+	ctx := WithRequestObserver(context.Background(), func(c RequestCapture) { got = append(got, c) })
+	ctx = WithRequestObserver(ctx, func(c RequestCapture) { got = append(got, c) })
+	ctx = WithRequestObserver(ctx, nil)
+	raw := `{"model":"m","system":[{"text":"first "},{"text":"第二段","cache_control":{"type":"ephemeral"}}]}`
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://example.invalid/path", strings.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	observeRequest(req)
+	const want = "first 第二段"
+	if len(got) != 2 || !reflect.DeepEqual(got[0], got[1]) || got[0].SystemPromptBytes != len(want) ||
+		got[0].SystemPromptDigest != fmt.Sprintf("%x", sha256.Sum256([]byte(want))) || got[0].EffectiveOptions["prompt_cache"] != true {
+		t.Fatalf("captures=%+v", got)
+	}
+}
+
+func TestOpenAIRequestConstructionDoesNotReportSent(t *testing.T) {
+	calls := 0
+	ctx := WithRequestObserver(context.Background(), func(RequestCapture) { calls++ })
+	m := NewOpenAICompat("model", "https://example.invalid", "")
+	if _, err := m.newChatHTTPPost(ctx, "sys", nil, hi, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 0 {
+		t.Fatalf("sent captures during construction=%d", calls)
 	}
 }

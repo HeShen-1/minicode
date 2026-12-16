@@ -15,6 +15,7 @@ import (
 // Payload 可能含用户数据及图片，仅供显式启用的私有捕获，不随审计摘要序列化。
 // 端点只留来源，代理路径、查询参数和 userinfo 都可能含凭据。
 type RequestCapture struct {
+	CaptureMode                          string
 	Model, RedactedEndpoint              string
 	Payload                              []byte `json:"-"`
 	SystemPromptBytes                    int
@@ -25,8 +26,14 @@ type RequestCapture struct {
 
 type requestKey struct{}
 
-// WithRequestObserver 仅在当前调用链启用，回调持有独立副本，永远拿不到请求头。
+// WithRequestObserver 仅在当前调用链启用。回调按注册顺序共享只读正文副本，不接收请求头。
 func WithRequestObserver(ctx context.Context, fn func(RequestCapture)) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	if previous, _ := ctx.Value(requestKey{}).(func(RequestCapture)); previous != nil {
+		return context.WithValue(ctx, requestKey{}, func(r RequestCapture) { previous(r); fn(r) })
+	}
 	return context.WithValue(ctx, requestKey{}, fn)
 }
 
@@ -68,17 +75,28 @@ func observeRequest(req *http.Request) {
 	if json.Unmarshal(payload, &wire) != nil {
 		return
 	}
-	c := RequestCapture{Payload: payload, Model: wire.Model, RedactedEndpoint: req.URL.Scheme + "://" + req.URL.Host, EffectiveOptions: map[string]any{"stream": wire.Stream}}
+	c := RequestCapture{
+		CaptureMode: "sent", Payload: payload, Model: wire.Model,
+		RedactedEndpoint: req.URL.Scheme + "://" + req.URL.Host,
+		EffectiveOptions: map[string]any{"stream": wire.Stream},
+	}
 	if wire.MaxTokens != nil {
 		c.EffectiveOptions["max_tokens"] = *wire.MaxTokens
 	}
 	if wire.Thinking != nil {
 		c.EffectiveOptions["thinking"] = wire.Thinking
 	}
-	var system string
+	// 按发送顺序拼接原文，不插入额外分隔符，字节数与指纹采用同一口径。
+	system := sha256.New()
 	if len(wire.System) > 0 {
-		system = wire.System[0].Text
-		c.EffectiveOptions["prompt_cache"] = len(wire.System[0].Cache) > 0
+		c.EffectiveOptions["prompt_cache"] = false
+		for _, block := range wire.System {
+			system.Write([]byte(block.Text))
+			c.SystemPromptBytes += len(block.Text)
+			if len(block.Cache) > 0 {
+				c.EffectiveOptions["prompt_cache"] = true
+			}
+		}
 	}
 	for _, m := range wire.Messages {
 		c.MessageOrder = append(c.MessageOrder, m.Role)
@@ -94,7 +112,10 @@ func observeRequest(req *http.Request) {
 			}
 		}
 		if m.Role == "system" {
-			_ = json.Unmarshal(m.Content, &system)
+			var text string
+			_ = json.Unmarshal(m.Content, &text)
+			system.Write([]byte(text))
+			c.SystemPromptBytes += len(text)
 		}
 	}
 	var tools []struct {
@@ -115,8 +136,7 @@ func observeRequest(req *http.Request) {
 		}
 		c.ToolSchemaNames = append(c.ToolSchemaNames, name)
 	}
-	c.SystemPromptBytes = len(system)
-	c.SystemPromptDigest = fmt.Sprintf("%x", sha256.Sum256([]byte(system)))
+	c.SystemPromptDigest = fmt.Sprintf("%x", system.Sum(nil))
 	c.ToolSchemaDigest = fmt.Sprintf("%x", sha256.Sum256(wire.Tools))
 	fn(c)
 }

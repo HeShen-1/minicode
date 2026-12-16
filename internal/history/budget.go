@@ -40,6 +40,12 @@ type CompactionRecord struct {
 type MessageRange struct{ From, To int }
 
 func WithCompactionObserver(ctx context.Context, fn func(CompactionRecord)) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	if previous, _ := ctx.Value(observerKey{}).(func(CompactionRecord)); previous != nil {
+		return context.WithValue(ctx, observerKey{}, func(r CompactionRecord) { previous(r); fn(r) })
+	}
 	return context.WithValue(ctx, observerKey{}, fn)
 }
 
@@ -52,7 +58,9 @@ func (b ContextBudget) threshold() int {
 	if window <= 0 {
 		window = 8192
 	}
-	return max(1, int(float64(window)*ratio)-max(0, b.OutputReserve))
+	// 未知或小窗口可能连默认输出上限都容不下，至少留一半触发额度给输入。
+	limit := max(1, int(float64(window)*ratio))
+	return limit - min(max(0, b.OutputReserve), limit/2)
 }
 
 // 文本约三字节一 token，图片单独按视觉成本计算，不能把 base64 当文本。
