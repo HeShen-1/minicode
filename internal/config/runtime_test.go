@@ -319,3 +319,68 @@ model = "qwen2.5"
 		t.Fatalf("anonymous local openai-compat endpoint failed: %v", err)
 	}
 }
+
+func TestRuntimeWebFetchTrust(t *testing.T) {
+	base, global, store := runtimeFixture(t)
+	project := filepath.Join(base, configFileName)
+	load := func() RuntimeConfig {
+		t.Helper()
+		cfg, err := LoadRuntime(base, RuntimeOverrides{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	if w := load().WebFetch; w.Enabled || w.TimeoutMS != 15000 || w.MaxBytes != 524288 || w.MaxRedirects != 3 || w.MaxConcurrent != 2 {
+		t.Fatalf("defaults %+v", w)
+	}
+	writeConfigFixture(t, project, `[web_fetch]
+enabled=true
+allow_hosts=["*.evil.test"]
+deny_hosts=["other.test"]
+max_concurrent=8`)
+	cfg := load()
+	if cfg.WebFetch.Enabled || len(cfg.Rules.AllowHosts) != 0 || cfg.WebFetch.MaxConcurrent != 2 {
+		t.Fatalf("escalation %+v", cfg.WebFetch)
+	}
+	for _, key := range []string{"enabled", "allow_hosts", "max_concurrent"} {
+		if !strings.Contains(strings.Join(cfg.Warnings, "\n"), "untrusted project: ignored web_fetch."+key) {
+			t.Fatal(cfg.Warnings)
+		}
+	}
+	writeConfigFixture(t, global, `[web_fetch]
+enabled=true
+allow_hosts=["*.Example.COM."]
+deny_hosts=["secret.example.com"]
+max_redirects=0
+timeout_ms=99999
+max_bytes=9999999
+max_concurrent=99`)
+	cfg = load()
+	if !cfg.WebFetch.Enabled || cfg.WebFetch.MaxRedirects != 0 || cfg.WebFetch.TimeoutMS != 60000 || cfg.WebFetch.MaxBytes != 2<<20 || cfg.WebFetch.MaxConcurrent != 8 ||
+		!reflect.DeepEqual(cfg.Rules.AllowHosts, []string{"*.Example.COM."}) || !reflect.DeepEqual(cfg.Rules.DenyHosts, []string{"secret.example.com", "other.test"}) {
+		t.Fatalf("%+v %+v", cfg.WebFetch, cfg.Rules)
+	}
+	writeConfigFixture(t, project, "web_fetch.enabled=false")
+	if load().WebFetch.Enabled {
+		t.Fatal("project disable ignored")
+	}
+	if err := store.Set(base, true); err != nil {
+		t.Fatal(err)
+	}
+	writeConfigFixture(t, project, "[web_fetch]\nallow_hosts=['docs.test']\nmax_redirects=99")
+	cfg = load()
+	if !cfg.WebFetch.Enabled || cfg.WebFetch.MaxRedirects != 5 || !reflect.DeepEqual(cfg.Rules.AllowHosts, []string{"docs.test"}) {
+		t.Fatal(cfg.WebFetch)
+	}
+}
+
+func TestRuntimeWebFetchInvalid(t *testing.T) {
+	base, global, _ := runtimeFixture(t)
+	for _, field := range []string{"unknown=true", "enabled=1", "Enabled=true", "timeout_ms=0", "max_concurrent=-1", "max_redirects=-1", "max_bytes=1.5", "allow_hosts=['*']", "deny_hosts=['*.']", "allow_hosts=['ex*.test']", "allow_hosts=['https://foo']", "deny_hosts=['example.com:443']", "allow_hosts=['a..test']", "deny_hosts=['*.127.0.0.1']", "allow_hosts=['bad/path']"} {
+		writeConfigFixture(t, global, "[web_fetch]\n"+field)
+		if _, err := LoadRuntime(base, RuntimeOverrides{}); err == nil || !strings.Contains(err.Error(), strings.Split(field, "=")[0]) {
+			t.Errorf("%s: %v", field, err)
+		}
+	}
+}

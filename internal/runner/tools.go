@@ -80,6 +80,9 @@ func (t *turn) registry(command *tools.CommandRunner) *tools.Registry {
 		tools.NewEditFile(base, e.gate, e.reads), tools.NewGlob(base, e.gate), tools.NewGrep(base, e.gate), commandTool,
 		command.NewOutputTool(), command.NewListTool(),
 	}
+	if e.cfg.WebFetch.Enabled {
+		registry = append(registry, tools.NewWebFetch(e.gate, e.cfg.WebFetch))
+	}
 	for i := range registry {
 		registry[i] = t.observeTool(registry[i])
 	}
@@ -197,6 +200,9 @@ func (t *turn) observeTool(tool tools.Tool) tools.Tool {
 			}
 		}
 		out, failed := run(ctx, args)
+		if tool.Name == "web_fetch" && !failed {
+			details.text = toolTarget(tool.Name, args)
+		}
 		if failed || tool.Name == "run_command" {
 			details.text = cleanToolText(out, 768, true)
 		}
@@ -258,6 +264,9 @@ func toolTarget(name string, args map[string]any) string {
 		key = "path"
 	case "glob", "grep":
 		key = "pattern"
+	case "web_fetch":
+		raw, _ := args["url"].(string)
+		return cleanToolText(tools.WebFetchTarget(raw), 256, false)
 	case "run_command":
 		key = "command"
 	}

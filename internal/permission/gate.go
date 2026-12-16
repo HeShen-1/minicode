@@ -36,6 +36,8 @@ type Gate struct {
 
 // NewGate 构造权限门。ask 为 nil 时 Ask 决策一律按拒绝处理(fail-safe)。
 func NewGate(mode Mode, rules Rules, ask AskFunc, persist func([]string) error) *Gate {
+	rules.AllowHosts = slices.Clone(rules.AllowHosts)
+	rules.DenyHosts = slices.Clone(rules.DenyHosts)
 	return &Gate{
 		mode:    mode,
 		id:      rand.Text(),
@@ -55,7 +57,7 @@ type PermissionAudit struct {
 	CallID   string
 	Response AskResponse
 	Tool     string   // 工具自报名,如 run_command
-	Action   Action   // read|write|execute
+	Action   Action   // read|write|execute|network
 	Mode     Mode     // 落槌时的权限档位
 	Decision Decision // 最终结果:allow|deny(ask 经问询端落地后也归入这两值)
 	Asked    bool     // 是否真问过人(问询端 nil = 未问的 fail-safe 拒绝)
@@ -193,7 +195,7 @@ func (g *Gate) ResetSessionGrants(sessionID ...string) {
 
 func (g *Gate) decide(req Request, mode Mode) (Decision, string, AskResponse) {
 	d, reason := DecideDetail(mode, g.rules, req)
-	if mode == ModePlan && d == Ask {
+	if mode == ModePlan && d == Ask && req.Action != ActionNetwork {
 		return Deny, "plan 档禁止未确认只读的操作", AskResponse{}
 	}
 	if g.parent != nil && mode == ModePlan && req.Action == ActionExecute && !defaultReadOnly(req.Command) {
@@ -302,7 +304,7 @@ func (g *Gate) promptRequest(ctx context.Context, req Request, reason string, mo
 	if fn == nil {
 		mode = current
 	}
-	if ctx.Err() != nil || p.GateID != g.id || current != mode || mode == ModePlan || Decide(mode, g.rules, req) == Deny {
+	if ctx.Err() != nil || p.GateID != g.id || current != mode || (mode == ModePlan && req.Action != ActionNetwork) || Decide(mode, g.rules, req) == Deny {
 		r.Decision = OutcomeDeny
 		reason = "权限请求已取消或失效"
 		answer = "N"
@@ -366,6 +368,9 @@ func (g *Gate) grantScopeOf(command string) string {
 // 一条超长命令不能把 JSONL 行变成日志灾难。
 func auditDetail(req Request) string {
 	s := req.Command
+	if req.Action == ActionNetwork {
+		s = req.Host
+	}
 	if s == "" {
 		s = req.AbsPath
 	}

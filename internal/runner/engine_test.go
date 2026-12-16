@@ -14,6 +14,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/sessions"
+	"github.com/HeShen-1/minicode/internal/tools"
 )
 
 type runnerModel struct {
@@ -328,5 +329,52 @@ func TestRunnerThinkingStreamOrderingAndAnswerIsolation(t *testing.T) {
 		if ev.Kind == EventThinkingFinalized {
 			t.Fatalf("post-cancel buffered stream must not emit EventThinkingFinalized: %+v", ev)
 		}
+	}
+}
+
+func TestRunnerWebFetchOptInAndPreview(t *testing.T) {
+	base := t.TempDir()
+	global := filepath.Join(t.TempDir(), "config.toml")
+	t.Setenv("MINICODE_CONFIG", global)
+	t.Setenv("MINICODE_TRUST_STORE", filepath.Join(t.TempDir(), "trust.json"))
+	t.Setenv("ANTHROPIC_BASE_URL", "")
+	rec := sessions.New(t.TempDir())
+	defer rec.Close()
+	cfg, err := config.LoadRuntime(base, config.RuntimeOverrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := &turn{engine: New(cfg, runnerModel{}, rec)}
+	command := tools.NewCommandRunner()
+	defer command.Background().KillAll()
+	if names := tr.registry(command).Names(); len(names) != 8 || strings.Contains(strings.Join(names, " "), "web_fetch") {
+		t.Fatal(names)
+	}
+	if err := os.WriteFile(global, []byte("[web_fetch]\nenabled=true\ndeny_hosts=['docs.test']\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = config.LoadRuntime(base, config.RuntimeOverrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const raw = "https://docs.test/guide?token=SECRET#SECRET"
+	model := runnerModel{stream: func(_ context.Context, _ []llm.Message) []llm.StreamEvent {
+		return []llm.StreamEvent{{Kind: llm.EventToolCall, Call: llm.ToolCall{ID: "web", Name: "web_fetch", Input: map[string]any{"url": raw}}}, {Kind: llm.EventDone, StopReason: "tool_calls"}}
+	}}
+	engine := New(cfg, model, rec)
+	var started, finished string
+	result := engine.RunTurn(t.Context(), TurnRequest{Prompt: "read guide"}, nil, func(e Event) {
+		if e.Kind == EventToolStart {
+			started = e.Tool.Text
+		}
+		if e.Kind == EventToolFinish && e.Tool.Status == sessions.ToolDenied {
+			finished = e.Tool.Text
+		}
+	})
+	if result.Outcome != TurnPermissionDenied || started != "https://docs.test/guide" || finished == "" || strings.Contains(finished, "SECRET") {
+		t.Fatalf("result=%+v start=%q finish=%q", result, started, finished)
+	}
+	if got := toolTarget("web_fetch", map[string]any{"url": "https://user:SECRET@docs.test/guide?key=SECRET#SECRET"}); got != started {
+		t.Fatal(got)
 	}
 }
