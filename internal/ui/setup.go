@@ -86,6 +86,7 @@ const (
 
 type setupOption struct {
 	name      string
+	template  string // 仅自定义模板项使用（如 custom-openai / custom-anthropic），避免与真实别名冲突
 	protocol  string
 	baseURL   string
 	apiKeyEnv string
@@ -97,23 +98,25 @@ type setupOption struct {
 }
 
 type setupModel struct {
-	opts      SetupOptions
-	step      setupStep
-	lang      i18n.Lang
-	formLang  i18n.Lang
-	pal       Palette
-	width     int
-	height    int
-	envCheck  func(string) bool
-	options   []setupOption
-	cursor    int
-	selected  setupOption
-	inputs    [4]textinput.Model
-	focus     int
-	submitErr string
-	submitted bool
-	canceled  bool
-	result    config.SetupInput
+	opts           SetupOptions
+	step           setupStep
+	lang           i18n.Lang
+	formLang       i18n.Lang
+	pal            Palette
+	width          int
+	height         int
+	envCheck       func(string) bool
+	options        []setupOption
+	cursor         int
+	scrollOffset   int
+	selected       setupOption
+	inputs         [4]textinput.Model
+	focus          int
+	submitErr      string
+	apiKeyPasteErr bool
+	submitted      bool
+	canceled       bool
+	result         config.SetupInput
 }
 
 func newSetupModel(opts SetupOptions) *setupModel {
@@ -132,7 +135,7 @@ func newSetupModel(opts SetupOptions) *setupModel {
 	if h <= 0 {
 		h = 24
 	}
-	return &setupModel{
+	m := &setupModel{
 		opts:     opts,
 		step:     setupStepPicker,
 		lang:     lang,
@@ -143,75 +146,8 @@ func newSetupModel(opts SetupOptions) *setupModel {
 		envCheck: envCheck,
 		options:  buildSetupOptions(opts.Detected, opts.AllowSkip, envCheck),
 	}
-}
-
-func buildSetupOptions(detected config.DetectedSetup, allowSkip bool, envCheck func(string) bool) []setupOption {
-	seen := make(map[string]bool)
-	var detectedOpts, envPresetOpts, regularOpts, customOpts []setupOption
-
-	for _, p := range detected.Providers {
-		if p.Name == "" || seen[p.Name] {
-			continue
-		}
-		seen[p.Name] = true
-		envSet := p.EnvSet
-		if p.APIKeyEnv != "" && envCheck != nil {
-			envSet = envCheck(p.APIKeyEnv)
-		}
-		detectedOpts = append(detectedOpts, setupOption{
-			name:      p.Name,
-			protocol:  p.Protocol,
-			baseURL:   p.BaseURL,
-			apiKeyEnv: p.APIKeyEnv,
-			model:     p.Model,
-			source:    p.Source,
-			envSet:    envSet,
-		})
-	}
-
-	for _, p := range config.BuiltinPresets() {
-		if p.Custom {
-			customOpts = append(customOpts, setupOption{
-				name: p.Name, protocol: p.Protocol, source: "custom", custom: true,
-			})
-			continue
-		}
-		if seen[p.Name] {
-			continue
-		}
-		seen[p.Name] = true
-		keyEnv := p.APIKeyEnv
-		envSet := keyEnv != "" && envCheck(keyEnv)
-		if !envSet && p.Name == "anthropic" && envCheck("ANTHROPIC_AUTH_TOKEN") {
-			keyEnv = "ANTHROPIC_AUTH_TOKEN"
-			envSet = true
-		}
-		opt := setupOption{
-			name:      p.Name,
-			protocol:  p.Protocol,
-			baseURL:   p.BaseURL,
-			apiKeyEnv: keyEnv,
-			model:     p.Model,
-			source:    "preset",
-			envSet:    envSet,
-		}
-		if envSet {
-			opt.source = "env"
-			envPresetOpts = append(envPresetOpts, opt)
-		} else {
-			regularOpts = append(regularOpts, opt)
-		}
-	}
-
-	out := make([]setupOption, 0, len(detectedOpts)+len(envPresetOpts)+len(regularOpts)+len(customOpts)+1)
-	out = append(out, detectedOpts...)
-	out = append(out, envPresetOpts...)
-	out = append(out, regularOpts...)
-	out = append(out, customOpts...)
-	if allowSkip {
-		out = append(out, setupOption{source: "skip", skip: true})
-	}
-	return out
+	m.syncPickerScroll()
+	return m
 }
 
 func (m *setupModel) Init() tea.Cmd {
@@ -225,7 +161,8 @@ func (m *setupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width = max(24, msg.Width)
-		m.height = max(8, msg.Height)
+		m.height = max(6, msg.Height)
+		m.syncPickerScroll()
 		if m.step == setupStepForm {
 			m.resizeInputs()
 		}
@@ -240,20 +177,7 @@ func (m *setupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.PasteMsg:
 		if m.step == setupStepForm && m.focus < setupFieldLanguage {
-			cleaned := SanitizeInline(msg.Content)
-			if cleaned != "" {
-				ti := &m.inputs[m.focus]
-				val := []rune(ti.Value())
-				pos := min(max(0, ti.Position()), len(val))
-				ins := []rune(cleaned)
-				next := make([]rune, 0, len(val)+len(ins))
-				next = append(next, val[:pos]...)
-				next = append(next, ins...)
-				next = append(next, val[pos:]...)
-				ti.SetValue(string(next))
-				ti.SetCursor(pos + len(ins))
-				m.submitErr = ""
-			}
+			m.handlePaste(msg.Content)
 		}
 		return m, nil
 
@@ -266,6 +190,40 @@ func (m *setupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	return m, nil
+}
+
+func (m *setupModel) handlePaste(raw string) {
+	cleaned := SanitizeInline(raw)
+	if cleaned == "" {
+		return
+	}
+	ti := &m.inputs[m.focus]
+	val := []rune(ti.Value())
+	pos := min(max(0, ti.Position()), len(val))
+	ins := []rune(cleaned)
+	next := make([]rune, 0, len(val)+len(ins))
+	next = append(next, val[:pos]...)
+	next = append(next, ins...)
+	next = append(next, val[pos:]...)
+	nextStr := string(next)
+
+	// 在 api_key_env 字段粘贴疑似明文密钥或非法环境变量名时直接丢弃，绝不回显到终端。
+	if m.focus == setupFieldAPIKeyEnv {
+		trimmed := strings.TrimSpace(cleaned)
+		if isSecretLikePaste(trimmed) || isInvalidAPIKeyEnv(strings.TrimSpace(nextStr)) {
+			m.apiKeyPasteErr = true
+			m.submitErr = m.tr(
+				"Enter an ENV VAR NAME like GLM_API_KEY, not the actual secret key.",
+				"请输入环境变量名（如 GLM_API_KEY），切勿粘贴实际密钥。",
+			)
+			return
+		}
+		m.apiKeyPasteErr = false
+	}
+
+	ti.SetValue(nextStr)
+	ti.SetCursor(pos + len(ins))
+	m.submitErr = ""
 }
 
 func (m *setupModel) handleKey(msg tea.KeyPressMsg) tea.Cmd {
@@ -293,11 +251,13 @@ func (m *setupModel) handlePickerKey(k tea.Key) tea.Cmd {
 	case (k.Code == tea.KeyUp && k.Mod == 0) || (k.Code == 'p' && k.Mod == tea.ModCtrl) || (k.Mod == 0 && k.Text == "k"):
 		if len(m.options) > 0 {
 			m.cursor = (m.cursor - 1 + len(m.options)) % len(m.options)
+			m.syncPickerScroll()
 		}
 		return nil
 	case (k.Code == tea.KeyDown && k.Mod == 0) || (k.Code == 'n' && k.Mod == tea.ModCtrl) || (k.Mod == 0 && k.Text == "j"):
 		if len(m.options) > 0 {
 			m.cursor = (m.cursor + 1) % len(m.options)
+			m.syncPickerScroll()
 		}
 		return nil
 	case isPlainEnter(k):
@@ -323,6 +283,7 @@ func (m *setupModel) enterForm(opt setupOption) tea.Cmd {
 	m.step = setupStepForm
 	m.focus = setupFieldProvider
 	m.submitErr = ""
+	m.apiKeyPasteErr = false
 	m.formLang = m.lang
 
 	placeholders := [4]string{"my-provider", "https://api.example.com/v1", "model-id", "OPENAI_API_KEY"}
@@ -330,7 +291,12 @@ func (m *setupModel) enterForm(opt setupOption) tea.Cmd {
 		placeholders[setupFieldBaseURL] = "https://api.anthropic.com"
 		placeholders[setupFieldAPIKeyEnv] = "ANTHROPIC_API_KEY"
 	}
-	values := [4]string{opt.name, opt.baseURL, opt.model, opt.apiKeyEnv}
+	values := [4]string{
+		SanitizeInline(opt.name),
+		SanitizeInline(opt.baseURL),
+		SanitizeInline(opt.model),
+		SanitizeInline(opt.apiKeyEnv),
+	}
 	if opt.custom {
 		values[setupFieldProvider] = ""
 	}
@@ -378,6 +344,9 @@ func (m *setupModel) setFocus(idx int) tea.Cmd {
 		m.inputs[m.focus].Blur()
 	}
 	m.focus = (idx + setupFieldCount) % setupFieldCount
+	if m.focus != setupFieldAPIKeyEnv {
+		m.apiKeyPasteErr = false
+	}
 	if m.focus < setupFieldLanguage {
 		m.inputs[m.focus].CursorEnd()
 		return m.inputs[m.focus].Focus()
@@ -392,7 +361,9 @@ func (m *setupModel) handleFormKey(msg tea.KeyPressMsg, k tea.Key) tea.Cmd {
 			m.inputs[m.focus].Blur()
 		}
 		m.submitErr = ""
+		m.apiKeyPasteErr = false
 		m.step = setupStepPicker
+		m.syncPickerScroll()
 		return nil
 	case k.Code == 's' && k.Mod == tea.ModCtrl && k.Text == "":
 		return m.trySubmit()
@@ -431,11 +402,20 @@ func (m *setupModel) handleFormKey(msg tea.KeyPressMsg, k tea.Key) tea.Cmd {
 		return nil
 	}
 
+	// 兼容不支持 bracketed paste 的终端：单次多字符键入粘贴到 api_key_env 时同样先拦截密钥。
+	if m.focus == setupFieldAPIKeyEnv && len([]rune(k.Text)) > 1 {
+		m.handlePaste(k.Text)
+		return nil
+	}
+
 	prev := m.inputs[m.focus].Value()
 	var cmd tea.Cmd
 	m.inputs[m.focus], cmd = m.inputs[m.focus].Update(msg)
 	if m.inputs[m.focus].Value() != prev {
 		m.submitErr = ""
+		if m.focus == setupFieldAPIKeyEnv {
+			m.apiKeyPasteErr = false
+		}
 	}
 	return cmd
 }

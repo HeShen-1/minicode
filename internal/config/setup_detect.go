@@ -52,12 +52,18 @@ func DetectExistingSetup(base string) DetectedSetup {
 		if _, statErr := os.Lstat(globalPath); statErr == nil {
 			out.GlobalConfigExists = true
 		}
-		detectFromLayer(globalPath, "global", presets, byName, &out)
+		if data, readErr := os.ReadFile(globalPath); readErr == nil {
+			detectFromLayerData(globalPath, data, "global", presets, byName, &out)
+		}
 	}
 
-	if isTrustedProject(base) {
-		if canon, err := CanonicalProject(base); err == nil {
-			detectFromLayer(filepath.Join(canon, configFileName), "project", presets, byName, &out)
+	// 单次规范化并校验信任库后，直接通过 os.OpenRoot(canon) 读取项目配置，避免二次解析与符号链接逃逸。
+	if canon, ok := trustedCanonicalProject(base); ok {
+		if root, err := os.OpenRoot(canon); err == nil {
+			if data, readErr := root.ReadFile(configFileName); readErr == nil {
+				detectFromLayerData(filepath.Join(canon, configFileName), data, "project", presets, byName, &out)
+			}
+			_ = root.Close()
 		}
 	}
 
@@ -81,29 +87,32 @@ func DetectExistingSetup(base string) DetectedSetup {
 	return out
 }
 
-func isTrustedProject(base string) bool {
+func trustedCanonicalProject(base string) (string, bool) {
 	if strings.TrimSpace(base) == "" {
-		return false
+		return "", false
 	}
 	canon, err := CanonicalProject(base)
 	if err != nil {
-		return false
+		return "", false
 	}
 	store, err := UserTrustStore()
 	if err != nil {
-		return false
+		return "", false
 	}
 	paths, err := store.Projects()
 	if err != nil {
-		return false
+		return "", false
 	}
-	return slices.Contains(paths, canon)
+	if !slices.Contains(paths, canon) {
+		return "", false
+	}
+	return canon, true
 }
 
-func detectFromLayer(path, source string, presets map[string]runtimeProvider, byName map[string]DetectedProvider, out *DetectedSetup) {
+func detectFromLayerData(path string, data []byte, source string, presets map[string]runtimeProvider, byName map[string]DetectedProvider, out *DetectedSetup) {
 	file := runtimeFile{WebFetch: defaultWebFetch()}
 	var cfg RuntimeConfig
-	md, _, err := cfg.readLayer(path, &file)
+	md, _, err := cfg.readLayerData(path, data, &file)
 	if err != nil || md == nil {
 		return
 	}
@@ -114,36 +123,52 @@ func detectFromLayer(path, source string, presets map[string]runtimeProvider, by
 		out.DefaultProvider = file.DefaultProvider
 	}
 
+	for _, name := range slices.Sorted(maps.Keys(file.Providers)) {
+		layerProvider(presets, name, file.Providers[name])
+		byName[name] = detectedFromSpec(name, presets[name], source)
+	}
+
+	// 与 LoadRuntime 对齐：顶层 model 生效时覆盖当前默认供应商模型（或在 model 本身是别名时指向该别名）。
 	topModel := stripModelSuffix(strings.TrimSpace(file.Model))
 	_, topModelIsAlias := presets[topModel]
 
-	for _, name := range slices.Sorted(maps.Keys(file.Providers)) {
-		src := file.Providers[name]
-		layerProvider(presets, name, src)
-		dp := detectedFromSpec(name, presets[name], source)
-		if topModel != "" && !topModelIsAlias && src.Model == "" &&
-			(name == file.DefaultProvider || (file.DefaultProvider == "" && len(file.Providers) == 1)) {
-			dp.Model = topModel
+	target := file.DefaultProvider
+	if target == "" && len(file.Providers) == 1 {
+		for k := range file.Providers {
+			target = k
 		}
-		byName[name] = dp
+	}
+	if target == "" {
+		target = out.DefaultProvider
+	}
+	if topModel != "" && topModelIsAlias {
+		target = topModel
+		topModel = ""
 	}
 
-	if len(file.Providers) > 0 {
+	if target == "" || target == defaultProviderName {
+		if topModel != "" {
+			dp := detectedFromSpec("anthropic", presets["anthropic"], source)
+			dp.Model = topModel
+			byName["anthropic"] = dp
+		}
 		return
 	}
-	alias := file.DefaultProvider
-	if alias == "" && topModelIsAlias {
-		alias = topModel
-	}
-	if alias == "" || alias == defaultProviderName {
+
+	if dp, ok := byName[target]; ok {
+		if topModel != "" {
+			dp.Model = topModel
+			dp.Source = source
+			byName[target] = dp
+		}
 		return
 	}
-	if spec, ok := presets[alias]; ok {
-		dp := detectedFromSpec(alias, spec, source)
-		if topModel != "" && !topModelIsAlias {
+	if spec, ok := presets[target]; ok && (file.DefaultProvider != "" || topModel != "" || topModelIsAlias) {
+		dp := detectedFromSpec(target, spec, source)
+		if topModel != "" {
 			dp.Model = topModel
 		}
-		byName[alias] = dp
+		byName[target] = dp
 	}
 }
 

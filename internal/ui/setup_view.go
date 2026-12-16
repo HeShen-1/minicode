@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 
@@ -34,8 +35,8 @@ func (m *setupModel) View() tea.View {
 
 func (m *setupModel) viewHeader(extra string) string {
 	title := m.pal.Brand.Render("minicode setup")
-	if extra != "" {
-		return FitWidth(title+" "+m.pal.Muted.Render("· "+extra), m.width)
+	if clean := SanitizeInline(extra); clean != "" {
+		return FitWidth(title+" "+m.pal.Muted.Render("· "+clean), m.width)
 	}
 	if m.opts.ConfigPath != "" && m.width >= 44 {
 		avail := max(12, m.width-ansi.StringWidth("minicode setup · "))
@@ -50,11 +51,11 @@ func (m *setupModel) detectedSummaryLine() string {
 	for _, p := range m.opts.Detected.Providers {
 		srcLabel := m.sourceLabel(p.Source)
 		meta := srcLabel
-		if p.Model != "" {
-			meta += " · " + SanitizeInline(p.Model)
+		if cleanModel := SanitizeInline(p.Model); cleanModel != "" {
+			meta += " · " + cleanModel
 		}
 		parts = append(parts, SanitizeInline(p.Name)+" ("+meta+")")
-		if p.EnvSet && p.APIKeyEnv != "" {
+		if p.APIKeyEnv != "" && (p.EnvSet || m.envCheck(p.APIKeyEnv)) {
 			shownEnv[p.APIKeyEnv] = true
 		}
 	}
@@ -88,9 +89,9 @@ func (m *setupModel) optionLabel(opt setupOption) string {
 	switch {
 	case opt.skip:
 		return m.tr("Skip setup", "跳过设置")
-	case opt.name == "custom-openai":
+	case opt.template == "custom-openai":
 		return m.tr("custom OpenAI-compatible", "自定义 OpenAI 兼容供应商")
-	case opt.name == "custom-anthropic":
+	case opt.template == "custom-anthropic":
 		return m.tr("custom Anthropic-compatible", "自定义 Anthropic 兼容供应商")
 	default:
 		return SanitizeInline(opt.name)
@@ -98,11 +99,45 @@ func (m *setupModel) optionLabel(opt setupOption) string {
 }
 
 func shortHost(rawURL string) string {
-	u, err := url.Parse(rawURL)
+	clean := SanitizeInline(rawURL)
+	u, err := url.Parse(clean)
 	if err != nil || u.Host == "" {
 		return ""
 	}
-	return u.Host
+	return SanitizeInline(u.Host)
+}
+
+func (m *setupModel) pickerPageBudget() int {
+	fixed := 3 // header + heading + footer
+	if m.detectedSummaryLine() != "" {
+		fixed++
+	}
+	if m.height >= 10 {
+		fixed += 2 // 上下留白行
+	}
+	return max(1, m.height-fixed)
+}
+
+func (m *setupModel) syncPickerScroll() {
+	total := len(m.options)
+	if total == 0 {
+		m.cursor, m.scrollOffset = 0, 0
+		return
+	}
+	m.cursor = max(0, min(m.cursor, total-1))
+	budget := m.pickerPageBudget()
+	if total <= budget {
+		m.scrollOffset = 0
+		return
+	}
+	if m.cursor < m.scrollOffset {
+		m.scrollOffset = m.cursor
+	}
+	if m.cursor >= m.scrollOffset+budget {
+		m.scrollOffset = m.cursor - budget + 1
+	}
+	maxOff := total - budget
+	m.scrollOffset = max(0, min(m.scrollOffset, maxOff))
 }
 
 func (m *setupModel) viewPicker() string {
@@ -111,8 +146,19 @@ func (m *setupModel) viewPicker() string {
 	if summary := m.detectedSummaryLine(); summary != "" {
 		lines = append(lines, summary)
 	}
-	lines = append(lines, "")
-	lines = append(lines, FitWidth(m.pal.Heading.Render(m.tr("Select a model provider", "选择模型供应商")), m.width))
+	if m.height >= 10 {
+		lines = append(lines, "")
+	}
+
+	budget := m.pickerPageBudget()
+	start := max(0, min(m.scrollOffset, max(0, len(m.options)-budget)))
+	end := min(len(m.options), start+budget)
+
+	heading := m.tr("Select a model provider", "选择模型供应商")
+	if len(m.options) > budget {
+		heading += fmt.Sprintf(" (%d/%d)", m.cursor+1, len(m.options))
+	}
+	lines = append(lines, FitWidth(m.pal.Heading.Render(heading), m.width))
 
 	showMeta := m.width >= 52
 	leftColW := 0
@@ -129,7 +175,8 @@ func (m *setupModel) viewPicker() string {
 		leftColW = min(leftColW+2, max(18, m.width-20))
 	}
 
-	for i, opt := range m.options {
+	for i := start; i < end; i++ {
+		opt := m.options[i]
 		selected := i == m.cursor
 		marker := "  "
 		label := m.optionLabel(opt)
@@ -150,8 +197,8 @@ func (m *setupModel) viewPicker() string {
 		if showMeta && !opt.skip && !opt.custom {
 			pad := max(2, leftColW-ansi.StringWidth(left))
 			var metaParts []string
-			if opt.model != "" {
-				metaParts = append(metaParts, SanitizeInline(opt.model))
+			if cleanModel := SanitizeInline(opt.model); cleanModel != "" {
+				metaParts = append(metaParts, cleanModel)
 			}
 			if host := shortHost(opt.baseURL); host != "" {
 				metaParts = append(metaParts, host)
@@ -163,7 +210,9 @@ func (m *setupModel) viewPicker() string {
 		lines = append(lines, FitWidth(line, m.width))
 	}
 
-	lines = append(lines, "")
+	if m.height >= 10 {
+		lines = append(lines, "")
+	}
 	hint := m.tr("↑/↓ select · Enter next · Esc cancel", "↑/↓ 选择 · Enter 下一步 · Esc 退出")
 	lines = append(lines, FitWidth(m.pal.Muted.Render(hint), m.width))
 	return strings.Join(lines, "\n")
@@ -240,7 +289,6 @@ func (m *setupModel) viewForm() (string, *tea.Cursor) {
 		}
 	}
 
-	// 字段 4：默认语言双态切换（en / zh）
 	langFocused := m.focus == setupFieldLanguage
 	langMarker := "  "
 	langLabel := labels[setupFieldLanguage]
@@ -261,7 +309,7 @@ func (m *setupModel) viewForm() (string, *tea.Cursor) {
 
 	if m.submitErr != "" {
 		lines = append(lines, "")
-		lines = append(lines, m.pal.Err.Render(FitWidth("✗ "+m.submitErr, m.width)))
+		lines = append(lines, m.pal.Err.Render(FitWidth("✗ "+SanitizeInline(m.submitErr), m.width)))
 	}
 
 	lines = append(lines, "")
@@ -276,10 +324,10 @@ func (m *setupModel) viewForm() (string, *tea.Cursor) {
 func (m *setupModel) renderAPIKeyEnvStatus() string {
 	val := strings.TrimSpace(m.inputs[setupFieldAPIKeyEnv].Value())
 	switch {
+	case m.apiKeyPasteErr || isInvalidAPIKeyEnv(val):
+		return m.pal.Err.Render(m.tr("✗ Use env var name (e.g. GLM_API_KEY), not a secret", "✗ 请填环境变量名（如 GLM_API_KEY），勿贴明文密钥"))
 	case val == "":
 		return m.pal.Muted.Render(m.tr("○ Leave empty for keyless local endpoints", "○ 留空表示无需密钥（如本地模型）"))
-	case isInvalidAPIKeyEnv(val):
-		return m.pal.Err.Render(m.tr("✗ Use env var name (e.g. OPENAI_API_KEY), not a secret", "✗ 请填环境变量名（如 OPENAI_API_KEY），勿贴明文密钥"))
 	case m.envCheck(val):
 		return m.pal.OK.Render(m.tr("✓ set in environment", "✓ 已在环境设置"))
 	default:
@@ -317,18 +365,30 @@ func (m *setupModel) tr(en, zh string) string {
 func (m *setupModel) localizedValidationError(err *config.SetupInputError) string {
 	switch err.Field {
 	case "provider":
-		return m.tr("Provider alias must use letters, digits, _ or -.", "别名只能包含英文字母、数字、下划线或连字符。")
+		return m.tr("Provider alias must use letters, digits, _ or - (not reserved template names).", "别名只能包含英文字母、数字、下划线或连字符，且不能使用保留模板名。")
 	case "base_url":
 		return m.tr("Base URL must be HTTP(S) without credentials, query or fragment.", "服务器地址必须是 HTTP(S) URL，不能包含凭据、查询参数或片段。")
 	case "model":
 		return m.tr("Model must be non-empty.", "模型不能为空。")
 	case "api_key_env":
-		return m.tr("Use an env var name (e.g. OPENAI_API_KEY), never a plaintext secret.", "请填写环境变量名（如 OPENAI_API_KEY），切勿粘贴明文密钥。")
+		return m.tr("Enter an ENV VAR NAME like GLM_API_KEY, not the actual secret key.", "请输入环境变量名（如 GLM_API_KEY），切勿粘贴实际密钥。")
 	case "language":
 		return m.tr("Language must be en or zh.", "界面语言必须是 en 或 zh。")
 	default:
 		return SanitizeInline(err.Error())
 	}
+}
+
+func isSecretLikePaste(val string) bool {
+	if val == "" {
+		return false
+	}
+	lower := strings.ToLower(val)
+	return strings.HasPrefix(lower, "sk-") ||
+		strings.HasPrefix(lower, "sk_live_") ||
+		strings.HasPrefix(lower, "sk_test_") ||
+		strings.HasPrefix(lower, "bearer ") ||
+		strings.ContainsAny(val, "-: \t\r\n")
 }
 
 func isInvalidAPIKeyEnv(val string) bool {
@@ -344,4 +404,63 @@ func isInvalidAPIKeyEnv(val string) bool {
 		Language:     "en",
 	}
 	return config.ValidateSetupInput(probe) != nil
+}
+
+func buildSetupOptions(detected config.DetectedSetup, allowSkip bool, envCheck func(string) bool) []setupOption {
+	seen := make(map[string]bool)
+	var detectedOpts, envPresetOpts, regularOpts, customOpts []setupOption
+
+	for _, p := range detected.Providers {
+		if p.Name == "" || seen[p.Name] {
+			continue
+		}
+		seen[p.Name] = true
+		envSet := p.EnvSet
+		if p.APIKeyEnv != "" && envCheck != nil {
+			envSet = envCheck(p.APIKeyEnv)
+		}
+		detectedOpts = append(detectedOpts, setupOption{
+			name: p.Name, protocol: p.Protocol, baseURL: p.BaseURL,
+			apiKeyEnv: p.APIKeyEnv, model: p.Model, source: p.Source, envSet: envSet,
+		})
+	}
+
+	for _, p := range config.BuiltinPresets() {
+		if p.Custom {
+			customOpts = append(customOpts, setupOption{
+				template: p.Name, protocol: p.Protocol, source: "custom", custom: true,
+			})
+			continue
+		}
+		if seen[p.Name] {
+			continue
+		}
+		seen[p.Name] = true
+		keyEnv := p.APIKeyEnv
+		envSet := keyEnv != "" && envCheck(keyEnv)
+		if !envSet && p.Name == "anthropic" && envCheck("ANTHROPIC_AUTH_TOKEN") {
+			keyEnv = "ANTHROPIC_AUTH_TOKEN"
+			envSet = true
+		}
+		opt := setupOption{
+			name: p.Name, protocol: p.Protocol, baseURL: p.BaseURL,
+			apiKeyEnv: keyEnv, model: p.Model, source: "preset", envSet: envSet,
+		}
+		if envSet {
+			opt.source = "env"
+			envPresetOpts = append(envPresetOpts, opt)
+		} else {
+			regularOpts = append(regularOpts, opt)
+		}
+	}
+
+	out := make([]setupOption, 0, len(detectedOpts)+len(envPresetOpts)+len(regularOpts)+len(customOpts)+1)
+	out = append(out, detectedOpts...)
+	out = append(out, envPresetOpts...)
+	out = append(out, regularOpts...)
+	out = append(out, customOpts...)
+	if allowSkip {
+		out = append(out, setupOption{source: "skip", skip: true})
+	}
+	return out
 }

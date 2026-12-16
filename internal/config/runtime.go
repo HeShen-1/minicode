@@ -262,6 +262,10 @@ func (c *RuntimeConfig) readLayer(path string, dst *runtimeFile) (*toml.MetaData
 	if err != nil {
 		return nil, "", err
 	}
+	return c.readLayerData(path, data, dst)
+}
+
+func (c *RuntimeConfig) readLayerData(path string, data []byte, dst *runtimeFile) (*toml.MetaData, string, error) {
 	md, err := toml.Decode(string(data), dst)
 	if err != nil {
 		return nil, "", fmt.Errorf("%s: %w", path, err)

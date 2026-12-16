@@ -58,7 +58,7 @@ func TestSetupPickerOrderingBadgesAndArrowNav(t *testing.T) {
 	names := make([]string, 0, len(m.options))
 	seen := make(map[string]bool)
 	for _, opt := range m.options {
-		if !opt.skip {
+		if !opt.skip && !opt.custom {
 			if seen[opt.name] {
 				t.Fatalf("duplicate provider option %q in %+v", opt.name, m.options)
 			}
@@ -191,15 +191,25 @@ func TestSetupFormSecretPasteRejectedInlineWithoutQuitting(t *testing.T) {
 	m.setFocus(setupFieldAPIKeyEnv)
 	m.inputs[setupFieldAPIKeyEnv].SetValue("")
 
-	const pastedSecret = "sk-ant-secret-key-999"
-	sendSetupKey(m, tea.PasteMsg{Content: pastedSecret})
-
-	plain := ansi.Strip(m.View().Content)
-	if !strings.Contains(plain, "not a secret") {
-		t.Fatalf("expected live inline secret rejection warning:\n%s", plain)
+	// 粘贴原始密钥（sk-... / Bearer ...）必须直接丢弃，绝不进入输入框或渲染到终端。
+	for _, pastedSecret := range []string{"sk-secret-12345", "Bearer raw-token-999"} {
+		sendSetupKey(m, tea.PasteMsg{Content: pastedSecret})
+		rawView := m.View().Content
+		plain := ansi.Strip(rawView)
+		if m.inputs[setupFieldAPIKeyEnv].Value() != "" {
+			t.Fatalf("pasted secret %q entered field value: %q", pastedSecret, m.inputs[setupFieldAPIKeyEnv].Value())
+		}
+		if strings.Contains(rawView, pastedSecret) || strings.Contains(plain, pastedSecret) {
+			t.Fatalf("pasted secret %q echoed in View():\n%s", pastedSecret, plain)
+		}
+		if !strings.Contains(plain, "not a secret") || !strings.Contains(plain, "not the actual secret key") {
+			t.Fatalf("expected live inline secret rejection warning:\n%s", plain)
+		}
 	}
 
-	// Ctrl+S 提交应被拦截并聚焦在 api_key_env，不退出向导，且报错文案不含密钥明文。
+	// 手动键入非法值时，Ctrl+S 提交仍应拦截并聚焦 api_key_env，不退出向导且报错不含密钥明文。
+	const typedBad = "sk-typed-bad"
+	typeSetupText(m, typedBad)
 	sendSetupKey(m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 	if m.submitted || m.canceled {
 		t.Fatalf("wizard should stay open on invalid secret input: submitted=%v canceled=%v", m.submitted, m.canceled)
@@ -207,12 +217,16 @@ func TestSetupFormSecretPasteRejectedInlineWithoutQuitting(t *testing.T) {
 	if m.focus != setupFieldAPIKeyEnv {
 		t.Fatalf("focus = %d, want api_key_env (%d)", m.focus, setupFieldAPIKeyEnv)
 	}
-	if m.submitErr == "" || strings.Contains(m.submitErr, pastedSecret) {
+	if m.submitErr == "" || strings.Contains(m.submitErr, typedBad) {
 		t.Fatalf("unsafe or empty submitErr: %q", m.submitErr)
 	}
 
-	// 改回合法环境变量名后 Ctrl+S 立即保存成功。
-	m.inputs[setupFieldAPIKeyEnv].SetValue("ANTHROPIC_API_KEY")
+	// 粘贴合法环境变量名必须正常明文写入并可保存。
+	m.inputs[setupFieldAPIKeyEnv].SetValue("")
+	sendSetupKey(m, tea.PasteMsg{Content: "ANTHROPIC_API_KEY"})
+	if got := m.inputs[setupFieldAPIKeyEnv].Value(); got != "ANTHROPIC_API_KEY" {
+		t.Fatalf("valid env var paste = %q, want ANTHROPIC_API_KEY", got)
+	}
 	sendSetupKey(m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 	if !m.submitted || m.result.APIKeyEnv != "ANTHROPIC_API_KEY" {
 		t.Fatalf("expected clean submit after fixing env var, submitted=%v result=%+v err=%q", m.submitted, m.result, m.submitErr)
@@ -319,5 +333,100 @@ func TestRunSetupCancelContext(t *testing.T) {
 	})
 	if ok || err != nil {
 		t.Fatalf("canceled RunSetup = ok:%v err:%v, want false, nil", ok, err)
+	}
+}
+
+func TestSetupSanitizesANSIAndOSCPayloads(t *testing.T) {
+	const osc = "\x1b]0;pwned\x07"
+	detected := config.DetectedSetup{
+		GlobalConfigPath: "/tmp/" + osc + "cfg/config.toml",
+		Providers: []config.DetectedProvider{{
+			Name:      "env-proxy" + osc,
+			Protocol:  "anthropic",
+			BaseURL:   "https://proxy.example.com/" + osc + "\nline2",
+			APIKeyEnv: "ANTHROPIC_AUTH_TOKEN" + osc,
+			Model:     "claude" + osc,
+			Source:    "env",
+			EnvSet:    true,
+		}},
+		EnvVarsSet: []string{"EXTRA_ENV" + osc},
+	}
+	m := newSetupModel(SetupOptions{
+		Lang:          i18n.LangEN,
+		Detected:      detected,
+		ConfigPath:    detected.GlobalConfigPath,
+		InitialWidth:  90,
+		InitialHeight: 24,
+		EnvCheck:      func(string) bool { return true },
+	})
+
+	step1Raw := m.View().Content
+	if strings.Contains(step1Raw, "\x1b]") || strings.Contains(step1Raw, "\x07") {
+		t.Fatalf("Step 1 leaked raw OSC/BEL control sequence: %q", step1Raw)
+	}
+
+	sendSetupKey(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	step2Raw := m.View().Content
+	if strings.Contains(step2Raw, "\x1b]") || strings.Contains(step2Raw, "\x07") {
+		t.Fatalf("Step 2 leaked raw OSC/BEL control sequence: %q", step2Raw)
+	}
+	for i, ti := range m.inputs {
+		if strings.ContainsAny(ti.Value(), "\x1b\x07\r\n") {
+			t.Fatalf("input %d retained unsanitized control chars: %q", i, ti.Value())
+		}
+	}
+}
+
+func TestSetupPickerShortTerminalScrollAndReservedAliases(t *testing.T) {
+	detected := config.DetectedSetup{
+		Providers: []config.DetectedProvider{
+			{Name: "custom-openai", Protocol: "openai-compat", BaseURL: "http://localhost:1/v1", Model: "m1", Source: "global"},
+			{Name: "glm", Protocol: "openai-compat", BaseURL: "https://open.bigmodel.cn/api/paas/v4", Model: "glm-5.4", Source: "project"},
+		},
+	}
+	for _, height := range []int{8, 10} {
+		m := newSetupModel(SetupOptions{
+			Lang:          i18n.LangEN,
+			AllowSkip:     true,
+			Detected:      detected,
+			InitialWidth:  40,
+			InitialHeight: height,
+			EnvCheck:      func(string) bool { return false },
+		})
+		for step := 0; step < len(m.options); step++ {
+			v := m.View()
+			lines := strings.Split(v.Content, "\n")
+			if len(lines) > height {
+				t.Fatalf("height=%d step=%d overflowed (%d lines):\n%s", height, step, len(lines), ansi.Strip(v.Content))
+			}
+			plain := ansi.Strip(v.Content)
+			wantPrefix := "▸ " + m.optionLabel(m.options[m.cursor])
+			if !strings.Contains(plain, wantPrefix[:min(len(wantPrefix), 20)]) {
+				t.Fatalf("height=%d step=%d selected row %q hidden in view:\n%s", height, step, wantPrefix, plain)
+			}
+			sendSetupKey(m, tea.KeyPressMsg{Code: tea.KeyDown})
+		}
+	}
+
+	// 选择自定义模板并输入保留别名 custom-openai，提交必须被拦截在 provider 字段。
+	m := newSetupModel(SetupOptions{
+		Lang:          i18n.LangEN,
+		InitialWidth:  80,
+		InitialHeight: 24,
+		EnvCheck:      func(string) bool { return false },
+	})
+	for i, opt := range m.options {
+		if opt.template == "custom-openai" {
+			m.cursor = i
+			break
+		}
+	}
+	sendSetupKey(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	typeSetupText(m, "custom-openai")
+	m.inputs[setupFieldBaseURL].SetValue("http://localhost:11434/v1")
+	m.inputs[setupFieldModel].SetValue("local-m")
+	sendSetupKey(m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if m.submitted || m.focus != setupFieldProvider || m.submitErr == "" {
+		t.Fatalf("reserved alias should be rejected on provider field: submitted=%v focus=%d err=%q", m.submitted, m.focus, m.submitErr)
 	}
 }

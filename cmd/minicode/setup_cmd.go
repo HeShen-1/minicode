@@ -232,7 +232,7 @@ func runSetupWizard(in io.Reader, out, errOut io.Writer, lang string, allowSkip 
 		fallback := *field.value
 		prompt := field.label
 		if fallback != "" {
-			prompt += " [" + fallback + "]"
+			prompt += " [" + ui.SanitizeInline(fallback) + "]"
 		}
 		for {
 			value, err := read(prompt + tr(": ", "："))
@@ -260,7 +260,7 @@ func runSetupWizard(in io.Reader, out, errOut io.Writer, lang string, allowSkip 
 			return false, nil
 		}
 		prompt := tr("Replace existing config at %q? [y/N]: ", "替换已有配置 %q？[y/N]：")
-		confirm, err := read(fmt.Sprintf(prompt, path))
+		confirm, err := read(fmt.Sprintf(prompt, ui.SanitizeInline(path)))
 		if err != nil || !strings.EqualFold(confirm, "y") {
 			return false, err
 		}
@@ -285,7 +285,7 @@ func printSetupSavedSummary(out io.Writer, path string, input config.SetupInput)
 		return en
 	}
 	fmt.Fprintf(out, tr("Saved configuration to %q (%s / %s).\n", "配置已保存到 %q（%s / %s）。\n"),
-		path, input.ProviderName, input.Model)
+		ui.SanitizeInline(path), ui.SanitizeInline(input.ProviderName), ui.SanitizeInline(input.Model))
 	keyEnv := input.APIKeyEnv
 	if keyEnv == "" {
 		preset, _ := config.FindPreset(input.ProviderName)
@@ -293,7 +293,7 @@ func printSetupSavedSummary(out io.Writer, path string, input config.SetupInput)
 	}
 	if keyEnv != "" && os.Getenv(keyEnv) == "" {
 		fmt.Fprintln(out, tr("Set your key in the shell before running minicode:", "运行 minicode 前，请在 shell 中设置密钥："))
-		fmt.Fprintf(out, "  export %s=\"...\"\n", keyEnv)
+		fmt.Fprintf(out, "  export %s=\"...\"\n", ui.SanitizeInline(keyEnv))
 	} else {
 		fmt.Fprintln(out, tr("Run: minicode", "运行：minicode"))
 	}

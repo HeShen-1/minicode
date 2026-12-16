@@ -47,6 +47,8 @@ func ValidateSetupInput(in SetupInput) error {
 	switch {
 	case !providerAlias.MatchString(in.ProviderName):
 		return &SetupInputError{"provider", "provider alias must contain only letters, digits, underscores, or hyphens"}
+	case in.ProviderName == "custom-openai" || in.ProviderName == "custom-anthropic":
+		return &SetupInputError{"provider", "provider alias cannot use reserved template names custom-openai or custom-anthropic"}
 	case in.Protocol != "anthropic" && in.Protocol != "openai-compat":
 		return &SetupInputError{"protocol", "protocol must be anthropic or openai-compat"}
 	case !validEndpoint(in.BaseURL) || strings.Contains(in.BaseURL, "#"):
@@ -64,23 +66,48 @@ func ValidateSetupInput(in SetupInput) error {
 }
 
 // WriteGlobalConfig validates and atomically updates the global setup configuration,
-// preserving existing unrelated sections and other configured providers when the file decodes cleanly.
+// preserving existing unrelated sections and other configured providers.
+// Refuses to overwrite symlinks or silently clobber unreadable/corrupt existing config files.
 func WriteGlobalConfig(path string, in SetupInput) error {
 	if err := ValidateSetupInput(in); err != nil {
 		return err
 	}
 	doc := make(map[string]any)
-	data, err := os.ReadFile(path)
-	if err == nil {
+	fi, lstatErr := os.Lstat(path)
+	switch {
+	case lstatErr == nil:
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to replace symlink global config %q", path)
+		}
+		if !fi.Mode().IsRegular() {
+			return fmt.Errorf("global config path %q must be a regular file", path)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
 		var existing map[string]any
-		if _, decErr := toml.Decode(string(data), &existing); decErr == nil && existing != nil {
+		if _, err := toml.Decode(string(data), &existing); err != nil {
+			return fmt.Errorf("parse existing global config %q: %w", path, err)
+		}
+		if existing != nil {
 			doc = existing
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+	case errors.Is(lstatErr, os.ErrNotExist):
+		// 仅在目标文件确实不存在时从空文档起步。
+	default:
+		return lstatErr
 	}
-	providers, ok := doc["provider"].(map[string]any)
-	if !ok || providers == nil {
+
+	var providers map[string]any
+	if raw, exists := doc["provider"]; exists {
+		m, ok := raw.(map[string]any)
+		if !ok {
+			return fmt.Errorf("existing global config %q has non-table provider field", path)
+		}
+		providers = m
+	}
+	if providers == nil {
 		providers = make(map[string]any)
 	}
 	entry := map[string]any{

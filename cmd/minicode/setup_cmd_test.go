@@ -198,3 +198,18 @@ func TestMaybeFirstRunSetupSkipsPipes(t *testing.T) {
 		t.Fatalf("unexpected config creation: %v", err)
 	}
 }
+
+func TestPrintSetupSavedSummarySanitizesANSIAndOSC(t *testing.T) {
+	var out bytes.Buffer
+	in := config.SetupInput{
+		ProviderName: "glm\x1b]0;title\x07",
+		Model:        "glm-5.4\x1b[31m\nfake",
+		APIKeyEnv:    "UNSET_KEY_XYZ\x1b[2J",
+		Language:     "en",
+	}
+	t.Setenv("UNSET_KEY_XYZ", "")
+	printSetupSavedSummary(&out, "/tmp/\x1b]0;evil\x07config.toml", in)
+	if strings.ContainsAny(out.String(), "\x1b\x07") {
+		t.Fatalf("saved summary leaked raw ANSI/OSC escape sequences: %q", out.String())
+	}
+}
