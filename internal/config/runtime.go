@@ -24,18 +24,19 @@ type RuntimeOverrides struct {
 }
 
 type RuntimeConfig struct {
-	Base           string
-	Trusted        bool
-	Mode           permission.Mode
-	CommandCeiling permission.Mode
-	Rules          permission.Rules
-	Agent          AgentSpec
-	Selection      Selection
-	MCP            MCPConfig
-	Language       string
-	Sources        []string
-	Warnings       []string
-	Capture        bool
+	Base            string
+	Trusted         bool
+	Mode            permission.Mode
+	CommandCeiling  permission.Mode
+	Rules           permission.Rules
+	Agent           AgentSpec
+	Selection       Selection
+	ProviderAliases []string
+	MCP             MCPConfig
+	Language        string
+	Sources         []string
+	Warnings        []string
+	Capture         bool
 }
 
 type runtimeFile struct {
@@ -128,6 +129,7 @@ func LoadRuntime(base string, cli RuntimeOverrides) (RuntimeConfig, error) {
 			out.restrictProject(&effective, project, globalProviders, meta)
 		}
 	}
+	out.ProviderAliases = slices.Sorted(maps.Keys(presets))
 	if cli.Mode != "" || cli.Model != "" || cli.MaxTurns != nil {
 		out.Sources = append(out.Sources, "CLI flags")
 	}

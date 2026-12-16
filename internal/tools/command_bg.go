@@ -132,14 +132,16 @@ func (b *BackgroundJobs) LiveTasks() []LiveTask {
 func (b *BackgroundJobs) Kill(id int) error {
 	b.mu.Lock()
 	j := b.jobs[id]
-	b.mu.Unlock()
 	if j == nil {
+		b.mu.Unlock()
 		return fmt.Errorf("后台任务 #%d 不存在", id)
 	}
-	if j.done {
+	done, proc := j.done, j.process
+	b.mu.Unlock()
+	if done || proc == nil {
 		return nil
 	}
-	return killProcessGroup(j.process)
+	return killProcessGroup(proc)
 }
 
 // KillAll 退出 REPL 时杀掉全部活任务(#48,用户选 y)。

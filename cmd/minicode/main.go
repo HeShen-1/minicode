@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
 	"github.com/HeShen-1/minicode/internal/config"
@@ -34,8 +35,12 @@ func newRoot() *cobra.Command {
 		Use:   "minicode",
 		Short: "个人 CLI code agent(单用户,GLM 中转)",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if printFlagsUsed(cmd) {
+			if cmd.Flags().Changed("print") {
 				return runPrint(cmd, args)
+			}
+			legacy, _ := cmd.Flags().GetBool("legacy-ui")
+			if !legacy && !cmd.Flags().Changed("theme") && term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()) {
+				return runNewUI(cmd)
 			}
 			modeFlag, _ := cmd.Flags().GetString("mode")
 			mode, err := permission.ParseMode(modeFlag)
@@ -58,6 +63,8 @@ func newRoot() *cobra.Command {
 	root.Flags().StringP("resume", "r", "", "恢复历史会话(id 见 minicode sessions,可用唯一前缀)")
 	root.Flags().BoolP("continue", "c", false, "续本项目最近会话(同 REPL /continue)")
 	root.Flags().String("theme", "", "交互主题: eclipse|plain|自定义名(覆盖 .minicode.toml 的 theme 键)")
+	root.Flags().String("lang", "", "Interactive UI language: en|zh (default: configured language or en)")
+	root.Flags().Bool("legacy-ui", false, "Use the legacy interactive UI (temporary compatibility flag)")
 	root.AddCommand(&cobra.Command{
 		Use:   "eval",
 		Short: "跑 25 任务评测集(改完 prompt/代码后回归)",

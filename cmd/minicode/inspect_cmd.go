@@ -38,16 +38,7 @@ func newInspectCommand() *cobra.Command {
 					return usageError("invalid session ID")
 				}
 			}
-			path, err := sessions.FindAuditSession(sessions.Dir(), config.BaseDir(), id)
-			if err != nil {
-				return err
-			}
-			f, err := os.Open(path)
-			if err != nil {
-				return err
-			}
-			defer f.Close()
-			report, err := sessions.ReadAudit(f, strings.TrimSuffix(filepath.Base(path), ".jsonl"), turn)
+			report, err := readInspection(sessions.Dir(), config.BaseDir(), id, turn)
 			if err != nil {
 				return err
 			}
@@ -68,6 +59,19 @@ func newInspectCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&latest, "latest", false, "Inspect the latest session in this project (the default)")
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return cliError{2, err} })
 	return cmd
+}
+
+func readInspection(root, base, id string, turn int) (sessions.AuditReport, error) {
+	path, err := sessions.FindAuditSession(root, base, id)
+	if err != nil {
+		return sessions.AuditReport{}, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return sessions.AuditReport{}, err
+	}
+	defer f.Close()
+	return sessions.ReadAudit(f, strings.TrimSuffix(filepath.Base(path), ".jsonl"), turn)
 }
 
 func exportInspection(path string, report sessions.AuditReport) error {

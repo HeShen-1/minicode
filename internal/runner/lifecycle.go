@@ -26,6 +26,13 @@ func (e *Engine) Reset() {
 	e.resetSessionState("", llm.Usage{})
 }
 
+// Close 等待已取消的回合退出并写完审计记录，再释放会话文件。
+func (e *Engine) Close() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.rec.Close()
+}
+
 func (e *Engine) Resume(sessionID string) (int, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -74,6 +81,7 @@ func (e *Engine) SetModel(cfg config.RuntimeConfig, model llm.LanguageModel) {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	e.cfg.Selection, e.model = cfg.Selection, model
+	e.cfg.ProviderAliases = slices.Clone(cfg.ProviderAliases)
 }
 
 func (e *Engine) Compact(ctx context.Context) (*sessions.CompactionAuditEvent, error) {
@@ -130,6 +138,7 @@ func cloneRuntime(cfg config.RuntimeConfig) config.RuntimeConfig {
 	cfg.Agent.InteractiveExtra = slices.Clone(cfg.Agent.InteractiveExtra)
 	cfg.Sources = slices.Clone(cfg.Sources)
 	cfg.Warnings = slices.Clone(cfg.Warnings)
+	cfg.ProviderAliases = slices.Clone(cfg.ProviderAliases)
 	cfg.Rules.AllowCommands = slices.Clone(cfg.Rules.AllowCommands)
 	cfg.Rules.DenyCommands = slices.Clone(cfg.Rules.DenyCommands)
 	cfg.Rules.ProtectPaths = slices.Clone(cfg.Rules.ProtectPaths)

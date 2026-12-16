@@ -22,6 +22,7 @@ type SessionInfo struct {
 	StartedAt time.Time
 	Summary   string // 原首问摘要(降级为次行)
 	Name      string // #58:rename 事件覆盖的显示名;空 = 未重命名
+	UserTurns int
 }
 
 type Info = SessionInfo
@@ -85,7 +86,13 @@ func readHead(path string) SessionInfo {
 			info.StartedAt = *ev.StartedAt
 		case ev.Type == "rename" && ev.RenameName != "":
 			info.Name = ev.RenameName // 最后一条即当前名
-		case !gotSummary && ev.Type == "message" && ev.Message != nil && ev.Message.Role == "user":
+		case ev.Type == "message" && ev.Message != nil && ev.Message.Role == "user":
+			if len(ev.Message.Blocks) > 0 && ev.Message.Blocks[0].Type != llm.BlockToolResult {
+				info.UserTurns++
+			}
+			if gotSummary {
+				continue
+			}
 			// 首条带文本的 user 消息 = 首问真值。tool_result 也住 user 角色,
 			// 但那是 BlockToolResult 不是 BlockText,天然不会误判。
 			for _, b := range ev.Message.Blocks {

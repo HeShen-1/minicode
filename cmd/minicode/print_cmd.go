@@ -37,20 +37,15 @@ func usageError(format string, args ...any) error {
 	return cliError{2, fmt.Errorf(format, args...)}
 }
 
-func printFlagsUsed(cmd *cobra.Command) bool {
-	f := cmd.Flags()
-	return f.Changed("print") || f.Changed("no-session") || f.Changed("model") || f.Changed("max-turns") || f.Changed("timeout")
-}
-
 func addPrintFlags(cmd *cobra.Command) {
 	f := cmd.Flags()
 	f.StringArrayP("print", "p", nil, "Run one prompt. Use '-' to read all of stdin.")
-	f.Bool("no-session", false, "Skip session and request capture files for --print")
-	f.String("model", "", "Model ID or configured alias for --print")
-	f.Int("max-turns", 0, "Limit model turns for --print (0: unlimited)")
+	f.Bool("no-session", false, "Skip session and request capture files")
+	f.String("model", "", "Model ID or configured provider alias")
+	f.Int("max-turns", 0, "Limit model turns per prompt (0: unlimited)")
 	f.Duration("timeout", 0, "Time limit for --print (e.g. 30s, 0: unlimited)")
 	cmd.Args = func(cmd *cobra.Command, args []string) error {
-		if len(args) == 0 || printFlagsUsed(cmd) {
+		if len(args) == 0 || cmd.Flags().Changed("print") {
 			return nil
 		}
 		return cliError{2, cobra.NoArgs(cmd, args)}
@@ -71,37 +66,16 @@ func runPrint(cmd *cobra.Command, args []string) error {
 	if f.Changed("theme") {
 		return usageError("--print conflicts with --theme")
 	}
-	resumeID, _ := f.GetString("resume")
-	continueSession, _ := f.GetBool("continue")
-	disabled, _ := f.GetBool("no-session")
-	if f.Changed("resume") && (strings.TrimSpace(resumeID) == "" || continueSession) {
-		return usageError("choose either --resume <session-id> or --continue")
-	}
-	if disabled && (resumeID != "" || continueSession) {
-		return usageError("--no-session conflicts with --resume and --continue")
+	resumeID, continueSession, disabled, err := sessionFlags(cmd)
+	if err != nil {
+		return err
 	}
 	if continueSession {
 		resumeID = "latest"
 	}
-	overrides := config.RuntimeOverrides{}
-	if f.Changed("mode") {
-		overrides.Mode, _ = f.GetString("mode")
-		if _, err := permission.ParseMode(overrides.Mode); err != nil {
-			return cliError{2, err}
-		}
-	}
-	if f.Changed("model") {
-		overrides.Model, _ = f.GetString("model")
-		if strings.TrimSpace(overrides.Model) == "" {
-			return usageError("--model requires a model ID or alias")
-		}
-	}
-	if f.Changed("max-turns") {
-		maxTurns, _ := f.GetInt("max-turns")
-		if maxTurns < 0 {
-			return usageError("--max-turns must be nonnegative")
-		}
-		overrides.MaxTurns = &maxTurns
+	overrides, err := runtimeOverrides(cmd)
+	if err != nil {
+		return err
 	}
 	timeout, _ := f.GetDuration("timeout")
 	if timeout < 0 {
@@ -126,17 +100,14 @@ func runPrint(cmd *cobra.Command, args []string) error {
 	if strings.TrimSpace(prompt) == "" {
 		return usageError("--print requires a nonempty prompt")
 	}
-	cfg, err := config.LoadRuntime(config.BaseDir(), overrides)
-	for _, warning := range cfg.Warnings {
-		fmt.Fprintln(cmd.ErrOrStderr(), warning)
-	}
+	cfg, err := loadCLIRuntime(cmd.ErrOrStderr(), config.BaseDir(), overrides)
 	if err != nil {
 		return printContextError(ctx, err)
 	}
 	if len(cfg.MCP.Servers) != 0 {
 		fmt.Fprintln(cmd.ErrOrStderr(), "MCP servers are unavailable in --print with the current cancellation interface")
 	}
-	model, err := printProvider(cfg.Selection, cfg.Agent.APIRetries)
+	model, err := runtimeModel(cfg)
 	if err != nil {
 		return printContextError(ctx, err)
 	}
@@ -177,7 +148,55 @@ func runPrint(cmd *cobra.Command, args []string) error {
 	}
 }
 
-func printProvider(sel config.Selection, retries int) (llm.LanguageModel, error) {
+func sessionFlags(cmd *cobra.Command) (resumeID string, latest, disabled bool, err error) {
+	f := cmd.Flags()
+	resumeID, _ = f.GetString("resume")
+	latest, _ = f.GetBool("continue")
+	disabled, _ = f.GetBool("no-session")
+	switch {
+	case f.Changed("resume") && (strings.TrimSpace(resumeID) == "" || latest):
+		err = usageError("choose either --resume <session-id> or --continue")
+	case disabled && (resumeID != "" || latest):
+		err = usageError("--no-session conflicts with --resume and --continue")
+	}
+	return
+}
+
+func runtimeOverrides(cmd *cobra.Command) (config.RuntimeOverrides, error) {
+	f := cmd.Flags()
+	var overrides config.RuntimeOverrides
+	if f.Changed("mode") {
+		overrides.Mode, _ = f.GetString("mode")
+		if _, err := permission.ParseMode(overrides.Mode); err != nil {
+			return overrides, cliError{2, err}
+		}
+	}
+	if f.Changed("model") {
+		overrides.Model, _ = f.GetString("model")
+		if strings.TrimSpace(overrides.Model) == "" {
+			return overrides, usageError("--model requires a model ID or alias")
+		}
+	}
+	if f.Changed("max-turns") {
+		maxTurns, _ := f.GetInt("max-turns")
+		if maxTurns < 0 {
+			return overrides, usageError("--max-turns must be nonnegative")
+		}
+		overrides.MaxTurns = &maxTurns
+	}
+	return overrides, nil
+}
+
+func loadCLIRuntime(stderr io.Writer, base string, overrides config.RuntimeOverrides) (config.RuntimeConfig, error) {
+	cfg, err := config.LoadRuntime(base, overrides)
+	for _, warning := range cfg.Warnings {
+		fmt.Fprintln(stderr, warning)
+	}
+	return cfg, err
+}
+
+func runtimeModel(cfg config.RuntimeConfig) (llm.LanguageModel, error) {
+	sel := cfg.Selection
 	if sel.Protocol == "anthropic" && sel.APIKeyEnv != "" && sel.APIKeyEnv != "ANTHROPIC_API_KEY" {
 		// 旧 provider 工厂由 SDK 读取标准变量；只在独立 CLI 构造时临时映射。
 		old, existed := os.LookupEnv("ANTHROPIC_API_KEY")
@@ -192,7 +211,7 @@ func printProvider(sel config.Selection, retries int) (llm.LanguageModel, error)
 			}
 		}()
 	}
-	return llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL, sel.APIKeyEnv, llm.WithRetries(retries))
+	return llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL, sel.APIKeyEnv, llm.WithRetries(cfg.Agent.APIRetries))
 }
 
 func readPrintPrompt(ctx context.Context, r io.Reader) (string, error) {
