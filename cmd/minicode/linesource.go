@@ -63,8 +63,9 @@ type lineSource struct {
 	searchOrig string // Ctrl-R 开始前的草稿
 	searchPos  int    // 当前匹配在历史中的下标
 
-	perm      *permWait // 挂起的权限模态(v3)
-	permAbort bool      // 本轮已取消:后续 Ask 直接拒绝,不再弹窗
+	perm      *permWait  // 挂起的权限模态(v3)
+	permAbort bool       // 本轮已取消:后续 Ask 直接拒绝,不再弹窗
+	permAskMu sync.Mutex // 串行化并发工具/子代理的权限弹窗,避免覆写单一 perm 槽位导致死锁
 
 	running bool // agent 正在跑:Esc 才具有「打断」语义(v3)
 

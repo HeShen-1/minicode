@@ -117,3 +117,102 @@ func TestRenderTableCellInline(t *testing.T) {
 		t.Fatalf("含样式单元格列未对齐: %q vs %q", lines[0], lines[2])
 	}
 }
+
+// 宽表格在受限终端宽度下按列宽自适应折行：每行显示宽度不得超过 width-1，
+// 表头分隔线占单行，且折行后的续行竖线 │ 与表头严格对齐。
+func TestRenderTableFitsTerminalWidthAndWrapsCells(t *testing.T) {
+	md := "| 方向 | 涉及文件 |\n|---|---|\n" +
+		"| 主题收尾 | `internal/theme/theme.go`、`spec_test.go`、`.claude/tui-preview.html`、`theme_test.go` |\n" +
+		"| 工程化 | `CODING_STANDARDS.md`、`.githooks/pre-commit`、`scripts/check.sh`、`Makefile`、`make check` |"
+
+	for _, w := range []int{70, 90} {
+		out := RenderWidth(md, theme.Daylight(), w)
+		lines := strings.Split(out, "\n")
+		if len(lines) <= 4 {
+			t.Fatalf("width=%d 宽单元格应自动折行成多行，实得 %d 行:\n%s", w, len(lines), ansi.Strip(out))
+		}
+		if strings.Count(out, "┼") != 1 {
+			t.Fatalf("width=%d 表头分隔线应仅 1 行，got:\n%s", w, ansi.Strip(out))
+		}
+		wantCol := -1
+		for i, line := range lines {
+			plain := ansi.Strip(line)
+			if lw := len([]rune(plain)); lw > 0 {
+				// 校验显示列宽不超过终端宽度（不触发终端自动折行）
+				if dw := displayWidth(plain); dw >= w {
+					t.Errorf("width=%d 第 %d 行显示宽 %d >= %d: %q", w, i, dw, w, plain)
+				}
+			}
+			sep := "│"
+			if i == 1 {
+				sep = "┼"
+			}
+			idx := strings.Index(plain, sep)
+			if idx < 0 {
+				t.Fatalf("width=%d 第 %d 行缺少列分隔符 %s: %q", w, i, sep, plain)
+			}
+			col := displayWidth(plain[:idx])
+			if wantCol < 0 {
+				wantCol = col
+			} else if col != wantCol {
+				t.Errorf("width=%d 第 %d 行分隔符列 %d ≠ 表头列 %d: %q", w, i, col, wantCol, plain)
+			}
+		}
+	}
+}
+
+func displayWidth(s string) int {
+	return ansi.StringWidth(s)
+}
+
+// 行内反引号按语义分类着色：文件、命令、代码符号、议题/状态各用不同颜色，
+// 避免全屏关键信息清一色发黄；plain 主题保持零颜色 SGR。
+func TestInlineCodeSemanticColors(t *testing.T) {
+	for _, th := range []theme.Theme{theme.Daylight(), theme.Eclipse()} {
+		fileOut := Render("`internal/theme/theme.go`", th)
+		cmdOut := Render("`make check`", th)
+		symOut := Render("`TestArchFileSizeRatchet`", th)
+		issueOut := Render("`#108`", th)
+		errOut := Render("`FAIL`", th)
+
+		sgrBefore := func(s, token string) string {
+			pos := strings.Index(s, token)
+			if pos < 0 {
+				return ""
+			}
+			prefix := s[:pos]
+			i := strings.LastIndex(prefix, "\x1b[")
+			if i < 0 {
+				return ""
+			}
+			return prefix[i:]
+		}
+		colors := map[string]string{
+			"file":   sgrBefore(fileOut, "internal/theme/theme.go"),
+			"cmd":    sgrBefore(cmdOut, "make check"),
+			"symbol": sgrBefore(symOut, "TestArchFileSizeRatchet"),
+			"issue":  sgrBefore(issueOut, "#108"),
+			"err":    sgrBefore(errOut, "FAIL"),
+		}
+		for k, v := range colors {
+			if v == "" {
+				t.Fatalf("%s 主题 %s 未上色", th.Name, k)
+			}
+		}
+		if colors["file"] == colors["cmd"] {
+			t.Errorf("%s 主题文件与命令颜色不应相同: %s", th.Name, colors["file"])
+		}
+		if colors["file"] == colors["symbol"] || colors["cmd"] == colors["symbol"] {
+			t.Errorf("%s 主题代码符号应与文件/命令区分: %+v", th.Name, colors)
+		}
+		if colors["issue"] == colors["file"] || colors["err"] == colors["cmd"] {
+			t.Errorf("%s 主题议题/错误应与文件/命令区分: %+v", th.Name, colors)
+		}
+	}
+
+	// plain 契约：无论何种分类，绝不输出颜色 SGR
+	plain := Render("`internal/theme/theme.go` `make check` `#108` `FAIL` `PASS`", theme.Plain())
+	if strings.Contains(plain, "\x1b[38") || strings.Contains(plain, "\x1b[3") {
+		t.Fatalf("plain 主题不得输出颜色 SGR: %q", plain)
+	}
+}

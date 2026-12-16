@@ -192,7 +192,7 @@
 
 <header class="masthead">
   <h1>minicode TUI 外观规格</h1>
-  <p class="lede">弦月夜（<code>eclipse</code>）是交互终端的默认主题。<code>plain</code> 保留管道、评测与显式选用时的既有纯文本基线。</p>
+  <p class="lede">内置双交互主题：暗色 <code>eclipse</code>（弦月夜）与浅色 <code>daylight</code>（日间浅底），均采用方案 A 极简线性输入区（<code>input_frame = "rule"</code>，无左右竖边）与左轨回合分层。<code>plain</code> 保留管道、评测与显式选用时的既有纯文本基线。</p>
 </header>
 
 <nav class="pin" aria-label="章节">
@@ -236,29 +236,29 @@ CLI 参考位于 docs/cli-reference.md。
   <h3>核心色板、工具与状态徽章令牌</h3>
   <div class="matrix">
     <table data-theme-tokens>
-      <tr><th>令牌</th><th>作用</th><th>plain</th><th>eclipse 弦月夜</th></tr>
-      <tr><td><b>fg</b></td><td>正文与图标银月</td><td>无色</td><td><code>#E2EAF4</code></td></tr>
-      <tr><td><b>dim</b></td><td>次要文字</td><td>无色</td><td><code>#8A99AE</code></td></tr>
-      <tr><td><b>faint</b></td><td>边框与标签</td><td>无色</td><td><code>#526278</code></td></tr>
-      <tr><td><b>accent</b></td><td>交互焦点与图标金日</td><td>无色</td><td><code>#FFD166</code></td></tr>
-      <tr><td><b>ok</b></td><td>成功，plain 用于 TTY 档位</td><td><code>green</code></td><td><code>#7CE0C3</code></td></tr>
-      <tr><td><b>warn</b></td><td>提示，plain 用于 TTY 档位</td><td><code>yellow</code></td><td><code>#F5A631</code></td></tr>
-      <tr><td><b>err</b></td><td>失败，plain 用于 TTY 档位</td><td><code>red</code></td><td><code>#F26B7A</code></td></tr>
-      <tr><td><b>tool_line</b></td><td>工具行模板</td><td><code>  [tool] {name}({input}) → {preview}</code></td><td><code>  {status} {name}({input}) → {preview} · {duration}</code></td></tr>
-      <tr><td><b>tool_glyph_ok</b></td><td>成功字形</td><td>不输出</td><td><code>✔</code></td></tr>
-      <tr><td><b>tool_glyph_err</b></td><td>失败字形</td><td>不输出</td><td><code>✖</code></td></tr>
-      <tr><td><b>tool_glyph_run</b></td><td>运行字形</td><td>不输出</td><td><code>◐</code></td></tr>
-      <tr><td><b>tool_duration_color</b></td><td>耗时</td><td>无色</td><td><code>#526278</code></td></tr>
-      <tr><td><b>tool_color_grep</b></td><td><code>grep</code></td><td>无色</td><td><code>#8DD8F8</code></td></tr>
-      <tr><td><b>tool_color_glob</b></td><td><code>glob</code></td><td>无色</td><td><code>#8DD8F8</code></td></tr>
-      <tr><td><b>tool_color_read_file</b></td><td><code>read_file</code></td><td>无色</td><td><code>#8DD8F8</code></td></tr>
-      <tr><td><b>tool_color_bash</b></td><td><code>bash</code></td><td>无色</td><td><code>#FFD166</code></td></tr>
-      <tr><td><b>tool_color_edit_file</b></td><td><code>edit_file</code></td><td>无色</td><td><code>#F7A96B</code></td></tr>
-      <tr><td><b>tool_color_write_file</b></td><td><code>write_file</code></td><td>无色</td><td><code>#7CE0C3</code></td></tr>
-      <tr><td><b>status_chip_mode</b></td><td>档位徽章默认色</td><td>无色</td><td><code>#FFD166</code></td></tr>
-      <tr><td><b>status_chip_model</b></td><td>模型徽章</td><td>无色</td><td><code>#8DD8F8</code></td></tr>
-      <tr><td><b>status_chip_tokens</b></td><td>token 徽章</td><td>无色</td><td><code>#7CE0C3</code></td></tr>
-      <tr><td><b>status_chip_turn</b></td><td>回合徽章</td><td>无色</td><td><code>#E2EAF4</code></td></tr>
+      <tr><th>令牌</th><th>作用</th><th>plain</th><th>eclipse 弦月夜</th><th>daylight 日间</th></tr>
+      <tr><td><b>fg</b></td><td>正文与图标弦月</td><td>无色</td><td><code>#E2EAF4</code></td><td><code>#18202C</code></td></tr>
+      <tr><td><b>dim</b></td><td>次要文字</td><td>无色</td><td><code>#8A99AE</code></td><td><code>#475569</code></td></tr>
+      <tr><td><b>faint</b></td><td>细线与标签</td><td>无色</td><td><code>#526278</code></td><td><code>#94A3B8</code></td></tr>
+      <tr><td><b>accent</b></td><td>交互焦点与图标暖日</td><td>无色</td><td><code>#FFD166</code></td><td><code>#B45309</code></td></tr>
+      <tr><td><b>ok</b></td><td>成功，plain 用于 TTY 档位</td><td><code>green</code></td><td><code>#7CE0C3</code></td><td><code>#15803D</code></td></tr>
+      <tr><td><b>warn</b></td><td>提示，plain 用于 TTY 档位</td><td><code>yellow</code></td><td><code>#F5A631</code></td><td><code>#B45309</code></td></tr>
+      <tr><td><b>err</b></td><td>失败，plain 用于 TTY 档位</td><td><code>red</code></td><td><code>#F26B7A</code></td><td><code>#B91C1C</code></td></tr>
+      <tr><td><b>tool_line</b></td><td>工具行模板</td><td><code>  [tool] {name}({input}) → {preview}</code></td><td><code>  {status} {name}({input}) → {preview} · {duration}</code></td><td><code>  {status} {name}({input}) → {preview} · {duration}</code></td></tr>
+      <tr><td><b>tool_glyph_ok</b></td><td>成功字形</td><td>不输出</td><td><code>✔</code></td><td><code>✔</code></td></tr>
+      <tr><td><b>tool_glyph_err</b></td><td>失败字形</td><td>不输出</td><td><code>✖</code></td><td><code>✖</code></td></tr>
+      <tr><td><b>tool_glyph_run</b></td><td>运行字形</td><td>不输出</td><td><code>◐</code></td><td><code>◐</code></td></tr>
+      <tr><td><b>tool_duration_color</b></td><td>耗时</td><td>无色</td><td><code>#526278</code></td><td><code>#94A3B8</code></td></tr>
+      <tr><td><b>tool_color_grep</b></td><td><code>grep</code></td><td>无色</td><td><code>#8DD8F8</code></td><td><code>#1D4ED8</code></td></tr>
+      <tr><td><b>tool_color_glob</b></td><td><code>glob</code></td><td>无色</td><td><code>#8DD8F8</code></td><td><code>#1D4ED8</code></td></tr>
+      <tr><td><b>tool_color_read_file</b></td><td><code>read_file</code></td><td>无色</td><td><code>#8DD8F8</code></td><td><code>#1D4ED8</code></td></tr>
+      <tr><td><b>tool_color_bash</b></td><td><code>bash</code></td><td>无色</td><td><code>#FFD166</code></td><td><code>#B45309</code></td></tr>
+      <tr><td><b>tool_color_edit_file</b></td><td><code>edit_file</code></td><td>无色</td><td><code>#F7A96B</code></td><td><code>#C2410C</code></td></tr>
+      <tr><td><b>tool_color_write_file</b></td><td><code>write_file</code></td><td>无色</td><td><code>#7CE0C3</code></td><td><code>#15803D</code></td></tr>
+      <tr><td><b>status_chip_mode</b></td><td>档位徽章默认色</td><td>无色</td><td><code>#FFD166</code></td><td><code>#B45309</code></td></tr>
+      <tr><td><b>status_chip_model</b></td><td>模型徽章</td><td>无色</td><td><code>#8DD8F8</code></td><td><code>#1D4ED8</code></td></tr>
+      <tr><td><b>status_chip_tokens</b></td><td>token 徽章</td><td>无色</td><td><code>#7CE0C3</code></td><td><code>#15803D</code></td></tr>
+      <tr><td><b>status_chip_turn</b></td><td>回合徽章</td><td>无色</td><td><code>#E2EAF4</code></td><td><code>#18202C</code></td></tr>
     </table>
   </div>
 </section>
@@ -360,7 +360,7 @@ CLI 参考位于 docs/cli-reference.md。
       </tr>
       <tr>
         <td><b>权限模态</b></td>
-        <td>alt-screen 底部保留区弹出确认框:↑↓ 选择、⏎ 确认、<code>y/a/N</code> 直按、<b>Esc = 拒绝</b>;默认选中「允许一次」。agent 干活时 <b>Esc = 打断本回合</b>(Ctrl-C 语义不变)。</td>
+        <td>alt-screen 底部保留区弹出确认框:←→ 选择（兼容 ↑↓）、⏎ 确认、<code>y/a/N</code> 直按、<b>Esc = 拒绝</b>;默认选中「允许一次」。agent 干活时 <b>Esc = 打断本回合</b>(Ctrl-C 语义不变)。</td>
         <td>顶边嵌标题 <code>⚠ 需要确认 · 工具名</code>;命令/路径一行、原因一行、diff 最多三行(<code>+</code> ok / <code>-</code> err / 上下文 dim);选项三枚,选中反色 + 语义色;底行键位提示。default 档键位提示改为「default 档「总是允许」仅本会话生效 · Shift+Tab 切 work 可写入配置 · Esc 拒绝」(这档 <code>a</code> 只落会话授权,不写配置)。</td>
         <td>line-mode 退回文本三段式(<code>[确认] … 原因 … [y/a/N]</code>),提示仍打印(diff 只在 alt-screen 模态展示);非 TTY 仍从 stdin 读 <code>y/a/N</code>,EOF = 拒绝(fail-safe)。子代理(<code>task</code>)的确认框按子代理的启动档位标明范围(子代理不随 Shift+Tab 换档),键位提示不带切档指路;default 档按 <code>a</code> 后写「[提示] 子代理(启动档位 default):「总是允许」只对本次子代理生效,不写入配置」。</td>
       </tr>
@@ -459,36 +459,41 @@ CLI 参考位于 docs/cli-reference.md。
   </div>
   <div class="matrix" style="margin-top:14px">
     <table data-theme-tokens>
-      <tr><th>令牌</th><th>作用</th><th>plain</th><th>eclipse 弦月夜</th></tr>
+      <tr><th>令牌</th><th>作用</th><th>plain</th><th>eclipse 弦月夜</th><th>daylight 日间</th></tr>
       <tr>
         <td><b>diff_add</b></td>
         <td>新增行(<code>+</code> 前缀 + 正文)</td>
         <td>无色,<code>+…</code></td>
         <td><code>#7CE0C3</code></td>
+        <td><code>#15803D</code></td>
       </tr>
       <tr>
         <td><b>diff_del</b></td>
         <td>删除行(<code>-</code> 前缀 + 正文)</td>
         <td>无色,<code>-…</code></td>
         <td><code>#F26B7A</code></td>
+        <td><code>#B91C1C</code></td>
       </tr>
       <tr>
         <td><b>diff_context</b></td>
         <td>上下文行(空格前缀,±3 行窗口)</td>
         <td>无色,空格前缀原样</td>
         <td><code>#8A99AE</code></td>
+        <td><code>#475569</code></td>
       </tr>
       <tr>
         <td><b>diff_hunk</b></td>
         <td>hunk 头 <code>@@ -a,b +c,d @@</code></td>
         <td>无色,原样 <code>@@ …</code></td>
         <td><code>#FFD166</code></td>
+        <td><code>#1D4ED8</code></td>
       </tr>
       <tr>
         <td><b>diff_lineno</b></td>
         <td>旧/新双行号栏(<code>12  13 │</code>)</td>
         <td>不输出行号(纯前缀行)</td>
         <td><code>#526278</code></td>
+        <td><code>#94A3B8</code></td>
       </tr>
     </table>
   </div>
@@ -512,30 +517,34 @@ CLI 参考位于 docs/cli-reference.md。
   </div>
   <div class="matrix" style="margin-top:14px">
     <table data-theme-tokens>
-      <tr><th>令牌</th><th>作用</th><th>plain</th><th>eclipse 弦月夜</th></tr>
+      <tr><th>令牌</th><th>作用</th><th>plain</th><th>eclipse 弦月夜</th><th>daylight 日间</th></tr>
       <tr>
         <td><b>syntax_keyword</b></td>
         <td>关键字(<code>func</code> <code>def</code> <code>const</code> <code>#</code> 标题等)</td>
         <td>无色,原样输出</td>
         <td><code>#FFD166</code></td>
+        <td><code>#1D4ED8</code></td>
       </tr>
       <tr>
         <td><b>syntax_string</b></td>
         <td>字符串字面量(<code>"…"</code> <code>'…'</code> <code>`…`</code>)</td>
         <td>无色,原样输出</td>
         <td><code>#7CE0C3</code></td>
+        <td><code>#15803D</code></td>
       </tr>
       <tr>
         <td><b>syntax_comment</b></td>
         <td>注释(<code>//</code> <code>#</code> <code>/*…*/</code>)</td>
         <td>无色,原样输出</td>
         <td><code>#526278</code></td>
+        <td><code>#64748B</code></td>
       </tr>
       <tr>
         <td><b>selection</b></td>
         <td>选中/焦点行底色(菜单、查看器选中行)</td>
         <td>反色 SGR(历史字节不变)</td>
         <td><code>#FFD166</code> 前景 + 反色</td>
+        <td><code>#1D4ED8</code> 前景 + 反色</td>
       </tr>
     </table>
   </div>

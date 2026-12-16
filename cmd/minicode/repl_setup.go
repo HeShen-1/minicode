@@ -158,7 +158,7 @@ func setupReplFrontendBody(themeFlag string) (*replFrontend, error) {
 	}
 	// 边框输入框(#31):真终端 + 主题带框才装配;管道/评测/测试路径
 	// box 恒为 nil,回显逐字节保持历史行为。
-	if fe.src.IsTTY() && (statusTheme.InputFrame == "round" || statusTheme.InputFrame == "double") {
+	if fe.src.IsTTY() && statusTheme.HasInputFrame() {
 		fe.bx = newInputBox(fe.scr.writer(), fe.src.Width)
 		fe.bx.vis = fe.src.Height() // 菜单/子框窗口行数预算(#33):全屏给全高
 		fe.bx.frame = fe.scr

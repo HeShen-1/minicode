@@ -19,7 +19,7 @@ type AnthropicModel struct {
 }
 
 const (
-	defaultMaxTokens      = 4096  // 单次生成上限(沿用原型值)
+	defaultMaxTokens      = 8192  // 单次生成上限(兼顾大文件写入与长 diff;可由 [agent].max_tokens 覆盖)
 	defaultThinkingBudget = 2048  // thinking 开启时的默认程度
 	maxThinkingBudget     = 32768 // 程度上限(只校验形状,与生成上限脱钩)
 )
@@ -73,9 +73,14 @@ func (m *AnthropicModel) Generate(ctx context.Context, system string, tis []Tool
 	res.Usage.CacheCreation = int(u.CacheCreationInputTokens)
 	res.Usage.Input = int(u.InputTokens) + res.Usage.CacheRead + res.Usage.CacheCreation
 	res.Usage.Output = int(u.OutputTokens)
+	res.StopReason = string(resp.StopReason)
 	var texts []string
 	for _, block := range resp.Content {
 		switch v := block.AsAny().(type) {
+		case anthropic.ThinkingBlock:
+			if v.Thinking != "" || v.Signature != "" {
+				res.Thinking = append(res.Thinking, ThinkingBlock{Text: v.Thinking, Signature: v.Signature})
+			}
 		case anthropic.TextBlock:
 			texts = append(texts, v.Text)
 		case anthropic.ToolUseBlock:
@@ -101,24 +106,73 @@ func (m *AnthropicModel) buildParams(system string, tis []ToolInfo, msgs []Messa
 	if v, ok := opts["max_tokens"].(int); ok && v > 0 {
 		maxTokens = int64(v) // 逃生舱覆盖;effort 不写此键(思考程度与生成上限无关)
 	}
+	promptCache := promptCacheEnabled(opts)
+	sysBlock := anthropic.TextBlockParam{Text: system}
+	if promptCache && system != "" {
+		sysBlock.CacheControl = anthropic.NewCacheControlEphemeralParam()
+	}
+	sdkMsgs := toSDKMessages(msgs)
+	if promptCache {
+		markLastUserCacheControl(sdkMsgs)
+	}
 	params := anthropic.MessageNewParams{
 		Model:     m.model,
 		MaxTokens: maxTokens,
-		System:    []anthropic.TextBlockParam{{Text: system}},
-		Messages:  toSDKMessages(msgs),
+		System:    []anthropic.TextBlockParam{sysBlock},
+		Messages:  sdkMsgs,
 		Thinking:  thinkingFromOpts(opts),
 	}
-	for _, ti := range tis {
-		params.Tools = append(params.Tools, anthropic.ToolUnionParam{OfTool: &anthropic.ToolParam{
+	for i, ti := range tis {
+		tp := &anthropic.ToolParam{
 			Name:        ti.Name,
 			Description: anthropic.String(ti.Description),
 			InputSchema: anthropic.ToolInputSchemaParam{
 				Properties: ti.Properties,
 				Required:   ti.Required,
 			},
-		}})
+		}
+		// 最后一个工具定义打缓存断点:覆盖静态 system + tools 前缀
+		if promptCache && i == len(tis)-1 {
+			tp.CacheControl = anthropic.NewCacheControlEphemeralParam()
+		}
+		params.Tools = append(params.Tools, anthropic.ToolUnionParam{OfTool: tp})
 	}
 	return params
+}
+
+// promptCacheEnabled 读取 opts["prompt_cache"] 开关:缺省开,显式 false 关闭
+// (兼容不支持 cache_control 的老中转)。
+func promptCacheEnabled(opts map[string]any) bool {
+	if v, ok := opts["prompt_cache"].(bool); ok {
+		return v
+	}
+	return true
+}
+
+// markLastUserCacheControl 给最后一条 user 消息的最后一个可缓存内容块打 ephemeral 断点,
+// 让多轮 agent loop 的历史前缀得以命中服务端 KV 缓存。
+func markLastUserCacheControl(msgs []anthropic.MessageParam) {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		u := msgs[i].OfUser
+		if u == nil || len(u.Content) == 0 {
+			continue
+		}
+		for j := len(u.Content) - 1; j >= 0; j-- {
+			b := &u.Content[j]
+			cc := anthropic.NewCacheControlEphemeralParam()
+			switch {
+			case b.OfText != nil:
+				b.OfText.CacheControl = cc
+				return
+			case b.OfToolResult != nil:
+				b.OfToolResult.CacheControl = cc
+				return
+			case b.OfImage != nil:
+				b.OfImage.CacheControl = cc
+				return
+			}
+		}
+	}
 }
 
 // GenerateStream 同 Generate 的参数与请求形状(含 opts 逃生舱),走 SSE:
@@ -132,7 +186,10 @@ func (m *AnthropicModel) GenerateStream(ctx context.Context, system string, tis 
 	}
 	return func(yield func(StreamEvent) bool) {
 		defer stream.Close()
-		acc := &anthropicStreamAcc{tools: map[int64]*anthropicToolAcc{}}
+		acc := &anthropicStreamAcc{
+			tools:    map[int64]*anthropicToolAcc{},
+			thinking: map[int64]*anthropicThinkingAcc{},
+		}
 		for stream.Next() {
 			for _, ev := range acc.consume(stream.Current()) {
 				if !yield(ev) {
@@ -159,10 +216,18 @@ type anthropicToolAcc struct {
 	json     strings.Builder
 }
 
+// anthropicThinkingAcc 在流内拼装一个 thinking 块(正文 + 签名),
+// content_block_stop 时定稿发射 EventThinking,供多轮工具调用原样回传。
+type anthropicThinkingAcc struct {
+	text      strings.Builder
+	signature strings.Builder
+}
+
 // anthropicStreamAcc 是 SSE → StreamEvent 的翻译状态机:consume 逐事件翻译,
 // finish 在流正常结束时补发兜底 Usage + Done。usage 口径 = input+output(#4)。
 type anthropicStreamAcc struct {
 	tools        map[int64]*anthropicToolAcc
+	thinking     map[int64]*anthropicThinkingAcc
 	usage        Usage
 	baseInput    int // message_start/delta 的 input_tokens(不含 cache),与 cache 字段合成 Usage.Input
 	usageSeen    bool
@@ -183,21 +248,41 @@ func (a *anthropicStreamAcc) consume(ev anthropic.MessageStreamEventUnion) []Str
 			a.usageSeen = true
 		}
 	case anthropic.ContentBlockStartEvent:
-		if tu, ok := v.ContentBlock.AsAny().(anthropic.ToolUseBlock); ok {
-			a.tools[v.Index] = &anthropicToolAcc{id: tu.ID, name: tu.Name}
+		switch cb := v.ContentBlock.AsAny().(type) {
+		case anthropic.ToolUseBlock:
+			a.tools[v.Index] = &anthropicToolAcc{id: cb.ID, name: cb.Name}
+		case anthropic.ThinkingBlock:
+			acc := &anthropicThinkingAcc{}
+			acc.text.WriteString(cb.Thinking)
+			acc.signature.WriteString(cb.Signature)
+			a.thinking[v.Index] = acc
 		}
 	case anthropic.ContentBlockDeltaEvent:
 		switch d := v.Delta.AsAny().(type) {
 		case anthropic.TextDelta:
 			return []StreamEvent{{Kind: EventTextDelta, Text: d.Text}}
 		case anthropic.ThinkingDelta:
+			if acc := a.thinking[v.Index]; acc != nil {
+				acc.text.WriteString(d.Thinking)
+			}
 			return []StreamEvent{{Kind: EventThinkingDelta, Text: d.Thinking}}
+		case anthropic.SignatureDelta:
+			if acc := a.thinking[v.Index]; acc != nil {
+				acc.signature.WriteString(d.Signature)
+			}
 		case anthropic.InputJSONDelta:
 			if acc := a.tools[v.Index]; acc != nil {
 				acc.json.WriteString(d.PartialJSON)
 			}
 		}
 	case anthropic.ContentBlockStopEvent:
+		if acc := a.thinking[v.Index]; acc != nil {
+			delete(a.thinking, v.Index)
+			txt, sig := acc.text.String(), acc.signature.String()
+			if txt != "" || sig != "" {
+				return []StreamEvent{{Kind: EventThinking, Thinking: ThinkingBlock{Text: txt, Signature: sig}}}
+			}
+		}
 		if acc := a.tools[v.Index]; acc != nil {
 			delete(a.tools, v.Index)
 			input := map[string]any{}
@@ -268,6 +353,11 @@ func toSDKMessages(msgs []Message) []anthropic.MessageParam {
 		var blocks []anthropic.ContentBlockParamUnion
 		for i, b := range m.Blocks {
 			switch b.Type {
+			case BlockThinking:
+				// Anthropic 多轮工具调用要求带签名的 thinking 块原样回传;无签名时省略以防协议拒收
+				if b.Signature != "" {
+					blocks = append(blocks, anthropic.NewThinkingBlock(b.Signature, b.Text))
+				}
 			case BlockText:
 				blocks = append(blocks, anthropic.NewTextBlock(b.Text))
 			case BlockImage:

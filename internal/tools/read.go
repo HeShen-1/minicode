@@ -29,9 +29,10 @@ func NewReadFile(base string, gate *permission.Gate) Tool {
 func NewReadFileTracked(base string, gate *permission.Gate, reads *ReadTracker) Tool {
 	base, _ = filepath.Abs(base)
 	tool := Tool{
-		Name:        "read_file",
-		Description: "读取工作目录内的一个文本文件。单次最多 45 行(可配 [agent].tool_output_max_lines 调大);长文件用 offset 翻页,返回带「共 N 行 + 下一步 offset」指引。路径是图片(png/jpg/jpeg/gif/webp/svg)时直接把图片送给模型看,offset/limit 不适用。",
-		Action:      permission.ActionRead,
+		Name:            "read_file",
+		Description:     "读取工作目录内的一个文本文件。单次最多 45 行(可配 [agent].tool_output_max_lines 调大);长文件用 offset 翻页,返回带「共 N 行 + 下一步 offset」指引。路径是图片(png/jpg/jpeg/gif/webp/svg)时直接把图片送给模型看,offset/limit 不适用。",
+		Action:          permission.ActionRead,
+		ConcurrencySafe: true,
 		Properties: map[string]any{
 			"path": map[string]any{
 				"type":        "string",

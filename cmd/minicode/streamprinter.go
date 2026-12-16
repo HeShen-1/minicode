@@ -41,14 +41,17 @@ type streamPrinter struct {
 
 	// #65 流式首段(仅固定布局)。mu 把 agent goroutine 的增量与定时器的重画
 	// 串行化:pend/cur 的读写、开画/重画/定稿都在锁内。
-	mu      sync.Mutex
-	trans   *transcript // nil = line-mode:段落整段落屏,不原地重画
-	fixed   func() bool // 仍在固定布局?(改窗缩到 line-mode 后停画)
-	width   func() int  // 终端宽探测
-	live    *livePara   // 正在原地重画的段落;nil = 当前没有开画的段
-	tick    *time.Timer // 节流:到点把攒下的增量画出去
-	dirty   bool        // 上次重画之后又有增量
-	painted time.Time   // 上次重画时刻
+	mu         sync.Mutex
+	trans      *transcript // nil = line-mode:段落整段落屏,不原地重画
+	fixed      func() bool // 仍在固定布局?(改窗缩到 line-mode 后停画)
+	width      func() int  // 终端宽探测
+	live       *livePara   // 正在原地重画的段落;nil = 当前没有开画的段
+	hasThink   bool        // 固定布局下是否存在待收口的「思考中…」块（blockID 可为 0）
+	thinkID    blockID     // 固定布局下的「思考中…」块 ID：正文到来或 Flush 时原地收口为耗时
+	thinkStart time.Time   // 思考起始时刻
+	tick       *time.Timer // 节流:到点把攒下的增量画出去
+	dirty      bool        // 上次重画之后又有增量
+	painted    time.Time   // 上次重画时刻
 }
 
 // livePara 一个正在流式重画的段落:first 起连续 n 个块。
@@ -87,6 +90,7 @@ func (p *streamPrinter) TextDelta(s string) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.settleThinkingLocked()
 	p.gapAfterTools() // 工具批次结束后的第一段正文另起一块(富主题)
 	p.cur.WriteString(s)
 	for {
@@ -118,6 +122,16 @@ func (p *streamPrinter) lineDone(line string) {
 	p.flushParaLocked()
 }
 
+// renderWidth 返回当前终端宽（未注入探测钩子时返回 0 = 不限宽）。
+func (p *streamPrinter) renderWidth() int {
+	if p.width != nil {
+		if w := p.width(); w > 0 {
+			return w
+		}
+	}
+	return 0
+}
+
 // flushPara 把缓冲中的整段渲染落屏(空缓冲 = no-op)。
 func (p *streamPrinter) flushParaLocked() {
 	if len(p.pend) == 0 {
@@ -125,7 +139,7 @@ func (p *streamPrinter) flushParaLocked() {
 	}
 	block := strings.Join(p.pend, "\n")
 	p.pend = nil
-	p.emitLocked(mdrender.Render(block, p.th))
+	p.emitLocked(mdrender.RenderWidth(block, p.th, p.renderWidth()))
 }
 
 // Flush 收尾:流完/中断后冲出未完的段与半行。幂等;管道路径恒 no-op。
@@ -135,12 +149,15 @@ func (p *streamPrinter) Flush() {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.settleThinkingLocked()
 	p.leaveFixedLocked()
-	p.flushParaLocked()
 	if rest := p.cur.String(); rest != "" {
+		// 末行不带尾部 \n 时（如回答以表格末行收尾），先并入当前段再整体渲染，
+		// 否则表格最后一行会被拆成孤立纯文本 `| ... |`。
 		p.cur.Reset()
-		p.emitLocked(mdrender.Render(rest, p.th))
+		p.pend = append(p.pend, rest)
 	}
+	p.flushParaLocked()
 	p.cancelTickLocked()
 }
 
@@ -151,7 +168,34 @@ func (p *streamPrinter) ThinkingDelta(string) {
 	}
 	p.inThink = true
 	p.gapAfterTools() // 工具结果后的思考行也另起一块
+	if p.tty && p.rich {
+		p.mu.Lock()
+		p.leaveFixedLocked()
+		if p.trans != nil {
+			p.thinkID = p.trans.addLine(p.th.RenderThinking(), p.width())
+			p.hasThink = true
+			p.thinkStart = time.Now()
+			p.mu.Unlock()
+			return
+		}
+		p.mu.Unlock()
+	}
 	fmt.Fprint(p.w, p.th.RenderThinking()+"\n")
+}
+
+// settleThinkingLocked 正文开始或回合结束时，把「✦ 思考中…」原地收口为耗时，避免完成态残留进行时文案。
+func (p *streamPrinter) settleThinkingLocked() {
+	if !p.hasThink || p.trans == nil {
+		return
+	}
+	d := time.Since(p.thinkStart)
+	label := fmt.Sprintf("  ✦ 思考 %.1fs", d.Seconds())
+	if d < 100*time.Millisecond {
+		label = "  ✦ 思考 <0.1s"
+	}
+	p.trans.updateBlock(p.thinkID, p.th.RenderWhisper(label), p.width())
+	p.hasThink = false
+	p.thinkID = 0
 }
 
 // ---- 流式首段(#65):以下方法调用方持 p.mu ----
@@ -189,12 +233,12 @@ func (p *streamPrinter) touchLocked() {
 		return
 	}
 	p.stopBusy()
-	rows := splitRows(mdrender.Render(p.chunkLocked(), p.th))
+	rows := splitRows(mdrender.RenderWidth(p.chunkLocked(), p.th, p.renderWidth()))
 	if p.live == nil {
 		if len(rows) == 0 { // 还没有可见内容(例如刚开了一个围栏)
 			return
 		}
-		first, n := p.trans.streamStart(rows, p.width()-1)
+		first, n := p.trans.streamStart(rows, p.width())
 		p.live = &livePara{first: first, n: n}
 		p.painted, p.dirty = time.Now(), false
 		return
@@ -223,7 +267,7 @@ func (p *streamPrinter) tickPaint() {
 func (p *streamPrinter) paintLocked() {
 	p.cancelTickLocked()
 	p.live.first, p.live.n = p.trans.streamRewrite(p.live.first, p.live.n,
-		splitRows(mdrender.Render(p.chunkLocked(), p.th)), p.width()-1)
+		splitRows(mdrender.RenderWidth(p.chunkLocked(), p.th, p.renderWidth())), p.width())
 	if p.live.n == 0 { // 段落暂时没有可见行(例如刚开了一个围栏):下次重新开段
 		p.live = nil
 	}
@@ -235,7 +279,7 @@ func (p *streamPrinter) emitLocked(text string) {
 	p.leaveFixedLocked()
 	p.cancelTickLocked()
 	if p.live != nil {
-		p.trans.streamRewrite(p.live.first, p.live.n, splitRows(text), p.width()-1)
+		p.trans.streamRewrite(p.live.first, p.live.n, splitRows(text), p.width())
 		p.live = nil
 		if text != "" {
 			return

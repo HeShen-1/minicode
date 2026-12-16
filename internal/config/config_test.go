@@ -611,17 +611,17 @@ func TestLoadUIAtAndBang(t *testing.T) {
 	}
 }
 
-// [ui].show_key_hints(#71 重新成为有效开关):缺省开,显式 false 关;非法值点名报错。
+// [ui].show_key_hints:方案 A 默认关（纯净底细线）,显式 true 开;非法值点名报错。
 func TestLoadUIShowKeyHints(t *testing.T) {
 	writeToml(t, "[ui]\n")
 	spec, err := LoadUI()
-	if err != nil || !spec.ShowKeyHints {
-		t.Fatalf("缺省应 true, got %v err=%v", spec.ShowKeyHints, err)
-	}
-	writeToml(t, "[ui]\nshow_key_hints = false\n")
-	spec, err = LoadUI()
 	if err != nil || spec.ShowKeyHints {
-		t.Fatalf("显式 false 应关闭, got %v err=%v", spec.ShowKeyHints, err)
+		t.Fatalf("缺省应 false, got %v err=%v", spec.ShowKeyHints, err)
+	}
+	writeToml(t, "[ui]\nshow_key_hints = true\n")
+	spec, err = LoadUI()
+	if err != nil || !spec.ShowKeyHints {
+		t.Fatalf("显式 true 应开启, got %v err=%v", spec.ShowKeyHints, err)
 	}
 }
 

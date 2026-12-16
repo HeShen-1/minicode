@@ -16,15 +16,40 @@ func TestTruncateSmallPassesThrough(t *testing.T) {
 }
 
 // 行数不超但字符超(如一条长 JSON 行 / 40 行宽 grep 输出):旧实现
-// lines[:50] 对 2 行切片直接 panic,把整个 agent 带崩。必须按字符截、不 panic。
+// lines[:50] 对 2 行切片直接 panic,把整个 agent 带崩。必须按字符安全截断(留头+留尾)、不 panic。
 func TestTruncateCharsOverflowFewLines(t *testing.T) {
-	in := strings.Repeat("长", 2000) + "\nx" // 2 行,6000+ 字节
+	in := strings.Repeat("长", 2000) + "\nTAIL_ERROR_LINE" // 2 行,6000+ 字节
 	got := Truncate(in)
 	if !strings.Contains(got, "已截断") || !utf8.ValidString(got) {
 		t.Fatalf("应按字符截断并保持 UTF-8 合法, got tail %q", got[len(got)-40:])
 	}
-	if strings.Contains(got, "\nx") {
-		t.Fatal("超限部分应被砍掉")
+	if !strings.Contains(got, "TAIL_ERROR_LINE") {
+		t.Fatalf("头尾截断应保留末尾关键行, got %q", got[len(got)-80:])
+	}
+	if len(got) >= len(in) {
+		t.Fatalf("截断后长度应显著小于原文: got=%d orig=%d", len(got), len(in))
+	}
+}
+
+// 行数超限时同时保留开头上下文与末尾报错堆栈,省略中间行。
+func TestTruncatePreservesHeadAndTail(t *testing.T) {
+	t.Cleanup(func() { SetLimits(config.MaxToolLines, config.MaxToolChars) })
+	SetLimits(10, 4000)
+	var sb strings.Builder
+	sb.WriteString("HEADER_LINE_0\n")
+	for i := 1; i < 99; i++ {
+		sb.WriteString("middle noise line\n")
+	}
+	sb.WriteString("FAIL: TestCriticalAssertion failed at line 99")
+	got := Truncate(sb.String())
+	if !strings.Contains(got, "HEADER_LINE_0") {
+		t.Fatalf("应保留开头行, got:\n%s", got)
+	}
+	if !strings.Contains(got, "FAIL: TestCriticalAssertion") {
+		t.Fatalf("应保留末尾报错行, got:\n%s", got)
+	}
+	if !strings.Contains(got, "省略中间") {
+		t.Fatalf("应标注省略中间行数, got:\n%s", got)
 	}
 }
 

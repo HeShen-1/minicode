@@ -74,7 +74,7 @@ func TestAltScreenDrawsCursorForEveryTheme(t *testing.T) {
 	custom.Name = "custom-no-cursor-token"
 	themes := map[string]theme.Theme{
 		"plain": theme.Plain(), "eclipse": theme.Eclipse(),
-		"custom": custom,
+		"daylight": theme.Daylight(), "custom": custom,
 	}
 	for name, th := range themes {
 		for _, buf := range []string{"", "hi"} {
@@ -135,8 +135,9 @@ func TestCursorOverlaysTypingPoint(t *testing.T) {
 		{"full line falls back", "abcdef", 6, "❯ abcdef", "f", 7},
 		{"full line, cursor inside", "abcdef", 3, "❯ abcdef", "d", 5},
 	}
+	roundEclipse := theme.Eclipse().Overlay(theme.Theme{InputFrame: "round"})
 	for _, c := range cases {
-		v, row := cursorFrame(theme.Eclipse(), 12, boxInput{buffer: c.buf, cursor: c.cur})
+		v, row := cursorFrame(roundEclipse, 12, boxInput{buffer: c.buf, cursor: c.cur})
 		text, cell, sgr := cursorRow(t, row)
 		if text != c.text {
 			t.Errorf("%s: 内容行应为 %q, got %q", c.name, c.text, text)
@@ -167,8 +168,9 @@ func TestCursorKeepsGraphemesWhole(t *testing.T) {
 		{"combining mark", "e\u0301x", 0, "e\u0301"},
 		{"flag", "🇨🇳x", 0, "🇨🇳"},
 	}
+	roundEclipse := theme.Eclipse().Overlay(theme.Theme{InputFrame: "round"})
 	for _, c := range cases {
-		v, row := cursorFrame(theme.Eclipse(), 40, boxInput{buffer: c.buf, cursor: c.cur})
+		v, row := cursorFrame(roundEclipse, 40, boxInput{buffer: c.buf, cursor: c.cur})
 		text, cell, _ := cursorRow(t, row)
 		want := "❯ " + c.buf
 		if text != want || cell != c.cell {
@@ -182,7 +184,8 @@ func TestCursorKeepsGraphemesWhole(t *testing.T) {
 // 光标留在满行上覆盖最后一个 grapheme,不再顺延到下一行行首(那里是
 // 下一个字符的位置,不是打字点)。
 func TestCursorStaysOnFullRow(t *testing.T) {
-	v, row := cursorFrame(theme.Eclipse(), 12, boxInput{buffer: "abcdef\nx", cursor: 6})
+	roundEclipse := theme.Eclipse().Overlay(theme.Theme{InputFrame: "round"})
+	v, row := cursorFrame(roundEclipse, 12, boxInput{buffer: "abcdef\nx", cursor: 6})
 	text, cell, _ := cursorRow(t, row)
 	if text != "❯ abcdef" || cell != "f" {
 		t.Fatalf("满行行尾光标应覆盖 f, got text=%q cell=%q", text, cell)
@@ -195,7 +198,7 @@ func TestCursorStaysOnFullRow(t *testing.T) {
 
 // 空缓冲:提示符 + 覆盖空格 + 占位符(覆盖格不在行尾,整体比对)。
 func TestCursorEmptyBuffer(t *testing.T) {
-	th := theme.Eclipse()
+	th := theme.Eclipse().Overlay(theme.Theme{InputFrame: "round"})
 	v, row := cursorFrame(th, 40, boxInput{})
 	text, cell, _ := cursorRow(t, row)
 	if text != "❯   "+th.Placeholder {
@@ -266,7 +269,7 @@ func TestCursorTokenGlyphNotRendered(t *testing.T) {
 // 覆盖格叠在已着色的片段(chip 标签)上:格内只留覆盖样式,格后原样式接回,
 // 标签后半截颜色不变。
 func TestCursorInsideChipLabel(t *testing.T) {
-	th := theme.Eclipse()
+	th := theme.Eclipse().Overlay(theme.Theme{InputFrame: "round"})
 	_, row := cursorFrame(th, 40, boxInput{buffer: "x[Pasted #12]y", cursor: 5})
 	text, cell, _ := cursorRow(t, row)
 	if text != "❯ x[Pasted #12]y" || cell != "t" {
@@ -284,14 +287,15 @@ func TestCursorInsideChipLabel(t *testing.T) {
 
 // 长行软换行后光标仍在,fitTail 只补齐不截断,行宽不变。
 func TestCursorOnWrappedLongLine(t *testing.T) {
-	v, row := cursorFrame(theme.Eclipse(), 12, boxInput{buffer: "abcdefgh", cursor: 8})
+	roundEclipse := theme.Eclipse().Overlay(theme.Theme{InputFrame: "round"})
+	v, row := cursorFrame(roundEclipse, 12, boxInput{buffer: "abcdefgh", cursor: 8})
 	text, cell, sgr := cursorRow(t, row)
 	if text != "  gh" || cell != " " || !hasReverse(sgr) {
 		t.Fatalf("换行后行尾应为覆盖空格, got text=%q cell=%q row=%q", text, cell, row)
 	}
 	assertRowWidth(t, v, 12)
 	// 光标在换行后的行中:覆盖该字符。
-	v, row = cursorFrame(theme.Eclipse(), 12, boxInput{buffer: "abcdefgh", cursor: 7})
+	v, row = cursorFrame(roundEclipse, 12, boxInput{buffer: "abcdefgh", cursor: 7})
 	if _, cell, _ := cursorRow(t, row); cell != "h" {
 		t.Fatalf("光标在 h 前应覆盖 h, got %q", row)
 	}

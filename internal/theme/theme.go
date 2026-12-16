@@ -57,9 +57,9 @@ type Theme struct {
 	Answer   string // 回答前缀("" = 正文直接开始)
 	ExitLine string // 退出语
 
-	// 边框输入框(#31):InputFrame 形态,none = 传统行回显。
+	// 边框输入框(#31):InputFrame 形态,none = 传统行回显;rule = 方案 A 上下细横线(无左右竖边)。
 	// Placeholder 是空缓冲时框内的暗色占位;InputLabel 嵌在顶边。
-	InputFrame  string // none | round | double
+	InputFrame  string // none | round | double | rule
 	Placeholder string
 	InputLabel  string
 
@@ -167,7 +167,7 @@ func Eclipse() Theme {
 		Prompt:            "❯ ",
 		PromptGlyph:       "❯ ",
 		Answer:            "",
-		InputFrame:        "round",
+		InputFrame:        "rule", // 方案 A:上下细横线输入区,无左右竖边,杜绝宽字符右角错位
 		Placeholder:       "想做什么?",
 		MenuKeycapColor:   "#FFD166",
 		ExitLine:          "✦ bye",
@@ -201,10 +201,66 @@ func Eclipse() Theme {
 	}
 }
 
+// Daylight 是日间浅色主题(方案 A):面向浅底终端校准的高对比色板,
+// 正文与弦月用深石板灰,暖日与提示符用焦琥珀,探索工具与高亮用钴蓝。
+func Daylight() Theme {
+	return Theme{
+		Name:  "daylight",
+		Desc:  "日间浅底 · 极简线性 · 高对比白底色板",
+		Light: true,
+		Colors: Colors{
+			Fg: "#18202C", Dim: "#475569", Faint: "#94A3B8", Accent: "#B45309",
+			Ok: "#15803D", Warn: "#B45309", Err: "#B91C1C",
+		},
+		Banner:            "card",
+		BannerGradient:    []string{"#18202C", "#334155", "#B45309"},
+		Prompt:            "❯ ",
+		PromptGlyph:       "❯ ",
+		Answer:            "",
+		InputFrame:        "rule",
+		Placeholder:       "想做什么?",
+		MenuKeycapColor:   "#B45309",
+		ExitLine:          "✦ bye",
+		ToolLine:          "  {status} {name}({input}) → {preview} · {duration}",
+		ToolGlyphOk:       "✔",
+		ToolGlyphErr:      "✖",
+		ToolGlyphRun:      "◐",
+		ToolDurationColor: "#94A3B8",
+		TurnLine:          "  ✦ turn {turn}/{max} · in {in} out {out}",
+		ToolColors: map[string]string{
+			"grep": "#1D4ED8", "glob": "#1D4ED8", "read_file": "#1D4ED8",
+			"bash": "#B45309", "edit_file": "#C2410C", "write_file": "#15803D",
+		},
+		StatusChips:      map[string]string{"mode": "#B45309", "model": "#1D4ED8", "tokens": "#15803D", "turn": "#18202C"},
+		StatusSegments:   []string{"host", "cwd", "git", "model", "ctx", "effort", "mode"},
+		StatusSep:        " · ",
+		StatusGitGlyph:   "⎇",
+		StatusModePill:   true,
+		FaintAttr:        false,
+		StatusLabelColor: "#94A3B8",
+		StatusValueColor: "#475569",
+		DiffAdd:          "#15803D",
+		DiffDel:          "#B91C1C",
+		DiffContext:      "#475569",
+		DiffHunk:         "#1D4ED8",
+		DiffLineno:       "#94A3B8",
+		SyntaxKeyword:    "#1D4ED8",
+		SyntaxString:     "#15803D",
+		SyntaxComment:    "#64748B",
+		Selection:        "#1D4ED8",
+	}
+}
+
+// HasInputFrame 报告主题是否启用带输入区布局(round / double / rule)。
+func (t Theme) HasInputFrame() bool {
+	return t.InputFrame == "round" || t.InputFrame == "double" || t.InputFrame == "rule"
+}
+
 // builtins 是内置主题注册表(名字 → 构造器;每次取拷贝,调用方可放心改)。
 var builtins = map[string]func() Theme{
-	"plain":   Plain,
-	"eclipse": Eclipse,
+	"plain":    Plain,
+	"eclipse":  Eclipse,
+	"daylight": Daylight,
 }
 
 // Builtin 按名取内置主题(值拷贝);不存在返回 ok=false。
@@ -437,9 +493,9 @@ func (t Theme) Validate() error {
 	}
 	// wordmark 渐变可选:无渐变退 Accent 实心(纸白墨色、plain 无色,#33)
 	switch t.InputFrame {
-	case "", "none", "round", "double":
+	case "", "none", "round", "double", "rule":
 	default:
-		return fmt.Errorf("theme %q: 未知 input_frame %q(合法值: none|round|double)", t.Name, t.InputFrame)
+		return fmt.Errorf("theme %q: 未知 input_frame %q(合法值: none|round|double|rule)", t.Name, t.InputFrame)
 	}
 	if err := hasPlaceholders(t.ToolLine, "{name}", "{input}", "{preview}"); err != nil {
 		return fmt.Errorf("theme %q tool_line: %w", t.Name, err)

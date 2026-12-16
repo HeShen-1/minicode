@@ -10,9 +10,10 @@ import (
 	"iter"
 )
 
-// Block 类型:历史里住着三种东西(Python _render 的发现)。
+// Block 类型:历史里住着四种内容块(文本 / 思考 / 工具调用 / 工具结果 / 图片)。
 const (
 	BlockText       = "text"        // 普通文本
+	BlockThinking   = "thinking"    // 模型思考块(含签名,多轮工具调用原样回传以保推理链)
 	BlockToolCall   = "tool_call"   // 模型发起的工具调用
 	BlockToolResult = "tool_result" // 我们执行后的回传,ID 必须对应
 	BlockImage      = "image"       // 图片附件(#64):载荷在 Image 字段;Text 放占位文案
@@ -30,13 +31,14 @@ type ImageData struct {
 }
 
 type Block struct {
-	Type    string         `json:"type"`
-	Text    string         `json:"text,omitempty"`     // text / tool_result 的内容
-	ID      string         `json:"id,omitempty"`       // tool_call 的 id;tool_result 回填同一个
-	Name    string         `json:"name,omitempty"`     // 工具名
-	Input   map[string]any `json:"input,omitempty"`    // 工具调用参数
-	IsError bool           `json:"is_error,omitempty"` // tool_result:错误标记
-	Image   *ImageData     `json:"image,omitempty"`    // Type=image 时的载荷;其余类型为 nil
+	Type      string         `json:"type"`
+	Text      string         `json:"text,omitempty"`      // text / thinking / tool_result 的内容
+	Signature string         `json:"signature,omitempty"` // thinking 块的协议签名(Anthropic 多轮回传必需)
+	ID        string         `json:"id,omitempty"`        // tool_call 的 id;tool_result 回填同一个
+	Name      string         `json:"name,omitempty"`      // 工具名
+	Input     map[string]any `json:"input,omitempty"`     // 工具调用参数
+	IsError   bool           `json:"is_error,omitempty"`  // tool_result:错误标记
+	Image     *ImageData     `json:"image,omitempty"`     // Type=image 时的载荷;其余类型为 nil
 }
 
 type Message struct {
@@ -63,12 +65,26 @@ type ToolCall struct {
 	Input map[string]any
 }
 
-// Result 是一次生成的非流式产出:文本 + 工具调用 + 消耗。
-// 流式路径(#23)把它逐事件重建:TextDelta 累成 Text、ToolCall 追加、Usage 覆盖。
-type Result struct {
+// ThinkingBlock 是一段完整的模型思考块(正文 + 签名),供多轮工具调用回传。
+type ThinkingBlock struct {
 	Text      string
-	ToolCalls []ToolCall
-	Usage     Usage
+	Signature string
+}
+
+// Result 是一次生成的非流式产出:文本 + 思考块 + 工具调用 + 消耗 + 停止原因。
+// 流式路径(#23)把它逐事件重建:TextDelta 累成 Text、Thinking/ToolCall 追加、Usage 覆盖、Done 填 StopReason。
+type Result struct {
+	Text       string
+	Thinking   []ThinkingBlock
+	ToolCalls  []ToolCall
+	Usage      Usage
+	StopReason string
+}
+
+// IsMaxTokensStop 报告本次生成是否因撞到单次输出上限而被截断
+// (Anthropic: "max_tokens"; OpenAI-compat: "length")。
+func IsMaxTokensStop(reason string) bool {
+	return reason == "max_tokens" || reason == "length"
 }
 
 // 流式事件 Kind(stream event 的判别字段,密封联合的信封):
@@ -76,6 +92,7 @@ type Result struct {
 const (
 	EventTextDelta     = "text_delta"     // Text:正文增量(打字机渲染单位)
 	EventThinkingDelta = "thinking_delta" // Text:思考增量(REPL 只渲染占位,不展开;thinking 默认关,#18)
+	EventThinking      = "thinking"       // Thinking:完整思考块(正文+签名,block stop 时定稿供多轮回传)
 	EventToolCall      = "tool_call"      // Call:完整工具调用(input 已拼装解析,形状同 Generate 的 ToolCalls[])
 	EventUsage         = "usage"          // Usage:累计用量;同一流内可出现多次,消费方以最后一次为准
 	EventDone          = "done"           // StopReason:provider 原文(end_turn / tool_use / stop / tool_calls / ...),不归一
@@ -85,12 +102,13 @@ const (
 // StreamEvent 是 GenerateStream 事件流的单一事件。Kind 判别 + 每种 Kind
 // 只填对应字段,比 interface{} 信封少一层断言,JSON 可序列化(调试/session 流可内嵌)。
 type StreamEvent struct {
-	Kind       string   // Event* 常量之一
-	Text       string   // text_delta / thinking_delta 的载荷
-	Call       ToolCall // tool_call:完整调用(id 原样回传,含中转的 call_* 风格,#4)
-	Usage      Usage    // usage:累计口径 input+output(#4)
-	StopReason string   // done:provider 原文,不归一
-	Err        error    // error:流中途失败
+	Kind       string        // Event* 常量之一
+	Text       string        // text_delta / thinking_delta 的载荷
+	Thinking   ThinkingBlock // thinking:完整思考块(含签名)
+	Call       ToolCall      // tool_call:完整调用(id 原样回传,含中转的 call_* 风格,#4)
+	Usage      Usage         // usage:累计口径 input+output(#4)
+	StopReason string        // done:provider 原文,不归一
+	Err        error         // error:流中途失败
 }
 
 // ToolInfo 是工具的"说明书"(tools.Tool 的传输形态)。

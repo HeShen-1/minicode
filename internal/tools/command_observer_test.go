@@ -132,8 +132,8 @@ func TestCommandByteObserverProtocolEquivalence(t *testing.T) {
 				if !strings.HasPrefix(got.run.text, tc.wantResult) || got.run.isErr != tc.wantErr {
 					t.Fatalf("%s: unexpected result %+v", mode, got.run)
 				}
-				if tc.name == "head-truncation" && strings.Contains(got.run.text, "tail-not-in-model") {
-					t.Fatal("fixture did not trigger head truncation")
+				if tc.name == "head-truncation" && !strings.Contains(got.run.text, "已截断") {
+					t.Fatal("fixture did not trigger truncation")
 				}
 				got.chunks, _, got.backgrounded, got.finished = h.snapshot()
 				// 两条拷贝 goroutine 的回调全局先后不属于协议。

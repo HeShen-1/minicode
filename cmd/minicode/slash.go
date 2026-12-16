@@ -542,6 +542,7 @@ type slashDeps struct {
 	sel       config.Selection // 当前 selection 的初值(裸 id 热切落它,评审 #1)
 	ctxConf   int              // [ui].context_window(模型热切后重算 ctx 用)
 	retries   int              // [agent].api_retries(模型热切后的新 provider 沿用,#63)
+	agentCfg  config.AgentSpec // [agent] 配置(/effort 热切时保留 prompt_cache / max_tokens)
 	src       *lineSource
 	scr       *screen
 	layout    *replScreen
@@ -572,7 +573,7 @@ func newSessionSlashState(d slashDeps) *slashState {
 		refresh:   d.refresh,
 		setEffort: func(level string) { // /effort 热切(#33):agent opts 即时生效
 			*d.effortPtr = level
-			d.ag.Opts = config.EffortOptsFor(level)
+			d.ag.Opts = mergeAgentOpts(config.EffortOptsFor(level), d.agentCfg)
 			d.status.Effort = level
 			d.refresh()
 		},
@@ -607,6 +608,9 @@ func newSessionSlashState(d slashDeps) *slashState {
 			d.ag.Model = nm
 			d.status.Model = curSel.Model
 			d.status.CtxWindow = contextWindowFor(d.status.Model, d.ctxConf) // 上下文随模型走,与 effort 无关
+			if tc, ok := d.ag.TurnCompactor.(*history.TurnCompactor); ok {
+				tc.SetContextWindow(d.status.CtxWindow)
+			}
 			*d.modelMeta = curSel.Model
 			d.metaPtr.Model = curSel.Model // 已开/将开会话的 meta 同步(评审 #3)
 			d.info.Model = curSel.Model    // 横幅/状态页同源(评审 minor)

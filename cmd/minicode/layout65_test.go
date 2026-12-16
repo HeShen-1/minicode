@@ -314,7 +314,7 @@ func TestMenuFinalFrameRestoresBody65(t *testing.T) {
 	b.Redraw("/", 1) // 菜单展开,盖住正文尾部
 	term.feed(buf.String())
 	buf.Reset()
-	if strings.Contains(term.line(16), "╭") == false {
+	if !strings.Contains(term.line(16), "╭") && !strings.HasPrefix(term.line(16), "────") {
 		t.Fatalf("菜单应临时覆盖正文尾部: %q", term.line(16))
 	}
 	b.Redraw("", 0) // 收起

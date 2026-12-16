@@ -19,8 +19,7 @@ func (tv *toolView) endExploration() bool {
 
 func (tv *toolView) startExplorationLocked(cur *liveTool, raw string) bool {
 	cfg := cardConfig()
-	frame := cfg.Theme.InputFrame
-	if !tv.groupExploration || (frame != "round" && frame != "double") || !explorationTool(cur.Name) {
+	if !tv.groupExploration || !cfg.Theme.HasInputFrame() || !explorationTool(cur.Name) {
 		tv.exploration = nil
 		return false
 	}

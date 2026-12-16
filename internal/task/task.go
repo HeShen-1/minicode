@@ -133,9 +133,10 @@ func NewTool(deps Deps) tools.Tool {
 		names:  make(map[string]string),
 	}
 	return tools.Tool{
-		Name:        "task",
-		Description: "派生一个子代理同步执行独立任务,阻塞到完成并回传其最终报告(不超过 500 字)。子代理从零开始,看不到主对话历史——prompt 必须自包含全部背景与要求。适合过程冗长但结论短小的杂活。",
-		Action:      permission.ActionExecute,
+		Name:            "task",
+		Description:     "派生一个子代理同步执行独立任务,阻塞到完成并回传其最终报告(不超过 500 字)。子代理从零开始,看不到主对话历史——prompt 必须自包含全部背景与要求。适合过程冗长但结论短小的杂活。",
+		Action:          permission.ActionExecute,
+		ConcurrencySafe: true, // 内置 MaxConcurrent=3 并发闸 + 独立子会话/权限门,可同轮并行派发
 		Properties: map[string]any{
 			"prompt": map[string]any{
 				"type":        "string",
@@ -250,6 +251,7 @@ func (t *tool) run(ctx context.Context, input map[string]any) (string, bool) {
 		// #61:子代理没有配置口,检测恒开——子代理失联烧 token 用户看不见,
 		// 兜底比主循环更有必要;主开关 [agent].loop_detection 只管主循环。
 		LoopDetection: true,
+		ParallelTools: true, // 子代理并发读/搜加速(只读工具并发、写工具串行)
 		// #62:子代理恒开轮边界压缩——子会话有档时 compact 事件入同一记录器,
 		// 与主会话同语义;子代理跑长任务更易撞窗口,比主循环更需要。
 		TurnCompactor: history.NewTurnCompactor(rec),

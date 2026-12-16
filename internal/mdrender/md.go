@@ -16,15 +16,14 @@ import (
 	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
-	"github.com/rivo/uniseg"
 
 	"github.com/HeShen-1/minicode/internal/theme"
 )
 
 // styles 从主题令牌组装的一次性样式组。
 type styles struct {
-	body, bold, italic, code, quote, codeBlock, link, hr, bullet, heading1 lipgloss.Style
+	body, bold, italic, quote, codeBlock, link, hr, bullet, heading1 lipgloss.Style
+	code                                                             codeStyles
 }
 
 func stylesOf(th theme.Theme) styles {
@@ -43,7 +42,7 @@ func stylesOf(th theme.Theme) styles {
 		body:      inl(st(th.Colors.Fg)),
 		bold:      inl(st(th.Colors.Fg, func(s lipgloss.Style) lipgloss.Style { return s.Bold(true) })),
 		italic:    inl(st(th.Colors.Fg, func(s lipgloss.Style) lipgloss.Style { return s.Italic(true) })),
-		code:      inl(st(th.Colors.Accent)),
+		code:      codeStylesOf(th),
 		quote:     st(th.Colors.Dim),
 		codeBlock: st(th.Colors.Dim),
 		link:      inl(st(th.Colors.Dim)),
@@ -53,9 +52,14 @@ func stylesOf(th theme.Theme) styles {
 	}
 }
 
-// Render 把一个 markdown 块(一至多行,已由调用方按段落切好)渲染成
-// 样式化多行字符串。行前不加缩进层级管理:列表/引用自带前缀。
+// Render 把一个 markdown 块渲染成样式化多行字符串(不限表宽,兼容既有调用)。
 func Render(block string, th theme.Theme) string {
+	return RenderWidth(block, th, 0)
+}
+
+// RenderWidth 带终端宽度约束的渲染入口:width > 0 时表格自动按终端宽分配列宽并
+// 在列内折行,绝不撑破终端导致分隔线断裂或列错位。
+func RenderWidth(block string, th theme.Theme, width int) string {
 	st := stylesOf(th)
 	var out []string
 	inCode := false
@@ -101,7 +105,7 @@ func Render(block string, th theme.Theme) string {
 			for j < len(lines) && isTableLine(strings.TrimSpace(lines[j])) {
 				j++
 			}
-			out = append(out, renderTable(lines[i:j], st)...)
+			out = append(out, renderTable(lines[i:j], st, width)...)
 			i = j - 1
 			continue
 		}
@@ -157,7 +161,7 @@ func inline(s string, st styles) string {
 		switch {
 		case s[i] == '`':
 			if j := strings.IndexByte(rest[1:], '`'); j >= 0 {
-				b.WriteString(st.code.Render(rest[1 : 1+j]))
+				b.WriteString(st.code.render(rest[1 : 1+j]))
 				i += 1 + j + 1
 				continue
 			}
@@ -250,100 +254,6 @@ func splitTask(s string) (taskItem, bool) {
 		return taskItem{done: true, text: strings.TrimPrefix(s[3:], " ")}, true
 	}
 	return taskItem{}, false
-}
-
-// isTableLine 表格行:以 | 开头、以 | 结尾(首尾空白已去)。
-func isTableLine(s string) bool {
-	return len(s) >= 2 && s[0] == '|' && s[len(s)-1] == '|'
-}
-
-// isTableSep 表格分隔行:|---|:---:| 之类,只含 -、:、| 与空白。
-func isTableSep(line string) bool {
-	s := strings.TrimSpace(line)
-	if !isTableLine(s) {
-		return false
-	}
-	return strings.Trim(s, "-:| ") == ""
-}
-
-// tableCells 拆一行表格的单元格:去首尾 |,按 | 切,每格去空白。
-func tableCells(line string) []string {
-	s := strings.TrimSpace(line)
-	s = strings.TrimPrefix(s, "|")
-	s = strings.TrimSuffix(s, "|")
-	parts := strings.Split(s, "|")
-	cells := make([]string, len(parts))
-	for i, p := range parts {
-		cells[i] = strings.TrimSpace(p)
-	}
-	return cells
-}
-
-// renderTable 整表对齐:算列宽(按显示宽度,CJK 占 2 列)→ 表头加粗 →
-// 分隔行画成 ─ 横线 → 数据行按列宽补空格。列间 " │ " 分隔。
-func renderTable(lines []string, st styles) []string {
-	rows := make([][]string, 0, len(lines)-1)
-	rows = append(rows, tableCells(lines[0])) // 表头
-	for _, l := range lines[2:] {             // 跳过分隔行
-		rows = append(rows, tableCells(l))
-	}
-	cols := 0
-	for _, r := range rows {
-		if len(r) > cols {
-			cols = len(r)
-		}
-	}
-	if cols == 0 {
-		return nil
-	}
-	// 先渲染每个单元格的行内标记,再按渲染后显示宽度对齐(样式序列零宽)。
-	rendered := make([][]string, len(rows))
-	for i, r := range rows {
-		rendered[i] = make([]string, cols)
-		for c := 0; c < cols; c++ {
-			txt := ""
-			if c < len(r) {
-				txt = inline(r[c], st)
-			}
-			if i == 0 {
-				txt = st.bold.Render(txt)
-			}
-			rendered[i][c] = txt
-		}
-	}
-	widths := make([]int, cols)
-	for _, r := range rendered {
-		for c, cell := range r {
-			if w := uniseg.StringWidth(ansi.Strip(cell)); w > widths[c] {
-				widths[c] = w
-			}
-		}
-	}
-	var out []string
-	for i, r := range rendered {
-		var sb strings.Builder
-		sb.WriteString("  ")
-		for c, cell := range r {
-			pad := widths[c] - uniseg.StringWidth(ansi.Strip(cell))
-			sb.WriteString(cell + strings.Repeat(" ", pad))
-			if c < cols-1 {
-				sb.WriteString(" │ ")
-			}
-		}
-		out = append(out, sb.String())
-		if i == 0 { // 表头下方横线:按列宽逐段画,视觉上与列对齐
-			var hr strings.Builder
-			hr.WriteString("  ")
-			for c := 0; c < cols; c++ {
-				hr.WriteString(st.hr.Render(strings.Repeat("─", widths[c])))
-				if c < cols-1 {
-					hr.WriteString("─┼─")
-				}
-			}
-			out = append(out, hr.String())
-		}
-	}
-	return out
 }
 
 func splitListItem(s string) (marker, rest string) {

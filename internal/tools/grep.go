@@ -27,9 +27,10 @@ const grepDefaultHeadLimit = 50
 func NewGrep(base string, gate *permission.Gate) Tool {
 	base, _ = filepath.Abs(base)
 	return Tool{
-		Name:        "grep",
-		Description: "在工作目录内递归搜索正则表达式(ripgrep 语义,尊重 .gitignore),默认返回命中的文件列表。",
-		Action:      permission.ActionRead,
+		Name:            "grep",
+		Description:     "在工作目录内递归搜索正则表达式(ripgrep 语义,尊重 .gitignore),默认返回命中的文件列表。",
+		Action:          permission.ActionRead,
+		ConcurrencySafe: true,
 		Properties: map[string]any{
 			"pattern": map[string]any{
 				"type":        "string",

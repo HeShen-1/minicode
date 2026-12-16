@@ -58,7 +58,7 @@ func TestCustomTurnLineIsTwoRows(t *testing.T) {
 
 // 内置主题必须全部通过校验(构造即正确)。
 func TestBuiltinsValidate(t *testing.T) {
-	if got := BuiltinNames(); !slices.Equal(got, []string{"eclipse", "plain"}) {
+	if got := BuiltinNames(); !slices.Equal(got, []string{"daylight", "eclipse", "plain"}) {
 		t.Fatalf("内置清单为 %v", got)
 	}
 	for _, name := range []string{"phosphor", "paperwhite", "spectrum"} {

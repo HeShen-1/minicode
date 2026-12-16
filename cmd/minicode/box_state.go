@@ -20,27 +20,6 @@ import (
 	"github.com/HeShen-1/minicode/internal/tui/statusbar"
 )
 
-// SetLayout 换固定布局快照(#35/#38):主 goroutine 改窗时整体替换,读循环
-// 在自己的锁内读,不再直接摸 alt/trans 字段。alt 指针一旦发布就不再改字段。
-func (b *inputBox) SetLayout(alt *altLayout, trans *transcript, vis int) {
-	b.mu.Lock()
-	b.alt, b.trans, b.vis = alt, trans, vis
-	if b.permOpen { // #65:问询挂着时布局变了,模态与文本三段式互换,问询不断
-		switch {
-		case alt == nil && !b.permText:
-			// 模态随 alt-screen 一起消失。按键仍由权限路由收,但得让人看见
-			// 该答什么:补出文本三段式。
-			b.permText = true
-			fmt.Fprint(b.out, permPromptText(b.permReq, b.permReason))
-		case alt != nil && b.permText:
-			// 布局回来(或 line-mode 期间长出固定布局):文本形态换成模态。
-			b.permText = false
-			b.drawPermissionLocked()
-		}
-	}
-	b.mu.Unlock()
-}
-
 // ResetBodyBottom 别处重发 DECSTBM 后同步缓存与正文账本的滚动区底边(#65 N2/N3)。
 // 只改缓存不够:控件若在重画框之前已经消失(查看器/面板退出、候选框收起),
 // drawAlt 会因 desired==cache 不再下发也不再 reflow,账本就停在收缩值,
@@ -224,17 +203,22 @@ func (b *inputBox) echoRows(text string) []string {
 	prompt := displayPrompt(b.th)
 	indent := strings.Repeat(" ", uniseg.StringWidth(prompt))
 	glyph := prompt
+	rail0, railN := "", ""
 	if b.th.Name != "plain" { // 提交回显的行首字形跟框内同色;plain 保持无 SGR
 		glyph = fgStyle(b.th.Colors.Accent).Render(prompt)
+		if b.th.InputFrame == "rule" { // 方案 A:用户回合左竖轨，一眼区分人说与机答
+			rail0 = fgStyle(b.th.Colors.Accent).Render("┃ ")
+			railN = fgStyle(b.th.Colors.Faint).Render("│ ")
+		}
 	}
 	var rows []string
 	for i, ln := range strings.Split(text, "\n") {
 		ln = styleChipLabels(ln, b.th) // #40:提交回显里的 chip 同样 faint
 		if i == 0 {
-			rows = append(rows, glyph+ln)
+			rows = append(rows, rail0+glyph+ln)
 			continue
 		}
-		rows = append(rows, indent+ln)
+		rows = append(rows, railN+indent+ln)
 	}
 	if b.th.EchoBar { // 提交回显反色条(Claude Code 同款,#33)
 		bar := lipgloss.NewStyle().Reverse(true)
@@ -404,7 +388,7 @@ func (b *inputBox) draw(buffer string, cursor int) {
 	if up < 1 {
 		up = 1
 	}
-	fmt.Fprint(b.out, redrawSeq(rows, b.height, b.prevUp, 2+view.curCol, up))
+	fmt.Fprint(b.out, redrawSeq(rows, b.height, b.prevUp, boxLeftPad(b.th)+view.curCol, up))
 	b.height = len(rows)
 	b.prevUp = up
 }
@@ -450,12 +434,13 @@ func (b *inputBox) paintScrollLocked(buffer string, cursor int) {
 		b.frame.BeginFrame()
 		defer b.frame.EndFrame()
 	}
-	usable := b.termWidth() - 1
+	w := b.termWidth()
+	usable := w - 1
 	if usable < 40 {
 		usable = 40
 	}
 	var sb strings.Builder
-	for i, r := range b.trans.view(usable) {
+	for i, r := range b.trans.view(w) { // 与 reflow/repaint 同用终端全宽，避免 1 列折行跳动
 		sb.WriteString(clearRow(b.alt.regionTop() + i))
 		sb.WriteString(r)
 	}
@@ -582,8 +567,8 @@ func (b *inputBox) drawAlt(rows []string, curRow, curCol int) {
 		sb.WriteString(at(top+i, 1))
 		sb.WriteString(r)
 	}
-	// rows[0] 是顶边;内容从 top+1 起,光标列 = 左边框 1 + 内边距 1 + 行内列。
-	sb.WriteString(at(top+1+curRow, 3+curCol))
+	// rows[0] 是顶边;内容从 top+1 起,光标列 = 1 + 左侧留白/边框 + 行内列。
+	sb.WriteString(at(top+1+curRow, 1+boxLeftPad(b.th)+curCol))
 	fmt.Fprint(b.out, sb.String())
 	b.height, b.topRow, b.drawnTop = len(rows), top, top
 }

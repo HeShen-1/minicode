@@ -41,11 +41,11 @@ func (f *scrollFixture) screen() []string {
 	return f.vt.text()
 }
 
-// boxTopRow 返回输入框上边框行（1 基）；找到内容行却没有边框时返回负值。
+// boxTopRow 返回输入框上边框/顶细线行（1 基）；找到内容行却没有边框时返回负值。
 func boxTopRow(rows []string) int {
 	for i, r := range rows {
-		if strings.HasPrefix(r, "│ ❯") || strings.HasPrefix(r, "│ ▸") {
-			if i > 0 && strings.HasPrefix(rows[i-1], "╭") {
+		if strings.HasPrefix(r, "│ ❯") || strings.HasPrefix(r, "│ ▸") || strings.HasPrefix(r, " ❯") || strings.HasPrefix(r, " ▸") {
+			if i > 0 && (strings.HasPrefix(rows[i-1], "╭") || strings.HasPrefix(rows[i-1], "────")) {
 				return i
 			}
 			return -(i + 1)

@@ -4,6 +4,8 @@
 package agent
 
 import (
+	"context"
+	"io"
 	"time"
 
 	"github.com/HeShen-1/minicode/internal/llm"
@@ -60,4 +62,23 @@ type RetrySink interface {
 type ProgressSink interface {
 	TurnStart(turn int)
 	ToolCalled(name string, input map[string]any)
+}
+
+// TurnCompactor 轮边界压缩口(#62):返回是否发生了压缩。
+// 实现见 history.TurnCompactor——摘要、事件、失败语义与对话边界同一套。
+type TurnCompactor interface {
+	CompactAtTurnStart(ctx context.Context, model llm.LanguageModel, messages *[]llm.Message, out io.Writer) bool
+}
+
+// BudgetTurnCompactor TurnCompactor 的可选扩展:传入上一轮真实的 input token 用量与
+// 强制压缩标志(用于 400 超窗紧急自救)。history.TurnCompactor 满足它;只实现基础
+// TurnCompactor 的旧实现仍照常工作。
+type BudgetTurnCompactor interface {
+	CompactAtTurnStartWithUsage(ctx context.Context, model llm.LanguageModel, messages *[]llm.Message, out io.Writer, lastInputTokens int, force bool) bool
+}
+
+// SteeringSource 轮边界用户纠偏源:agent 运行中途用户输入的轻纠偏指令在工具批次
+// 结束后非阻塞取出,拼入本轮 user 消息末尾引导下一轮,不必硬中断重来。nil = 关闭。
+type SteeringSource interface {
+	DrainSteering() []string
 }

@@ -252,7 +252,7 @@ func (p *inputParser) step() (int, *inputEvent) {
 		if ev := p.configured(runeSpec(r)); ev != nil { // #56:可打印键也可配置
 			return size, ev
 		}
-		if r == '?' && p.buf.Len() == 0 && p.rich { // #42:空缓冲 ? = 快捷键面板
+		if (r == '?' || r == '？') && p.buf.Len() == 0 && p.rich { // #42:空缓冲 ?/？ = 快捷键面板
 			return size, &inputEvent{Kind: evHelp}
 		}
 		p.buf.Insert(string(r))

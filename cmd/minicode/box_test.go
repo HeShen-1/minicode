@@ -166,8 +166,8 @@ func TestCollapseRichPromptAccentAndGap(t *testing.T) {
 
 	b.DrawPrompt(theme.Eclipse(), "")
 	b.Collapse("first")
-	if got := ansi.Strip(b.trans.lines[0]); got != "❯ first" {
-		t.Fatalf("回显应带提示词字形, got %q", got)
+	if got := ansi.Strip(b.trans.lines[0]); got != "┃ ❯ first" {
+		t.Fatalf("回显应带左轨与提示词字形, got %q", got)
 	}
 	accent := fgStyle(theme.Eclipse().Colors.Accent).Render("❯ ")
 	if !strings.Contains(buf.String(), accent) {
@@ -179,7 +179,7 @@ func TestCollapseRichPromptAccentAndGap(t *testing.T) {
 	if len(b.trans.lines) != 3 || b.trans.lines[1] != "" {
 		t.Fatalf("新提问前应恰好补一个空行, got %q", b.trans.lines)
 	}
-	if got := tui.Strip(b.trans.lines[2]); got != "❯ second" {
+	if got := tui.Strip(b.trans.lines[2]); got != "┃ ❯ second" {
 		t.Fatalf("第二次回显, got %q", got)
 	}
 }

@@ -55,14 +55,35 @@ func ctxBars(pct int) string {
 
 // ctxBarStyled 进度条的上色出口:只在 TTY 且主题配了分段色时套 SGR,
 // 非 TTY 直接返回纯文本(管道/评测逐字节稳定,AGENTS.md 非交互确定性)。
+// 非 plain 主题用长方形块 █/░，已用格按阈值着色、空余格走 Faint 灰，浅/深底均清晰。
 func ctxBarStyled(pct int, t theme.Theme, tty bool) string {
-	bar := ctxBars(pct)
 	if !tty {
-		return bar
+		return ctxBars(pct)
 	}
 	c := ctxBarColor(pct, t)
 	if c == "" {
-		return bar
+		return ctxBars(pct)
 	}
-	return lipgloss.NewStyle().Foreground(lipgloss.Color(c)).Render(bar)
+	if t.InputFrame == "rule" {
+		if pct < 0 {
+			pct = 0
+		}
+		if pct > 100 {
+			pct = 100
+		}
+		fill := (pct*ctxBarWidth + 99) / 100
+		if fill > ctxBarWidth {
+			fill = ctxBarWidth
+		}
+		used := ""
+		if fill > 0 {
+			used = lipgloss.NewStyle().Foreground(lipgloss.Color(c)).Render(strings.Repeat("█", fill))
+		}
+		rest := strings.Repeat("░", ctxBarWidth-fill)
+		if t.Colors.Faint != "" && rest != "" {
+			rest = lipgloss.NewStyle().Foreground(lipgloss.Color(t.Colors.Faint)).Render(rest)
+		}
+		return used + rest
+	}
+	return lipgloss.NewStyle().Foreground(lipgloss.Color(c)).Render(ctxBars(pct))
 }

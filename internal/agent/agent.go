@@ -9,10 +9,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"time"
 
 	"github.com/HeShen-1/minicode/internal/llm"
-	"github.com/HeShen-1/minicode/internal/textcut"
 	"github.com/HeShen-1/minicode/internal/tools"
 )
 
@@ -39,36 +37,28 @@ type RunResult struct {
 	LoopDetected bool
 	// Compacted=true 表示本问中途发生过轮边界压缩(#62);只影响提示,不影响成败。
 	Compacted bool
+	// Truncated=true 表示自动续写耗尽后模型输出仍撞 max_tokens / length 截断。
+	Truncated bool
 }
 
-// (端口类型 EventSink/StreamSink/Chrome/ToolStarter/ToolOutputSink/ProgressSink
-// 与 PlanDecision/PlanHook 拆在 sinks.go / plan.go——评审拆分:接口堆在 loop
-// 前面会把 Run 挤出评测任务的读取窗口,loop 本体文件开门见山。)
+// (端口类型拆在 sinks.go / plan.go,执行与续写拆在 toolexec.go / continuation.go——
+// 保持 (*Agent).Run 稳居第 85 行锚点之内。)
 
 type Agent struct {
-	Model    llm.LanguageModel
-	System   string
-	Tools    *tools.Registry
-	MaxTurns int            // 大于零时限制轮数(到顶的最后一轮停用工具、让模型收尾);零值不限轮
-	Out      io.Writer      // 进度输出([turn]/[tool] 行);测试接 io.Discard
-	Events   EventSink      // 会话事件流(t16);nil = 静默
-	Opts     map[string]any // Generate 逃生舱参数(#18);nil = 全默认
-	Chrome   Chrome         // 进度行渲染器(主题);nil = 历史纯文本
-	PlanHook PlanHook       // plan 档 todo 审批暂停(#47);nil = 旧行为
-	Progress ProgressSink   // 子代理过程上报(#49);nil = 只有最终报告
-	// LoopDetection 重复工具调用检测开关(#61);缺省 true 由装配方显式置入
-	// (零值 = 关,与 config 缺省相反,调用方必须从配置读)。
-	LoopDetection bool
-	// TurnCompactor 轮边界压缩(#62):每轮模型调用前按阈值检查历史,超阈值则
-	// 摘要瘦身。接口长在消费方,history.MaybeCompactTurn 满足它;nil = 不压缩
-	// (评测/测试路径行为不变)。流式紧凑提示经 a.Out,不走 sink。
-	TurnCompactor TurnCompactor
-}
-
-// TurnCompactor 轮边界压缩口(#62):返回是否发生了压缩。
-// 实现见 history.MaybeCompactTurn——摘要、事件、失败语义与对话边界同一套。
-type TurnCompactor interface {
-	CompactAtTurnStart(ctx context.Context, model llm.LanguageModel, messages *[]llm.Message, out io.Writer) bool
+	Model         llm.LanguageModel
+	System        string
+	Tools         *tools.Registry
+	MaxTurns      int            // 大于零时限制轮数(到顶的最后一轮停用工具、让模型收尾);零值不限轮
+	Out           io.Writer      // 进度输出([turn]/[tool] 行);测试接 io.Discard
+	Events        EventSink      // 会话事件流(t16);nil = 静默
+	Opts          map[string]any // Generate 逃生舱参数(#18);nil = 全默认
+	Chrome        Chrome         // 进度行渲染器(主题);nil = 历史纯文本
+	PlanHook      PlanHook       // plan 档 todo 审批暂停(#47);nil = 旧行为
+	Progress      ProgressSink   // 子代理过程上报(#49);nil = 只有最终报告
+	LoopDetection bool           // 重复工具调用检测开关(#61);缺省 true 由装配方显式置入
+	ParallelTools bool           // 读写分离并发执行只读/并发安全工具批次;缺省 true 由装配方显式置入
+	TurnCompactor TurnCompactor  // 轮边界压缩(#62);支持 BudgetTurnCompactor 扩展
+	Steering      SteeringSource // 轮边界用户中途纠偏源;nil = 关闭
 }
 
 // Run 处理一轮用户输入(非流式):就地扩展 messages(历史跨轮保留,模型唯一的记忆)。
@@ -101,6 +91,9 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 	planPaused := false
 	// #61:死循环兜底,窗口随本问生命周期;子代理走同一 loop,自然生效。
 	loop := newLoopDetector(a.LoopDetection)
+	continuations := 0
+	overflowRecoveries := 0
+	var answerParts []string
 	// 无条件循环:出口只有三个——模型不再调工具(答完)、取消/失败、收尾轮到顶。
 	// MaxTurns <= 0 = 不限轮(缺省),失控交给用户打断,与 Claude Code / OpenCode / pi 一致。
 	for turn := 1; ; turn++ {
@@ -115,11 +108,11 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 			return res
 		}
 		res.Turns = turn
-		// #62:每轮模型调用前按阈值瘦身。轮边界是安全切点(历史以 tool_result
-		// 收口),压缩后模型继续当前任务;失败由实现方兜住(保留原历史)。
+		// #62:每轮模型调用前按阈值(或真实 token 占比)瘦身。轮边界是安全切点
+		// (历史以 tool_result 收口),先尝试廉价微压缩,仍超限再走摘要。
 		// 不触发时零输出、零事件,评测字节不变。
 		if a.TurnCompactor != nil && turn > 1 {
-			if a.TurnCompactor.CompactAtTurnStart(ctx, a.Model, messages, a.Out) {
+			if a.compactTurn(ctx, messages, res.LastUsage.Input, false) {
 				res.Compacted = true
 			}
 		}
@@ -138,10 +131,21 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 		}
 		var gen llm.Result
 		var err error
-		if sink == nil {
-			gen, err = a.Model.Generate(ctx, system, turnInfos, *messages, a.Opts)
-		} else {
-			gen, err = a.streamTurn(ctx, system, turnInfos, *messages, sink)
+		for {
+			if sink == nil {
+				gen, err = a.Model.Generate(ctx, system, turnInfos, *messages, a.Opts)
+			} else {
+				gen, err = a.streamTurn(ctx, system, turnInfos, *messages, sink)
+			}
+			// 上下文超窗自动兜底:强制压缩一次旧历史后立即重试本轮,不轻易把整问作废。
+			if err != nil && overflowRecoveries < maxOverflowRecoveries && llm.IsContextOverflow(err) {
+				if a.compactTurn(ctx, messages, res.LastUsage.Input, true) {
+					overflowRecoveries++
+					res.Compacted = true
+					continue
+				}
+			}
+			break
 		}
 		if err != nil {
 			// 人按 Ctrl-C:取消本轮,历史保留,对话不废
@@ -170,8 +174,13 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 			fmt.Fprintf(a.Out, "  [turn %d] in=%d out=%d\n", turn, gen.Usage.Input, gen.Usage.Output)
 		}
 
-		// assistant 消息(text + tool_call)进历史
+		// assistant 消息(thinking + text + tool_call)进历史;thinking 排前以遵守协议顺序
 		am := llm.Message{Role: "assistant"}
+		for _, th := range gen.Thinking {
+			am.Blocks = append(am.Blocks, llm.Block{
+				Type: llm.BlockThinking, Text: th.Text, Signature: th.Signature,
+			})
+		}
 		if gen.Text != "" {
 			am.Blocks = append(am.Blocks, llm.Block{Type: llm.BlockText, Text: gen.Text})
 		}
@@ -193,12 +202,33 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 			}
 		}
 
-		if len(gen.ToolCalls) == 0 || landing { // 没有工具调用 → 模型认为答完
+		if len(gen.ToolCalls) == 0 || landing { // 没有工具调用 → 检查是否截断续写或答完
 			if a.Events != nil {
 				a.Events.TurnEnd(turn, gen.Usage)
 			}
-			res.Answer = gen.Text
-			res.Streamed = sink != nil && gen.Text != ""
+			// 输出因撞 max_tokens / length 被截断(且非收尾轮):自动发起续写,避免丢半截回答。
+			if !landing && llm.IsMaxTokensStop(gen.StopReason) {
+				if continuations < maxOutputContinuations && gen.Text != "" {
+					continuations++
+					answerParts = append(answerParts, gen.Text)
+					contMsg := llm.Message{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: continuationPrompt}}}
+					*messages = append(*messages, contMsg)
+					if a.Events != nil {
+						a.Events.Message(contMsg)
+					}
+					continue
+				}
+				res.Truncated = true
+			}
+			if len(answerParts) > 0 {
+				if gen.Text != "" {
+					answerParts = append(answerParts, gen.Text)
+				}
+				res.Answer = strings.Join(answerParts, "")
+			} else {
+				res.Answer = gen.Text
+			}
+			res.Streamed = sink != nil && res.Answer != ""
 			switch {
 			case landing:
 				res.TurnLimit = true // 收尾总结 ≠ 任务完成:交给调用方如实点名
@@ -211,69 +241,25 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 			return res
 		}
 
-		um := llm.Message{Role: "user"}
-		outputs := make([]string, 0, len(gen.ToolCalls)) // #61 签名用:与 tool_result 一一对应
-		for _, tc := range gen.ToolCalls {
-			// 计时只服务进度行展示(v2):nil Chrome 路径照样测,但渲染层不用,
-			// 历史纯文本格式逐字节不变(评测口径)。
-			if starter, ok := a.Chrome.(ToolStarter); ok {
-				starter.ToolStarted(tc.Name, tc.Input)
-			}
-			if a.Progress != nil {
-				a.Progress.ToolCalled(tc.Name, tc.Input) // #49:子代理工具摘要
-			}
-			start := time.Now()
-			decision := PlanNone
-			if a.PlanHook != nil && tc.Name == "todo" && !planPaused {
-				planPaused = true
-				var hookErr error
-				decision, hookErr = a.PlanHook.OnPlanTodo(ctx, tc)
-				if hookErr != nil {
-					decision = PlanReject // hook 失败 fail-safe:绝不悄悄放行
-				}
-			}
-			var output string
-			var isErr bool
-			var extra []llm.Block // 附属块(#64):read_file 读图时的 image 块
-			if decision == PlanReject {
-				output = "用户拒绝了计划,未执行。计划内容:\n" + planTodoText(tc.Input)
-				isErr = true
-			} else {
-				var blocks []llm.Block
-				blocks, isErr = a.Tools.RunBlocks(ctx, tc.Name, tc.Input)
-				output = blocks[0].Text
-				extra = blocks[1:]
-			}
-			duration := time.Since(start)
-			preview := output
-			if len(preview) > 60 {
-				preview = textcut.Cut(preview, 60)
-			}
-			if a.Chrome != nil {
-				if sink, ok := a.Chrome.(ToolOutputSink); ok {
-					sink.ToolOutput(tc.Name, output)
-				}
-				a.Chrome.ToolCalled(tc.Name, tc.Input, preview, isErr, duration)
-			} else {
-				fmt.Fprintf(a.Out, "  [tool] %s(%v) → %q\n", tc.Name, tc.Input, preview)
-			}
-			um.Blocks = append(um.Blocks, llm.Block{
-				Type: llm.BlockToolResult, ID: tc.ID, Text: output, IsError: isErr,
-			})
-			outputs = append(outputs, output)
-			// 附属图块紧跟其后、同一 ID:适配器据此内嵌/挪位(#64)
-			for _, eb := range extra {
-				eb.ID = tc.ID
-				um.Blocks = append(um.Blocks, eb)
+		um, outputs, allErr := a.executeTools(ctx, gen.ToolCalls, &planPaused)
+		// #61:检测死循环与连续失败;未达硬停阈值前注入一次软反思提示,不直接一刀切。
+		hardStop, softNudge := loop.observeDetailed(gen.ToolCalls, outputs, allErr)
+		if !hardStop && softNudge != "" {
+			um.Blocks = append(um.Blocks, llm.Block{Type: llm.BlockText, Text: softNudge})
+		}
+		// 轮边界用户中途纠偏:拼进同一条 user 消息末尾,遵守 user/assistant 交替契约。
+		if !hardStop && a.Steering != nil {
+			if steered := formatSteeringBlocks(a.Steering.DrainSteering()); len(steered) > 0 {
+				um.Blocks = append(um.Blocks, steered...)
 			}
 		}
-		*messages = append(*messages, um) // 所有 tool_result 同一条 user 消息
+		*messages = append(*messages, um) // 所有 tool_result(及反思/纠偏文本)同一条 user 消息
 		if a.Events != nil {
 			a.Events.Message(um)
 			a.Events.TurnEnd(turn, gen.Usage)
 		}
 		// #61:工具结果已入历史,切点安全;判定死循环则在本轮收口。
-		if loop.observe(gen.ToolCalls, outputs) {
+		if hardStop {
 			res.Answer = loopDetectedAnswer
 			res.LoopDetected = true
 			return res
@@ -298,11 +284,14 @@ func (a *Agent) streamTurn(ctx context.Context, system string, infos []llm.ToolI
 			sink.TextDelta(ev.Text)
 		case llm.EventThinkingDelta:
 			sink.ThinkingDelta(ev.Text)
+		case llm.EventThinking:
+			gen.Thinking = append(gen.Thinking, ev.Thinking)
 		case llm.EventToolCall:
 			gen.ToolCalls = append(gen.ToolCalls, ev.Call)
 		case llm.EventUsage:
 			gen.Usage = ev.Usage
 		case llm.EventDone:
+			gen.StopReason = ev.StopReason
 			sawDone = true
 		case llm.EventError:
 			return llm.Result{}, ev.Err

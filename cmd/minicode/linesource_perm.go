@@ -76,7 +76,11 @@ func (s *lineSource) AskPermission(req permission.Request, reason string) (bool,
 }
 
 // askPermission AskPermission 的通用形:a 是发起这次问询的门。
+// permAskMu 将并发子代理的问询串行排队(同一时刻只开一个模态);CancelPermission
+// 不拿此锁,因此 Esc/Ctrl-C 打断当前模态后排队者复核 permAbort 即立刻退出,永不死锁。
 func (s *lineSource) askPermission(a permAsker, req permission.Request, reason string) (bool, bool) {
+	s.permAskMu.Lock()
+	defer s.permAskMu.Unlock()
 	s.mu.Lock()
 	if s.permAbort { // 本轮已打断:不再弹第二次
 		s.mu.Unlock()

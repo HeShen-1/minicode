@@ -71,3 +71,49 @@ func bottomBorder(cs frameCharset, inner int, hints []string, extra string) stri
 	fill := total - uniseg.StringWidth(text) - 2 - uniseg.StringWidth(extra)
 	return cs.botL + strings.Repeat(cs.h, fill) + " " + text + " " + extra + cs.botR
 }
+
+// topRule 方案 A 顶细横线（无左右边角）：纯细线，可选嵌入标签与上滚标记。
+func topRule(width int, label, extra string) string {
+	if width < 2 {
+		width = 2
+	}
+	extraW := uniseg.StringWidth(extra)
+	if label == "" {
+		return strings.Repeat("─", max(0, width-extraW)) + extra
+	}
+	tag := " " + label + " "
+	tagW := uniseg.StringWidth(tag)
+	fill := width - 2 - tagW - extraW
+	if fill < 0 {
+		return strings.Repeat("─", max(0, width-extraW)) + extra
+	}
+	return "─" + tag + strings.Repeat("─", fill) + extra
+}
+
+// bottomRule 方案 A 底细横线（无左右边角）：右对齐极简提示，杜绝宽字符右角错位。
+func bottomRule(width int, hints []string, extra string) string {
+	if width < 2 {
+		width = 2
+	}
+	extraW := uniseg.StringWidth(extra)
+	plain := strings.Repeat("─", max(0, width-extraW)) + extra
+	if len(hints) == 0 {
+		return plain
+	}
+	hints = tui.FitHints(hints, width-extraW-3)
+	if len(hints) == 0 {
+		return plain
+	}
+	text := strings.Join(hints, "  ")
+	fill := width - uniseg.StringWidth(text) - 1 - extraW
+	if extraW > 0 {
+		fill--
+	}
+	if fill < 1 {
+		return plain
+	}
+	if extraW > 0 {
+		return strings.Repeat("─", fill) + " " + text + " " + extra
+	}
+	return strings.Repeat("─", fill) + " " + text
+}

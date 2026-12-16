@@ -58,14 +58,26 @@ type boxView struct {
 	totalContent int // 布局后的内容行总数
 }
 
+// boxLeftPad 输入内容区左侧占用的列数：rule 无左竖边仅 1 格内边距，round/double 为「│ 」占 2 列。
+func boxLeftPad(th theme.Theme) int {
+	if th.InputFrame == "rule" {
+		return 1
+	}
+	return 2
+}
+
 // renderBox 画输入框的全部行:[顶边, 内容行…, 菜单/搜索/子框/数轴…, 底边]。
-// width 是终端总宽;内容区 = width-4(左右边框+内边距各一)。
+// width 是终端总宽;round/double 内容区 = width-4, rule(方案 A 无左右竖边) = width-2。
 func renderBox(th theme.Theme, width int, in boxInput) boxView {
+	isRule := th.InputFrame == "rule"
 	cs := roundFrame
 	if th.InputFrame == "double" {
 		cs = doubleFrame
 	}
 	inner := width - 4
+	if isRule {
+		inner = width - 2
+	}
 	if inner < 8 {
 		inner = 8
 	}
@@ -82,6 +94,12 @@ func renderBox(th theme.Theme, width int, in boxInput) boxView {
 	if th.Colors.Accent != "" {
 		accent = accent.Foreground(lipgloss.Color(th.Colors.Accent))
 	}
+	wrapRow := func(s string) string {
+		if isRule {
+			return " " + clipTail(s, inner)
+		}
+		return border.Render(cs.v) + " " + fitTail(s, inner) + " " + border.Render(cs.v)
+	}
 
 	lay := layoutEdit(th, inner, in.buffer, in.cursor)
 	start, end := 0, len(lay.rows)
@@ -97,22 +115,27 @@ func renderBox(th theme.Theme, width int, in boxInput) boxView {
 	}
 
 	// 顶边(可嵌标签 + 上滚提示)
-	top := cs.h
-	topLen := 1
-	if th.InputLabel != "" {
-		label := " " + th.InputLabel + " "
-		top = cs.h + label + cs.h
-		topLen = 1 + uniseg.StringWidth(label) + 1
-	}
 	topExtra := ""
 	if start > 0 {
 		topExtra = "…"
 	}
-	fill := inner + 2 - topLen - len([]rune(topExtra))
-	if fill < 0 {
-		fill = 0
+	var topRow string
+	if isRule {
+		topRow = border.Render(topRule(inner+2, th.InputLabel, topExtra))
+	} else {
+		top := cs.h
+		topLen := 1
+		if th.InputLabel != "" {
+			label := " " + th.InputLabel + " "
+			top = cs.h + label + cs.h
+			topLen = 1 + uniseg.StringWidth(label) + 1
+		}
+		fill := inner + 2 - topLen - len([]rune(topExtra))
+		if fill < 0 {
+			fill = 0
+		}
+		topRow = border.Render(cs.topL + top + strings.Repeat(cs.h, fill) + topExtra + cs.topR)
 	}
-	topRow := border.Render(cs.topL + top + strings.Repeat(cs.h, fill) + topExtra + cs.topR)
 
 	rows := make([]string, 0, len(lay.rows)+8)
 	rows = append(rows, topRow)
@@ -163,7 +186,7 @@ func renderBox(th theme.Theme, width int, in boxInput) boxView {
 		if in.drawCursor && in.buffer != "" && i-start == cursorRow && !in.picker.open && !in.gauge.open {
 			content, cursorCol = overlayCursor(content, cursorCol, cursorSt, inner)
 		}
-		rows = append(rows, border.Render(cs.v)+" "+fitTail(content, inner)+" "+border.Render(cs.v))
+		rows = append(rows, wrapRow(content))
 		contentRows++
 	}
 
@@ -192,7 +215,7 @@ func renderBox(th theme.Theme, width int, in boxInput) boxView {
 		} else {
 			row = faint.Render(c.Name) + " " + dim(th).Render(c.Short)
 		}
-		rows = append(rows, border.Render(cs.v)+" "+fitTail(row, inner)+" "+border.Render(cs.v))
+		rows = append(rows, wrapRow(row))
 	}
 
 	// @ 文件补全菜单(#44A):与 slash 菜单同款滚动窗口,选中行反色 + ⏎。
@@ -214,7 +237,7 @@ func renderBox(th theme.Theme, width int, in boxInput) boxView {
 			} else {
 				row = dim(th).Render(text)
 			}
-			rows = append(rows, border.Render(cs.v)+" "+fitTail(row, inner)+" "+border.Render(cs.v))
+			rows = append(rows, wrapRow(row))
 		}
 	}
 
@@ -229,7 +252,7 @@ func renderBox(th theme.Theme, width int, in boxInput) boxView {
 		default:
 			row = accent.Render("⌕ "+in.search.query) + dim(th).Render("  (无匹配)  ·  Esc 取消")
 		}
-		rows = append(rows, border.Render(cs.v)+" "+fitTail(row, inner)+" "+border.Render(cs.v))
+		rows = append(rows, wrapRow(row))
 	}
 
 	// effort 横版数轴(#33 反馈:居中+视觉增强,键位提示行删掉):
@@ -260,9 +283,9 @@ func renderBox(th theme.Theme, width int, in boxInput) boxView {
 			sep = "─"
 		}
 		row := centeredJoin(segs, sep, inner)
-		rows = append(rows, border.Render(cs.v)+" "+fitTail(row, inner)+" "+border.Render(cs.v))
+		rows = append(rows, wrapRow(row))
 		if label := effortDepthLabel(in.gauge.items[in.gauge.sel]); label != "" {
-			rows = append(rows, border.Render(cs.v)+" "+fitTail(centerRow(dim(th).Render(label), inner), inner)+" "+border.Render(cs.v))
+			rows = append(rows, wrapRow(centerRow(dim(th).Render(label), inner)))
 		}
 	}
 
@@ -274,13 +297,13 @@ func renderBox(th theme.Theme, width int, in boxInput) boxView {
 			if i == in.picker.sel {
 				row = reverseStyle(th).Render(in.picker.items[i])
 			}
-			rows = append(rows, border.Render(cs.v)+" "+fitTail(row, inner)+" "+border.Render(cs.v))
+			rows = append(rows, wrapRow(row))
 		}
 	}
 
 	// #52:选中项预览(最多 3 行):/resume 的首问/近问/轮数时间模型。
 	for _, l := range in.picker.preview {
-		rows = append(rows, border.Render(cs.v)+" "+dim(th).Render(fitTail(l, inner))+" "+border.Render(cs.v))
+		rows = append(rows, wrapRow(dim(th).Render(fitTail(l, inner))))
 	}
 
 	// 框下独立键位行已移除(用户 2026-11-23);#71 翻案:固定几条提示嵌进
@@ -289,7 +312,11 @@ func renderBox(th theme.Theme, width int, in boxInput) boxView {
 	if end < len(lay.rows) {
 		botExtra = "…"
 	}
-	rows = append(rows, border.Render(bottomBorder(cs, inner, in.hints, botExtra)))
+	if isRule {
+		rows = append(rows, border.Render(bottomRule(inner+2, in.hints, botExtra)))
+	} else {
+		rows = append(rows, border.Render(bottomBorder(cs, inner, in.hints, botExtra)))
+	}
 
 	// 光标行/列回报给调用方定位(隐藏的)终端光标:与自画光标同一位置,
 	// 这样 alt 退出瞬间(?25h)终端光标正好落在覆盖格光标处,不跳。
@@ -396,9 +423,17 @@ func renderBoxRows(th theme.Theme, width int, buffer string, menu menuState, men
 	}).rows
 }
 
-// cursorCol 内容行上打字点的列号(0 基,含左边框与内边距),兼容旧测试:
-// 等价于「光标在缓冲末尾」时的布局列。空缓冲落在行首(col 2)。
+// clipTail 同 fitTail 但不右侧补空格：供 rule 无右竖边形态使用，不输出无意义尾随空格。
+func clipTail(s string, inner int) string {
+	if uniseg.StringWidth(tui.Strip(s)) <= inner {
+		return s
+	}
+	return strings.TrimRight(fitTail(s, inner), " ")
+}
+
+// cursorCol 内容行上打字点的列号(0 基,含左侧留白/边框),兼容旧测试:
+// 等价于「光标在缓冲末尾」时的布局列。
 func cursorCol(th theme.Theme, buffer string, inner int) int {
 	lay := layoutEdit(th, inner, buffer, len([]rune(buffer)))
-	return 2 + lay.curCol
+	return boxLeftPad(th) + lay.curCol
 }

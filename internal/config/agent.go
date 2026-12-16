@@ -22,6 +22,10 @@ type agentSpec struct {
 	BackgroundNotify    *bool    `toml:"background_notify"`          // 后台任务完成即注入回合唤醒 agent;缺省 true
 	LoopDetection       *bool    `toml:"loop_detection"`             // #61:重复工具调用检测开关;缺省 true
 	TurnCompaction      *bool    `toml:"turn_compaction"`            // #62:轮边界压缩开关;缺省 true
+	ParallelTools       *bool    `toml:"parallel_tools"`             // 读写分离并发执行只读工具批次;缺省 true
+	PromptCache         *bool    `toml:"prompt_cache"`               // Anthropic 协议 prompt caching 断点;缺省 true
+	MaxTokens           *int     `toml:"max_tokens"`                 // 单次生成输出上限;缺省 0 = 协议默认(8192),非零下限 256
+	SteerQueue          *bool    `toml:"steer_queue"`                // 忙时入队文本在轮边界直接纠偏当前运行中的 agent;缺省 false
 }
 
 const (
@@ -37,6 +41,8 @@ const (
 	// DefaultAPIRetries 模型调用瞬时错误的默认重试次数(#63):与 Claude Code /
 	// OpenCode 的默认对齐;和 llm.DefaultRetries 同值(llm 的测试钉住)。
 	DefaultAPIRetries = 10
+	// MinAgentMaxTokens 显式配置 [agent].max_tokens 时的下限(太小连单次工具调用 JSON 都吐不完)。
+	MinAgentMaxTokens = 256
 )
 
 // LoadAgent 解析 [agent] 段(#48):无 toml/无段 → 默认超时;非法值点名报错,
@@ -119,10 +125,31 @@ func LoadAgent() (AgentSpec, error) {
 	if fc.Agent.TurnCompaction != nil {
 		turnCompaction = *fc.Agent.TurnCompaction
 	}
+	parallelTools := true
+	if fc.Agent.ParallelTools != nil {
+		parallelTools = *fc.Agent.ParallelTools
+	}
+	promptCache := true
+	if fc.Agent.PromptCache != nil {
+		promptCache = *fc.Agent.PromptCache
+	}
+	maxTokens := 0
+	if fc.Agent.MaxTokens != nil {
+		v := *fc.Agent.MaxTokens
+		if v < 0 || (v > 0 && v < MinAgentMaxTokens) {
+			return AgentSpec{}, fmt.Errorf("agent.max_tokens 只能是 0 或 >= %d( got %d)", MinAgentMaxTokens, v)
+		}
+		maxTokens = v
+	}
+	steerQueue := false
+	if fc.Agent.SteerQueue != nil {
+		steerQueue = *fc.Agent.SteerQueue
+	}
 	return AgentSpec{CommandTimeoutMS: timeout, TodoTool: todoTool, InteractiveExtra: extra,
 		InstructionsBudget: budget, ProjectInstructions: projectInstructions, CustomCommands: customCommands,
 		MaxTurns: maxTurns, APIRetries: apiRetries, BackgroundNotify: backgroundNotify, LoopDetection: loopDetection,
-		TurnCompaction:     turnCompaction,
+		TurnCompaction: turnCompaction, ParallelTools: parallelTools, PromptCache: promptCache,
+		MaxTokens: maxTokens, SteerQueue: steerQueue,
 		ToolOutputMaxLines: outLines, ToolOutputMaxChars: outChars}, nil
 }
 
@@ -141,4 +168,8 @@ type AgentSpec struct {
 	BackgroundNotify    bool // 后台任务完成即注入一条回合唤醒 agent
 	LoopDetection       bool // 重复工具调用检测(#61):窗口内同签名重复达阈值即停止
 	TurnCompaction      bool // 轮边界压缩(#62):loop 每轮开头按阈值瘦身历史
+	ParallelTools       bool // 读写分离并发执行只读/并发安全工具批次
+	PromptCache         bool // Anthropic 协议 prompt caching 断点开关
+	MaxTokens           int  // 单次生成输出上限;0 = 协议默认
+	SteerQueue          bool // 忙时入队文本在轮边界直接纠偏当前运行中的 agent
 }

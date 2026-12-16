@@ -185,13 +185,15 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		Model:         model,
 		System:        config.SystemPromptFor(config.Profile(), mode),
 		Tools:         reg,
-		MaxTurns:      agentCfg.MaxTurns,                              // [agent].max_turns:缺省 0 = 不限轮;正数 = 到顶后收尾轮总结
-		LoopDetection: agentCfg.LoopDetection,                         // #61:重复工具调用检测,缺省开
-		Out:           progressOut{chrome: chrome, get: rs.out},       // 状态/中断文案进 transcript 块(#38);进度前先冲出正文(#65)
-		Events:        rec,                                            // agent loop 的 turn/message 事件走同一记录器
-		TurnCompactor: turnCompactorFor(agentCfg.TurnCompaction, rec), // #62:轮边界压缩;false 时为 nil
-		Opts:          config.GenerateOpts(),                          // #18 + #33:[effort] 键/env 兜底;nil = thinking 关
-		Chrome:        chrome,                                         // 进度行按主题着色(热切即时生效)
+		MaxTurns:      agentCfg.MaxTurns,                                                                                // [agent].max_turns:缺省 0 = 不限轮;正数 = 到顶后收尾轮总结
+		LoopDetection: agentCfg.LoopDetection,                                                                           // #61:重复工具调用检测,缺省开
+		ParallelTools: agentCfg.ParallelTools,                                                                           // 读写分离并发执行只读工具批次,缺省开
+		Out:           progressOut{chrome: chrome, get: rs.out},                                                         // 状态/中断文案进 transcript 块(#38);进度前先冲出正文(#65)
+		Events:        rec,                                                                                              // agent loop 的 turn/message 事件走同一记录器
+		TurnCompactor: turnCompactorFor(agentCfg.TurnCompaction, rec, contextWindowFor(sel.Model, uiCfg.ContextWindow)), // #62:轮边界压缩(含真实 token 占比 + 微压缩 + 超窗兜底)
+		Steering:      steeringSourceFor(agentCfg.SteerQueue, src),                                                      // 轮边界中途纠偏(缺省关)
+		Opts:          mergeAgentOpts(config.GenerateOpts(), agentCfg),                                                  // #18 + #33 + prompt_cache/max_tokens
+		Chrome:        chrome,                                                                                           // 进度行按主题着色(热切即时生效)
 	}
 	agRef = ag // task 子代理懒取当前主模型(#33 评审 #2)
 	// 启动横幅 = 主题的第一屏(plain 的 "line" 形态:管道与历史 printf 逐字节
@@ -258,6 +260,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			bx.SetStatusSnapshot(status, w) // effort 动效 ticker 换帧复算用(#33)
 		}
 	}
+	rs.onResize = refreshBoxStatus // 改窗（含缩至 line-mode 与查看器返回）前同步刷新状态栏宽，防旧宽折行
 	// 上下文窗口 = 显式配置优先,否则取模型支持的最大值(GLM = 1M)。
 	// 与 effort 无关:选思考程度既不改生成上限也不改上下文窗口。
 	// (uiCfg 在装配期已解出,这里只取值。)
@@ -336,6 +339,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 		sel:       sel,
 		ctxConf:   ctxConfigured,
 		retries:   agentCfg.APIRetries,
+		agentCfg:  agentCfg,
 		src:       src,
 		scr:       scr,
 		layout:    rs,
@@ -525,6 +529,12 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			exitWithTasks()
 			return nil
 		}
+		if !injected && src.IsTTY() && (q == "?" || q == "？") {
+			// 交互终端里单独提交 ? / 全角 ？ 视作打开键位面板，避免误发给模型白耗 token。
+			runKeyPanel(scr, src)
+			rs.resumeViewer()
+			continue
+		}
 		if info, err := os.Stat(q); !injected && err == nil && !info.IsDir() && !strings.ContainsAny(q, " \t") {
 			// 用户粘贴了存在的文件路径(如 /home/u/x/a.go):当斜杠命令只会报错,转成 @引用交给模型。
 			q = "@" + q
@@ -563,7 +573,8 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 				}
 				shown := formatShellResult(res)
 				if rs.inAlt() && rs.trans != nil {
-					rs.trans.addLine(shown, src.Width())
+					// formatShellResult 含多行（输出 + "→ exit N"）；按行入账，避免重绘后后续行丢失。
+					rs.trans.writeLines(strings.Split(shown, "\n"))
 				} else {
 					fmt.Fprintln(scr.writer(), shown)
 				}
@@ -716,7 +727,7 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 					fmt.Fprintln(ttyOut) // 流了一半被打断/失败,状态文案另起一行
 				}
 				if src.IsTTY() {
-					fmt.Fprintln(ttyOut, mdrender.Render(res.Answer, statusTheme)) // 非流式整答同走渲染
+					fmt.Fprintln(ttyOut, mdrender.RenderWidth(res.Answer, statusTheme, src.Width())) // 非流式整答同走渲染
 				} else {
 					fmt.Fprintln(ttyOut, res.Answer)
 				}
@@ -732,6 +743,9 @@ func repl(mode permission.Mode, resumeID, themeFlag string) error {
 			if res.Compacted {
 				// #62:一问之内瘦过身,由 harness 点名(对话边界的压缩行走 scr.writer,同一口径)
 				fmt.Fprintf(ttyOut, "\n%s\n", turnCompactedNote())
+			}
+			if res.Truncated {
+				fmt.Fprintf(ttyOut, "\n%s\n", truncatedNote())
 			}
 		}
 		// 富主题的回合收据(v3.1):逐模型轮次的 TurnStats 已静默,这里在

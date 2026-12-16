@@ -120,14 +120,15 @@ type chatToolSpec struct {
 }
 
 type chatRequest struct {
-	Model    string        `json:"model"`
-	Messages []chatMessage `json:"messages"`
-	Tools    []chatTool    `json:"tools,omitempty"`  // 无工具不发字段,少给中转一个出错机会
-	Stream   bool          `json:"stream,omitempty"` // GenerateStream 才发(#23);非流式不带字段
+	Model     string        `json:"model"`
+	Messages  []chatMessage `json:"messages"`
+	Tools     []chatTool    `json:"tools,omitempty"`      // 无工具不发字段,少给中转一个出错机会
+	MaxTokens int           `json:"max_tokens,omitempty"` // 显式配置才发,兼容不认该字段的端点
+	Stream    bool          `json:"stream,omitempty"`     // GenerateStream 才发(#23);非流式不带字段
 }
 
 func (m *OpenAICompatModel) Generate(ctx context.Context, system string, tis []ToolInfo, msgs []Message, opts map[string]any) (Result, error) {
-	httpReq, err := m.newChatHTTPPost(ctx, system, tis, msgs, false)
+	httpReq, err := m.newChatHTTPPost(ctx, system, tis, msgs, opts, false)
 	if err != nil {
 		return Result{}, err
 	}
@@ -166,6 +167,7 @@ type chatResponse struct {
 				} `json:"function"`
 			} `json:"tool_calls"`
 		} `json:"message"`
+		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
 	Usage struct {
 		PromptTokens     int `json:"prompt_tokens"`
@@ -187,6 +189,7 @@ func (r chatResponse) toResult() (Result, error) {
 			r.Usage.PromptTokens, r.Usage.CompletionTokens)
 	}
 	first := r.Choices[0].Message
+	res.StopReason = r.Choices[0].FinishReason
 	res.Text = extractChatText(first.Content)
 	for _, tc := range first.ToolCalls {
 		input := map[string]any{}
@@ -289,8 +292,11 @@ func toChatMessages(system string, msgs []Message) []chatMessage {
 
 // newChatHTTPPost 是 Generate 与 GenerateStream 共用的请求组装:
 // POST {baseURL}/chat/completions,JSON body,可选 Bearer。
-func (m *OpenAICompatModel) newChatHTTPPost(ctx context.Context, system string, tis []ToolInfo, msgs []Message, stream bool) (*http.Request, error) {
+func (m *OpenAICompatModel) newChatHTTPPost(ctx context.Context, system string, tis []ToolInfo, msgs []Message, opts map[string]any, stream bool) (*http.Request, error) {
 	req := chatRequest{Model: m.model, Messages: toChatMessages(system, msgs), Stream: stream}
+	if v, ok := opts["max_tokens"].(int); ok && v > 0 {
+		req.MaxTokens = v
+	}
 	for _, ti := range tis {
 		req.Tools = append(req.Tools, chatTool{Type: "function", Function: chatToolSpec{
 			Name:        ti.Name,
@@ -345,7 +351,7 @@ func decodeChatError(resp *http.Response, body []byte) error {
 // 请求级失败(建连/取消/非 200)走返回值 error;流中途失败走 EventError 事件,
 // 之后不再有 Done。opts 与 Generate 同款忽略(openai-compat 无协议私有约定键,#18)。
 func (m *OpenAICompatModel) GenerateStream(ctx context.Context, system string, tis []ToolInfo, msgs []Message, opts map[string]any) (iter.Seq[StreamEvent], error) {
-	httpReq, err := m.newChatHTTPPost(ctx, system, tis, msgs, true)
+	httpReq, err := m.newChatHTTPPost(ctx, system, tis, msgs, opts, true)
 	if err != nil {
 		return nil, err
 	}

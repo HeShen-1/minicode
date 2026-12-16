@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/rivo/uniseg"
 
 	"github.com/HeShen-1/minicode/internal/theme"
 )
@@ -170,7 +171,7 @@ func keyPanelLines() []string {
 // padKey 键名右侧补到固定列,分组内对齐;按显示宽算,CJK 不劈开。
 func padKey(s string) string {
 	const w = 22
-	n := w - len([]rune(s))
+	n := w - uniseg.StringWidth(s)
 	if n < 1 {
 		return s + " "
 	}
@@ -187,7 +188,7 @@ func helpKeyLines() []string {
 		}
 		lines = append(lines, fmt.Sprintf("  %s", k.label()))
 		for _, b := range entries {
-			lines = append(lines, fmt.Sprintf("    %-22s %s", displayKeyLabel(b.Key), b.Desc))
+			lines = append(lines, "    "+padKey(displayKeyLabel(b.Key))+" "+b.Desc)
 		}
 	}
 	return lines

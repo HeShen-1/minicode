@@ -15,13 +15,14 @@ import (
 // Action 是工具自报的权限动作(#17,crush 形状):权限粒度跟着声明走,
 // permission 包不懂工具——read_file→read,write_file→write,run_command→execute。
 type Tool struct {
-	Name        string
-	Description string
-	Action      permission.Action
-	Properties  map[string]any // JSON Schema properties
-	Required    []string
-	Run         func(ctx context.Context, input map[string]any) (string, bool)
-	RunRich     RichRun // 可选(#64):带附属块的结果;nil = 只有 Run
+	Name            string
+	Description     string
+	Action          permission.Action
+	ConcurrencySafe bool           // 只读/无状态冲突工具可同轮并发执行(如 read_file/glob/grep/task)
+	Properties      map[string]any // JSON Schema properties
+	Required        []string
+	Run             func(ctx context.Context, input map[string]any) (string, bool)
+	RunRich         RichRun // 可选(#64):带附属块的结果;nil = 只有 Run
 }
 
 // Registry 按名字分发工具调用;order 保住注册顺序(日志与测试稳定)。
@@ -46,6 +47,12 @@ func (r *Registry) Names() []string { return r.order }
 func (r *Registry) Get(name string) (Tool, bool) {
 	t, ok := r.byName[name]
 	return t, ok
+}
+
+// IsConcurrencySafe 报告工具是否声明了可与同轮其他并发安全工具并行执行。
+func (r *Registry) IsConcurrencySafe(name string) bool {
+	t, ok := r.byName[name]
+	return ok && t.ConcurrencySafe
 }
 
 // Run 执行一次工具调用。工具崩溃不终结 agent:

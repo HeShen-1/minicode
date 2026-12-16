@@ -3,8 +3,34 @@
 package main
 
 import (
+	"fmt"
 	"io"
 )
+
+// SetLayout 换固定布局快照(#35/#38):主 goroutine 改窗时整体替换。
+func (b *inputBox) SetLayout(alt *altLayout, trans *transcript, vis int) {
+	b.mu.Lock()
+	wasAlt := b.alt != nil
+	b.alt, b.trans, b.vis = alt, trans, vis
+	if wasAlt && alt == nil {
+		// 退回主屏 line-mode 时主屏上无旧 alt 框：清零旧框高/回退行，防止 redrawSeq 上移叠画双顶边。
+		b.height, b.prevUp, b.topRow, b.drawnTop = 0, 0, 0, 0
+	}
+	if b.permOpen { // #65:问询挂着时布局变了,模态与文本三段式互换,问询不断
+		switch {
+		case alt == nil && !b.permText:
+			// 模态随 alt-screen 一起消失。按键仍由权限路由收,但得让人看见
+			// 该答什么:补出文本三段式。
+			b.permText = true
+			fmt.Fprint(b.out, permPromptText(b.permReq, b.permReason))
+		case alt != nil && b.permText:
+			// 布局回来(或 line-mode 期间长出固定布局):文本形态换成模态。
+			b.permText = false
+			b.drawPermissionLocked()
+		}
+	}
+	b.mu.Unlock()
+}
 
 // transcriptOut 固定布局下 transcript 的写出口;line-mode 返回 nil(调用方照旧
 // 直写屏幕)。权限提示、排队消息的回显都从这里走:记账(回看里也在)+ 锚定

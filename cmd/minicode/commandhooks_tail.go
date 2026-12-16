@@ -9,8 +9,7 @@ import (
 
 // 固定布局由 replScreen 发布;任务必须对应当前主工具的这一次调用(#103)。
 func (tv *toolView) admitsTailLocked(cur *liveTool, command string) bool {
-	frame := cardConfig().Theme.InputFrame
-	return tv.commandTailLines > 0 && tv.enabledLocked() && (frame == "round" || frame == "double") &&
+	return tv.commandTailLines > 0 && tv.enabledLocked() && cardConfig().Theme.HasInputFrame() &&
 		cur.Name == "run_command" && cur.Input["command"] == command && cur.trans == tv.trans && tv.trans.has(cur.id)
 }
 

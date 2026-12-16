@@ -52,6 +52,7 @@ type replScreen struct {
 	state *layoutState
 
 	header           func() string // 固定身份栏文本(模型/主题热切后跟随)
+	onResize         func()        // 改窗时同步刷新依赖宽度的状态快照（如底栏文本）
 	alt              *altLayout
 	trans            *transcript
 	inlineDiffLines  int
@@ -181,6 +182,9 @@ func (r *replScreen) resize() {
 	}
 	if r.alt == nil { // 之前缩到 line-mode:重新进固定布局并重放旧内容
 		if !usableAlt(h) {
+			if r.onResize != nil {
+				r.onResize()
+			}
 			return
 		}
 		next := wideBodyLayout(w, h)
@@ -203,6 +207,9 @@ func (r *replScreen) resize() {
 		// 模态:必须在几何/滚动区与正文重画都就位之后、同一帧里最后画,
 		// 否则旧几何的补画会漏到 region 之前,模态也会被正文覆盖(#65)。
 		r.publish()
+		if r.onResize != nil { // publish 已同步 identityInHeader，再按新宽重算底栏
+			r.onResize()
+		}
 		r.scr.EndFrame()
 		r.src.ReDrawCurrent()
 		return
@@ -215,6 +222,9 @@ func (r *replScreen) resize() {
 		r.scr.ExitAlt()
 		r.alt = nil
 		r.publish()
+		if r.onResize != nil {
+			r.onResize()
+		}
 		r.src.ReDrawCurrent()
 		return
 	}
@@ -233,6 +243,9 @@ func (r *replScreen) resize() {
 	// publish 最后画:SetTranscript 补工具行、SetLayout 重画挂起的模态,
 	// 排在正文 repaint 之后才不会被正文抹掉(#65 R3b)。
 	r.publish()
+	if r.onResize != nil {
+		r.onResize()
+	}
 	// alt→alt 缩放时模态仍在场但 SetLayout 的形态没变,不会重画;显式补一次,
 	// 否则问询还挂着而命令/标题/选择全被清掉(#65 R3b)。
 	r.src.RefreshPermission()

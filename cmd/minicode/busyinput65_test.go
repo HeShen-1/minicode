@@ -29,7 +29,7 @@ func TestBusyEnterQueuesWithoutEchoAndEchoesWhenSent(t *testing.T) {
 	src.history = newPromptHistory()
 	f.box.KeepBox("first") // 普通提交:当场回显
 	f.screen()
-	if got := f.screen(); got[1] != "❯ first" {
+	if got := f.screen(); got[1] != "┃ ❯ first" {
 		t.Fatalf("普通提交应回显, got %q", got[1:3])
 	}
 	f.box.Redraw("", 0)
@@ -51,7 +51,7 @@ func TestBusyEnterQueuesWithoutEchoAndEchoesWhenSent(t *testing.T) {
 	if !strings.Contains(screen[row], "本轮结束后按序发送") || !strings.Contains(screen[row], "▸[1]") {
 		t.Fatalf("队列行应说明已排队与本轮结束后发送: %q", screen[row])
 	}
-	if joinRows(screen[1:15]) != joinRows([]string{"❯ first", "", "", "", "", "", "", "", "", "", "", "", "", ""}) {
+	if joinRows(screen[1:15]) != joinRows([]string{"┃ ❯ first", "", "", "", "", "", "", "", "", "", "", "", "", ""}) {
 		t.Fatalf("忙时输入不得写进正文区, got %q", screen[1:4])
 	}
 
@@ -66,7 +66,7 @@ func TestBusyEnterQueuesWithoutEchoAndEchoesWhenSent(t *testing.T) {
 	}
 	src.EchoQueued(first)
 	screen = f.screen()
-	if screen[2] != "" || screen[3] != "❯ later question" { // 与普通提交同款:新提问前留一个空行
+	if screen[2] != "" || screen[3] != "┃ ❯ later question" { // 与普通提交同款:新提问前留一个空行
 		t.Fatalf("发送时应回显在正文末尾, got %q", screen[1:5])
 	}
 	if row := f.vt.find("❯ draft"); row < 15 { // 框里的预打字原样留在底部保留区
@@ -78,7 +78,7 @@ func TestBusyEnterQueuesWithoutEchoAndEchoesWhenSent(t *testing.T) {
 	}
 	src.EchoQueued(second)
 	screen = f.screen()
-	if screen[3] != "❯ later question" || screen[5] != "❯ second one" {
+	if screen[3] != "┃ ❯ later question" || screen[5] != "┃ ❯ second one" {
 		t.Fatalf("两条排队消息按入队顺序回显, got %q", screen[1:7])
 	}
 	if src.QueueLen() != 0 {

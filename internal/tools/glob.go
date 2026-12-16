@@ -23,9 +23,10 @@ const globMaxResults = 100
 func NewGlob(base string, gate *permission.Gate) Tool {
 	base, _ = filepath.Abs(base)
 	return Tool{
-		Name:        "glob",
-		Description: "在工作目录内按 glob 模式递归查找文件(** 跨目录),按修改时间新→旧排序返回,最多 100 条。",
-		Action:      permission.ActionRead,
+		Name:            "glob",
+		Description:     "在工作目录内按 glob 模式递归查找文件(** 跨目录),按修改时间新→旧排序返回,最多 100 条。",
+		Action:          permission.ActionRead,
+		ConcurrencySafe: true,
 		Properties: map[string]any{
 			"pattern": map[string]any{
 				"type":        "string",

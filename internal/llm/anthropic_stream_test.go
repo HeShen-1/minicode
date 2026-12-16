@@ -143,6 +143,7 @@ func TestAnthropicStreamThinking(t *testing.T) {
 
 	want := []StreamEvent{
 		{Kind: EventThinkingDelta, Text: "让我想想"},
+		{Kind: EventThinking, Thinking: ThinkingBlock{Text: "让我想想", Signature: "sig-abc"}},
 		{Kind: EventTextDelta, Text: "答案"},
 		{Kind: EventUsage, Usage: Usage{Input: 10, Output: 88}},
 		{Kind: EventDone, StopReason: "end_turn"},

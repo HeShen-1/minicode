@@ -46,7 +46,7 @@ type permModalInfo struct {
 // permHintRow 键位提示。default 档补一句指路:以前这句话把整行键位提示
 // 顶掉了,80 列下还被掐掉开头(#65)。
 func permHintRow(info permModalInfo) string {
-	hint := "↑↓ 选择 · ⏎ 确认 · y/a/N 直按 · Esc 拒绝"
+	hint := "←→ 选择 · ⏎ 确认 · y/a/N 直按 · Esc 拒绝"
 	if info.inDefault {
 		hint += " · Shift+Tab 切档可写入配置"
 	}

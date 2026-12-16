@@ -62,7 +62,7 @@ func TestBorderHintsAllFourAt80(t *testing.T) {
 		t.Fatalf("输入框应仍为 3 行, got %d: %q", len(lines), lines)
 	}
 	bot := lines[len(lines)-1]
-	want := "? 键位面板  Shift+Tab 切换档位  Ctrl-O 工具输出  Shift+拖拽 选字 ╯"
+	want := "? 键位面板  Shift+Tab 切换档位  Ctrl-O 工具输出  Shift+拖拽 选字"
 	if !strings.HasSuffix(bot, want) {
 		t.Fatalf("底边框右端应含四条提示, got %q", bot)
 	}
@@ -76,7 +76,7 @@ func TestBorderHintsAllFourAt80(t *testing.T) {
 // (键位面板、切换档位)始终显示,最右的「选字」最先被省掉。
 func TestBorderHintsElideRightToLeft(t *testing.T) {
 	cases := []struct{ width, want int }{
-		{80, 4}, {70, 4}, {69, 3}, {53, 3}, {52, 2}, {41, 2},
+		{80, 4}, {70, 4}, {67, 3}, {53, 3}, {50, 2}, {41, 2},
 	}
 	for _, c := range cases {
 		lines := hintFrame(t, c.width, true)
@@ -96,8 +96,8 @@ func TestBorderHintsElideRightToLeft(t *testing.T) {
 		if w := uniseg.StringWidth(bot); w != c.width-1 {
 			t.Fatalf("width %d: 底边框宽应不变, got %d", c.width, w)
 		}
-		if !strings.HasPrefix(bot, "╰─") || !strings.HasSuffix(bot, " ╯") {
-			t.Fatalf("width %d: 左角应留横线、右角前留空格, got %q", c.width, bot)
+		if !strings.HasPrefix(bot, "─") || strings.ContainsAny(bot, "╰╯") {
+			t.Fatalf("width %d: 方案 A 底线应为无角细横线, got %q", c.width, bot)
 		}
 	}
 }
@@ -110,13 +110,13 @@ func TestBorderHintsWithOverflowMarker(t *testing.T) {
 		width int
 		want  string
 	}{
-		{71, "Shift+拖拽 选字 …╯"},
-		{70, "Ctrl-O 工具输出 …╯"},
+		{71, "Shift+拖拽 选字 …"},
+		{67, "Ctrl-O 工具输出 …"},
 	} {
 		lines := hintFrameAt(t, c.width, true, long, 0)
 		bot := lines[len(lines)-1]
-		if !strings.HasPrefix(bot, "╰─") || !strings.HasSuffix(bot, c.want) {
-			t.Fatalf("width %d: 底边框应以 %q 结尾且左角留横线, got %q", c.width, c.want, bot)
+		if !strings.HasPrefix(bot, "─") || !strings.HasSuffix(bot, c.want) {
+			t.Fatalf("width %d: 底边框应以 %q 结尾且左侧留横线, got %q", c.width, c.want, bot)
 		}
 	}
 }
@@ -165,14 +165,14 @@ func TestBorderHintsUseBorderColor(t *testing.T) {
 	if i < 0 {
 		t.Fatalf("应有提示: %q", ansi.Strip(raw))
 	}
-	corner := strings.LastIndex(raw[:i], "╰")
-	start := strings.LastIndex(raw[:corner], "\x1b[")
+	rule := strings.LastIndex(raw[:i], "─")
+	start := strings.LastIndex(raw[:rule], "\x1b[")
 	segs := sgrRe.FindAllStringSubmatch(raw[start:i], -1)
 	if len(segs) != 1 || !strings.Contains(segs[0][0], "38;") {
 		t.Fatalf("横线与提示应同在一个边框色 SGR 内, got %q", segs)
 	}
-	if !strings.HasPrefix(ansi.Strip(raw[start:i]), "╰") {
-		t.Fatalf("提示应嵌在底边框行内: %q", ansi.Strip(raw[start:i]))
+	if !strings.HasPrefix(ansi.Strip(raw[start:i]), "─") {
+		t.Fatalf("提示应嵌在底细横线行内: %q", ansi.Strip(raw[start:i]))
 	}
 }
 
@@ -191,7 +191,7 @@ func TestBorderHintsFollowKeyConfig(t *testing.T) {
 	}
 	lines := hintFrame(t, 80, true)
 	bot := lines[len(lines)-1]
-	want := "Ctrl-H 键位面板  Shift+Tab 切换档位  Alt-O 工具输出  Shift+拖拽 选字 ╯"
+	want := "Ctrl-H 键位面板  Shift+Tab 切换档位  Alt-O 工具输出  Shift+拖拽 选字"
 	if !strings.HasSuffix(bot, want) {
 		t.Fatalf("提示应跟随 [keys] 改绑, got %q", bot)
 	}

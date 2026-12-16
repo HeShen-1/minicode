@@ -93,9 +93,9 @@ func TestRunSlashThemeListAndSwitch(t *testing.T) {
 	st.themes["custom"] = theme.Eclipse().Overlay(theme.Theme{Name: "custom"})
 	for name, want := range map[string]string{
 		"nope":       "未知主题 nope。/theme 查看可用清单。\n",
-		"spectrum":   "未知主题 spectrum。可用主题: eclipse, plain。\n",
-		"paperwhite": "未知主题 paperwhite。可用主题: eclipse, plain。\n",
-		"phosphor":   "未知主题 phosphor。可用主题: eclipse, plain。\n",
+		"spectrum":   "未知主题 spectrum。可用主题: daylight, eclipse, plain。\n",
+		"paperwhite": "未知主题 paperwhite。可用主题: daylight, eclipse, plain。\n",
+		"phosphor":   "未知主题 phosphor。可用主题: daylight, eclipse, plain。\n",
 	} {
 		buf.Reset()
 		if !runSlash("/theme "+name, st) {

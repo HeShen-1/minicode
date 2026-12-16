@@ -15,7 +15,7 @@ type uiSpec struct {
 	ExitGuardMs     int    `toml:"exit_guard_ms"`        // #41:两段式 Ctrl-C 退出确认窗口毫秒;0=默认 2000
 	PasteFoldMin    *int   `toml:"paste_fold_min_lines"` // #40:粘贴折叠阈值;nil=默认 5,显式 0=关闭
 	InlineDiffLines *int   `toml:"inline_diff_lines"`    // #98:紧凑预览预算;nil=默认 6,显式 0=关闭
-	ShowKeyHints    *bool  `toml:"show_key_hints"`       // #71:输入框底边框键位提示;nil/true=开
+	ShowKeyHints    *bool  `toml:"show_key_hints"`       // 输入框底边框键位提示;nil/false=关,显式 true=开
 	AtAttachMax     int    `toml:"at_attach_max_bytes"`  // #44A:单附件上限;0=默认 32768,负数报错
 	BangShell       *bool  `toml:"bang_shell"`           // #44B:! shell 模式;nil/true=开
 	SetTitle        *bool  `toml:"set_title"`            // #46:OSC 0 终端标题;nil/true=开
@@ -79,7 +79,7 @@ func LoadUI() (UISpec, error) {
 			return UISpec{}, fmt.Errorf("ui.command_tail_lines 只能是 0 或 3..5 (got %d)", commandTailLines)
 		}
 	}
-	showHints := true
+	showHints := false
 	if fc.UI.ShowKeyHints != nil {
 		showHints = *fc.UI.ShowKeyHints
 	}
@@ -152,7 +152,7 @@ type UISpec struct {
 	ExitGuardMs     int
 	PasteFoldMin    int
 	InlineDiffLines int
-	ShowKeyHints    bool // 输入框底边框键位提示(#71),默认开
+	ShowKeyHints    bool // 输入框底边框键位提示,默认关(方案 A 保持纯净底细线,可显式开启)
 	AtAttachMax     int
 	BangShell       bool
 	SetTitle        bool

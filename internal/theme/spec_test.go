@@ -54,7 +54,7 @@ var tokenField = map[string]func(Theme) string{
 }
 
 // specThemeCols 令牌表表头里的主题列(顺序即列序,跳过前两列「令牌/作用」)。
-var specThemeCols = []string{"plain", "eclipse"}
+var specThemeCols = []string{"plain", "eclipse", "daylight"}
 
 var (
 	reTable  = regexp.MustCompile(`(?s)<table data-theme-tokens>(.*?)</table>`)

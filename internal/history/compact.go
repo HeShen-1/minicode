@@ -93,6 +93,8 @@ func summarize(ctx context.Context, model llm.LanguageModel, history []llm.Messa
 					who = "助手"
 				}
 				sb.WriteString(who + ": " + b.Text + "\n")
+			case llm.BlockThinking:
+				// 思考过程不进摘要原文,避免冗长草稿挤占摘要输入窗口
 			case llm.BlockToolCall:
 				fmt.Fprintf(&sb, "助手: [调用 %s %v]\n", b.Name, b.Input)
 			case llm.BlockToolResult:
@@ -100,9 +102,20 @@ func summarize(ctx context.Context, model llm.LanguageModel, history []llm.Messa
 			}
 		}
 	}
+	transcript := sb.String()
+	// 兜底保护:摘要输入本身也做头尾封顶,防止极端超窗历史把摘要调用一起带崩。
+	const maxSummarizeChars = 80000
+	if len(transcript) > maxSummarizeChars {
+		head := transcript[:maxSummarizeChars*40/100]
+		for len(head) > 0 && (head[len(head)-1]&0xC0) == 0x80 {
+			head = head[:len(head)-1]
+		}
+		tail := cutTail(transcript, maxSummarizeChars*60/100)
+		transcript = head + "\n\n[... 较早记录已省略 ...]\n\n" + tail
+	}
 	res, err := model.Generate(ctx, config.CompactPrompt, nil, []llm.Message{{
 		Role:   "user",
-		Blocks: []llm.Block{{Type: llm.BlockText, Text: sb.String()}},
+		Blocks: []llm.Block{{Type: llm.BlockText, Text: transcript}},
 	}}, nil)
 	if err != nil {
 		return "", err
