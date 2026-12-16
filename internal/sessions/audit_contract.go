@@ -90,12 +90,14 @@ type ToolAuditEvent struct {
 	DurationMS     int64              `json:"duration_ms"`
 	TerminalStatus ToolTerminalStatus `json:"terminal_status"`
 	RawBytes       int64              `json:"raw_bytes"`
+	RawBytesKnown  bool               `json:"raw_bytes_known"`
 	TruncatedBytes int64              `json:"truncated_bytes"`
 	PreviewBytes   int64              `json:"preview_bytes"`
 	PermissionMode string             `json:"permission_mode"`
 	MatchedRule    string             `json:"matched_rule,omitempty"`
 	GrantScope     string             `json:"grant_scope,omitempty"` // deny | once | session | always；自动放行时留空。
 	Persisted      bool               `json:"persisted"`
+	PersistErr     string             `json:"persist_err,omitempty"`
 }
 
 // UsageCallKind 将主请求之外的消耗单列，避免漏记压缩、重试和续写。

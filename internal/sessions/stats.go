@@ -7,7 +7,6 @@ package sessions
 import (
 	"bufio"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -40,27 +39,16 @@ type SessionStat struct {
 // input_tokens、不含 cache——旧数据没落盘就无法回填,跨口径聚合时旧会话
 // 的 Input 系统性偏低,这是数据边界,不是聚合 bug。
 func CollectUsage(root, cwd string) ([]SessionStat, []string, error) {
-	if root == "" {
-		return nil, nil, nil // 与写路径同款:根目录不可用 = 整个禁用,不扫相对路径
-	}
-	dir := filepath.Join(root, ProjectSlug(cwd))
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil, nil // 本项目还没有会话:空集,不是错误
-	}
+	paths, err := sessionPaths(root, cwd)
 	if err != nil {
-		return nil, nil, fmt.Errorf("读会话目录: %w", err)
+		return nil, nil, err
 	}
-	recs := make([]SessionStat, 0, len(entries))
+	recs := make([]SessionStat, 0, len(paths))
 	var warns []string
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
-			continue
-		}
-		path := filepath.Join(dir, entry.Name())
+	for _, path := range paths {
 		rec, err := collectFile(path)
 		if err != nil {
-			warns = append(warns, fmt.Sprintf("[stats] 跳过损坏的会话文件 %s: %v", entry.Name(), err))
+			warns = append(warns, fmt.Sprintf("[stats] 跳过损坏的会话文件 %s: %v", filepath.Base(path), err))
 			continue
 		}
 		recs = append(recs, rec)

@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -27,25 +25,15 @@ type SessionInfo struct {
 }
 
 // List 列出 cwd 对应项目的历史会话,新 → 旧。
-// 项目隔离靠 slug 目录(全路径小写、分隔符压 '-')。
+// 同时读取旧的目录 slug 与按规范路径存放的新会话。
 func List(root, cwd string) ([]SessionInfo, error) {
-	if root == "" {
-		return nil, nil // 与写路径同款:根目录不可用 = 整个禁用,不扫相对路径
-	}
-	dir := filepath.Join(root, ProjectSlug(cwd))
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil // 本项目还没有会话:空列表,不是错误
-	}
+	paths, err := sessionPaths(root, cwd)
 	if err != nil {
-		return nil, fmt.Errorf("读会话目录: %w", err)
+		return nil, err
 	}
-	rows := make([]SessionInfo, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
-			continue
-		}
-		rows = append(rows, readHead(filepath.Join(dir, entry.Name())))
+	rows := make([]SessionInfo, 0, len(paths))
+	for _, path := range paths {
+		rows = append(rows, readHead(path))
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		if !rows[i].StartedAt.Equal(rows[j].StartedAt) {

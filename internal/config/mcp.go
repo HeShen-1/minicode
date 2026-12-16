@@ -33,11 +33,15 @@ func LoadMCP() (MCPConfig, error) {
 	if err != nil {
 		return MCPConfig{}, err
 	}
+	return parseMCP(fc.MCP)
+}
+
+func parseMCP(rawConfig map[string]any) (MCPConfig, error) {
 	out := MCPConfig{Servers: map[string]MCPServer{}}
-	if len(fc.MCP) == 0 {
+	if len(rawConfig) == 0 {
 		return out, nil
 	}
-	if raw, ok := fc.MCP["allow"]; ok {
+	if raw, ok := rawConfig["allow"]; ok {
 		list, ok := raw.([]any)
 		if !ok {
 			return MCPConfig{}, fmt.Errorf("[mcp].allow 必须是字符串数组")
@@ -50,15 +54,15 @@ func LoadMCP() (MCPConfig, error) {
 			out.Allow = append(out.Allow, strings.TrimSpace(s))
 		}
 	}
-	names := make([]string, 0, len(fc.MCP))
-	for name := range fc.MCP {
+	names := make([]string, 0, len(rawConfig))
+	for name := range rawConfig {
 		if name != "allow" {
 			names = append(names, name)
 		}
 	}
 	sort.Strings(names) // 稳定报错
 	for _, name := range names {
-		raw, ok := fc.MCP[name].(map[string]any)
+		raw, ok := rawConfig[name].(map[string]any)
 		if !ok {
 			return MCPConfig{}, fmt.Errorf("[mcp.%s] 必须是表(command/args/env/timeout_ms)", name)
 		}

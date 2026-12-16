@@ -68,7 +68,9 @@ type event struct {
 	AuditReason   string `json:"reason,omitempty"`
 	AuditDetail   string `json:"detail,omitempty"`
 	// #58:会话重命名——append-only 事件,不改文件名(id 与 --resume 前缀不受影响)
-	RenameName string `json:"rename_name,omitempty"`
+	RenameName string          `json:"rename_name,omitempty"`
+	Audit      json.RawMessage `json:"audit,omitempty"`
+	Version    int             `json:"version,omitempty"`
 }
 
 // PermissionDecision permission_decision 事件的载荷(#28 权限审计):一次权限
@@ -138,17 +140,26 @@ func (r *Recorder) Path() string {
 // Open 开会话文件:项目 slug 子目录 + 时间戳_首问摘要文件名,
 // 写入第一条 session_meta 事件。重复调用是 no-op——文件名取自首问,只开一次。
 func (r *Recorder) Open(meta Meta, firstQuestion string) {
+	r.open(meta, ProjectSlug(meta.Cwd), FileName(meta.StartedAt, firstQuestion), 0)
+}
+
+// OpenAudited writes an opaque ID under the canonical project directory.
+func (r *Recorder) OpenAudited(meta Meta) {
+	r.open(meta, auditProjectDir(meta.Cwd), FileName(meta.StartedAt, ""), auditVersion)
+}
+
+func (r *Recorder) open(meta Meta, project, filename string, version int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.f != nil || r.failed || r.root == "" {
 		return
 	}
-	dir := filepath.Join(r.root, ProjectSlug(meta.Cwd))
+	dir := filepath.Join(r.root, project)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		r.failLocked(err)
 		return
 	}
-	f, path, err := r.openExclusive(dir, FileName(meta.StartedAt, firstQuestion))
+	f, path, err := r.openExclusive(dir, filename)
 	if err != nil {
 		r.failLocked(err)
 		return
@@ -156,6 +167,7 @@ func (r *Recorder) Open(meta Meta, firstQuestion string) {
 	r.f, r.path = f, path
 	r.writeLocked(event{
 		Type:            "session_meta",
+		Version:         version,
 		TS:              time.Now(),
 		Cwd:             meta.Cwd,
 		GitBranch:       meta.GitBranch,

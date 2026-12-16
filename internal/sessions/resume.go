@@ -1,7 +1,6 @@
 package sessions
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -73,44 +72,34 @@ func trimDanglingToolCalls(msgs []llm.Message) []llm.Message {
 // 的 stem,也接受带 .jsonl 后缀或唯一前缀(打时间戳前缀就能续最近那场)。
 // 不存在与歧义都显式报错,绝不猜。
 func ResolvePath(root, cwd, id string) (string, error) {
-	dir := filepath.Join(root, ProjectSlug(cwd))
 	name := strings.TrimSuffix(id, ".jsonl")
 	if name == "" {
 		return "", fmt.Errorf("会话 id 为空")
 	}
-	// 路径成分一律拒绝(Review #11):合法 stem 是"时间戳_摘要",永不含
-	// 路径分隔符或 "..";direct 分支的 stat 会顺着 ../ 逃出 slug 目录,
-	// 这条路必须在任何 stat/枚举之前封死。
 	if strings.ContainsAny(name, `/\`) || strings.Contains(name, "..") {
 		return "", fmt.Errorf("会话 id %q 含路径分隔符或 ..,拒绝解析(fail-safe)", id)
 	}
-	direct := filepath.Join(dir, name+".jsonl")
-	if st, err := os.Stat(direct); err == nil && !st.IsDir() {
-		return direct, nil
-	}
-	entries, err := os.ReadDir(dir)
+	paths, err := sessionPaths(root, cwd)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("会话 %q 不存在(本项目还没有任何会话;先正常聊一场再看 sessions)", id)
-		}
-		return "", fmt.Errorf("读会话目录: %w", err)
+		return "", err
 	}
-	var hits []string
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
-			continue
+	var matches, ids []string
+	for _, path := range paths {
+		stem := auditID(path)
+		if stem == name {
+			return path, nil
 		}
-		stem := strings.TrimSuffix(e.Name(), ".jsonl")
-		if stem == name || strings.HasPrefix(stem, name) {
-			hits = append(hits, stem)
+		if strings.HasPrefix(stem, name) {
+			matches = append(matches, path)
+			ids = append(ids, stem)
 		}
 	}
-	switch len(hits) {
+	switch len(matches) {
 	case 0:
 		return "", fmt.Errorf("会话 %q 不存在(minicode sessions 可列出本项目历史会话)", id)
 	case 1:
-		return filepath.Join(dir, hits[0]+".jsonl"), nil
+		return matches[0], nil
 	default:
-		return "", fmt.Errorf("会话 id %q 有歧义,命中 %d 个:%s(多打几位消歧)", id, len(hits), strings.Join(hits, ", "))
+		return "", fmt.Errorf("会话 id %q 有歧义,命中 %d 个:%s(多打几位消歧)", id, len(matches), strings.Join(ids, ", "))
 	}
 }

@@ -52,20 +52,24 @@ func LoadAgent() (AgentSpec, error) {
 	if err != nil {
 		return AgentSpec{}, err
 	}
+	return fc.Agent.resolve()
+}
+
+func (spec agentSpec) resolve() (AgentSpec, error) {
 	timeout := DefaultCommandTimeoutMS
-	if fc.Agent.CommandTimeoutMS != nil {
-		v := *fc.Agent.CommandTimeoutMS
+	if spec.CommandTimeoutMS != nil {
+		v := *spec.CommandTimeoutMS
 		if v < MinCommandTimeoutMS {
 			return AgentSpec{}, fmt.Errorf("agent.command_timeout_ms 不能小于 %d( got %d)", MinCommandTimeoutMS, v)
 		}
 		timeout = v
 	}
 	todoTool := true
-	if fc.Agent.TodoTool != nil {
-		todoTool = *fc.Agent.TodoTool
+	if spec.TodoTool != nil {
+		todoTool = *spec.TodoTool
 	}
 	var extra []string
-	for _, name := range fc.Agent.InteractiveExtra {
+	for _, name := range spec.InteractiveExtra {
 		name = strings.TrimSpace(name)
 		if name == "" {
 			continue
@@ -76,74 +80,74 @@ func LoadAgent() (AgentSpec, error) {
 		extra = append(extra, name)
 	}
 	budget := DefaultInstructionsBudget
-	if fc.Agent.InstructionsBudget != nil {
-		v := *fc.Agent.InstructionsBudget
+	if spec.InstructionsBudget != nil {
+		v := *spec.InstructionsBudget
 		if v < MinInstructionsBudget {
 			return AgentSpec{}, fmt.Errorf("agent.instructions_budget 不能小于 %d( got %d)", MinInstructionsBudget, v)
 		}
 		budget = v
 	}
 	projectInstructions := true
-	if fc.Agent.ProjectInstructions != nil {
-		projectInstructions = *fc.Agent.ProjectInstructions
+	if spec.ProjectInstructions != nil {
+		projectInstructions = *spec.ProjectInstructions
 	}
 	customCommands := true
-	if fc.Agent.CustomCommands != nil {
-		customCommands = *fc.Agent.CustomCommands
+	if spec.CustomCommands != nil {
+		customCommands = *spec.CustomCommands
 	}
 	// 轮数上限缺省不限:Claude Code / OpenCode / pi 的主循环默认都不限轮,靠用户打断
 	// 与压缩兜底,上限只做可选护栏(调研与决策:docs/agent-loop-limits-research.md)。
 	maxTurns := 0
-	if fc.Agent.MaxTurns != nil {
-		v := *fc.Agent.MaxTurns
+	if spec.MaxTurns != nil {
+		v := *spec.MaxTurns
 		if v < 0 {
 			return AgentSpec{}, fmt.Errorf("agent.max_turns 不能为负( got %d)", v)
 		}
 		maxTurns = v
 	}
 	apiRetries := DefaultAPIRetries
-	if fc.Agent.APIRetries != nil {
-		v := *fc.Agent.APIRetries
+	if spec.APIRetries != nil {
+		v := *spec.APIRetries
 		if v < 0 {
 			return AgentSpec{}, fmt.Errorf("agent.api_retries 不能为负( got %d)", v)
 		}
 		apiRetries = v
 	}
-	outLines, outChars, err := decodeToolOutput(fc.Agent.ToolOutputMaxLines, fc.Agent.ToolOutputMaxChars)
+	outLines, outChars, err := decodeToolOutput(spec.ToolOutputMaxLines, spec.ToolOutputMaxChars)
 	if err != nil {
 		return AgentSpec{}, err
 	}
 	backgroundNotify := true
-	if fc.Agent.BackgroundNotify != nil {
-		backgroundNotify = *fc.Agent.BackgroundNotify
+	if spec.BackgroundNotify != nil {
+		backgroundNotify = *spec.BackgroundNotify
 	}
 	loopDetection := true
-	if fc.Agent.LoopDetection != nil {
-		loopDetection = *fc.Agent.LoopDetection
+	if spec.LoopDetection != nil {
+		loopDetection = *spec.LoopDetection
 	}
 	turnCompaction := true
-	if fc.Agent.TurnCompaction != nil {
-		turnCompaction = *fc.Agent.TurnCompaction
+	if spec.TurnCompaction != nil {
+		turnCompaction = *spec.TurnCompaction
 	}
 	parallelTools := true
-	if fc.Agent.ParallelTools != nil {
-		parallelTools = *fc.Agent.ParallelTools
+	if spec.ParallelTools != nil {
+		parallelTools = *spec.ParallelTools
 	}
 	promptCache := true
-	if fc.Agent.PromptCache != nil {
-		promptCache = *fc.Agent.PromptCache
+	if spec.PromptCache != nil {
+		promptCache = *spec.PromptCache
 	}
 	maxTokens := 0
-	if fc.Agent.MaxTokens != nil {
-		v := *fc.Agent.MaxTokens
+	if spec.MaxTokens != nil {
+		v := *spec.MaxTokens
 		if v < 0 || (v > 0 && v < MinAgentMaxTokens) {
 			return AgentSpec{}, fmt.Errorf("agent.max_tokens 只能是 0 或 >= %d( got %d)", MinAgentMaxTokens, v)
 		}
 		maxTokens = v
 	}
 	steerQueue := false
-	if fc.Agent.SteerQueue != nil {
-		steerQueue = *fc.Agent.SteerQueue
+	if spec.SteerQueue != nil {
+		steerQueue = *spec.SteerQueue
 	}
 	return AgentSpec{CommandTimeoutMS: timeout, TodoTool: todoTool, InteractiveExtra: extra,
 		InstructionsBudget: budget, ProjectInstructions: projectInstructions, CustomCommands: customCommands,

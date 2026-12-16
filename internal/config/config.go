@@ -52,6 +52,7 @@ func BaseDir() string {
 
 // LoadSecretEnv 在终端缺 ANTHROPIC_* 时,从工作目录的 secret.env 补上。
 // 真实环境变量优先(仅当未设置才 Setenv);该文件已 gitignore,key 永不进代码。
+// Deprecated: legacy REPL/eval only. LoadRuntime never imports workspace environment files.
 func LoadSecretEnv() {
 	data, err := os.ReadFile(filepath.Join(BaseDir(), "secret.env"))
 	if err != nil {
