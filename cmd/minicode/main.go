@@ -24,10 +24,19 @@ import (
 )
 
 func main() {
+	if err := newRoot().Execute(); err != nil {
+		os.Exit(cliExitCode(err))
+	}
+}
+
+func newRoot() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "minicode",
 		Short: "个人 CLI code agent(单用户,GLM 中转)",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if printFlagsUsed(cmd) {
+				return runPrint(cmd, args)
+			}
 			modeFlag, _ := cmd.Flags().GetString("mode")
 			mode, err := permission.ParseMode(modeFlag)
 			if err != nil {
@@ -73,9 +82,9 @@ func main() {
 	}
 	statsCmd.Flags().Int("days", 30, "统计最近多少个自然日(含今天)")
 	root.AddCommand(statsCmd)
-	if err := root.Execute(); err != nil {
-		os.Exit(1)
-	}
+	addPrintFlags(root)
+	root.AddCommand(newInspectCommand())
+	return root
 }
 
 // replChrome 是 agent 进度行的主题渲染器(主题系统):工具/回合行按当前

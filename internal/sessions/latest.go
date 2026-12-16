@@ -1,7 +1,6 @@
 package sessions
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -13,29 +12,20 @@ import (
 // 路径;这里只按文件名时间戳挑出最新的一个,再只读这一个文件的头。
 // root 空 / 项目目录不存在 → false。
 func LatestSession(root, cwd, excludePath string) (SessionInfo, bool) {
-	if root == "" {
-		return SessionInfo{}, false
-	}
-	dir := filepath.Join(root, ProjectSlug(cwd))
-	// 项目目录不存在 = 本项目还没有会话(与 List 同款:空,不是错误);读不了同理,
-	// 「上次」只是格子留空,不该挡住启动。
-	entries, err := os.ReadDir(dir)
+	paths, err := sessionPaths(root, cwd)
 	if err != nil {
 		return SessionInfo{}, false
 	}
 	var newest string
 	var newestAt time.Time
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
-			continue
-		}
-		path := filepath.Join(dir, e.Name())
+	for _, path := range paths {
+		name := filepath.Base(path)
 		if excludePath != "" && path == excludePath {
 			continue
 		}
-		at := timestampFromStem(strings.TrimSuffix(e.Name(), ".jsonl"))
+		at := timestampFromStem(strings.TrimSuffix(name, ".jsonl"))
 		// 同时间戳(秒级)按文件名分先后,与 List 的次键一致。
-		if newest == "" || at.After(newestAt) || at.Equal(newestAt) && e.Name() > filepath.Base(newest) {
+		if newest == "" || at.After(newestAt) || at.Equal(newestAt) && name > filepath.Base(newest) {
 			newest, newestAt = path, at
 		}
 	}

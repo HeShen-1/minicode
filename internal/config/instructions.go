@@ -32,6 +32,12 @@ func LoadInstructions(base string) (text, source string, truncated bool, err err
 
 // LoadInstructionsWithSpec 显式提供项目配置,供隔离工作目录的评测复用同一条注入路径。
 func LoadInstructionsWithSpec(base string, spec AgentSpec) (text, source string, truncated bool, err error) {
+	return loadInstructions(spec, func(name string) ([]byte, error) {
+		return os.ReadFile(filepath.Join(base, name))
+	})
+}
+
+func loadInstructions(spec AgentSpec, read func(string) ([]byte, error)) (text, source string, truncated bool, err error) {
 	if !spec.ProjectInstructions {
 		return "", "", false, nil
 	}
@@ -39,13 +45,12 @@ func LoadInstructionsWithSpec(base string, spec AgentSpec) (text, source string,
 		return "", "", false, fmt.Errorf("agent.instructions_budget 不能小于 %d( got %d)", MinInstructionsBudget, spec.InstructionsBudget)
 	}
 	for _, name := range instructionFiles {
-		path := filepath.Join(base, name)
-		data, readErr := os.ReadFile(path)
+		data, readErr := read(name)
 		if os.IsNotExist(readErr) {
 			continue
 		}
 		if readErr != nil {
-			return "", "", false, fmt.Errorf("读取 %s: %w", path, readErr)
+			return "", "", false, fmt.Errorf("读取 %s: %w", name, readErr)
 		}
 		source = name
 		text = strings.TrimSpace(string(data))

@@ -1,0 +1,192 @@
+package runner
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"iter"
+	"maps"
+	"net/http/httptrace"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+
+	"github.com/HeShen-1/minicode/internal/llm"
+	"github.com/HeShen-1/minicode/internal/sessions"
+)
+
+type turnModel struct{ t *turn }
+
+func (m turnModel) begin(ctx context.Context, system string, schemas []llm.ToolInfo, msgs []llm.Message, opts map[string]any) (context.Context, llm.LanguageModel) {
+	t := m.t
+	t.flushText()
+	cfg := t.engine.cfg
+	kind := sessions.UsageMain
+	switch {
+	case t.compacting:
+		kind = sessions.UsageCompact
+	case t.mainCalled:
+		kind = sessions.UsageRetry
+	case t.continuation:
+		kind = sessions.UsageContinuation
+	}
+	if !t.compacting {
+		t.mainCalled = true
+	}
+	t.position.Attempt++
+	preview := sessions.RequestAuditEvent{
+		AuditPosition: t.position, Model: cfg.Selection.Model, RedactedEndpoint: cfg.Selection.BaseURL,
+		ConfigSources: cfg.Sources, InstructionSources: t.instructionSources, SystemPromptBytes: len(system),
+		SystemPromptDigest: digest([]byte(system)), MessageCount: len(msgs), CaptureMode: sessions.CapturePreview,
+		EffectiveOptions: map[string]any{"permission_mode": cfg.Mode, "language": cfg.Language, "project_trusted": cfg.Trusted,
+			"project_diagnostics": cfg.Warnings},
+	}
+	if schemasJSON, err := json.Marshal(schemas); err == nil {
+		preview.ToolSchemaDigest = digest(schemasJSON)
+	}
+	for _, schema := range schemas {
+		preview.ToolSchemaNames = append(preview.ToolSchemaNames, schema.Name)
+	}
+	for _, msg := range msgs {
+		preview.MessageOrder = append(preview.MessageOrder, msg.Role)
+		for _, block := range msg.Blocks {
+			if block.Image != nil {
+				preview.AttachmentBytes = append(preview.AttachmentBytes, attachmentSize(block.Image))
+			}
+		}
+	}
+	var captured *llm.RequestCapture
+	var sent atomic.Bool
+	if t.engine.rec.Path() != "" {
+		ctx = llm.WithRequestObserver(ctx, func(c llm.RequestCapture) { captured = &c })
+		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			WroteRequest: func(info httptrace.WroteRequestInfo) { sent.Store(info.Err == nil) },
+		})
+	}
+	ctx = llm.WithRetryNotify(ctx, func(n llm.RetryNotice) {
+		t.position.Attempt++
+		preview.Attempt = t.position.Attempt
+		captured = nil
+		sent.Store(false)
+		t.publish(Event{Kind: EventStatus, Status: n.String()})
+	})
+	ctx = llm.WithUsageObserver(ctx, func(record llm.UsageRecord) {
+		row := preview
+		row.EffectiveOptions = maps.Clone(preview.EffectiveOptions)
+		if captured != nil {
+			t.recordWireRequest(&row, *captured, sent.Load())
+		} else {
+			maps.Copy(row.EffectiveOptions, opts)
+		}
+		t.engine.rec.RequestAudit(row)
+		t.addUsage(row.AuditPosition, row.Model, record)
+	})
+	return ctx, llm.Accounted(t.engine.model, string(kind))
+}
+
+func (t *turn) recordWireRequest(row *sessions.RequestAuditEvent, capture llm.RequestCapture, sent bool) {
+	row.Model, row.RedactedEndpoint = capture.Model, capture.RedactedEndpoint
+	row.SystemPromptBytes, row.SystemPromptDigest = capture.SystemPromptBytes, capture.SystemPromptDigest
+	row.ToolSchemaNames, row.ToolSchemaDigest = capture.ToolSchemaNames, capture.ToolSchemaDigest
+	row.MessageCount, row.MessageOrder = len(capture.MessageOrder), capture.MessageOrder
+	maps.Copy(row.EffectiveOptions, capture.EffectiveOptions)
+	if !sent {
+		// 适配器序列化完成，尚无传输完成证据。
+		return
+	}
+	row.CaptureMode = sessions.CaptureSummary
+	path := t.engine.rec.Path()
+	if !t.engine.cfg.Capture || path == "" {
+		return
+	}
+	dest := fmt.Sprintf("%s.%d-%d-%d.request.json", strings.TrimSuffix(path, ".jsonl"), row.UserTurn, row.ModelTurn, row.Attempt)
+	if err := sessions.WritePrivateCapture(dest, capture.Payload); err != nil {
+		t.captureErr = err
+		return
+	}
+	row.PrivateCaptureRef = filepath.Base(dest)
+	row.CaptureMode = sessions.CaptureSent
+}
+
+func (m turnModel) Generate(ctx context.Context, system string, schemas []llm.ToolInfo, msgs []llm.Message, opts map[string]any) (llm.Result, error) {
+	ctx, model := m.begin(ctx, system, schemas, msgs, opts)
+	return model.Generate(ctx, system, schemas, msgs, opts)
+}
+
+func (m turnModel) GenerateStream(ctx context.Context, system string, schemas []llm.ToolInfo, msgs []llm.Message, opts map[string]any) (iter.Seq[llm.StreamEvent], error) {
+	t := m.t
+	if t.denied != "" {
+		return nil, errors.New(t.denied)
+	}
+	limit := t.engine.cfg.Agent.MaxTurns
+	if limit > 0 && t.position.ModelTurn > limit {
+		t.modelErr = errTurnBudget
+		return nil, errTurnBudget
+	}
+	ctx, model := m.begin(ctx, system, schemas, msgs, opts)
+	seq, err := model.GenerateStream(ctx, system, schemas, msgs, opts)
+	if err != nil {
+		t.modelErr = err
+		return nil, err
+	}
+	return func(yield func(llm.StreamEvent) bool) {
+		var overBudget bool
+		for ev := range seq {
+			switch ev.Kind {
+			case llm.EventDone:
+				t.continuation = llm.IsMaxTokensStop(ev.StopReason)
+			case llm.EventError:
+				t.modelErr = ev.Err
+			case llm.EventToolCall:
+				if limit > 0 && t.position.ModelTurn == limit {
+					overBudget = true
+					t.recordSkippedTool(ev.Call, sessions.ToolInterrupted)
+					continue
+				}
+			}
+			if !yield(ev) {
+				return
+			}
+		}
+		if overBudget {
+			t.modelErr = errTurnBudget
+			yield(llm.StreamEvent{Kind: llm.EventError, Err: errTurnBudget})
+		}
+	}, nil
+}
+
+func (t *turn) addUsage(pos sessions.AuditPosition, model string, record llm.UsageRecord) {
+	usage := record.Usage
+	var row = sessions.UsageAuditEvent{AuditPosition: pos, CallKind: sessions.UsageCallKind(record.CallKind), Model: model,
+		Cost: sessions.UsageCost{Status: sessions.CostUnknown}, Outcome: sessions.UsageOutcome(record.Outcome),
+		Input: knownCount(usage.Input, usage.InputKnown), Output: knownCount(usage.Output, usage.OutputKnown),
+		CacheRead: knownCount(usage.CacheRead, usage.CacheReadKnown), CacheWrite: knownCount(usage.CacheCreation, usage.CacheCreationKnown)}
+	total := &t.result.Usage
+	total.Input += usage.Input
+	total.Output += usage.Output
+	total.CacheRead += usage.CacheRead
+	total.CacheCreation += usage.CacheCreation
+	total.InputKnown = total.InputKnown || row.Input != nil
+	total.OutputKnown = total.OutputKnown || row.Output != nil
+	total.CacheReadKnown = total.CacheReadKnown || row.CacheRead != nil
+	total.CacheCreationKnown = total.CacheCreationKnown || row.CacheWrite != nil
+	t.engine.rec.UsageAudit(row)
+	t.publish(Event{Kind: EventUsage, Usage: *total})
+}
+
+func knownCount(count int, known bool) *int {
+	if count > 0 || known {
+		return &count
+	}
+	return nil
+}
+
+func digest(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
+
+func attachmentSize(img *llm.ImageData) int64 {
+	b64 := strings.TrimRight(img.Base64, "=")
+	return int64(base64.RawStdEncoding.DecodedLen(len(b64)))
+}

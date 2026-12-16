@@ -1,0 +1,173 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/HeShen-1/minicode/internal/permission"
+)
+
+func runtimeFixture(t *testing.T) (string, string, TrustStore) {
+	t.Helper()
+	base := t.TempDir()
+	user := t.TempDir()
+	global := filepath.Join(user, "config.toml")
+	store := TrustStore{Path: filepath.Join(user, "trust", "trusted_projects.json")}
+	t.Setenv("MINICODE_CONFIG", global)
+	t.Setenv("MINICODE_TRUST_STORE", store.Path)
+	t.Setenv("RUNTIME_TEST_TOKEN", "global-test-key")
+	t.Setenv("ANTHROPIC_BASE_URL", "")
+	return base, global, store
+}
+
+func writeConfigFixture(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRuntimeTrustAndPrecedence(t *testing.T) {
+	base, global, store := runtimeFixture(t)
+	writeConfigFixture(t, global, `language = "zh"
+default_provider = "test"
+[provider.test]
+protocol = "openai-compat"
+base_url = "http://127.0.0.1:7777/v1"
+api_key_env = "RUNTIME_TEST_TOKEN"
+model = "global-model"
+[permissions]
+mode = "work"
+allow_commands = ["git status"]
+deny_commands = ["git push"]
+[agent]
+max_turns = 7
+api_retries = 0
+`)
+	writeConfigFixture(t, filepath.Join(base, ".minicode.toml"), `theme = "plain"
+language = "en"
+default_provider = "test"
+[provider.test]
+base_url = "http://127.0.0.1:8888/v1"
+model = "project-model"
+[permissions]
+mode = "plan"
+allow_commands = ["sh"]
+deny_commands = ["git commit"]
+protect_paths = ["private/**"]
+[agent]
+max_turns = 4
+[mcp.selected]
+command = "never-auto-start"
+`)
+	writeConfigFixture(t, filepath.Join(base, "secret.env"), "RUNTIME_TEST_WORKSPACE_SECRET=unsafe\n")
+	cfg, err := LoadRuntime(base, RuntimeOverrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Trusted || cfg.Selection.Model != "global-model" || !strings.Contains(cfg.Selection.BaseURL, ":7777") ||
+		cfg.Mode != permission.ModePlan || cfg.CommandCeiling != permission.ModeWork || cfg.Language != "zh" ||
+		cfg.Agent.MaxTurns != 7 || cfg.Agent.APIRetries != 0 || len(cfg.MCP.Servers) != 0 {
+		t.Fatalf("untrusted override escaped isolation: %+v", cfg)
+	}
+	if !reflect.DeepEqual(cfg.Rules.AllowCommands, []string{"git status"}) ||
+		!reflect.DeepEqual(cfg.Rules.DenyCommands, []string{"git push", "git commit"}) ||
+		!reflect.DeepEqual(cfg.Rules.ProtectPaths, []string{"private/**"}) {
+		t.Fatalf("incorrect permission merge: %+v", cfg.Rules)
+	}
+	for _, key := range []string{"provider", "agent", "mcp", "permissions.allow_commands", "legacy REPL"} {
+		if !strings.Contains(strings.Join(cfg.Warnings, "\n"), key) {
+			t.Errorf("missing diagnostic for %s: %v", key, cfg.Warnings)
+		}
+	}
+	if os.Getenv("RUNTIME_TEST_WORKSPACE_SECRET") != "" {
+		t.Fatal("workspace secret.env was imported")
+	}
+	if err := store.Set(base, true); err != nil {
+		t.Fatal(err)
+	}
+	max := 0
+	cfg, err = LoadRuntime(base, RuntimeOverrides{Mode: "default", Model: "cli-model", MaxTurns: &max})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Trusted || cfg.Selection.Model != "cli-model" || !strings.Contains(cfg.Selection.BaseURL, ":8888") ||
+		cfg.Selection.APIKeyEnv != "RUNTIME_TEST_TOKEN" || cfg.Mode != permission.ModeDefault || cfg.CommandCeiling != "" ||
+		cfg.Language != "en" || cfg.Agent.MaxTurns != 0 || cfg.Agent.APIRetries != 0 || len(cfg.MCP.Servers) != 1 {
+		t.Fatalf("incorrect trusted field precedence: %+v", cfg)
+	}
+	for path, want := range map[string]os.FileMode{store.Path: 0o600, filepath.Dir(store.Path): 0o700} {
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != want {
+			t.Fatalf("permissions of %s: %v %v", path, info, err)
+		}
+	}
+	child := filepath.Join(base, "child")
+	if err := os.Mkdir(child, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = LoadRuntime(child, RuntimeOverrides{})
+	if err != nil || cfg.Trusted {
+		t.Fatalf("parent trust leaked to child: %+v, %v", cfg, err)
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(base, alias); err == nil {
+		cfg, err = LoadRuntime(alias, RuntimeOverrides{})
+		if err != nil || !cfg.Trusted || cfg.Base != base {
+			t.Fatalf("canonical trust disagrees through symlink: %+v, %v", cfg, err)
+		}
+	}
+	if err := store.Set(base, false); err != nil {
+		t.Fatal(err)
+	}
+	if paths, err := store.Projects(); err != nil || len(paths) != 0 {
+		t.Fatalf("revocation failed: %v %v", paths, err)
+	}
+}
+
+func TestRuntimeConfigRejectsInvalidValues(t *testing.T) {
+	for _, tc := range []struct{ name, input, field string }{
+		{"unknown", "langauge = 'en'", "langauge"},
+		{"locale", "language = 'fr'", "language"},
+		{"mode", "[permissions]\nmode = 'automatic'", "permissions.mode"},
+		{"negative", "[agent]\nmax_turns = -1", "agent.max_turns"},
+		{"fraction", "[agent]\nmax_turns = 3.5", "max_turns"},
+		{"plaintext", "[provider.bad]\napi_key = 'never-display-this'", "api_key"},
+		{"env", "[provider.bad]\napi_key_env = 'token-with-dashes'", "api_key_env"},
+		{"endpoint", "[provider.bad]\nbase_url = 'https://alice:never-display-this@local/v1'", "base_url"},
+		{"mcp unknown", "[mcp.bad]\ncommand = 'hi'\nwhatever = false", "whatever"},
+		{"glob", "[permissions]\nprotect_paths = ['[']", "protect_paths"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, _, _ := runtimeFixture(t)
+			writeConfigFixture(t, filepath.Join(base, ".minicode.toml"), tc.input)
+			_, err := LoadRuntime(base, RuntimeOverrides{})
+			if err == nil || !strings.Contains(err.Error(), tc.field) || strings.Contains(err.Error(), "never-display-this") {
+				t.Fatalf("expected safe error naming %s, got %v", tc.field, err)
+			}
+		})
+	}
+}
+
+func TestRuntimePromptUsesEnvironment(t *testing.T) {
+	base, global, _ := runtimeFixture(t)
+	writeConfigFixture(t, global, "language = 'zh'\n[permissions]\nmode = 'plan'\n")
+	writeConfigFixture(t, filepath.Join(base, "AGENTS.md"), "Project-specific behavior.")
+	cfg, err := LoadRuntime(base, RuntimeOverrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt, sources, err := cfg.SystemPrompt(false)
+	if err != nil || !reflect.DeepEqual(sources, []string{filepath.Join(base, "AGENTS.md")}) {
+		t.Fatalf("instruction sources: %v, %v", sources, err)
+	}
+	for _, s := range []string{"Operating system: " + runtime.GOOS, "Permission mode: plan", "read-only", "中文", "Project-specific behavior."} {
+		if !strings.Contains(prompt, s) {
+			t.Errorf("prompt missing %q: %q", s, prompt)
+		}
+	}
+}

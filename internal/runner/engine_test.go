@@ -1,0 +1,148 @@
+package runner
+
+import (
+	"context"
+	"iter"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/HeShen-1/minicode/internal/config"
+	"github.com/HeShen-1/minicode/internal/llm"
+	"github.com/HeShen-1/minicode/internal/permission"
+	"github.com/HeShen-1/minicode/internal/sessions"
+)
+
+type runnerModel struct {
+	stream  func(context.Context, []llm.Message) []llm.StreamEvent
+	summary string
+}
+
+func (m runnerModel) Generate(_ context.Context, _ string, _ []llm.ToolInfo, _ []llm.Message, _ map[string]any) (llm.Result, error) {
+	return llm.Result{Text: m.summary, Usage: llm.Usage{Input: 24, Output: 3, InputKnown: true, OutputKnown: true}}, nil
+}
+
+func (m runnerModel) GenerateStream(ctx context.Context, _ string, _ []llm.ToolInfo, msgs []llm.Message, _ map[string]any) (iter.Seq[llm.StreamEvent], error) {
+	return func(yield func(llm.StreamEvent) bool) {
+		for _, event := range m.stream(ctx, msgs) {
+			if !yield(event) {
+				return
+			}
+		}
+	}, nil
+}
+
+func TestRunnerSynchronousPromptAndCancellation(t *testing.T) {
+	base := t.TempDir()
+	model := runnerModel{stream: func(_ context.Context, _ []llm.Message) []llm.StreamEvent {
+		return []llm.StreamEvent{
+			{Kind: llm.EventToolCall, Call: llm.ToolCall{ID: "cancelled", Name: "run_command", Input: map[string]any{"command": "touch unwanted"}}},
+			{Kind: llm.EventToolCall, Call: llm.ToolCall{ID: "never-dispatched", Name: "write_file", Input: map[string]any{"path": "unwanted", "content": "x"}}},
+			{Kind: llm.EventDone, StopReason: "tool_calls"},
+		}
+	}}
+	rec := sessions.New(t.TempDir())
+	defer rec.Close()
+	engine := New(config.RuntimeConfig{Base: base, Mode: permission.ModeDefault}, model, rec)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	asked := make(chan permission.PromptRequest, 1)
+	go func() {
+		select {
+		case req := <-asked:
+			if req.CallID != "cancelled" || req.SessionID == "" || req.GateID == "" {
+				t.Errorf("prompt wasn't bound to the call: %+v", req)
+			}
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	var eventKinds []EventKind
+	var toolEvents []ToolEvent
+	var terminal TurnResult
+	result := engine.RunTurn(ctx, TurnRequest{Prompt: "try the command"}, func(ctx context.Context, req permission.PromptRequest) (permission.AskResponse, error) {
+		asked <- req
+		<-ctx.Done()
+		// Even if a frontend selected Allow concurrently with cancellation, there is no dispatch.
+		return permission.AskResponse{Decision: permission.OutcomeAllowOnce}, nil
+	}, func(e Event) {
+		eventKinds = append(eventKinds, e.Kind)
+		if e.Tool != nil {
+			toolEvents = append(toolEvents, *e.Tool)
+		}
+		if e.Result != nil {
+			terminal = *e.Result
+		}
+	})
+	if result.Outcome != TurnInterrupted || !reflect.DeepEqual(result, terminal) ||
+		eventKinds[len(eventKinds)-1] != EventTurnInterrupted {
+		t.Fatalf("unmatched terminal event: result=%+v terminal=%+v events=%v", result, terminal, eventKinds)
+	}
+	if len(toolEvents) != 3 || toolEvents[0].CallID != "cancelled" || toolEvents[1].Status != sessions.ToolInterrupted ||
+		toolEvents[2].CallID != "never-dispatched" || toolEvents[2].Status != sessions.ToolInterrupted {
+		t.Fatalf("missing or unordered tool terminals: %+v", toolEvents)
+	}
+	if _, err := os.Stat(filepath.Join(base, "unwanted")); !os.IsNotExist(err) {
+		t.Fatalf("cancelled tool changed the workspace: %v", err)
+	}
+}
+
+func TestRunnerCompactionAuditsReplaceAndFallback(t *testing.T) {
+	for _, summary := range []string{"retained summary", ""} {
+		t.Run("summary_"+summary, func(t *testing.T) {
+			var sent []llm.Message
+			model := runnerModel{summary: summary, stream: func(_ context.Context, msgs []llm.Message) []llm.StreamEvent {
+				sent = append([]llm.Message(nil), msgs...)
+				return []llm.StreamEvent{{Kind: llm.EventTextDelta, Text: "answer"}, {Kind: llm.EventDone, StopReason: "stop"}}
+			}}
+			rec := sessions.New(t.TempDir())
+			defer rec.Close()
+			engine := New(config.RuntimeConfig{Base: t.TempDir(), Mode: permission.ModeDefault,
+				Agent: config.AgentSpec{TurnCompaction: true}}, model, rec)
+			old := strings.Repeat("old history ", 2300)
+			first := engine.RunTurn(context.Background(), TurnRequest{Prompt: old}, nil, nil)
+			second := engine.RunTurn(context.Background(), TurnRequest{SessionID: first.SessionID, Prompt: "next question"}, nil, nil)
+			if first.Outcome != TurnOK || second.Outcome != TurnOK || second.Usage.Input != 24 {
+				t.Fatalf("expected observed compaction usage in second result: %+v %+v", first, second)
+			}
+			f, err := os.Open(rec.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			report, err := sessions.ReadAudit(f, second.SessionID, 2)
+			if err != nil || len(report.Compactions) != 1 || len(report.Usage) != 2 {
+				t.Fatalf("missing compact audit or usage: %+v, %v", report, err)
+			}
+			event := report.Compactions[0]
+			if event.TokenCountSource != sessions.TokensEstimated || event.TokensBefore < event.ThresholdTokens ||
+				event.ModelTurn != 0 || report.Usage[0].CallKind != sessions.UsageCompact {
+				t.Fatalf("incorrect compact evidence: %+v %+v", event, report.Usage[0])
+			}
+			if summary == "" {
+				if event.Replaced != nil || event.Fallback != "keep_original" || sent[0].Blocks[0].Text != old {
+					t.Fatalf("empty summary unexpectedly replaced history: %+v", event)
+				}
+			} else if event.Replaced == nil || event.Replaced.From != 0 || event.Replaced.To != 2 ||
+				event.TokensAfter >= event.TokensBefore || !strings.Contains(sent[0].Blocks[0].Text, summary) {
+				t.Fatalf("successful summary did not replace the expected range: %+v", event)
+			}
+		})
+	}
+}
+
+func TestRunnerCancelledAtEntryStillEmitsTerminal(t *testing.T) {
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	var events []Event
+	result := New(config.RuntimeConfig{}, nil, nil).RunTurn(ctx, TurnRequest{Prompt: "unused"}, nil, func(event Event) {
+		events = append(events, event)
+	})
+	if result.Outcome != TurnBudgetExceeded || len(events) != 1 || events[0].Kind != EventTurnFailed ||
+		!reflect.DeepEqual(result, *events[0].Result) {
+		t.Fatalf("unexpected terminal for pre-cancelled turn: %+v %+v", result, events)
+	}
+}

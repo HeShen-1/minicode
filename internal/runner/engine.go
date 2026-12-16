@@ -1,0 +1,205 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/HeShen-1/minicode/internal/agent"
+	"github.com/HeShen-1/minicode/internal/config"
+	"github.com/HeShen-1/minicode/internal/llm"
+	"github.com/HeShen-1/minicode/internal/permission"
+	"github.com/HeShen-1/minicode/internal/sessions"
+	"github.com/HeShen-1/minicode/internal/tools"
+)
+
+// Engine owns conversation state for a single session.
+type Engine struct {
+	cfg      config.RuntimeConfig
+	model    llm.LanguageModel
+	rec      *sessions.Recorder
+	mu       sync.Mutex
+	messages []llm.Message
+	userTurn int
+	gate     *permission.Gate
+	ceiling  *permission.Gate
+}
+
+func New(cfg config.RuntimeConfig, model llm.LanguageModel, recorder *sessions.Recorder) *Engine {
+	if recorder == nil {
+		recorder = sessions.New("")
+	}
+	return &Engine{cfg: cfg, model: model, rec: recorder}
+}
+
+var _ Runner = (*Engine)(nil)
+
+var errTurnBudget = errors.New("model turn budget exhausted")
+
+type turn struct {
+	engine             *Engine
+	result             *TurnResult
+	emit               EventFunc
+	prompt             PromptFunc
+	instructionSources []string
+	mu                 sync.Mutex
+	promptMu           sync.Mutex
+	position           sessions.AuditPosition
+	block              strings.Builder
+	continuation       bool
+	mainCalled         bool
+	compacting         bool
+	denied             string
+	modelErr           error
+	captureErr         error
+	permissions        map[string]permission.PermissionAudit
+}
+
+func (e *Engine) RunTurn(parent context.Context, req TurnRequest, prompt PromptFunc, emit EventFunc) (result TurnResult) {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	t := &turn{engine: e, result: &result, emit: emit, prompt: prompt, permissions: make(map[string]permission.PermissionAudit)}
+	result.SessionID = req.SessionID
+	defer func() {
+		kind := EventTurnFinished
+		switch result.Outcome {
+		case TurnInterrupted:
+			kind = EventTurnInterrupted
+		case TurnOK:
+		default:
+			kind = EventTurnFailed
+		}
+		final := result
+		t.publish(Event{Kind: kind, Result: &final})
+	}()
+	if ctx.Err() != nil {
+		t.setOutcome(ctx, agent.RunResult{})
+		return result
+	}
+	if strings.TrimSpace(req.Prompt) == "" && len(req.Attachments) == 0 {
+		result.Outcome, result.Err = TurnFailed, errors.New("empty user input")
+		return result
+	}
+	system, sources, err := e.cfg.SystemPrompt(prompt != nil)
+	if err != nil {
+		result.Outcome, result.Err = TurnFailed, err
+		return result
+	}
+	if ctx.Err() != nil {
+		t.setOutcome(ctx, agent.RunResult{})
+		return result
+	}
+	e.userTurn++
+	t.instructionSources = sources
+	e.rec.OpenAudited(sessions.Meta{Cwd: e.cfg.Base, StartedAt: time.Now(), Profile: "default", Model: e.cfg.Selection.Model})
+	if path := e.rec.Path(); path != "" {
+		result.SessionID = strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	}
+	t.position = sessions.AuditPosition{SessionID: result.SessionID, UserTurn: e.userTurn}
+	e.setupGates(t)
+	t.publish(Event{Kind: EventStatus, Status: "running"})
+	message := llm.Message{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: req.Prompt}}}
+	for _, image := range req.Attachments {
+		message.Blocks = append(message.Blocks, llm.Block{Type: llm.BlockImage, Image: &image})
+	}
+	e.messages = append(e.messages, message)
+	e.rec.Message(message)
+
+	spec := e.cfg.Agent
+	command := tools.NewCommandRunner(tools.WithCommandTimeout(time.Duration(spec.CommandTimeoutMS)*time.Millisecond),
+		tools.WithInteractiveExtra(spec.InteractiveExtra))
+	defer command.Background().KillAll()
+	registry := t.registry(command)
+	opts := map[string]any{}
+	if e.cfg.Selection.Protocol == "anthropic" {
+		opts["prompt_cache"] = spec.PromptCache
+	}
+	if spec.MaxTokens > 0 {
+		opts["max_tokens"] = spec.MaxTokens
+	}
+	ag := agent.Agent{Model: turnModel{t}, System: system, Tools: registry,
+		Out: io.Discard, Events: t, Opts: opts, LoopDetection: spec.LoopDetection, ParallelTools: spec.ParallelTools}
+	if spec.TurnCompaction {
+		compactor := newCompactor(t)
+		compactor.beforeTurn(ctx, ag.Model, &e.messages, system, registry)
+		ag.TurnCompactor = compactor
+	}
+	run := ag.RunStream(ctx, &e.messages, t)
+	t.flushText()
+	t.setOutcome(ctx, run)
+	if t.captureErr != nil {
+		t.publish(Event{Kind: EventStatus, Status: "private capture failed: " + t.captureErr.Error()})
+	}
+	return result
+}
+
+func (t *turn) setOutcome(ctx context.Context, run agent.RunResult) {
+	result := t.result
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		result.Outcome, result.Err = TurnBudgetExceeded, ctx.Err()
+	case ctx.Err() != nil || run.Interrupted:
+		result.Outcome, result.Err = TurnInterrupted, context.Canceled
+	case t.denied != "":
+		result.Outcome, result.Err = TurnPermissionDenied, errors.New(t.denied)
+	case errors.Is(t.modelErr, errTurnBudget) || run.TurnLimit || run.LoopDetected || run.Truncated:
+		result.Outcome, result.Err = TurnBudgetExceeded, errors.New("model turn or output budget exhausted")
+	case run.Failed:
+		result.Outcome, result.Err = TurnFailed, t.modelErr
+		if result.Err == nil {
+			result.Err = errors.New(run.Answer)
+		}
+	default:
+		result.Outcome, result.Answer = TurnOK, run.Answer
+	}
+}
+
+func (t *turn) publish(event Event) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.send(event)
+}
+
+func (t *turn) send(event Event) {
+	if t.emit != nil {
+		t.emit(event)
+	}
+}
+
+func (t *turn) blockID() string {
+	return fmt.Sprintf("%d/%d/%d", t.position.UserTurn, t.position.ModelTurn, t.position.Attempt)
+}
+
+func (t *turn) TextDelta(text string) {
+	t.block.WriteString(text)
+	t.publish(Event{Kind: EventTextDelta, BlockID: t.blockID(), Text: text})
+}
+
+func (*turn) ThinkingDelta(string) {}
+
+func (t *turn) flushText() {
+	if t.block.Len() != 0 {
+		t.publish(Event{Kind: EventTextFinalized, BlockID: t.blockID(), Text: t.block.String()})
+		t.block.Reset()
+	}
+}
+
+func (t *turn) TurnStart(modelTurn int) {
+	if t.position.ModelTurn != modelTurn {
+		t.position.ModelTurn, t.position.Attempt = modelTurn, 0
+	}
+	t.mainCalled = false
+	t.engine.rec.TurnStart(modelTurn)
+}
+func (t *turn) Message(m llm.Message) {
+	t.flushText()
+	t.engine.rec.Message(m)
+}
+func (t *turn) TurnEnd(modelTurn int, usage llm.Usage) { t.engine.rec.TurnEnd(modelTurn, usage) }
