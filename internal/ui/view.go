@@ -17,7 +17,7 @@ func (m *Model) currentMode() permission.Mode {
 }
 
 func (m *Model) slashSuggestionsVisible() bool {
-	if m.focus != focusInput || m.running || m.slashDismissed {
+	if m.focus != focusInput || m.running || m.hookBusy || m.slashDismissed {
 		return false
 	}
 	return len(matchingSlashCommands(m.input.Value())) > 0
@@ -71,7 +71,11 @@ func (m *Model) View() tea.View {
 	// 3) 排队中的后续提问指示（单行）
 	if hasInput && strings.TrimSpace(m.queuedPrompt) != "" && used < budget {
 		summary := SanitizeInline(m.queuedPrompt)
-		queuedLine = m.pal.Muted.Render(FitWidth("▸ "+fmt.Sprintf(m.msg.QueuedPrefixFmt, summary), m.width))
+		text := "▸ " + fmt.Sprintf(m.msg.QueuedPrefixFmt, summary)
+		if m.queueOverflowWarn {
+			text = "▸ " + m.msg.QueueRestoreOverflow + " (" + summary + ")"
+		}
+		queuedLine = m.pal.Muted.Render(FitWidth(text, m.width))
 		used++
 	}
 
@@ -219,7 +223,7 @@ func (m *Model) renderBottomBar() string {
 			label = fmt.Sprintf("%s (+%d)", label, len(m.pendingPrompts))
 		}
 		hint = m.approval.keyHint(m.msg)
-	case m.running:
+	case m.running || m.hookBusy:
 		badge = m.pal.Warn.Render(m.spinner.View())
 		label = m.statusText()
 		if m.atPickerVisible() {
@@ -237,11 +241,13 @@ func (m *Model) renderBottomBar() string {
 		}
 	}
 	parts := []string{badge + " " + label}
-	if model := strings.TrimSpace(SanitizeInline(m.cfg.ModelName)); model != "" {
-		parts = append(parts, FitWidth(model, 20))
+	if m.width >= 60 {
+		if model := strings.TrimSpace(SanitizeInline(m.cfg.ModelName)); model != "" {
+			parts = append(parts, FitWidth(model, 20))
+		}
 	}
 	parts = append(parts, string(m.currentMode()), string(m.lang))
-	if m.turnUsage.Input > 0 || m.turnUsage.Output > 0 {
+	if m.width >= 60 && (m.turnUsage.Input > 0 || m.turnUsage.Output > 0) {
 		parts = append(parts, fmt.Sprintf("%d/%d tok", m.turnUsage.Input, m.turnUsage.Output))
 	}
 	if hint != "" {

@@ -166,7 +166,7 @@ func TestFinishTurnSkipsUnfinalizedBlocksOnInterrupt(t *testing.T) {
 	m.turnID = 10
 	m.turnCh = make(chan streamItem)
 
-	// ΔA -> FinalA -> ΔB -> TurnInterrupted：只提交已定稿的 A，绝不把未定稿草稿 B 写入 scrollback。
+	// ΔA -> FinalA -> ΔB -> TurnInterrupted + done：只提交已定稿的 A，绝不把未定稿草稿 B 写入 scrollback。
 	m.handleStreamItem(streamItem{turnID: 10, event: &runner.Event{Kind: runner.EventTextDelta, BlockID: "A", Text: "part-A"}})
 	finalCmd := m.handleStreamItem(streamItem{turnID: 10, event: &runner.Event{Kind: runner.EventTextFinalized, BlockID: "A", Text: "FINAL-A"}})
 	if finalCmd == nil {
@@ -174,10 +174,17 @@ func TestFinishTurnSkipsUnfinalizedBlocksOnInterrupt(t *testing.T) {
 	}
 	m.handleStreamItem(streamItem{turnID: 10, event: &runner.Event{Kind: runner.EventTextDelta, BlockID: "B", Text: "UNFINALIZED-DRAFT-B"}})
 
-	interruptCmd := m.handleStreamItem(streamItem{turnID: 10, event: &runner.Event{
+	evCmd := m.handleStreamItem(streamItem{turnID: 10, event: &runner.Event{
 		Kind:   runner.EventTurnInterrupted,
 		Result: &runner.TurnResult{Outcome: runner.TurnInterrupted},
 	}})
+	if evCmd == nil {
+		t.Fatal("expected wait cmd after EventTurnInterrupted before RunTurn returns")
+	}
+	if !m.running {
+		t.Fatal("m.running must remain true until RunTurn returns done")
+	}
+	interruptCmd := m.handleStreamItem(streamItem{turnID: 10, done: &runner.TurnResult{Outcome: runner.TurnInterrupted}})
 	if interruptCmd == nil {
 		t.Fatal("expected interrupted footer print cmd")
 	}

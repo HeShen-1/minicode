@@ -122,12 +122,7 @@ func startTurnStream(parent context.Context, progDone <-chan struct{}, r runner.
 	turnCtx, cancel := context.WithCancel(parent)
 	ch := make(chan streamItem, 64)
 
-	terminalEmitted := false
 	emit := func(ev runner.Event) {
-		switch ev.Kind {
-		case runner.EventTurnFinished, runner.EventTurnFailed, runner.EventTurnInterrupted:
-			terminalEmitted = true
-		}
 		evCopy := ev
 		select {
 		case ch <- streamItem{turnID: turnID, event: &evCopy}:
@@ -169,9 +164,7 @@ func startTurnStream(parent context.Context, progDone <-chan struct{}, r runner.
 	go func() {
 		defer close(ch)
 		res := r.RunTurn(turnCtx, req, promptFn, emit)
-		if terminalEmitted {
-			return
-		}
+		// 必须在 RunTurn 真正返回后再投递 done 终态信号，确保不会在 RunTurn 退出前启动后续回合或 /new。
 		select {
 		case ch <- streamItem{turnID: turnID, done: &res}:
 		case <-progDone:

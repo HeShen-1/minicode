@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,51 @@ func newInteractTestModel(files []string, hooks HostHooks, r runner.Runner) *Mod
 	}, make(chan struct{}))
 }
 
+// pumpTestCmd 执行 Update/handleSlash 返回的异步 tea.Cmd（含 BatchMsg 与 Sequence 切片），
+// 将加载结果与钩子回执反馈回 Model，并收集打印输出文本。
+func pumpTestCmd(t *testing.T, m *Model, cmd tea.Cmd) string {
+	t.Helper()
+	if cmd == nil {
+		return ""
+	}
+	var out strings.Builder
+	var walk func(c tea.Cmd)
+	walk = func(c tea.Cmd) {
+		if c == nil {
+			return
+		}
+		msg := c()
+		if msg == nil {
+			return
+		}
+		switch v := msg.(type) {
+		case tea.BatchMsg:
+			for _, sub := range v {
+				walk(sub)
+			}
+		case atFilesLoadedMsg, hookResultMsg, initialPromptMsg:
+			_, follow := m.Update(msg)
+			walk(follow)
+		default:
+			rv := reflect.ValueOf(msg)
+			if rv.Kind() == reflect.Slice && rv.Type().Elem() == reflect.TypeOf((tea.Cmd)(nil)) {
+				for i := 0; i < rv.Len(); i++ {
+					walk(rv.Index(i).Interface().(tea.Cmd))
+				}
+				return
+			}
+			out.WriteString(ansi.Strip(fmt.Sprint(msg)))
+		}
+	}
+	walk(cmd)
+	return out.String()
+}
+
+func syncAtPickerForTest(t *testing.T, m *Model) {
+	t.Helper()
+	pumpTestCmd(t, m, m.syncAtPicker())
+}
+
 func TestAtPickerFuzzyMatchScoringAndSanitization(t *testing.T) {
 	files := []string{
 		"./internal/agent/agent.go",
@@ -54,6 +100,7 @@ func TestAtPickerFuzzyMatchScoringAndSanitization(t *testing.T) {
 	m := newInteractTestModel(files, HostHooks{}, nil)
 	m.input.SetValue("check @model.go")
 	m.input.MoveToEnd()
+	syncAtPickerForTest(t, m)
 
 	if !m.atPickerVisible() {
 		t.Fatal("expected @file picker visible for @model.go")
@@ -61,15 +108,13 @@ func TestAtPickerFuzzyMatchScoringAndSanitization(t *testing.T) {
 	if len(m.atPicker.matches) < 2 {
 		t.Fatalf("expected >=2 matches, got %v", m.atPicker.matches)
 	}
-	// 文件名精确匹配（model.go）必须排在 model_test.go / model_notes.md 之前。
 	if !strings.HasSuffix(m.atPicker.matches[0], "/model.go") {
 		t.Fatalf("expected filename match */model.go first, got %v", m.atPicker.matches)
 	}
 
-	// 模糊子序列匹配（@mdl）与控制符净化（无 ESC 泄漏）。
 	m.input.SetValue("@agnt")
 	m.input.MoveToEnd()
-	m.syncAtPicker()
+	syncAtPickerForTest(t, m)
 	if !m.atPickerVisible() {
 		t.Fatal("expected fuzzy subsequence match for @agnt")
 	}
@@ -95,11 +140,11 @@ func TestAtPickerNavigationTabEnterAcceptAndLineRange(t *testing.T) {
 	m := newInteractTestModel(files, HostHooks{}, r)
 	m.input.SetValue("inspect @a")
 	m.input.MoveToEnd()
+	syncAtPickerForTest(t, m)
 	if !m.atPickerVisible() {
 		t.Fatal("expected picker visible on @a")
 	}
 
-	// 向下移动 6 次（跨过 6 行窗口触发滚动），再向上移动 1 次，选中 a6.go（索引 5）。
 	for i := 0; i < 6; i++ {
 		m.Update(keyPress(tea.KeyDown, 0, ""))
 	}
@@ -108,7 +153,6 @@ func TestAtPickerNavigationTabEnterAcceptAndLineRange(t *testing.T) {
 		t.Fatalf("selected index = %d, want 5", m.atPicker.selected)
 	}
 
-	// Tab 接受补全：替换 @a 为 @a6.go，光标紧贴末尾且候选框立即关闭，方便继续输入 :10-25。
 	m.Update(keyPress(tea.KeyTab, 0, ""))
 	if m.atPickerVisible() {
 		t.Fatal("picker must close immediately after Tab acceptance")
@@ -118,6 +162,7 @@ func TestAtPickerNavigationTabEnterAcceptAndLineRange(t *testing.T) {
 	}
 
 	m.input.InsertString(":10-25")
+	syncAtPickerForTest(t, m)
 	if m.atPickerVisible() {
 		t.Fatal("line range suffix :10-25 must not reopen @file picker")
 	}
@@ -131,11 +176,10 @@ func TestAtPickerNavigationTabEnterAcceptAndLineRange(t *testing.T) {
 		t.Fatal("timed out waiting for submitted prompt")
 	}
 
-	// 验证 Enter 也可以直接接受候选而不误提交未完成的提问。
 	m.running = false
 	m.input.SetValue("@a2")
 	m.input.MoveToEnd()
-	m.syncAtPicker()
+	syncAtPickerForTest(t, m)
 	m.Update(keyPress(tea.KeyEnter, 0, ""))
 	select {
 	case extra := <-submitted:
@@ -162,11 +206,11 @@ func TestAtPickerEscPriorityHeightBudgetAndApprovalSafety(t *testing.T) {
 
 	m.input.SetValue("fix @file")
 	m.input.MoveToEnd()
+	syncAtPickerForTest(t, m)
 	if !m.atPickerVisible() {
 		t.Fatal("expected picker visible while typing @file")
 	}
 
-	// 窄矮屏 40x8 / 40x10 / 40x16 下候选列表严格有界，不超视口宽高。
 	for _, sz := range [][2]int{{40, 8}, {40, 10}, {40, 16}} {
 		m.Update(tea.WindowSizeMsg{Width: sz[0], Height: sz[1]})
 		v := m.View()
@@ -181,7 +225,6 @@ func TestAtPickerEscPriorityHeightBudgetAndApprovalSafety(t *testing.T) {
 		}
 	}
 
-	// 第 1 次 Esc 关闭 @file 补全，绝不取消正在运行的回合。
 	m.Update(keyPress(tea.KeyEsc, 0, ""))
 	if m.atPickerVisible() {
 		t.Fatal("first Esc must close @file picker")
@@ -190,10 +233,9 @@ func TestAtPickerEscPriorityHeightBudgetAndApprovalSafety(t *testing.T) {
 		t.Fatal("Esc closing @file picker must NOT cancel active turn")
 	}
 
-	// 输入新 @token 重新打开，随后收到审批请求：审批必须自动关闭 @file 补全并独占焦点。
 	m.input.SetValue("fix @file_01")
 	m.input.MoveToEnd()
-	m.syncAtPicker()
+	syncAtPickerForTest(t, m)
 	if !m.atPickerVisible() {
 		t.Fatal("expected picker reopened on updated @token")
 	}
@@ -212,7 +254,6 @@ func TestAtPickerEscPriorityHeightBudgetAndApprovalSafety(t *testing.T) {
 	if m.focus != focusApproval || m.atPickerVisible() {
 		t.Fatalf("approval must take exclusive focus and close @file picker (focus=%v picker=%v)", m.focus, m.atPickerVisible())
 	}
-	// Tab 只能移动审批选项，不能触发 @file 补全。
 	m.Update(keyPress(tea.KeyTab, 0, ""))
 	if m.approval == nil || m.approval.Selected != 1 {
 		t.Fatalf("Tab during approval should move approval selection, got %+v", m.approval)
@@ -266,29 +307,26 @@ func TestSlashCommandsHostHooksAndUnknownCommandGuard(t *testing.T) {
 	m := newInteractTestModel(nil, hooks, r)
 	m.turnUsage = llm.Usage{Input: 500, Output: 120}
 
-	// 1) /model 与 /mode 成功返回后立即刷新底部状态栏。
-	m.handleSlash("/model claude-sonnet")
-	m.handleSlash("/mode plan")
+	pumpTestCmd(t, m, m.handleSlash("/model claude-sonnet"))
+	pumpTestCmd(t, m, m.handleSlash("/mode plan"))
 	bottom := ansi.Strip(m.View().Content)
 	if !strings.Contains(bottom, "claude-sonnet") || !strings.Contains(bottom, "plan") {
 		t.Fatalf("bottom status bar did not reflect updated model/mode:\n%s", bottom)
 	}
 
-	// 2) 失败的 /model 钩子不得篡改当前模型。
-	errCmd := m.handleSlash("/model bad")
+	errOut := pumpTestCmd(t, m, m.handleSlash("/model bad"))
 	if m.cfg.ModelName != "claude-sonnet" {
 		t.Fatalf("failed OnModel mutated ModelName to %q", m.cfg.ModelName)
 	}
-	if !strings.Contains(ansi.Strip(fmt.Sprint(errCmd())), "unknown model") {
-		t.Fatalf("expected error output from /model bad")
+	if !strings.Contains(errOut, "unknown model") {
+		t.Fatalf("expected error output from /model bad, got %q", errOut)
 	}
 
-	// 3) 覆盖全部其余极简命令。
-	m.handleSlash("/resume s-42")
-	m.handleSlash("/compact")
-	m.handleSlash("/mcp")
-	m.handleSlash("/inspect 2")
-	m.handleSlash("/new")
+	pumpTestCmd(t, m, m.handleSlash("/resume s-42"))
+	pumpTestCmd(t, m, m.handleSlash("/compact"))
+	pumpTestCmd(t, m, m.handleSlash("/mcp"))
+	pumpTestCmd(t, m, m.handleSlash("/inspect 2"))
+	pumpTestCmd(t, m, m.handleSlash("/new"))
 	if m.turnUsage.Input != 0 || m.turnUsage.Output != 0 {
 		t.Fatalf("/new should reset turnUsage, got %+v", m.turnUsage)
 	}
@@ -301,13 +339,11 @@ func TestSlashCommandsHostHooksAndUnknownCommandGuard(t *testing.T) {
 		t.Fatalf("hook call sequence = %v, want %v", calls, wantCalls)
 	}
 
-	// 4) 未知 /foo 在 en/zh 下均输出明确错误提示，且绝不送进 LLM。
 	for _, lang := range []i18n.Lang{i18n.LangEN, i18n.LangZH} {
 		m.setLang(lang)
 		m.input.SetValue("/boguscmd")
 		m.input.MoveToEnd()
-		cmd := m.UpdateAndRunEnterForTest(t)
-		out := ansi.Strip(fmt.Sprint(cmd()))
+		out := pumpTestCmd(t, m, m.UpdateAndRunEnterForTest(t))
 		if !strings.Contains(out, "/boguscmd") || !strings.Contains(out, "/help") {
 			t.Fatalf("lang=%s unknown slash output missing command/help hint: %q", lang, out)
 		}
@@ -316,15 +352,13 @@ func TestSlashCommandsHostHooksAndUnknownCommandGuard(t *testing.T) {
 		t.Fatalf("unknown slash commands must NEVER be sent to LLM Runner, got %d calls", runnerCalls)
 	}
 
-	// 5) /help 涵盖蓝图 §8 全部极简命令，/exit 返回 tea.Quit。
-	helpOut := ansi.Strip(fmt.Sprint(m.handleSlash("/help")()))
+	helpOut := pumpTestCmd(t, m, m.handleSlash("/help"))
 	for _, cmdName := range []string{"/help", "/new", "/resume", "/model", "/compact", "/mode", "/mcp", "/lang", "/inspect", "/exit"} {
 		if !strings.Contains(helpOut, cmdName) {
 			t.Fatalf("/help missing command %q:\n%s", cmdName, helpOut)
 		}
 	}
-	exitCmd := m.handleSlash("/exit")
-	if exitCmd == nil {
+	if exitCmd := m.handleSlash("/exit"); exitCmd == nil {
 		t.Fatal("/exit must return sequence with tea.Quit")
 	}
 }

@@ -47,8 +47,9 @@ type Messages struct {
 	StatusDenied      string
 	StatusBudget      string
 
-	QueuedPrefixFmt string
-	QueueFull       string
+	QueuedPrefixFmt      string
+	QueueFull            string
+	QueueRestoreOverflow string
 
 	PermTitle            string
 	PermDeny             string
@@ -118,8 +119,9 @@ var enMessages = Messages{
 	StatusDenied:      "denied",
 	StatusBudget:      "budget exceeded",
 
-	QueuedPrefixFmt: "queued: %s",
-	QueueFull:       "Follow-up already queued; keep editing or press Esc to cancel.",
+	QueuedPrefixFmt:      "queued: %s",
+	QueueFull:            "Follow-up already queued; keep editing or press Esc to cancel.",
+	QueueRestoreOverflow: "Queued prompt kept separately; send or trim current draft first.",
 
 	PermTitle:            "Approval required",
 	PermDeny:             "Deny",
@@ -193,8 +195,9 @@ var zhMessages = Messages{
 	StatusDenied:      "已拒绝",
 	StatusBudget:      "超出预算",
 
-	QueuedPrefixFmt: "已排队：%s",
-	QueueFull:       "已有排队消息，可继续编辑或按 Esc 中断。",
+	QueuedPrefixFmt:      "已排队：%s",
+	QueueFull:            "已有排队消息，可继续编辑或按 Esc 中断。",
+	QueueRestoreOverflow: "已保留排队消息；当前草稿超出输入行数上限，请先发送或精简草稿。",
 
 	PermTitle:            "需要权限确认",
 	PermDeny:             "拒绝",

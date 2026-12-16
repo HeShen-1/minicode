@@ -430,7 +430,10 @@ func demoListFiles(ctx context.Context, root string) []string {
 	var files []string
 	if root != "" {
 		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || ctx.Err() != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err != nil {
 				return nil
 			}
 			name := d.Name()

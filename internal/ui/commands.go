@@ -13,7 +13,7 @@ import (
 )
 
 // HostHooks 由真实会话宿主注入，驱动极简斜杠命令的状态变更与核查动作（蓝图 §8）。
-// 缺失某个钩子时界面降级为明确只读/不可用提示，绝不静默假装生效。
+// 所有钩子均通过 tea.Cmd 在独立协程内异步执行，支持 Esc/Ctrl+C 取消而不阻塞界面渲染。
 type HostHooks struct {
 	OnNew     func(ctx context.Context) (string, error)
 	OnResume  func(ctx context.Context, target string) (string, error)
@@ -22,6 +22,19 @@ type HostHooks struct {
 	OnMode    func(ctx context.Context, mode string) (newMode string, msg string, err error)
 	OnMCP     func(ctx context.Context) (string, error)
 	OnInspect func(ctx context.Context, args string) (string, error)
+}
+
+type hookResultMsg struct {
+	hookID          int64
+	cmd             string
+	out             string
+	newModel        string
+	newMode         string
+	clearUsage      bool
+	invalidateFiles bool
+	fallback        string
+	muted           bool
+	err             error
 }
 
 var slashCommands = []string{
@@ -43,9 +56,9 @@ func matchingSlashCommands(prefix string) []string {
 	return out
 }
 
-// canSubmitWhileBusy 判断当前输入是否允许在回合运行中直接提交（或排队）。
+// canSubmitWhileBusy 判断当前输入是否允许在回合或宿主钩子运行中提交（或排队）。
 func (m *Model) canSubmitWhileBusy(trimmed string) bool {
-	if !m.running {
+	if !m.running && !m.hookBusy {
 		return true
 	}
 	if !strings.HasPrefix(trimmed, "/") {
@@ -72,7 +85,7 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 	cmd := strings.ToLower(fields[0])
 	arg := strings.TrimSpace(trimmed[len(fields[0]):])
 
-	if m.running && !m.canSubmitWhileBusy(trimmed) {
+	if (m.running || m.hookBusy) && !m.canSubmitWhileBusy(trimmed) {
 		return m.printLine(m.pal.Warn, "▸ "+m.msg.SlashBusyBlocked)
 	}
 
@@ -92,11 +105,16 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 		return m.printLine(m.pal.OK, "✓ "+m.msg.SlashLangChanged)
 
 	case "/new", "/clear":
+		if m.cfg.Hooks.OnNew != nil {
+			fn := m.cfg.Hooks.OnNew
+			fb := m.msg.SlashClearedWithGrants
+			return m.startHookCmd(cmd, "running", func(ctx context.Context) hookResultMsg {
+				out, err := fn(ctx)
+				return hookResultMsg{cmd: cmd, out: out, clearUsage: true, invalidateFiles: true, fallback: fb, err: err}
+			})
+		}
 		m.turnUsage = llm.Usage{}
 		m.atPicker.invalidateFiles()
-		if m.cfg.Hooks.OnNew != nil {
-			return m.runSimpleHook(m.cfg.Hooks.OnNew, m.msg.SlashClearedWithGrants)
-		}
 		if m.cfg.OnResetSession != nil {
 			m.cfg.OnResetSession()
 			return m.printLine(m.pal.Muted, "✓ "+m.msg.SlashClearedWithGrants)
@@ -110,13 +128,11 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 		if m.cfg.Hooks.OnResume == nil {
 			return m.printLine(m.pal.Warn, "▸ "+fmt.Sprintf(m.msg.SlashHookUnavailableFmt, cmd))
 		}
-		out, err := m.cfg.Hooks.OnResume(m.hookCtx(), arg)
-		if err != nil {
-			return m.printLine(m.pal.Err, "✗ "+SanitizeInline(err.Error()))
-		}
-		m.turnUsage = llm.Usage{}
-		m.atPicker.invalidateFiles()
-		return m.printOK(out, m.msg.SlashResumed)
+		fn, fb := m.cfg.Hooks.OnResume, m.msg.SlashResumed
+		return m.startHookCmd(cmd, "running", func(ctx context.Context) hookResultMsg {
+			out, err := fn(ctx, arg)
+			return hookResultMsg{cmd: cmd, out: out, clearUsage: true, invalidateFiles: true, fallback: fb, err: err}
+		})
 
 	case "/model":
 		if m.cfg.Hooks.OnModel == nil {
@@ -125,29 +141,29 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 			}
 			return m.printLine(m.pal.Warn, "▸ "+fmt.Sprintf(m.msg.SlashHookUnavailableFmt, cmd))
 		}
-		newModel, out, err := m.cfg.Hooks.OnModel(m.hookCtx(), arg)
-		if err != nil {
-			return m.printLine(m.pal.Err, "✗ "+SanitizeInline(err.Error()))
-		}
-		if clean := strings.TrimSpace(SanitizeInline(newModel)); clean != "" {
-			m.cfg.ModelName = clean
-		}
-		return m.printOK(out, fmt.Sprintf(m.msg.SlashModelChangedFmt, modelOrDefault(m.cfg.ModelName)))
+		fn := m.cfg.Hooks.OnModel
+		return m.startHookCmd(cmd, "running", func(ctx context.Context) hookResultMsg {
+			newModel, out, err := fn(ctx, arg)
+			return hookResultMsg{cmd: cmd, out: out, newModel: newModel, err: err}
+		})
 
 	case "/compact":
 		if m.cfg.Hooks.OnCompact == nil {
 			return m.printLine(m.pal.Warn, "▸ "+fmt.Sprintf(m.msg.SlashHookUnavailableFmt, cmd))
 		}
-		return m.runSimpleHook(m.cfg.Hooks.OnCompact, m.msg.SlashCompacted)
+		fn, fb := m.cfg.Hooks.OnCompact, m.msg.SlashCompacted
+		return m.startHookCmd(cmd, "compacting", func(ctx context.Context) hookResultMsg {
+			out, err := fn(ctx)
+			return hookResultMsg{cmd: cmd, out: out, fallback: fb, err: err}
+		})
 
 	case "/mode":
 		if m.cfg.Hooks.OnMode != nil {
-			newMode, out, err := m.cfg.Hooks.OnMode(m.hookCtx(), arg)
-			if err != nil {
-				return m.printLine(m.pal.Err, "✗ "+SanitizeInline(err.Error()))
-			}
-			m.applyModeLabel(newMode)
-			return m.printOK(out, fmt.Sprintf(m.msg.SlashModeChangedFmt, m.currentMode()))
+			fn := m.cfg.Hooks.OnMode
+			return m.startHookCmd(cmd, "running", func(ctx context.Context) hookResultMsg {
+				newMode, out, err := fn(ctx, arg)
+				return hookResultMsg{cmd: cmd, out: out, newMode: newMode, err: err}
+			})
 		}
 		if arg == "" {
 			return m.printLine(m.pal.Muted, fmt.Sprintf("mode=%s · %s", m.currentMode(), m.msg.SlashModeUsage))
@@ -163,23 +179,27 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 		if m.cfg.Hooks.OnMCP == nil {
 			return m.printLine(m.pal.Warn, "▸ "+fmt.Sprintf(m.msg.SlashHookUnavailableFmt, cmd))
 		}
-		return m.runSimpleHook(m.cfg.Hooks.OnMCP, m.msg.SlashMCPNone)
+		fn, fb := m.cfg.Hooks.OnMCP, m.msg.SlashMCPNone
+		return m.startHookCmd(cmd, "running", func(ctx context.Context) hookResultMsg {
+			out, err := fn(ctx)
+			return hookResultMsg{cmd: cmd, out: out, fallback: fb, err: err}
+		})
 
 	case "/inspect":
 		if m.cfg.Hooks.OnInspect == nil {
 			return m.printLine(m.pal.Warn, "▸ "+fmt.Sprintf(m.msg.SlashHookUnavailableFmt, cmd))
 		}
-		out, err := m.cfg.Hooks.OnInspect(m.hookCtx(), arg)
-		if err != nil {
-			return m.printLine(m.pal.Err, "✗ "+SanitizeInline(err.Error()))
-		}
-		if clean := strings.TrimSpace(SanitizeBlock(out)); clean != "" {
-			return m.printStyled(m.pal.Muted, clean, false)
-		}
-		return m.printLine(m.pal.Muted, m.msg.SlashInspectEmpty)
+		fn := m.cfg.Hooks.OnInspect
+		return m.startHookCmd(cmd, "running", func(ctx context.Context) hookResultMsg {
+			out, err := fn(ctx, arg)
+			return hookResultMsg{cmd: cmd, out: out, muted: true, err: err}
+		})
 
 	case "/exit", "/quit":
 		m.denyAllApprovals()
+		if m.hookBusy {
+			m.cancelHookSilently()
+		}
 		if m.running {
 			m.cancelActiveTurn()
 		}
@@ -190,12 +210,91 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 	}
 }
 
-func (m *Model) runSimpleHook(fn func(context.Context) (string, error), fallback string) tea.Cmd {
-	out, err := fn(m.hookCtx())
-	if err != nil {
-		return m.printLine(m.pal.Err, "✗ "+SanitizeInline(err.Error()))
+func (m *Model) startHookCmd(_ string, statusKey string, fn func(context.Context) hookResultMsg) tea.Cmd {
+	m.hookID++
+	id := m.hookID
+	m.hookBusy = true
+	m.statusKey = statusKey
+	hCtx, cancel := context.WithCancel(m.hookCtx())
+	m.hookCancel = cancel
+	return func() tea.Msg {
+		defer cancel()
+		res := fn(hCtx)
+		res.hookID = id
+		return res
 	}
-	return m.printOK(out, fallback)
+}
+
+func (m *Model) handleHookResult(msg hookResultMsg) tea.Cmd {
+	if msg.hookID != m.hookID || !m.hookBusy {
+		return nil
+	}
+	m.hookBusy = false
+	if m.hookCancel != nil {
+		m.hookCancel()
+		m.hookCancel = nil
+	}
+	m.statusKey = ""
+
+	if msg.err != nil {
+		m.restoreQueuedPrompt()
+		return m.printLine(m.pal.Err, "✗ "+SanitizeInline(msg.err.Error()))
+	}
+
+	if msg.clearUsage {
+		m.turnUsage = llm.Usage{}
+	}
+	if msg.invalidateFiles {
+		m.atPicker.invalidateFiles()
+	}
+	if clean := strings.TrimSpace(SanitizeInline(msg.newModel)); clean != "" {
+		m.cfg.ModelName = clean
+	}
+	if msg.newMode != "" {
+		m.applyModeLabel(msg.newMode)
+	}
+
+	var outCmd tea.Cmd
+	if msg.cmd == "/inspect" {
+		if clean := strings.TrimSpace(SanitizeBlock(msg.out)); clean != "" {
+			outCmd = m.printStyled(m.pal.Muted, clean, false)
+		} else {
+			outCmd = m.printLine(m.pal.Muted, m.msg.SlashInspectEmpty)
+		}
+	} else {
+		fb := msg.fallback
+		switch msg.cmd {
+		case "/model":
+			fb = fmt.Sprintf(m.msg.SlashModelChangedFmt, modelOrDefault(m.cfg.ModelName))
+		case "/mode":
+			fb = fmt.Sprintf(m.msg.SlashModeChangedFmt, m.currentMode())
+		}
+		outCmd = m.printOK(msg.out, fb)
+	}
+
+	if !m.running && strings.TrimSpace(m.queuedPrompt) != "" {
+		nextPrompt := strings.TrimSpace(m.queuedPrompt)
+		m.queuedPrompt = ""
+		m.queueOverflowWarn = false
+		return tea.Sequence(outCmd, m.startTurn(nextPrompt))
+	}
+	return outCmd
+}
+
+func (m *Model) cancelHookSilently() {
+	m.hookID++
+	m.hookBusy = false
+	m.statusKey = ""
+	if m.hookCancel != nil {
+		m.hookCancel()
+		m.hookCancel = nil
+	}
+}
+
+func (m *Model) cancelActiveHook() tea.Cmd {
+	m.cancelHookSilently()
+	m.restoreQueuedPrompt()
+	return m.printLine(m.pal.Warn, "▸ "+m.msg.TurnInterrupted)
 }
 
 func (m *Model) printOK(out, fallback string) tea.Cmd {

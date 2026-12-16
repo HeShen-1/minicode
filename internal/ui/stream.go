@@ -17,6 +17,7 @@ func (m *Model) startTurn(prompt string) tea.Cmd {
 	m.turnEnded = false
 	m.turnCanceled = false
 	m.statusKey = "thinking"
+	m.pendingTurnResult = nil
 	clear(m.streamBlocks)
 	m.streamOrder = m.streamOrder[:0]
 	clear(m.activeTools)
@@ -64,6 +65,7 @@ func (m *Model) handleStreamItem(item streamItem) tea.Cmd {
 		if m.approval == nil {
 			draft := m.input.Value()
 			m.input.Blur()
+			m.atPicker.cancelLoad()
 			m.atPicker.close()
 			m.slashDismissed = false
 			m.approval = newApprovalState(target, item.prompt.req, draft, item.prompt.reply, m.msg)
@@ -78,7 +80,11 @@ func (m *Model) handleStreamItem(item streamItem) tea.Cmd {
 	}
 
 	if item.done != nil {
-		return m.finishTurn(item.done)
+		res := item.done
+		if res.Outcome == "" && m.pendingTurnResult != nil {
+			res = m.pendingTurnResult
+		}
+		return m.finishTurn(res)
 	}
 
 	if item.event == nil {
@@ -137,7 +143,11 @@ func (m *Model) handleStreamItem(item streamItem) tea.Cmd {
 		m.statusKey = strings.ToLower(strings.TrimSpace(ev.Status))
 
 	case runner.EventTurnFinished, runner.EventTurnFailed, runner.EventTurnInterrupted:
-		return m.finishTurn(ev.Result)
+		// 仅记录终态载荷，继续等待 RunTurn 真正返回（item.done / streamClosedMsg）再解禁运行态与排队回合。
+		if ev.Result != nil {
+			resCopy := *ev.Result
+			m.pendingTurnResult = &resCopy
+		}
 	}
 
 	next := waitStreamCmd(m.turnID, m.turnCh, m.progDone)

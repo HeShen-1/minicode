@@ -14,6 +14,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/i18n"
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/permission"
+	"github.com/HeShen-1/minicode/internal/runner"
 )
 
 type focusState int
@@ -57,23 +58,28 @@ type Model struct {
 	spinner spinner.Model
 	focus   focusState
 
-	slashDismissed bool
-	atPicker       atPickerState
-	queuedPrompt   string
-	lastCommitted  commitKind
+	slashDismissed    bool
+	atPicker          atPickerState
+	queuedPrompt      string
+	queueOverflowWarn bool
+	lastCommitted     commitKind
 
-	running         bool
-	turnID          int64
-	turnEnded       bool
-	turnCanceled    bool
-	turnCancel      context.CancelFunc
-	turnCh          <-chan streamItem
-	statusKey       string
-	turnUsage       llm.Usage
-	streamBlocks    map[string]*strings.Builder
-	streamOrder     []string
-	activeTools     map[string]*activeTool
-	activeToolOrder []string
+	running           bool
+	turnID            int64
+	turnEnded         bool
+	turnCanceled      bool
+	turnCancel        context.CancelFunc
+	turnCh            <-chan streamItem
+	pendingTurnResult *runner.TurnResult
+	hookBusy          bool
+	hookID            int64
+	hookCancel        context.CancelFunc
+	statusKey         string
+	turnUsage         llm.Usage
+	streamBlocks      map[string]*strings.Builder
+	streamOrder       []string
+	activeTools       map[string]*activeTool
+	activeToolOrder   []string
 
 	now            func() time.Time
 	approval       *approvalState
@@ -214,9 +220,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case streamClosedMsg:
 		if msg.turnID == m.turnID && m.running {
-			return m, m.finishTurn(nil)
+			return m, m.finishTurn(m.pendingTurnResult)
 		}
 		return m, nil
+
+	case atFilesLoadedMsg:
+		if m.focus == focusInput {
+			m.atPicker.onLoaded(msg, m.input, m.nowTime(), m.atPickerPageBudget())
+		}
+		return m, nil
+
+	case hookResultMsg:
+		return m, m.handleHookResult(msg)
 
 	case tea.PasteMsg:
 		// 审批激活期间坚决吞掉粘贴，绝不允许粘贴正文里的 y/s/a/Enter 误批（蓝图 §5.1）。
@@ -227,7 +242,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if cleaned != "" {
 			m.input.InsertString(cleaned)
 			m.slashDismissed = false
-			m.syncAtPicker()
+			return m, m.syncAtPicker()
 		}
 		return m, nil
 
@@ -257,6 +272,10 @@ func (m *Model) resize(w, h int) {
 	if m.input.Height() > m.input.MaxHeight {
 		m.input.SetHeight(m.input.MaxHeight)
 	}
+	if m.atPicker.active {
+		m.atPicker.pageSize = m.atPickerPageBudget()
+		m.atPicker.clampSelection()
+	}
 }
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
@@ -264,6 +283,9 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 
 	if isCtrlC(k) {
 		m.denyAllApprovals()
+		if m.hookBusy {
+			return m.cancelActiveHook()
+		}
 		if m.running {
 			m.cancelActiveTurn()
 			return nil
@@ -275,7 +297,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.handleApprovalKey(k)
 	}
 
-	m.syncAtPickerIfNeeded()
+	loadCmd := m.syncAtPickerIfNeeded()
 
 	// @file 补全交互优先于普通回车发送与 Esc 取消回合，但不抢占审批焦点。
 	if m.atPickerVisible() {
@@ -284,10 +306,10 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			m.atPicker.dismiss()
 			return nil
 		case (k.Code == tea.KeyUp && k.Mod == 0 && k.Text == "") || (k.Code == 'p' && k.Mod == tea.ModCtrl && k.Text == ""):
-			m.atPicker.move(-1)
+			m.atPicker.move(-1, m.atPickerPageBudget())
 			return nil
 		case (k.Code == tea.KeyDown && k.Mod == 0 && k.Text == "") || (k.Code == 'n' && k.Mod == tea.ModCtrl && k.Text == ""):
-			m.atPicker.move(1)
+			m.atPicker.move(1, m.atPickerPageBudget())
 			return nil
 		case (k.Code == tea.KeyTab && k.Mod == 0 && k.Text == "") || isPlainEnter(k):
 			m.atPicker.accept(&m.input)
@@ -295,11 +317,18 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 	}
 
-	// Esc 严格单焦点优先级：1) 关 @file 补全(上方已处理) -> 2) 关斜杠建议 -> 3) 拒绝审批(上方已处理) -> 4) 取消运行中回合。
+	// Esc 严格单焦点优先级：1) 关 @file 补全(含异步加载中) -> 2) 关斜杠建议 -> 3) 拒绝审批 -> 4) 取消异步钩子/运行中回合。
 	if k.Code == tea.KeyEsc && k.Mod == 0 && k.Text == "" {
+		if m.atPickerVisible() || m.atPicker.loading {
+			m.atPicker.dismiss()
+			return nil
+		}
 		if m.slashSuggestionsVisible() {
 			m.slashDismissed = true
 			return nil
+		}
+		if m.hookBusy {
+			return m.cancelActiveHook()
 		}
 		if m.running {
 			m.cancelActiveTurn()
@@ -314,12 +343,11 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			m.input.SetValue(val[:len(val)-1] + "\n")
 			m.input.MoveToEnd()
 			m.slashDismissed = false
-			m.syncAtPicker()
-			return nil
+			return tea.Batch(loadCmd, m.syncAtPicker())
 		}
 		trimmed := strings.TrimSpace(val)
 		if trimmed == "" {
-			return nil
+			return loadCmd
 		}
 		// 运行中按下 Enter 若该输入被忙状态拦截（如被拒斜杠或已有排队消息），原样保留草稿绝不清空。
 		if !m.canSubmitWhileBusy(trimmed) {
@@ -327,16 +355,18 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			if !strings.HasPrefix(trimmed, "/") && m.queuedPrompt != "" {
 				warn = m.msg.QueueFull
 			}
-			return m.printLine(m.pal.Warn, "▸ "+warn)
+			return tea.Batch(loadCmd, m.printLine(m.pal.Warn, "▸ "+warn))
 		}
 		m.input.Reset()
 		m.slashDismissed = false
+		m.atPicker.cancelLoad()
 		m.atPicker.close()
-		if m.running && !strings.HasPrefix(trimmed, "/") {
+		if (m.running || m.hookBusy) && !strings.HasPrefix(trimmed, "/") {
 			m.queuedPrompt = val
-			return nil
+			m.queueOverflowWarn = false
+			return loadCmd
 		}
-		return m.submitText(trimmed)
+		return tea.Batch(loadCmd, m.submitText(trimmed))
 	}
 
 	prev := m.input.Value()
@@ -347,9 +377,9 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.slashDismissed = false
 	}
 	if m.input.Value() != prev || m.input.Line() != prevLine || m.input.Column() != prevCol {
-		m.syncAtPicker()
+		return tea.Batch(loadCmd, cmd, m.syncAtPicker())
 	}
-	return cmd
+	return tea.Batch(loadCmd, cmd)
 }
 
 func (m *Model) nowTime() time.Time {
@@ -373,12 +403,21 @@ func (m *Model) restoreQueuedPrompt() {
 		return
 	}
 	restored := m.queuedPrompt
-	m.queuedPrompt = ""
-	if cur := m.input.Value(); cur != "" {
-		m.input.SetValue(restored + "\n" + cur)
-	} else {
-		m.input.SetValue(restored)
+	cur := m.input.Value()
+	combined := restored
+	if cur != "" {
+		combined = restored + "\n" + cur
 	}
+	m.input.SetValue(combined)
+	if m.input.Value() != combined {
+		// 当合并内容超出 textarea 行数容量（如 >10,000 行）时，绝不静默丢弃任意一侧草稿。
+		m.input.SetValue(cur)
+		m.input.MoveToEnd()
+		m.queueOverflowWarn = true
+		return
+	}
+	m.queuedPrompt = ""
+	m.queueOverflowWarn = false
 	m.input.MoveToEnd()
 	m.slashDismissed = false
 	m.syncAtPicker()
@@ -388,9 +427,10 @@ func (m *Model) submitText(text string) tea.Cmd {
 	if strings.HasPrefix(text, "/") {
 		return m.handleSlash(text)
 	}
-	if m.running {
+	if m.running || m.hookBusy {
 		if m.queuedPrompt == "" {
 			m.queuedPrompt = text
+			m.queueOverflowWarn = false
 			return nil
 		}
 		return m.printLine(m.pal.Warn, "▸ "+m.msg.QueueFull)
@@ -408,29 +448,4 @@ func (m *Model) setLang(lang i18n.Lang) {
 	for _, queued := range m.pendingPrompts {
 		queued.rebuildChoices(m.msg)
 	}
-}
-
-func (m *Model) syncAtPicker() {
-	if m.focus != focusInput {
-		m.atPicker.close()
-		return
-	}
-	m.atPicker.sync(m.input, m.cfg.ListFiles, m.parentCtx, m.nowTime())
-}
-
-func (m *Model) syncAtPickerIfNeeded() {
-	if m.focus != focusInput || m.cfg.ListFiles == nil {
-		return
-	}
-	if m.input.Value() != m.atPicker.lastVal || m.input.Line() != m.atPicker.lastLine || m.input.Column() != m.atPicker.lastCol {
-		m.atPicker.sync(m.input, m.cfg.ListFiles, m.parentCtx, m.nowTime())
-	}
-}
-
-func (m *Model) atPickerVisible() bool {
-	if m.focus != focusInput || m.cfg.ListFiles == nil {
-		return false
-	}
-	m.syncAtPickerIfNeeded()
-	return m.atPicker.active && len(m.atPicker.matches) > 0
 }
