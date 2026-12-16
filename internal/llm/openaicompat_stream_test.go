@@ -238,4 +238,24 @@ func TestOpenAIStreamNonStringReasoningPreservesChunk(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("非字符串 reasoning 导致事件异常:\n got %+v\nwant %+v", got, want)
 	}
+
+	// 同 chunk 中非字符串 reasoning 与 delta.tool_calls 共存时，tool_calls 与 finish_reason 同样必须完整保留。
+	srvTool, _ := newFakeOpenAIStream(t, []string{
+		`data: {"choices":[{"index":0,"delta":{"reasoning":{"summary":"plan tool"},"tool_calls":[{"index":0,"id":"call_r1","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"a.go\"}"}}]},"finish_reason":"tool_calls"}]}`,
+		`data: [DONE]`,
+	})
+	mTool := NewOpenAICompat("openrouter/model", srvTool.URL, "")
+	seqTool, err := mTool.GenerateStream(context.Background(), "sys", nil,
+		[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "read a.go"}}}}, nil)
+	if err != nil {
+		t.Fatalf("generate stream tool: %v", err)
+	}
+	gotTool := collectStream(t, seqTool)
+	wantTool := []StreamEvent{
+		{Kind: EventToolCall, Call: ToolCall{ID: "call_r1", Name: "read_file", Input: map[string]any{"path": "a.go"}}},
+		{Kind: EventDone, StopReason: "tool_calls"},
+	}
+	if !reflect.DeepEqual(gotTool, wantTool) {
+		t.Fatalf("非字符串 reasoning 同 chunk tool_calls 异常:\n got %+v\nwant %+v", gotTool, wantTool)
+	}
 }

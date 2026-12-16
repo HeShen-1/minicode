@@ -5,20 +5,11 @@ import "strings"
 // splitMarkdownCommitIndex 返回流式未提交缓冲中可安全增量提交进 scrollback 的字节前缀长度。
 // 仅在顶层空行边界（处于围栏代码块 ``` / ~~~ 之外且已有非空内容）处切分，避免截断未闭合代码块或未完成表格。
 func splitMarkdownCommitIndex(s string) int {
-	ends := splitMarkdownBlockEnds(s)
-	if len(ends) == 0 {
-		return 0
-	}
-	return ends[len(ends)-1]
-}
-
-// splitMarkdownBlockEnds 返回字符串中所有已完结顶层块（处于代码围栏 ``` / ~~~ 之外且非空）在空行之后的结束字节偏移。
-func splitMarkdownBlockEnds(s string) []int {
 	inFence := false
 	var fenceChar byte
 	fenceLen := 0
 	hasContent := false
-	var ends []int
+	commitIdx := 0
 
 	for i := 0; i < len(s); {
 		nl := strings.IndexByte(s[i:], '\n')
@@ -35,11 +26,7 @@ func splitMarkdownBlockEnds(s string) []int {
 				hasContent = true
 			} else if trimmed == "" {
 				if hasContent {
-					ends = append(ends, lineEnd+1)
-					hasContent = false
-				} else if len(ends) > 0 {
-					// 合并连续空行到上一个已完成块的尾部偏移，避免把多余空行误计为新块。
-					ends[len(ends)-1] = lineEnd + 1
+					commitIdx = lineEnd + 1
 				}
 			} else {
 				hasContent = true
@@ -49,41 +36,82 @@ func splitMarkdownBlockEnds(s string) []int {
 		}
 		i = lineEnd + 1
 	}
-	return ends
+	return commitIdx
 }
 
-// trimCommittedMarkdownPrefix 从 EventTextFinalized 的全量文本中剥离已增量提交过的前缀段落，
-// 即便终稿对已提交段落做了微调或首尾修剪，也绝不重复打印已落入 scrollback 的段落。
-func trimCommittedMarkdownPrefix(finalText, committedPrefix string) string {
-	if committedPrefix == "" {
+// uncommittedFinalizedSuffix 从 EventTextFinalized 的全量文本中剥离已增量提交过的前缀：
+//  1. 精确字节前缀命中直接切片；
+//  2. 回退为按非空修剪行逐行对齐，遇到首个未匹配行即停止，既不因段落空行重排重复打印已落盘行，
+//     也绝不吞掉后续新增正文行。
+func uncommittedFinalizedSuffix(committed, finalText string) string {
+	if committed == "" {
 		return finalText
 	}
-	if strings.HasPrefix(finalText, committedPrefix) {
-		return finalText[len(committedPrefix):]
+	if strings.HasPrefix(finalText, committed) {
+		return finalText[len(committed):]
 	}
-	trimmedCommit := strings.TrimSpace(committedPrefix)
-	if trimmedCommit == "" {
+
+	commLines := nonEmptyTrimmedLines(committed)
+	if len(commLines) == 0 {
 		return finalText
 	}
-	if strings.TrimSpace(finalText) == trimmedCommit {
-		return ""
+
+	ci := 0
+	cutOffset := 0
+	firstLine := ""
+	firstLineEnd := -1
+	for i := 0; i < len(finalText) && ci < len(commLines); {
+		nl := strings.IndexByte(finalText[i:], '\n')
+		lineEnd := len(finalText)
+		nextStart := len(finalText)
+		if nl >= 0 {
+			lineEnd = i + nl
+			nextStart = lineEnd + 1
+		}
+		trimmed := strings.TrimSpace(strings.TrimSuffix(finalText[i:lineEnd], "\r"))
+		if trimmed == "" {
+			i = nextStart
+			continue
+		}
+		if firstLineEnd < 0 {
+			firstLine = trimmed
+			firstLineEnd = nextStart
+		}
+		if trimmed == commLines[ci] || (ci == 0 && len(commLines) == 1 && strings.HasPrefix(trimmed, commLines[0])) {
+			ci++
+			cutOffset = nextStart
+			i = nextStart
+			continue
+		}
+		break
 	}
-	leftTrimmed := strings.TrimLeft(finalText, " \t\r\n")
-	if strings.HasPrefix(leftTrimmed, trimmedCommit) {
-		rest := leftTrimmed[len(trimmedCommit):]
-		if rest == "" || rest[0] == '\n' || rest[0] == '\r' {
-			return strings.TrimLeft(rest, "\r\n")
+
+	if cutOffset == 0 && firstLineEnd > 0 && isLineRevision(firstLine, commLines[0]) {
+		cutOffset = firstLineEnd
+	}
+	return strings.TrimLeft(finalText[cutOffset:], "\r\n")
+}
+
+func nonEmptyTrimmedLines(s string) []string {
+	var out []string
+	for _, raw := range strings.Split(s, "\n") {
+		if t := strings.TrimSpace(strings.TrimSuffix(raw, "\r")); t != "" {
+			out = append(out, t)
 		}
 	}
-	committedBlocks := len(splitMarkdownBlockEnds(committedPrefix))
-	if committedBlocks <= 0 {
-		return ""
+	return out
+}
+
+func isLineRevision(line, committedLine string) bool {
+	if line == "" || committedLine == "" {
+		return false
 	}
-	finalEnds := splitMarkdownBlockEnds(finalText)
-	if len(finalEnds) < committedBlocks {
-		return ""
+	if strings.HasPrefix(line, committedLine) || strings.HasPrefix(committedLine, line) {
+		return true
 	}
-	return finalText[finalEnds[committedBlocks-1]:]
+	f1 := strings.Fields(line)
+	f2 := strings.Fields(committedLine)
+	return len(f1) > 0 && len(f2) > 0 && f1[0] == f2[0]
 }
 
 func parseFenceOpen(trimmed string) (byte, int, bool) {

@@ -345,7 +345,7 @@ func (m *Model) finalizeStreamBlock(blockID, finalText string) (remaining string
 		return finalText, false
 	}
 	committedPrefix := blk.raw.String()[:blk.committedLen]
-	return trimCommittedMarkdownPrefix(finalText, committedPrefix), blk.emitted
+	return uncommittedFinalizedSuffix(committedPrefix, finalText), blk.emitted
 }
 
 func (m *Model) deleteStreamBlock(blockID string) {
