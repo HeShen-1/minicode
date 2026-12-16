@@ -261,7 +261,7 @@ func resolveRuntimeSelection(name string, spec runtimeProvider) (Selection, erro
 func validEndpoint(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" &&
-		u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == ""
+		u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" && !strings.Contains(raw, "#")
 }
 
 func (c *RuntimeConfig) readLayer(path string, dst *runtimeFile) (*toml.MetaData, string, error) {

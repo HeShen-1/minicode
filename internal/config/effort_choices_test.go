@@ -257,6 +257,8 @@ func TestRuntimeProviderChoicesRejectsInvalidInactiveEndpoints(t *testing.T) {
 	t.Setenv("LEAKED_SECRET_URL", "sk-fake-secret")
 	t.Setenv("CRED_URL", "https://user:pass@example.com/v1")
 	t.Setenv("QUERY_URL", "https://proxy.example.com/v1?token=secret#frag")
+	t.Setenv("TRAILING_HASH_URL", "https://proxy.example.com/v1#")
+	t.Setenv("TRAILING_QUERY_URL", "https://proxy.example.com/v1?")
 	t.Setenv("ANTHROPIC_BASE_URL", "sk-anthropic-secret-misplaced")
 
 	writeConfigFixture(t, global, `default_provider = "active_oai"
@@ -280,6 +282,16 @@ model = "m2"
 protocol = "openai-compat"
 base_url_env = "QUERY_URL"
 model = "m3"
+
+[provider.bad_trailing_hash]
+protocol = "openai-compat"
+base_url_env = "TRAILING_HASH_URL"
+model = "m4"
+
+[provider.bad_trailing_query]
+protocol = "openai-compat"
+base_url_env = "TRAILING_QUERY_URL"
+model = "m5"
 `)
 
 	cfg, err := LoadRuntime(base, RuntimeOverrides{})
@@ -290,7 +302,7 @@ model = "m3"
 	for _, c := range cfg.ProviderChoices {
 		byAlias[c.Alias] = c
 	}
-	for _, alias := range []string{"bad_secret", "bad_cred", "bad_query", "default"} {
+	for _, alias := range []string{"bad_secret", "bad_cred", "bad_query", "bad_trailing_hash", "bad_trailing_query", "default"} {
 		if got := byAlias[alias].BaseURL; got != "" {
 			t.Errorf("inactive provider %q leaked invalid BaseURL = %q, want empty", alias, got)
 		}
