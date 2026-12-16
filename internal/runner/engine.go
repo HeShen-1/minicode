@@ -50,6 +50,7 @@ var errTurnBudget = errors.New("model turn budget exhausted")
 
 type turn struct {
 	engine             *Engine
+	ctx                context.Context
 	result             *TurnResult
 	emit               EventFunc
 	prompt             PromptFunc
@@ -75,7 +76,7 @@ func (e *Engine) RunTurn(parent context.Context, req TurnRequest, prompt PromptF
 	defer cancel()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	t := &turn{engine: e, result: &result, emit: emit, prompt: prompt, permissions: make(map[string]permission.PermissionAudit), toolDetails: make(map[toolInvocation]toolDetails)}
+	t := &turn{engine: e, ctx: ctx, result: &result, emit: emit, prompt: prompt, permissions: make(map[string]permission.PermissionAudit), toolDetails: make(map[toolInvocation]toolDetails)}
 	result.SessionID = req.SessionID
 	defer func() {
 		kind := EventTurnFinished
@@ -227,6 +228,9 @@ func (t *turn) ThinkingDelta(text string) {
 	if text == "" {
 		return
 	}
+	if t.ctx != nil && t.ctx.Err() != nil {
+		return
+	}
 	t.mu.Lock()
 	if t.thinkingStart.IsZero() {
 		t.thinkingStart = time.Now()
@@ -244,6 +248,12 @@ func (t *turn) flushThinking() {
 
 func (t *turn) flushThinkingLocked() {
 	if t.thinking.Len() == 0 {
+		return
+	}
+	if (t.ctx != nil && t.ctx.Err() != nil) || t.modelErr != nil || t.denied != "" ||
+		(t.result != nil && t.result.Outcome != "" && t.result.Outcome != TurnOK) {
+		t.thinking.Reset()
+		t.thinkingStart = time.Time{}
 		return
 	}
 	var dur int64

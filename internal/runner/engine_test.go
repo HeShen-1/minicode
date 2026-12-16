@@ -304,4 +304,29 @@ func TestRunnerThinkingStreamOrderingAndAnswerIsolation(t *testing.T) {
 			t.Fatalf("interrupted thinking must not emit EventThinkingFinalized: %+v", ev)
 		}
 	}
+
+	// Regression (P1-2): even if buffered TextDelta + Done follow ThinkingDelta after ctx cancellation,
+	// flushThinking must NOT emit EventThinkingFinalized.
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	bufferedAfterCancelModel := runnerModel{stream: func(_ context.Context, _ []llm.Message) []llm.StreamEvent {
+		cancel2()
+		return []llm.StreamEvent{
+			{Kind: llm.EventThinkingDelta, Text: "buffered thought"},
+			{Kind: llm.EventTextDelta, Text: "buffered text"},
+			{Kind: llm.EventDone, StopReason: "stop"},
+		}
+	}}
+	engine3 := New(config.RuntimeConfig{Base: base, Mode: permission.ModeDefault}, bufferedAfterCancelModel, rec)
+	var postCancelEvents []Event
+	res3 := engine3.RunTurn(ctx2, TurnRequest{Prompt: "cancel mid-stream"}, nil, func(e Event) {
+		postCancelEvents = append(postCancelEvents, e)
+	})
+	if res3.Outcome != TurnInterrupted {
+		t.Fatalf("expected TurnInterrupted, got %+v", res3)
+	}
+	for _, ev := range postCancelEvents {
+		if ev.Kind == EventThinkingFinalized {
+			t.Fatalf("post-cancel buffered stream must not emit EventThinkingFinalized: %+v", ev)
+		}
+	}
 }

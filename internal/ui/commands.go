@@ -73,7 +73,7 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 
 	switch cmd {
 	case "/help":
-		return m.printStyled(m.pal.Muted, m.msg.SlashHelp, false)
+		return m.printStyled(m.pal.Muted, formatSlashHelp(m.width, m.msg), false)
 
 	case "/lang", "/language":
 		if len(fields) == 1 {

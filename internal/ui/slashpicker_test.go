@@ -308,3 +308,57 @@ func TestSlashPickerEscAndApprovalFocusIsolation(t *testing.T) {
 		t.Fatalf("Tab during approval must control approval bar, got %+v", m.approval)
 	}
 }
+
+func TestSlashHelpNarrow40ColHangingIndentAlignment(t *testing.T) {
+	wantColWidth := 2 + slashCommandColWidth()
+	wantIndent := strings.Repeat(" ", wantColWidth)
+
+	for _, lang := range []i18n.Lang{i18n.LangEN, i18n.LangZH} {
+		m := newInteractTestModel(nil, HostHooks{}, nil)
+		m.setLang(lang)
+		m.Update(tea.WindowSizeMsg{Width: 40, Height: 24})
+
+		out := pumpTestCmd(t, m, m.handleSlash("/help"))
+		// pumpTestCmd 对单个 tea.Println 消息输出 "{line1\nline2...}"，剥离外围大括号后逐行检查。
+		trimmed := strings.TrimSpace(out)
+		trimmed = strings.TrimPrefix(trimmed, "{")
+		trimmed = strings.TrimSuffix(trimmed, "}")
+		lines := strings.Split(trimmed, "\n")
+		if len(lines) <= 11 {
+			t.Fatalf("lang=%s expected wrapped /help at width=40 (>11 lines), got %d:\n%s", lang, len(lines), trimmed)
+		}
+
+		wrappedContinuations := 0
+		for idx, line := range lines {
+			if cw := ansi.StringWidth(line); cw > 40 {
+				t.Errorf("lang=%s /help line %d width %d > 40: %q", lang, idx, cw, line)
+			}
+			if idx == 0 {
+				continue
+			}
+			// 命令首行以 "  /" 开头且说明列在 wantColWidth；折行续行必须以 wantColWidth 个空格开头。
+			if strings.HasPrefix(line, "  /") {
+				if ansi.StringWidth(line) < wantColWidth {
+					t.Fatalf("lang=%s /help cmd line %d too short: %q", lang, idx, line)
+				}
+				continue
+			}
+			if !strings.HasPrefix(line, wantIndent) {
+				t.Fatalf("lang=%s /help wrapped continuation line %d fell back to col 1 (want %d-space indent): %q", lang, idx, wantColWidth, line)
+			}
+			wrappedContinuations++
+		}
+		if wrappedContinuations == 0 {
+			t.Fatalf("lang=%s expected at least one wrapped description continuation at width=40:\n%s", lang, trimmed)
+		}
+
+		// 极窄宽度 20 下同样不得超宽。
+		m.Update(tea.WindowSizeMsg{Width: 20, Height: 24})
+		narrowOut := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(pumpTestCmd(t, m, m.handleSlash("/help"))), "{"), "}")
+		for idx, line := range strings.Split(narrowOut, "\n") {
+			if cw := ansi.StringWidth(line); cw > 20 {
+				t.Errorf("lang=%s narrow width 20 line %d width %d > 20: %q", lang, idx, cw, line)
+			}
+		}
+	}
+}

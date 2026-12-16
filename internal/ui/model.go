@@ -412,6 +412,7 @@ func (m *Model) nowTime() time.Time {
 
 func (m *Model) cancelActiveTurn() tea.Cmd {
 	m.turnCanceled = true
+	m.resetThinking()
 	if m.turnCancel != nil {
 		m.turnCancel()
 	}

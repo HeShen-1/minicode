@@ -104,16 +104,20 @@ func (m *Model) handleStreamItem(item streamItem) tea.Cmd {
 	var printBlocks []string
 	switch ev.Kind {
 	case runner.EventThinkingDelta:
-		m.appendThinkingDelta(ev.BlockID, ev.Text)
+		if !m.turnCanceled {
+			m.appendThinkingDelta(ev.BlockID, ev.Text)
+		}
 
 	case runner.EventThinkingFinalized:
 		m.finalizeThinking(ev.BlockID)
-		if rendered := RenderThinkingCommit(ev.DurationMS, m.width, m.pal, m.msg); rendered != "" {
-			if m.lastCommitted == commitTool {
-				rendered = "\n" + rendered
+		if !m.turnCanceled {
+			if rendered := RenderThinkingCommit(ev.DurationMS, m.width, m.pal, m.msg); rendered != "" {
+				if m.lastCommitted == commitTool {
+					rendered = "\n" + rendered
+				}
+				m.lastCommitted = commitOther
+				printBlocks = append(printBlocks, rendered)
 			}
-			m.lastCommitted = commitOther
-			printBlocks = append(printBlocks, rendered)
 		}
 
 	case runner.EventTextDelta:

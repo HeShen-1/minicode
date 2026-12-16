@@ -295,3 +295,51 @@ func (m *Model) handleSlashPickerKey(k tea.Key) (tea.Cmd, bool) {
 	}
 	return nil, false
 }
+
+// formatSlashHelp 按可用终端宽度格式化 /help 两列对齐输出，确保折行后的说明续行仍严格对齐在命令列右侧。
+func formatSlashHelp(width int, msg i18n.Messages) string {
+	cmdColW := slashCommandColWidth()
+	colWidth := 2 + cmdColW
+	lines := make([]string, 0, len(slashCatalog)+1)
+	header := SanitizeInline(msg.SlashCommandsHeader)
+	if width > 0 {
+		header = FitWidth(header, max(4, width))
+	}
+	lines = append(lines, header)
+
+	for _, c := range slashCatalog {
+		if c.isAlias {
+			continue
+		}
+		pad := max(1, cmdColW-ansi.StringWidth(c.name))
+		prefix := "  " + c.name + strings.Repeat(" ", pad)
+		desc := SanitizeInline(c.desc(msg))
+		if width <= 0 {
+			lines = append(lines, prefix+desc)
+			continue
+		}
+		if width >= colWidth+10 {
+			descW := width - colWidth
+			wrapped := WrapLines(desc, descW)
+			if len(wrapped) == 0 {
+				lines = append(lines, strings.TrimRight(prefix, " "))
+				continue
+			}
+			indent := strings.Repeat(" ", colWidth)
+			for i, part := range wrapped {
+				if i == 0 {
+					lines = append(lines, prefix+part)
+				} else {
+					lines = append(lines, indent+part)
+				}
+			}
+			continue
+		}
+		lines = append(lines, FitWidth("  "+c.name, max(4, width)))
+		subW := max(4, width-4)
+		for _, part := range WrapLines(desc, subW) {
+			lines = append(lines, FitWidth("    "+part, max(4, width)))
+		}
+	}
+	return strings.Join(lines, "\n")
+}

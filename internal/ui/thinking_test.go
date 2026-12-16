@@ -183,3 +183,47 @@ func TestThinkingFinalizedSingleLineCommitAndClearOnOutcomes(t *testing.T) {
 		}
 	}
 }
+
+func TestPostCancelThinkingEventsIgnoredInUI(t *testing.T) {
+	m := newTestModel(nil)
+	m.running = true
+	m.turnID = 4
+
+	m.handleStreamItem(streamItem{
+		turnID: 4,
+		event:  &runner.Event{Kind: runner.EventThinkingDelta, BlockID: "1/1/1", Text: "before cancel"},
+	})
+	if !m.thinking.active {
+		t.Fatal("expected thinking preview active before cancel")
+	}
+
+	m.cancelActiveTurn()
+	if m.thinking.active {
+		t.Fatal("cancelActiveTurn must immediately clear live thinking preview")
+	}
+
+	// 取消后从通道滞留到达的 EventThinkingDelta 与 EventThinkingFinalized 必须被忽略：
+	// 不得重新点亮实时思考预览，也不得向 scrollback 提交 ▸ thought。
+	cmdDelta := m.handleStreamItem(streamItem{
+		turnID: 4,
+		event:  &runner.Event{Kind: runner.EventThinkingDelta, BlockID: "1/1/1", Text: "STALE_AFTER_CANCEL"},
+	})
+	if m.thinking.active || strings.Contains(ansi.Strip(m.View().Content), "STALE_AFTER_CANCEL") {
+		t.Fatalf("post-cancel EventThinkingDelta re-populated preview:\n%s", ansi.Strip(m.View().Content))
+	}
+	_ = pumpTestCmd(t, m, cmdDelta)
+
+	cmdFinal := m.handleStreamItem(streamItem{
+		turnID: 4,
+		event: &runner.Event{
+			Kind:       runner.EventThinkingFinalized,
+			BlockID:    "1/1/1",
+			Text:       "STALE_AFTER_CANCEL",
+			DurationMS: 2300,
+		},
+	})
+	printed := pumpTestCmd(t, m, cmdFinal)
+	if strings.Contains(printed, "thought") || strings.Contains(printed, "思考") || strings.Contains(printed, "2.3s") {
+		t.Fatalf("post-cancel EventThinkingFinalized committed summary to scrollback: %q", printed)
+	}
+}
