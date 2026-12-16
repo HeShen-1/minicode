@@ -71,15 +71,12 @@ func SessionID(path string) string {
 	return strings.TrimSuffix(filepath.Base(path), ".jsonl")
 }
 
-// AskForGateFunc 给一扇权限门的档位读取器,换一个「按这扇门说话」的问询端
-// (Deps.AskForGate,#65)。子门停在 Deps.Mode(启动时的 --mode),不跟随主 REPL
-// 的 Shift+Tab;主门被切走后两门档位不同,而落授权的是子门——模态的授权范围
-// 标注与事后说明必须读子门,否则会对「a 是否写入配置」给出与落槌相反的承诺。
-// 所以子门的问询端只能按门来要,没有「不分门、共用一个」的接法。
+// AskForGateFunc 按子门的实时档位构造问询端。
 type AskForGateFunc func(mode func() permission.Mode) permission.AskFunc
 
 // Deps 组装 task 工具所需的全部外部依赖。字段全导出:REPL 一次性装配。
 type Deps struct {
+	ParentGate    *permission.Gate
 	Base          string // 工作目录(子代理工具的圈死边界)
 	Mode          permission.Mode
 	Rules         permission.Rules
@@ -211,21 +208,25 @@ func (t *tool) run(ctx context.Context, input map[string]any) (string, bool) {
 
 	// 子代理独立权限门:同档位同规则,session grants 不共享;ask 端与主 REPL
 	// 共用行源 → Ask 决策冒泡到主 REPL,确认门不被派生旁路。
-	// #65:子门停在启动档位(t.deps.Mode),主门被 Shift+Tab 切走后两扇门的档位
-	// 就不同了。落授权的是子门,所以问询端要经 AskForGate 按子门自己的档位
-	// 标注「总是允许」批到哪。门在下面才构造:读取器被提前调用时,门将有的
-	// 档位就是 t.deps.Mode,什么时候读都成立。
+	parent := t.deps.ParentGate
+	if parent == nil {
+		parent = tools.ParentGate(ctx)
+	}
 	var childGate *permission.Gate
 	var ask permission.AskFunc
 	if forGate := t.deps.AskForGate; forGate != nil {
 		ask = forGate(func() permission.Mode {
 			if childGate == nil {
+				if parent != nil {
+					return parent.Mode()
+				}
 				return t.deps.Mode
 			}
 			return childGate.Mode()
 		})
 	}
 	childGate = permission.NewGate(t.deps.Mode, t.deps.Rules, ask, t.deps.Persist)
+	childGate.FollowParent(parent)
 	// 权限审计(#28):子门的判定终局落进子会话事件流——子代理批了什么、
 	// 拒了什么与主会话分开成档。载荷映射是显式的:会话格式归 sessions 所有。
 	// rec 未开会话时 PermissionDecision 是 no-op,审计照旧是旁路。
@@ -261,6 +262,7 @@ func (t *tool) run(ctx context.Context, input map[string]any) (string, bool) {
 	}
 	res := child.Run(ctx, &msgs)
 
+	tools.RecordRawBytes(ctx, len(res.Answer))
 	report := TruncateReport(res.Answer)
 	truncated := TruncatedReport(res.Answer)
 	if res.TurnLimit {

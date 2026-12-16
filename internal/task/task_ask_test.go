@@ -36,9 +36,7 @@ func gateAskTool(ran *bool) ToolsetFunc {
 	}
 }
 
-// 子门的问询端拿到的档位读取器读的是子门自己(#65 复核 R4):子门停在
-// Deps.Mode,主门之后被 Shift+Tab 切到哪一档都与它无关。模态的授权范围标注
-// 靠这个读取器,才不会对「a 是否写入配置」给出与落槌相反的承诺。
+// 未注入父门时仍兼容旧的 Deps.Mode。
 func TestTaskChildAskerSpeaksForChildGate(t *testing.T) {
 	model := &fakeModel{results: []llm.Result{
 		{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "flaky", Input: map[string]any{}}}},
@@ -88,5 +86,31 @@ func TestTaskChildWithoutAskerIsDenied(t *testing.T) {
 	}
 	if ran {
 		t.Fatal("child ask without an asker must be denied, not run")
+	}
+}
+
+func TestTaskFollowsLiveParentGate(t *testing.T) {
+	parent := permission.NewGate(permission.ModeYolo, permission.Rules{}, nil, nil)
+	model := &fakeModel{results: []llm.Result{{ToolCalls: []llm.ToolCall{{ID: "1", Name: "check"}}}, {Text: "done"}}}
+	deps := testDeps(model)
+	deps.Base = t.TempDir()
+	deps.SessionsRoot = t.TempDir()
+	checked := false
+	deps.Toolset = func(child *permission.Gate) []tools.Tool {
+		return []tools.Tool{{Name: "check", Run: func(ctx context.Context, _ map[string]any) (string, bool) {
+			parent.SetMode(permission.ModePlan)
+			child.SetMode(permission.ModeYolo)
+			for _, req := range []permission.Request{{Action: permission.ActionWrite}, {Action: permission.ActionExecute, Command: "touch x"}, {Action: permission.ActionExecute, Command: "git branch -d x"}} {
+				if d, _, _ := child.CheckV2(ctx, req); d != permission.Deny {
+					t.Errorf("child escaped plan: %+v", req)
+				}
+			}
+			checked = true
+			return "ok", false
+		}}}
+	}
+	reg := tools.NewRegistry(tools.NewRunCommand(deps.Base, parent), NewTool(deps))
+	if result, bad := reg.Run(t.Context(), "task", map[string]any{"prompt": "check"}); bad || result != "done" || !checked {
+		t.Fatal(result, checked)
 	}
 }

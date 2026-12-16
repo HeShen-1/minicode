@@ -87,7 +87,7 @@ func TestGateFileGrantSessionOnly(t *testing.T) {
 	})
 	req := Request{Tool: "write_file", Action: ActionWrite, AbsPath: "/w/a.txt", RelPath: "a.txt"}
 	// work 档写文件本来 allow,不问;强行 grant 后也仍 allow,且不落持久化
-	g.grant(req)
+	g.Prompt(req, "")
 	if d, _ := g.Check(req); d != Allow {
 		t.Fatalf("grant 后应放行, got %s", d)
 	}
@@ -130,8 +130,8 @@ func TestGatePersistCommandSegments(t *testing.T) {
 	if !g.Prompt(req, "测试") {
 		t.Fatalf("Prompt 应放行")
 	}
-	if len(got) != 1 || !reflect.DeepEqual(got[0], []string{"ls", "go test"}) {
-		t.Fatalf("应逐段持久化并按子命令归一 [ls, go test], got %v", got)
+	if len(got) != 0 {
+		t.Fatalf("复合命令不得持久化, got %v", got)
 	}
 	// 重定向段不进规则(重定向命令永远问)
 	g2 := NewGate(ModeWork, Rules{}, func(Request, string) (bool, bool) {
@@ -143,10 +143,10 @@ func TestGatePersistCommandSegments(t *testing.T) {
 	if !g2.Prompt(Request{Tool: "run_command", Action: ActionExecute, Command: "echo x > f.txt"}, "") {
 		t.Fatalf("Prompt 应放行")
 	}
-	if len(got) != 1 {
+	if len(got) != 0 {
 		t.Fatalf("重定向段不得持久化, got %v", got)
 	}
-	// 切分失败:不持久化(切不动的命令不写进配置),会话 grant 仍生效
+	// 切分失败时不得写入任何授权。
 	g3 := NewGate(ModeWork, Rules{}, func(Request, string) (bool, bool) {
 		return true, true
 	}, func(rules []string) error {
@@ -157,11 +157,11 @@ func TestGatePersistCommandSegments(t *testing.T) {
 	if !g3.Prompt(splitFail, "") {
 		t.Fatalf("Prompt 应放行")
 	}
-	if len(got) != 1 {
+	if len(got) != 0 {
 		t.Fatalf("切分失败不得持久化, got %v", got)
 	}
-	if d, _ := g3.Check(splitFail); d != Allow {
-		t.Fatalf("会话 grant 仍应放行相同调用, got %s", d)
+	if d, _ := g3.Check(splitFail); d != Ask {
+		t.Fatalf("切分失败必须重问, got %s", d)
 	}
 }
 
@@ -223,19 +223,21 @@ func TestGateBlacklistHitNeverGrantsOrPersists(t *testing.T) {
 	if !g2.Prompt(ok, "") {
 		t.Fatalf("普通命令 Prompt 应放行")
 	}
-	if d, _ := g2.Check(ok); d != Allow {
-		t.Fatalf("普通命令人工放行后应落会话 grant, got %s", d)
+	if d, _ := g2.Check(ok); d != Ask {
+		t.Fatalf("管道必须重问, got %s", d)
 	}
-	if len(persisted) != 1 || !reflect.DeepEqual(persisted[0], []string{"ls", "head -5"}) {
-		t.Fatalf("非黑名单命令应逐段持久化 [ls, head -5], got %v", persisted)
+	if len(persisted) != 0 {
+		t.Fatalf("管道不得持久化, got %v", persisted)
 	}
 }
 
 // grant 不覆盖 Deny;黑名单决定在 yolo 下也不被 grant 提升。
 func TestGrantNeverOverridesDeny(t *testing.T) {
-	g := NewGate(ModeWork, Rules{DenyCommands: []string{"git push"}}, nil, nil)
+	g := NewGate(ModeWork, Rules{DenyCommands: []string{"git push"}}, func(Request, string) (bool, bool) { return true, true }, nil)
 	req := Request{Tool: "run_command", Action: ActionExecute, Command: "git push origin"}
-	g.grant(req)
+	if g.Prompt(req, "") {
+		t.Fatal("直接问询也不得绕过 deny")
+	}
 	if d, _ := g.Check(req); d != Deny {
 		t.Fatalf("deny 不得被 grant 覆盖, got %s", d)
 	}

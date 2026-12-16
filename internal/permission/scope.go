@@ -4,7 +4,7 @@ package permission
 //
 // 权限模态在用户落槌之前就把范围说清(#65):同一次 a,在 default 档只在本
 // 会话免问、在 work 档会写进项目配置、撞上危险黑名单则只放行这一次——用户
-// 得知道自己在批什么。本文件只是把 Gate.grant 的既有规则读出来给人看,不参与
+// 得知道自己在批什么。本文件只是把 旧问询端的规则读出来给人看,不参与
 // 任何判定,决策路径一个字节都不变。
 type GrantScope string
 
@@ -17,33 +17,16 @@ const (
 	GrantConfig GrantScope = "config"
 )
 
-// GrantScopeOf 推导「总是允许」在这条请求、这个档位下的生效范围,口径与
-// Gate.grant 逐条对应:
-//
-//   - 命令撞危险黑名单:任何档位都恒问,人工放行不产生任何授权;
-//   - default 档(任何动作)不持久化:只落会话授权;
-//   - 其余命令在 default 以外的档位:只要有一段能写成规则(非重定向、不在
-//     黑名单)就会持久化,否则只落会话授权;
-//   - 文件批准永远只在本会话。
+// GrantScopeOf 是旧问询端 a 的真实范围。V2 由 PromptRequest.CanRemember 指示。
 func GrantScopeOf(mode Mode, req Request) GrantScope {
 	if req.Action != ActionExecute {
-		return GrantSession // 文件批准、未知动作:只在本会话
+		return GrantSession
 	}
-	segs, _ := Split(req.Command)
-	if _, hit := blacklistHit(req.Command, segs); hit {
-		return GrantOnce // 恒问先于档位:default 档下也不会落会话授权
+	if !canRemember(req) {
+		return GrantOnce
 	}
 	if mode == ModeDefault {
 		return GrantSession
 	}
-	for _, seg := range segs {
-		if seg.Redirect {
-			continue
-		}
-		if _, hit := matchBlacklist(seg.Text); hit {
-			continue
-		}
-		return GrantConfig
-	}
-	return GrantSession
+	return GrantConfig
 }

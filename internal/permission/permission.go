@@ -13,7 +13,7 @@ package permission
 import "fmt"
 
 // Mode 权限档位。四档语义(#14 spec):
-//   - default:文件操作圈死工作目录自动放行,命令逐条问人
+//   - default:文件操作圈死工作目录自动放行,安全只读子集以外的命令逐条问人
 //   - work:文件自动 + 白名单命令自动,越界才问
 //   - plan:只读探索——读与只读命令自动,一切写直接拒
 //   - yolo:全自动,仅危险黑名单拦(拦 = 恒问,不是自动拒)
@@ -79,6 +79,8 @@ type Request struct {
 	AbsPath string
 	RelPath string
 	Command string
+	MCP     bool // MCP 不继承 shell 授权。
+	Trusted bool // 仅对 MCP 整个服务器的显式信任生效。
 	// Diff 是展示用的变更预览(v3 权限模态):write/edit 在问询前算好,
 	// 上层只负责渲染,不再自己读文件。空 = 没有 diff 可展示。
 	Diff string

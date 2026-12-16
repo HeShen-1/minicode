@@ -1,6 +1,9 @@
 package tools
 
-import "sync"
+import (
+	"os"
+	"sync"
+)
 
 // ReadTracker 会话内 read-before-edit 登记簿(#20):read_file 读成功即登记
 // 解析后的绝对路径,edit_file 动手前查簿——没读过的文件拒绝盲改。
@@ -9,22 +12,28 @@ import "sync"
 // nil 簿 = 什么都没读过(fail-safe:edit_file 一律拒,错误文案指路 read_file)。
 type ReadTracker struct {
 	mu    sync.Mutex
-	paths map[string]bool
+	paths map[string]os.FileInfo
 }
 
 // NewReadTracker 空登记簿。
 func NewReadTracker() *ReadTracker {
-	return &ReadTracker{paths: make(map[string]bool)}
+	return &ReadTracker{paths: make(map[string]os.FileInfo)}
 }
 
 // Mark 登记一次成功读取,身份是 resolve 后的绝对路径(与 edit_file 的查簿键一致)。
 func (t *ReadTracker) Mark(abs string) {
+	// 恢复会话时只有历史路径，没有可靠的原始指纹。按旧契约从恢复时开始检测变化。
+	info, _ := os.Stat(abs)
+	t.record(abs, info)
+}
+
+func (t *ReadTracker) record(abs string, info os.FileInfo) {
 	if t == nil {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.paths[abs] = true
+	t.paths[abs] = info
 }
 
 // Reset 清空登记簿(#51:undo 重建 read-before-edit 状态)。
@@ -33,7 +42,7 @@ func (t *ReadTracker) Reset() {
 		return
 	}
 	t.mu.Lock()
-	t.paths = make(map[string]bool)
+	clear(t.paths)
 	t.mu.Unlock()
 }
 
@@ -58,5 +67,12 @@ func (t *ReadTracker) Seen(abs string) bool {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.paths[abs]
+	_, ok := t.paths[abs]
+	return ok
+}
+
+func (t *ReadTracker) matches(abs string, info os.FileInfo) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return info != nil && unchanged(t.paths[abs], info)
 }

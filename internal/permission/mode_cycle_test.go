@@ -34,7 +34,7 @@ func TestNextModeCyclesAllFour(t *testing.T) {
 func TestGateSetModeLive(t *testing.T) {
 	g := NewGate(ModeDefault, Rules{}, nil, nil) // ask=nil:default 档命令必拒,不问人
 
-	cmd := Request{Tool: "run_command", Action: ActionExecute, Command: "ls -la"}
+	cmd := Request{Tool: "run_command", Action: ActionExecute, Command: "go test"}
 	if d, _ := g.Check(cmd); d != Ask {
 		t.Fatalf("default 档命令应问, got %s", d)
 	}

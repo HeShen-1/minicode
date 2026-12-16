@@ -1,12 +1,15 @@
 package tools
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/HeShen-1/minicode/internal/history"
 	"github.com/HeShen-1/minicode/internal/llm"
@@ -29,8 +32,9 @@ func NewReadFile(base string, gate *permission.Gate) Tool {
 func NewReadFileTracked(base string, gate *permission.Gate, reads *ReadTracker) Tool {
 	base, _ = filepath.Abs(base)
 	tool := Tool{
+		gate:            gate,
 		Name:            "read_file",
-		Description:     "读取工作目录内的一个文本文件。单次最多 45 行(可配 [agent].tool_output_max_lines 调大);长文件用 offset 翻页,返回带「共 N 行 + 下一步 offset」指引。路径是图片(png/jpg/jpeg/gif/webp/svg)时直接把图片送给模型看,offset/limit 不适用。",
+		Description:     "读取工作目录内的一个文本文件。单次最多 45 行(可配 [agent].tool_output_max_lines 调大);长文件用 offset 翻页,返回已读范围与下一步 offset，长行用 byte_offset 续读。路径是图片(png/jpg/jpeg/gif/webp/svg)时直接把图片送给模型看,offset/limit 不适用。",
 		Action:          permission.ActionRead,
 		ConcurrencySafe: true,
 		Properties: map[string]any{
@@ -38,6 +42,7 @@ func NewReadFileTracked(base string, gate *permission.Gate, reads *ReadTracker) 
 				"type":        "string",
 				"description": "相对工作目录的路径,如 'sample.txt';也可以是图片文件",
 			},
+			"byte_offset": map[string]any{"type": "integer", "description": "超长行内的续读字节位置，仅按返回指引使用"},
 			"offset": map[string]any{
 				"type":        "integer",
 				"description": "起始行号(1 起始),默认 1",
@@ -50,18 +55,16 @@ func NewReadFileTracked(base string, gate *permission.Gate, reads *ReadTracker) 
 		Required: []string{"path"},
 	}
 	tool.Run = func(ctx context.Context, input map[string]any) (string, bool) {
-		target, path, err := readResolve(base, gate, input)
+		f, target, info, err := openRead(ctx, base, gate, input)
 		if err != nil {
 			return err.Error(), true
 		}
-		data, err := os.ReadFile(target)
-		if err != nil {
-			return fmt.Sprintf("错误: 文件不存在或不可读: %s", path), true
+		defer f.Close()
+		text, bad := readTextPage(ctx, f, info.Size(), input)
+		if !bad {
+			reads.record(target, info)
 		}
-		if reads != nil {
-			reads.Mark(target) // 读成功才登记(#20):分页读也算读过,防呆靠 edit_file 唯一性兜底
-		}
-		return readTextPage(data, input, path)
+		return text, bad
 	}
 	tool.RunRich = func(ctx context.Context, input map[string]any) ([]llm.Block, bool) {
 		if imageReader == nil {
@@ -71,17 +74,19 @@ func NewReadFileTracked(base string, gate *permission.Gate, reads *ReadTracker) 
 		if !IsImagePath(path) {
 			return nil, false
 		}
-		target, _, err := readResolve(base, gate, input)
+		f, target, info, err := openRead(ctx, base, gate, input)
 		if err != nil {
-			return nil, false // 缺参/越界/拒绝:走普通 Run 的同一条文案
+			return []llm.Block{{Type: llm.BlockText, Text: err.Error()}}, true
 		}
-		if _, err := os.Stat(target); err != nil {
-			return nil, false // 不存在:走普通 Run 的「文件不存在」文案
+		defer f.Close()
+		// 旧图片接口只能传路径，用已打开的文件描述符固定目标，防止二次打开被调包。
+		if info.Size() > 32<<20 {
+			return []llm.Block{{Type: llm.BlockText, Text: "错误: 图片超过 32 MiB"}}, true
 		}
-		if reads != nil {
-			reads.Mark(target)
+		text, img := imageReader(fmt.Sprintf("/proc/self/fd/%d", f.Fd()), path)
+		if img != nil {
+			reads.record(target, info)
 		}
-		text, img := imageReader(target, path)
 		if img == nil {
 			return []llm.Block{{Type: llm.BlockText, Text: text}}, false
 		}
@@ -114,32 +119,38 @@ func IsImagePath(path string) bool {
 }
 
 // readResolve 解析 + 权限门:Run 与 RunRich 共用,错误文案逐字一致。
-func readResolve(base string, gate *permission.Gate, input map[string]any) (target, path string, err error) {
-	path, _ = input["path"].(string)
+func openRead(ctx context.Context, base string, gate *permission.Gate, input map[string]any) (*os.File, string, os.FileInfo, error) {
+	path, _ := input["path"].(string)
 	if path == "" {
-		return "", "", errors.New("错误: 缺少 path 参数")
+		return nil, "", nil, errors.New("错误: 缺少 path 参数")
 	}
-	target, rerr := resolveIn(base, path)
-	if rerr != nil {
-		return "", "", fmt.Errorf("错误: %v", rerr)
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, "", nil, err
 	}
-	rel, rerr := filepath.Rel(base, target)
-	if rerr != nil {
-		rel = path
+	defer root.Close()
+	target, err := resolveIn(base, path)
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("错误: %v", err)
 	}
-	if d, reason := gate.Check(permission.Request{
-		Tool: "read_file", Action: permission.ActionRead,
-		AbsPath: target, RelPath: rel,
-	}); d == permission.Deny {
-		return "", "", fmt.Errorf("错误: 权限拒绝: %s", reason)
+	rel, _ := filepath.Rel(base, target)
+	if d, reason, _ := gate.CheckV2(ctx, permission.Request{Tool: "read_file", Action: permission.ActionRead, AbsPath: target, RelPath: rel}); d != permission.Allow {
+		return nil, "", nil, fmt.Errorf("错误: 权限拒绝: %s", reason)
 	}
-	return target, path, nil
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("错误: 文件不存在或不可读: %s", path)
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		f.Close()
+		return nil, "", nil, fmt.Errorf("错误: 不是普通文件: %s", path)
+	}
+	return f, target, info, nil
 }
 
-// readTextPage 是分页读取(#30,#5 建议):窗口读取 + 下一步指引。
-// 窗口 ≤ readMaxLines(),保证指引行落在 history.Truncate 的窗口内不被吃掉。
-func readTextPage(data []byte, input map[string]any, path string) (string, bool) {
-	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+// 小文件保留总行数，大文件只读到窗口结束。行内分页以 UTF-8 字符边界为准。
+func readTextPage(ctx context.Context, f io.Reader, size int64, input map[string]any) (string, bool) {
 	// 直接调用传 Go int,JSON 解码给 float64——两种都收。
 	toInt := func(v any) (int, bool) {
 		switch n := v.(type) {
@@ -148,7 +159,7 @@ func readTextPage(data []byte, input map[string]any, path string) (string, bool)
 		case int64:
 			return int(n), true
 		case float64:
-			return int(n), true
+			return int(n), float64(int(n)) == n
 		}
 		return 0, false
 	}
@@ -164,19 +175,99 @@ func readTextPage(data []byte, input map[string]any, path string) (string, bool)
 	if limit > maxLines {
 		limit = maxLines
 	}
-	total := len(lines)
+	skip, valid := toInt(input["byte_offset"])
+	if _, present := input["byte_offset"]; present && (!valid || skip < 0) {
+		return "错误: byte_offset 必须为非负整数", true
+	}
+	_, chars := history.Limits()
+	budget := max(5, chars-100)
+	br := bufio.NewReader(f)
+	var page, line strings.Builder
+	total, shown, pos := 0, 0, 0
+	more, unknown := false, false
+	for {
+		if ctx.Err() != nil {
+			return canceled(ctx.Err()), true
+		}
+		r, n, err := br.ReadRune()
+		if err != nil && err != io.EOF {
+			return fmt.Sprintf("错误: %v", err), true
+		}
+		if err == io.EOF && pos == 0 {
+			break
+		}
+		if err == nil && (r == 0 || (r == utf8.RuneError && n == 1)) {
+			return "错误: 二进制文件或非 UTF-8 文本，无法按行读取", true
+		}
+		if err == nil && r != '\n' {
+			pos += n
+			if total+1 < offset || more || (total+1 == offset && pos <= skip) {
+				continue
+			}
+			if total+1 == offset && pos-n < skip {
+				return "错误: byte_offset 不在字符边界", true
+			}
+			if r == '\r' {
+				if next, _ := br.Peek(1); len(next) == 1 && next[0] == '\n' {
+					continue
+				}
+			}
+			if page.Len()+line.Len()+n+1 > budget {
+				if shown == 0 {
+					return fmt.Sprintf("%s\n[第 %d 行未完;继续读:offset=%d byte_offset=%d]", line.String(), offset, offset, pos-n), false
+				}
+				more = true
+				if size > 65536 {
+					unknown = true
+					break
+				}
+				continue
+			}
+			line.WriteRune(r)
+			continue
+		}
+		total++
+		if total == offset && skip > pos {
+			return "错误: byte_offset 超出行长度", true
+		}
+		if total >= offset && !more {
+			if shown > 0 {
+				page.WriteByte('\n')
+			}
+			page.WriteString(line.String())
+			shown++
+			line.Reset()
+			if shown >= limit {
+				more = true
+			}
+		}
+		pos = 0
+		if err == io.EOF {
+			break
+		}
+		if more && size > 65536 {
+			_, err := br.Peek(1)
+			unknown = err != io.EOF
+			break
+		}
+	}
+	if total == 0 && offset == 1 {
+		return "", false
+	}
 	if offset > total {
 		return fmt.Sprintf("错误: offset=%d 超出范围,该文件共 %d 行;用 offset≤%d 重读", offset, total, total), true
 	}
-	end := offset + limit - 1
-	if end > total {
-		end = total
+	end := offset + shown - 1
+	if unknown {
+		return fmt.Sprintf("%s\n[已读 %d-%d;继续读:offset=%d]", page.String(), offset, end, end+1), false
 	}
-	window := strings.Join(lines[offset-1:end], "\n")
 	if end < total {
-		window += fmt.Sprintf("\n[共 %d 行,已读 %d-%d;继续读:offset=%d]", total, offset, end, end+1)
+		return fmt.Sprintf("%s\n[共 %d 行,已读 %d-%d;继续读:offset=%d]", page.String(), total, offset, end, end+1), false
 	}
-	return history.Truncate(window), false
+	if offset > 1 || skip > 0 {
+		return fmt.Sprintf("%s\n[共 %d 行,已读 %d-%d]", page.String(), total, offset, end), false
+	}
+	return page.String(), false
 }
 
 // readMaxLines 单次读取上限:由 history 的封顶行数推导(缺省 50 - 5 = 45 行),
@@ -206,9 +297,27 @@ func resolveIn(base, path string) (string, error) {
 	}
 	// EvalSymlinks 跟随符号链接后再判界,防"圈内链接指向圈外";
 	// 目标不存在时保留原路径,交给上层的"文件不存在"分支。
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		abs = resolved
+	// 新文件本身不存在时仍须解析最近的现存祖先，不能退回纯字符串前缀。
+	ancestor := filepath.Clean(abs)
+	for {
+		_, err := os.Lstat(ancestor)
+		if err == nil {
+			break
+		}
+		if !os.IsNotExist(err) || filepath.Dir(ancestor) == ancestor {
+			return "", err
+		}
+		ancestor = filepath.Dir(ancestor)
 	}
+	resolved, err := filepath.EvalSymlinks(ancestor)
+	if err != nil {
+		return "", fmt.Errorf("路径越界或链接无效: %w", err)
+	}
+	suffix, err := filepath.Rel(ancestor, abs)
+	if err != nil {
+		return "", err
+	}
+	abs = filepath.Join(resolved, suffix)
 	rel, err := filepath.Rel(base, abs)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("路径越界,只允许读取 %s 内的文件", base)
