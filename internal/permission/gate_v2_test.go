@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 func runRequest(cmd string) Request {
@@ -153,7 +154,7 @@ func TestFreshPromptOverridesNormalizedGrant(t *testing.T) {
 				t.Fatal(cmd, d)
 			}
 		}
-		for _, tail := range []string{"&& echo x", "|| echo x", "; echo x", "| cat", "> x", "< x", "2>&1", "$(pwd)", "\x60pwd\x60", "\"bad", "--force", "\"--force\"", "-f", ";", "\nrm foo", " # x\nrm foo", "$((1))"} {
+		for _, tail := range []string{"&& echo x", "|| echo x", "; echo x", "| cat", "> x", "< x", "2>&1", "$(pwd)", "\x60pwd\x60", "\"bad", "--force", "\"--force\"", "-f", "-uf origin main", "-fv origin main", "origin +main", "origin +HEAD:main", "origin -- +main", ";", "\nrm foo", " # x\nrm foo", "$((1))"} {
 			req := runRequest("git push " + tail)
 			for range 2 {
 				before := count
@@ -215,5 +216,108 @@ func TestUnsupportedShellSyntaxNotRemembered(t *testing.T) {
 		if canRemember(runRequest(cmd)) {
 			t.Error(cmd)
 		}
+	}
+}
+
+func TestChildFollowsParentGrantLifetime(t *testing.T) {
+	parent := NewGate(ModeDefault, Rules{}, nil, nil)
+	ws1, ws2, dir := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "rules")
+	if err := parent.SetWorkspace(ws1, dir); err != nil {
+		t.Fatal(err)
+	}
+	parent.ResetSessionGrants("one")
+	var seen PromptRequest
+	decision := OutcomeAllowSession
+	parent.SetPromptV2(func(_ context.Context, p PromptRequest) (AskResponse, error) {
+		seen = p
+		if p.Request.Command == "git commit" {
+			parent.ResetSessionGrants("three")
+		}
+		return AskResponse{Decision: decision}, nil
+	})
+	child := NewGate(ModeDefault, Rules{}, nil, nil)
+	child.FollowParent(parent)
+	req := runRequest("go test")
+	if d, _, _ := child.CheckV2(t.Context(), req); d != Allow || seen.SessionID != "one" {
+		t.Fatal(d, seen)
+	}
+	if d, _ := child.Check(req); d != Allow {
+		t.Fatal(d)
+	}
+	id := seen.GateID
+	parent.ResetSessionGrants("one")
+	if d, _ := child.Check(req); d != Ask {
+		t.Fatal("child grant survived parent reset")
+	}
+	parent.ResetSessionGrants("two")
+	if err := parent.SetWorkspace(ws2, dir); err != nil {
+		t.Fatal(err)
+	}
+	decision = OutcomeAllowAlways
+	if d, _, r := child.CheckV2(t.Context(), req); d != Allow || !r.Persisted || seen.SessionID != "two" || seen.GateID == id {
+		t.Fatal(d, r, seen)
+	}
+	if d, _ := parent.Check(req); d != Allow {
+		t.Fatal("stored under stale workspace")
+	}
+	if err := parent.SetWorkspace(ws1, dir); err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := child.Check(req); d != Ask {
+		t.Fatal("old workspace grant leaked")
+	}
+	if d, _, r := child.CheckV2(t.Context(), runRequest("git commit")); d != Deny || r.Persisted {
+		t.Fatal("stale approval", d, r)
+	}
+}
+
+func TestAuditReportsEffectiveOneShot(t *testing.T) {
+	for _, legacy := range []bool{true, false} {
+		g := NewGate(ModeDefault, Rules{}, func(Request, string) (bool, bool) { return true, true }, nil)
+		if !legacy {
+			g.SetPromptV2(func(context.Context, PromptRequest) (AskResponse, error) {
+				return AskResponse{Decision: OutcomeAllowAlways}, nil
+			})
+		}
+		var audit PermissionAudit
+		g.SetAudit(func(a PermissionAudit) { audit = a })
+		d, _, r := g.CheckV2(t.Context(), runRequest("git push --force"))
+		if d != Allow || r.Decision != OutcomeAllowOnce || audit.Answer != "y" || audit.Response != r {
+			t.Fatal(legacy, d, r, audit)
+		}
+	}
+}
+
+// 用白名单自身的写锁模拟磁盘排队。门的档位读取必须独立于落盘完成。
+func TestGateAvailableDuringPersistence(t *testing.T) {
+	g := NewGate(ModeDefault, Rules{}, nil, nil)
+	if err := g.SetWorkspace(t.TempDir(), filepath.Join(t.TempDir(), "rules")); err != nil {
+		t.Fatal(err)
+	}
+	chosen := make(chan struct{})
+	g.SetPromptV2(func(context.Context, PromptRequest) (AskResponse, error) {
+		close(chosen)
+		return AskResponse{Decision: OutcomeAllowAlways}, nil
+	})
+	done := make(chan Decision, 1)
+	listMu.Lock()
+	go func() {
+		d, _, _ := g.CheckV2(t.Context(), runRequest("go test"))
+		done <- d
+	}()
+	<-chosen
+	mode := make(chan Mode, 1)
+	go func() { g.SetMode(ModePlan); mode <- g.Mode() }()
+	select {
+	case <-time.After(2 * time.Second):
+		t.Error("gate blocked on allowlist I/O")
+	case m := <-mode:
+		if m != ModePlan {
+			t.Error(m)
+		}
+	}
+	listMu.Unlock()
+	if d := <-done; d != Deny {
+		t.Fatal("changed mode must take precedence", d)
 	}
 }

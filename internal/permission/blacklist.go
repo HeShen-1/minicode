@@ -2,7 +2,7 @@ package permission
 
 import (
 	"fmt"
-	"path"
+	"path/filepath"
 	"strings"
 )
 
@@ -39,15 +39,14 @@ func blacklistHit(command string, segs []Segment) (string, bool) {
 // 绕过,Review #3);rm 按旗标判定(递归/强制旗标 → 拦);"--" 之后一律当
 // 文件名,不再看旗标。
 func matchBlacklist(text string) (string, bool) {
-	fields := strings.Fields(unquoteForDeny(text))
-	// 前导 VAR=value 环境赋值剥掉:FOO=1 sudo x 同样要拦
-	for len(fields) > 0 && isEnvAssign(fields[0]) {
-		fields = fields[1:]
+	fields := commandWords(text)
+	if fields == nil {
+		return "无法可靠还原命令引号或转义", true
 	}
 	if len(fields) == 0 {
 		return "", false
 	}
-	head := path.Base(fields[0])
+	head := filepath.Base(fields[0])
 	switch {
 	case head == "rm":
 		// rm 递归/强制旗标(rm -f*):短旗标簇 -f/-r/-rf/-fr 与精确长旗标都算
@@ -68,8 +67,11 @@ func matchBlacklist(text string) (string, bool) {
 		return "dd 裸写设备/磁盘", true
 	case strings.HasPrefix(head, "mkfs"):
 		return "mkfs 格式化文件系统", true
-	case head == "git" && gitPushForce(fields):
-		return "git push --force 强推", true
+	case head == "git":
+		args := gitArgs(fields)
+		if len(args) > 0 && args[0] == "push" && pushForceFlag(args[1:]) {
+			return "git push --force 强推", true
+		}
 	}
 	return "", false
 }
@@ -84,38 +86,35 @@ func rmForceFlag(f string) bool {
 	return strings.ContainsAny(f[1:], "fr")
 }
 
-// gitPushForce 报告 git 命令是否带强制旗标推送:"push" 子命令前允许 git 全局
-// 旗标(-C <dir>、-c k=v、--git-dir=... 一类,带独立参数值的一起跳过);扫到的
-// 第一个裸词不是 push 就当别的子命令(防 commit -m push 一类误伤),其后按
-// pushForceFlag 找强制旗标(Review #3)。
-func gitPushForce(fields []string) bool {
+// gitArgs 跳过全局旗标及其参数，只把第一个裸词视为子命令，避免误判 commit -m push。
+func gitArgs(fields []string) []string {
 	for i := 1; i < len(fields); i++ {
-		f := fields[i]
-		switch {
-		case f == "push":
-			return pushForceFlag(fields[i+1:])
-		case f == "-C" || f == "-c" || f == "--git-dir" || f == "--work-tree":
-			i++ // 带独立参数值的全局旗标:连同值一起跳过
-		case strings.HasPrefix(f, "-"):
-			// 无值全局旗标(--no-pager 等)与 = 形式(--git-dir=x):继续找
+		switch fields[i] {
+		case "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env":
+			i++
 		default:
-			return false // 子命令已出现且不是 push
+			if !strings.HasPrefix(fields[i], "-") {
+				return fields[i:]
+			}
 		}
 	}
-	return false
+	return nil
 }
 
 // pipeFetch 报告管道链上游是否下载类命令(curl/wget)。
 func pipeFetch(text string) bool {
-	fields := strings.Fields(text)
-	fields = stripEnvAssigns(fields)
-	return len(fields) > 0 && (fields[0] == "curl" || fields[0] == "wget")
+	fields := commandWords(text)
+	if len(fields) == 0 {
+		return false
+	}
+	head := filepath.Base(fields[0])
+	return head == "curl" || head == "wget"
 }
 
 // pipeShell 报告管道链下游是否 shell 解释器(sh/bash/zsh/dash/ash/ksh)。
 func pipeShell(text string) bool {
-	fields := stripEnvAssigns(strings.Fields(text))
-	return len(fields) > 0 && shellInterpreter[fields[0]]
+	fields := commandWords(text)
+	return len(fields) > 0 && shellInterpreter[filepath.Base(fields[0])]
 }
 
 // shellInterpreter 管道下游按 shell 对待的解释器集合。
@@ -154,12 +153,19 @@ func isEnvAssign(tok string) bool {
 func isFlagToken(tok string) bool {
 	return len(tok) > 1 && tok[0] == '-'
 }
+
+// -- 只结束旗标解析，后面的 +refspec 仍表示强推。
 func pushForceFlag(rest []string) bool {
-	for _, f := range rest {
-		if f == "--" {
-			return false
-		}
-		if strings.HasPrefix(f, "--force") || f == "-f" {
+	flags := true
+	for _, arg := range rest {
+		switch {
+		case strings.HasPrefix(arg, "+"):
+			return true
+		case arg == "--":
+			flags = false
+		case flags && strings.HasPrefix(arg, "--force"):
+			return true
+		case flags && strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.Contains(arg, "f"):
 			return true
 		}
 	}

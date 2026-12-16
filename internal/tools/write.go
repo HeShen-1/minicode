@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"github.com/HeShen-1/minicode/internal/diff"
 	"github.com/HeShen-1/minicode/internal/permission"
@@ -15,7 +14,7 @@ import (
 // protect_paths 命中 → 直接拒;Ask 时人工确认,批准仅本会话(门内管理)。
 // 精准 Edit(str_replace)是独立设计票(#8),这里仍是覆盖语义。
 func NewWriteFile(base string, gate *permission.Gate) Tool {
-	base, _ = filepath.Abs(base)
+	base, baseErr := canonicalBase(base)
 	return Tool{
 		gate:        gate,
 		Name:        "write_file",
@@ -33,12 +32,15 @@ func NewWriteFile(base string, gate *permission.Gate) Tool {
 		},
 		Required: []string{"path", "content"},
 		Run: func(ctx context.Context, input map[string]any) (string, bool) {
+			if baseErr != nil {
+				return baseErr.Error(), true
+			}
 			path, _ := input["path"].(string)
 			content, _ := input["content"].(string)
 			if path == "" {
 				return "错误: 缺少 path 参数", true
 			}
-			target, err := resolveIn(base, path)
+			target, rel, err := resolveTarget(base, path)
 			if err != nil {
 				return fmt.Sprintf("错误: %v", err), true
 			}
@@ -50,7 +52,7 @@ func NewWriteFile(base string, gate *permission.Gate) Tool {
 				return fmt.Sprintf("错误: %v", err), true
 			}
 			defer root.Close()
-			rel, _ := filepath.Rel(base, target)
+
 			oldData, before, err := snapshot(root, rel)
 			if err != nil && !os.IsNotExist(err) {
 				return fmt.Sprintf("错误: %v", err), true

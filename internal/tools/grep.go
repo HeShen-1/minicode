@@ -25,7 +25,7 @@ const grepDefaultHeadLimit = 50
 // ripgrep 语义(#21):递归、尊重 .gitignore(gitignore 子集,见 grepWalk)、
 // RE2 正则(Go regexp 与 rg 默认引擎同源)、默认 files_with_matches。
 func NewGrep(base string, gate *permission.Gate) Tool {
-	base, _ = filepath.Abs(base)
+	base, baseErr := canonicalBase(base)
 	return Tool{
 		Name:            "grep",
 		Description:     "在工作目录内递归搜索正则表达式(ripgrep 语义,尊重 .gitignore),默认返回命中的文件列表。",
@@ -53,6 +53,9 @@ func NewGrep(base string, gate *permission.Gate) Tool {
 		},
 		Required: []string{"pattern"},
 		Run: func(ctx context.Context, input map[string]any) (string, bool) {
+			if baseErr != nil {
+				return baseErr.Error(), true
+			}
 			pattern, _ := input["pattern"].(string)
 			if pattern == "" {
 				return "错误: 缺少 pattern 参数", true
@@ -65,7 +68,7 @@ func NewGrep(base string, gate *permission.Gate) Tool {
 			if scope == "" {
 				scope = "."
 			}
-			root, err := resolveIn(base, scope)
+			root, rel, err := resolveTarget(base, scope)
 			if err != nil {
 				return fmt.Sprintf("错误: %v", err), true
 			}
@@ -73,10 +76,7 @@ func NewGrep(base string, gate *permission.Gate) Tool {
 			if err != nil {
 				return fmt.Sprintf("错误: 路径不存在或不可读: %s", scope), true
 			}
-			rel, err := filepath.Rel(base, root)
-			if err != nil {
-				rel = scope
-			}
+
 			if d, reason, _ := gate.CheckV2(ctx, permission.Request{
 				Tool: "grep", Action: permission.ActionRead,
 				AbsPath: root, RelPath: rel,

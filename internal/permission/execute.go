@@ -2,6 +2,7 @@ package permission
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 )
 
@@ -33,11 +34,6 @@ func decideExecute(mode Mode, rules Rules, req Request) (Decision, string) {
 			}
 		}
 	}
-	// 2) 危险黑名单:整条 + 逐段 + 管道链跨段都查;命中 → 恒问,
-	//    白名单与 yolo 都豁免不了(#14 故事 9:"恒问"是硬约束)
-	if what, hit := blacklistHit(req.Command, segs); hit {
-		return Ask, fmt.Sprintf("危险命令黑名单: %s,必须人工确认(任何档位与规则都豁免不了)", what)
-	}
 	// 2) 切分失败 → 整条问(fail-safe)。Split 报错时段列表恒为空,但这里
 	//    先查 splitErr 再查空段:切不动 ≠ 空命令,审计与确认行的原因必须
 	//    说真话(#28 的拒绝原因分布要统计得到"切分失败"这一类)。
@@ -48,6 +44,11 @@ func decideExecute(mode Mode, rules Rules, req Request) (Decision, string) {
 		return Ask, "空命令,降级为人工确认"
 	}
 
+	// 2) 危险黑名单:整条 + 逐段 + 管道链跨段都查;命中 → 恒问,
+	//    白名单与 yolo 都豁免不了(#14 故事 9:"恒问"是硬约束)
+	if what, hit := blacklistHit(req.Command, segs); hit {
+		return Ask, fmt.Sprintf("危险命令黑名单: %s,必须人工确认(任何档位与规则都豁免不了)", what)
+	}
 	// 3) 档位逻辑
 	switch mode {
 	case ModeWork:
@@ -95,11 +96,32 @@ func matchDeny(rules []string, command string) (string, bool) {
 	if rule, ok := matchCommandRule(rules, command); ok {
 		return rule, true
 	}
-	return matchCommandRule(rules, strings.Join(strings.Fields(unquoteForDeny(command)), " "))
-}
-
-func unquoteForDeny(command string) string {
-	return strings.NewReplacer("'", "", "\"", "").Replace(command)
+	fields := commandWords(command)
+	if len(fields) == 0 {
+		return "", false
+	}
+	// 保留指定可执行路径的规则，再试基名；归一结果绝不用于 allow_commands。
+	binary := fields[0]
+	base := filepath.Base(binary)
+	args := fields[1:]
+	match := func(words []string) (string, bool) {
+		suffix := " " + strings.Join(words, " ")
+		if binary != base {
+			if rule, ok := matchCommandRule(rules, binary+suffix); ok {
+				return rule, true
+			}
+		}
+		return matchCommandRule(rules, base+suffix)
+	}
+	if rule, hit := match(args); hit {
+		return rule, true
+	}
+	if base == "git" {
+		if sub := gitArgs(fields); len(sub) > 0 && len(sub) < len(args) {
+			return match(sub)
+		}
+	}
+	return "", false
 }
 
 // matchCommandRule 前缀规则匹配(词边界):命令(段)等于规则,或以规则+空白开头。

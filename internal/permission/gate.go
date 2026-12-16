@@ -17,16 +17,18 @@ type AskFunc func(req Request, reason string) (allow, always bool)
 // 工具在 Run 里只管 Check/Prompt,不感知档位与规则;谁来答是 REPL 的事(解耦,crush 形状)。
 // 失败哲学:门没装配(nil)或问询端为 nil → 拒绝,绝不静默放行。
 type Gate struct {
-	mode      Mode
-	parent    *Gate
-	prompt    PromptDecisionFunc
-	id        string
-	list      allowlist
-	sessionID string
-	rules     Rules
-	ask       AskFunc
-	persist   func([]string) error  // 命令 always-allow 持久化到项目配置;nil = 只记会话
-	audit     func(PermissionAudit) // 审计 sink(#28);nil = 无审计,决策路径零变化
+	mode       Mode
+	parent     *Gate
+	parentID   string
+	generation uint64
+	prompt     PromptDecisionFunc
+	id         string
+	list       allowlist
+	sessionID  string
+	rules      Rules
+	ask        AskFunc
+	persist    func([]string) error  // 命令 always-allow 持久化到项目配置;nil = 只记会话
+	audit      func(PermissionAudit) // 审计 sink(#28);nil = 无审计,决策路径零变化
 
 	mu     sync.Mutex
 	grants map[string]bool
@@ -135,10 +137,27 @@ func (g *Gate) FollowParent(parent *Gate) {
 		return
 	}
 	g.parent = parent
-	parent.mu.Lock()
-	defer parent.mu.Unlock()
-	g.prompt, g.list, g.sessionID = parent.prompt, parent.list, parent.sessionID
 	g.rules = parent.rules
+}
+
+// 调用者持子门锁，只从子到父取锁。子门授权独立，父门重置或换工作区时
+// 使其失效，即使新旧 sessionID 相同。换档只作废未决批准。
+func (g *Gate) syncParentLocked() {
+	p := g.parent
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if g.generation != p.generation {
+		clear(g.grants)
+		g.generation = p.generation
+	}
+	if g.parentID != p.id {
+		g.parentID = p.id
+		g.id = rand.Text()
+	}
+	g.mode, g.prompt, g.sessionID, g.list = p.mode, p.prompt, p.sessionID, p.list
 }
 
 func (g *Gate) SetPromptV2(fn PromptDecisionFunc) {
@@ -154,6 +173,7 @@ func (g *Gate) SetWorkspace(workspace, dir string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.list = l
+	g.generation++
 	g.id = rand.Text()
 	clear(g.grants)
 	return err
@@ -163,6 +183,7 @@ func (g *Gate) ResetSessionGrants(sessionID ...string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	clear(g.grants)
+	g.generation++
 	g.id = rand.Text()
 	g.sessionID = ""
 	if len(sessionID) > 0 {
@@ -183,6 +204,7 @@ func (g *Gate) decide(req Request, mode Mode) (Decision, string, AskResponse) {
 	}
 	rule := g.grantScopeOf(req.Command)
 	g.mu.Lock()
+	g.syncParentLocked()
 	granted, l := g.grants[rule], g.list
 	g.mu.Unlock()
 	if granted {
@@ -240,6 +262,7 @@ func (g *Gate) CheckV2(ctx context.Context, req Request) (Decision, string, AskR
 
 func (g *Gate) promptRequest(ctx context.Context, req Request, reason string, mode Mode) (Decision, string, AskResponse) {
 	g.mu.Lock()
+	g.syncParentLocked()
 	fn := g.prompt
 	p := PromptRequest{GateID: g.id, SessionID: g.sessionID, Request: req, Reason: reason}
 	g.mu.Unlock()
@@ -274,10 +297,8 @@ func (g *Gate) promptRequest(ctx context.Context, req Request, reason string, mo
 	}
 	d := Deny
 	g.mu.Lock()
+	g.syncParentLocked()
 	current := g.mode
-	if g.parent != nil {
-		current = g.parent.Mode()
-	}
 	if fn == nil {
 		mode = current
 	}
@@ -288,16 +309,14 @@ func (g *Gate) promptRequest(ctx context.Context, req Request, reason string, mo
 	}
 	if r.Decision != "" && r.Decision != OutcomeDeny {
 		d = Allow
-		if answer != "a" {
-			answer = "y"
-		}
 		if !p.CanRemember {
 			r.Decision = OutcomeAllowOnce
-		}
-		if p.CanRemember {
+		} else {
 			r.RuleSummary = g.grantScopeOf(req.Command)
 		}
 		switch r.Decision {
+		case OutcomeAllowOnce:
+			answer = "y"
 		case OutcomeAllowSession:
 			g.grants[r.RuleSummary] = true
 			if fn != nil {
@@ -305,14 +324,25 @@ func (g *Gate) promptRequest(ctx context.Context, req Request, reason string, mo
 			}
 		case OutcomeAllowAlways:
 			answer = "always"
-			if g.list.path == "" || g.list.update(r.RuleSummary, false) != nil {
-				r.PersistErr = "用户白名单保存失败，仅本次放行"
-			} else {
-				r.Persisted = true
-			}
 		}
 	}
+	// 在锁内确定批准归属。磁盘读改写由 allowlist 自行串行，不能阻塞换档或会话重置。
+	list := g.list
 	g.mu.Unlock()
+	if r.Decision == OutcomeAllowAlways {
+		if list.path == "" || list.update(r.RuleSummary, false) != nil {
+			r.PersistErr = "用户白名单保存失败，仅本次放行"
+		} else {
+			r.Persisted = true
+		}
+		// 等待磁盘时可能已切到 plan 或换了会话。保留实际落盘结果，拒绝继续派发。
+		g.mu.Lock()
+		g.syncParentLocked()
+		if p.GateID != g.id || ctx.Err() != nil {
+			d, reason = Deny, "权限请求已取消或失效"
+		}
+		g.mu.Unlock()
+	}
 	if fn == nil && r.Decision == OutcomeAllowSession && g.persist != nil && mode != ModeDefault {
 		if err := g.persist([]string{r.RuleSummary}); err == nil {
 			r.Persisted = true

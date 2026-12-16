@@ -185,3 +185,99 @@ func TestBoundedPageResumption(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+func TestSymlinkedWorkspaceRoot(t *testing.T) {
+	dir := t.TempDir()
+	real, link, outside := filepath.Join(dir, "real_ws"), filepath.Join(dir, "link_ws"), t.TempDir()
+	if err := os.Mkdir(real, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(real, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "f"), []byte("secret"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reads := NewReadTracker()
+	gate := fixedGate()
+	write, read, edit := NewWriteFile(link, gate), NewReadFileTracked(link, gate, reads), NewEditFile(link, gate, reads)
+	rel := "nested/f"
+	if out, bad := write.Run(t.Context(), map[string]any{"path": rel, "content": "old"}); bad {
+		t.Fatal(out)
+	}
+	if out, bad := read.Run(t.Context(), map[string]any{"path": filepath.Join(link, rel)}); bad || out != "old" {
+		t.Fatal(out)
+	}
+	if out, bad := edit.Run(t.Context(), map[string]any{"path": rel, "old_string": "old", "new_string": "new"}); bad {
+		t.Fatal(out)
+	}
+	if data, err := os.ReadFile(filepath.Join(real, rel)); err != nil || string(data) != "new" {
+		t.Fatal(string(data), err)
+	}
+	canonical, err := filepath.EvalSymlinks(filepath.Join(real, rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ResolveIn(link, rel); err != nil || got != canonical || !reads.Seen(got) {
+		t.Fatal(got, err)
+	}
+	for _, tool := range []Tool{read, write, edit} {
+		for _, path := range []string{"escape/f", "escape/missing/f", "../other"} {
+			if out, bad := tool.Run(t.Context(), map[string]any{"path": path, "content": "bad", "old_string": "secret", "new_string": "bad"}); !bad || !strings.Contains(out, "越界") {
+				t.Errorf("%s %s: %s", tool.Name, path, out)
+			}
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(outside, "f")); err != nil || string(data) != "secret" {
+		t.Fatal(string(data), err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "missing")); !os.IsNotExist(err) {
+		t.Fatal("created outside directory")
+	}
+	// 工具构造后，即使工作区别名重新指向别处，也不能把读写移到新目标。
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if out, bad := read.Run(t.Context(), map[string]any{"path": rel}); bad || out != "new" {
+		t.Fatal(out)
+	}
+	if out, bad := write.Run(t.Context(), map[string]any{"path": filepath.Join(link, "f"), "content": "bad"}); !bad || !strings.Contains(out, "越界") {
+		t.Fatal(out)
+	}
+}
+
+func TestWorkspaceRootMissingOrBroken(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "alias")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(link, "future")
+	tool := NewWriteFile(base, fixedGate())
+	if err := os.Mkdir(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if out, bad := tool.Run(t.Context(), map[string]any{"path": "file", "content": "ok"}); bad {
+		t.Fatal(out)
+	}
+	broken := filepath.Join(dir, "cycle")
+	if err := os.Symlink(broken, broken); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveIn(broken, "file"); err == nil {
+		t.Fatal("workspace symlink loop must fail closed")
+	}
+}
+
+func TestResolveTargetRejectsIncompatibleRoots(t *testing.T) {
+	// 绝对目标与相对根无法计算 Rel，不能拿空路径继续走权限和文件操作。
+	if _, _, err := resolveTarget("relative", t.TempDir()); err == nil || !strings.Contains(err.Error(), "相对路径") {
+		t.Fatal(err)
+	}
+}

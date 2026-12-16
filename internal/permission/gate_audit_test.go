@@ -178,8 +178,8 @@ func TestAuditAlwaysWithoutPersistencePlain(t *testing.T) {
 		t.Fatalf("切分失败的 a 应放行")
 	}
 	ev := events()[0]
-	if ev.Answer != "a" || strings.Contains(ev.Reason, "持久化") {
-		t.Fatalf("切分失败的 a 不得报持久化: %+v", ev)
+	if ev.Answer != "y" || strings.Contains(ev.Reason, "持久化") {
+		t.Fatalf("切分失败的 a 只记本次放行: %+v", ev)
 	}
 	if ev.Detail != `echo "未闭合` {
 		t.Fatalf("detail 应保留切分失败命令原文: %+v", ev)

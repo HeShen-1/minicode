@@ -30,7 +30,7 @@ func NewReadFile(base string, gate *permission.Gate) Tool {
 // 图片路径(#64):由 SetImageReader 注入的读取器接管,RunRich 返回「占位文本 +
 // image 块」;未注入(eval / 旧调用方)时图片按文本读,行为与此前一致。
 func NewReadFileTracked(base string, gate *permission.Gate, reads *ReadTracker) Tool {
-	base, _ = filepath.Abs(base)
+	base, baseErr := canonicalBase(base)
 	tool := Tool{
 		gate:            gate,
 		Name:            "read_file",
@@ -55,6 +55,9 @@ func NewReadFileTracked(base string, gate *permission.Gate, reads *ReadTracker) 
 		Required: []string{"path"},
 	}
 	tool.Run = func(ctx context.Context, input map[string]any) (string, bool) {
+		if baseErr != nil {
+			return baseErr.Error(), true
+		}
 		f, target, info, err := openRead(ctx, base, gate, input)
 		if err != nil {
 			return err.Error(), true
@@ -67,7 +70,7 @@ func NewReadFileTracked(base string, gate *permission.Gate, reads *ReadTracker) 
 		return text, bad
 	}
 	tool.RunRich = func(ctx context.Context, input map[string]any) ([]llm.Block, bool) {
-		if imageReader == nil {
+		if imageReader == nil || baseErr != nil {
 			return nil, false
 		}
 		path, _ := input["path"].(string)
@@ -129,11 +132,11 @@ func openRead(ctx context.Context, base string, gate *permission.Gate, input map
 		return nil, "", nil, err
 	}
 	defer root.Close()
-	target, err := resolveIn(base, path)
+	target, rel, err := resolveTarget(base, path)
 	if err != nil {
 		return nil, "", nil, fmt.Errorf("错误: %v", err)
 	}
-	rel, _ := filepath.Rel(base, target)
+
 	if d, reason, _ := gate.CheckV2(ctx, permission.Request{Tool: "read_file", Action: permission.ActionRead, AbsPath: target, RelPath: rel}); d != permission.Allow {
 		return nil, "", nil, fmt.Errorf("错误: 权限拒绝: %s", reason)
 	}
@@ -288,16 +291,26 @@ func ResolveIn(base, path string) (string, error) {
 	return resolveIn(base, path)
 }
 
-// resolveIn 把 path 解析进 base 圈内;越界返回错误(EvalSymlinks 跟随
-// 符号链接后再判界,防"圈内链接指向圈外")。
 func resolveIn(base, path string) (string, error) {
-	abs := path
-	if !filepath.IsAbs(abs) {
-		abs = filepath.Join(base, path)
+	base, err := canonicalBase(base)
+	if err != nil {
+		return "", err
 	}
-	// EvalSymlinks 跟随符号链接后再判界,防"圈内链接指向圈外";
-	// 目标不存在时保留原路径,交给上层的"文件不存在"分支。
-	// 新文件本身不存在时仍须解析最近的现存祖先，不能退回纯字符串前缀。
+	target, _, err := resolveTarget(base, path)
+	return target, err
+}
+
+// 根目录与目标必须在同一规范路径下比较。构造时固定根，避免工作区别名被改指后跟着切换。
+func canonicalBase(base string) (string, error) {
+	abs, err := filepath.Abs(base)
+	if err != nil {
+		return "", err
+	}
+	return canonicalPath(abs)
+}
+
+// 新建目标可能尚不存在，仍须解析最近的现存祖先。只有缺失的后缀沿用字面路径。
+func canonicalPath(abs string) (string, error) {
 	ancestor := filepath.Clean(abs)
 	for {
 		_, err := os.Lstat(ancestor)
@@ -317,10 +330,24 @@ func resolveIn(base, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	abs = filepath.Join(resolved, suffix)
-	rel, err := filepath.Rel(base, abs)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("路径越界,只允许读取 %s 内的文件", base)
+	return filepath.Join(resolved, suffix), nil
+}
+
+// 只计算一次 Rel，将同一份已校验的相对路径交给权限门和 os.Root。
+func resolveTarget(base, path string) (string, string, error) {
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(base, path)
 	}
-	return abs, nil
+	abs, err := canonicalPath(path)
+	if err != nil {
+		return "", "", err
+	}
+	rel, err := filepath.Rel(base, abs)
+	if err != nil {
+		return "", "", fmt.Errorf("无法解析工作区相对路径: %w", err)
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", "", fmt.Errorf("路径越界,只允许读取 %s 内的文件", base)
+	}
+	return abs, rel, nil
 }

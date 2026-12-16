@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -24,7 +23,7 @@ import (
 // Action=write:plan 档与 protect_paths 的禁写都在 permission.Decide 生效,
 // 本工具不复制权限逻辑;Ask 时人工确认,批准仅本会话(门内管理)。
 func NewEditFile(base string, gate *permission.Gate, reads *ReadTracker) Tool {
-	base, _ = filepath.Abs(base)
+	base, baseErr := canonicalBase(base)
 	return Tool{
 		gate:        gate,
 		Name:        "edit_file",
@@ -50,6 +49,9 @@ func NewEditFile(base string, gate *permission.Gate, reads *ReadTracker) Tool {
 		},
 		Required: []string{"path", "old_string", "new_string"},
 		Run: func(ctx context.Context, input map[string]any) (string, bool) {
+			if baseErr != nil {
+				return baseErr.Error(), true
+			}
 			path, _ := input["path"].(string)
 			old, _ := input["old_string"].(string)
 			new, _ := input["new_string"].(string)
@@ -63,7 +65,7 @@ func NewEditFile(base string, gate *permission.Gate, reads *ReadTracker) Tool {
 			if old == new {
 				return "错误: old_string 与 new_string 相同,这次编辑不会有任何变化;明确要改什么再调用", true
 			}
-			target, err := resolveIn(base, path)
+			target, rel, err := resolveTarget(base, path)
 			if err != nil {
 				return fmt.Sprintf("错误: %v", err), true
 			}
@@ -78,7 +80,7 @@ func NewEditFile(base string, gate *permission.Gate, reads *ReadTracker) Tool {
 				return fmt.Sprintf("错误: %v", err), true
 			}
 			defer root.Close()
-			rel, _ := filepath.Rel(base, target)
+
 			data, before, err := snapshot(root, rel)
 			if err != nil || !reads.matches(target, before) {
 				return errReread.Error(), true
