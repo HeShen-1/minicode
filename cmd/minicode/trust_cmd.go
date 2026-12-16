@@ -103,9 +103,9 @@ func resolveTrustTarget(args []string) (string, error) {
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) ||
 			strings.Contains(err.Error(), "not a directory") || strings.Contains(err.Error(), "empty") {
-			return "", cliError{2, err}
+			return "", usageError("invalid project path %q: %s", target, safeDisplayPath(err.Error()))
 		}
-		return "", err
+		return "", errors.New(safeDisplayPath(err.Error()))
 	}
 	return canonical, nil
 }

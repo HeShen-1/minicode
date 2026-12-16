@@ -22,23 +22,44 @@ func CanonicalProject(path string) (string, error) {
 	if strings.TrimSpace(path) == "" {
 		return "", fmt.Errorf("project path must not be empty")
 	}
+	orig := path
+	if !filepath.IsAbs(path) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		physCWD, err := filepath.EvalSymlinks(cwd)
+		if err != nil {
+			return "", formatProjectPathErr(cwd, err)
+		}
+		// Prepend physical CWD without filepath.Join/Clean so "sym/.." is not lexically collapsed.
+		path = physCWD + string(filepath.Separator) + path
+	}
 	// Resolve symlinks left-to-right before Abs() so "sym/.." resolves to sym's physical parent.
 	physical, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return "", err
+		return "", formatProjectPathErr(orig, err)
 	}
 	abs, err := filepath.Abs(physical)
 	if err != nil {
-		return "", err
+		return "", formatProjectPathErr(orig, err)
 	}
 	fi, err := os.Stat(abs)
 	if err != nil {
-		return "", err
+		return "", formatProjectPathErr(orig, err)
 	}
 	if !fi.IsDir() {
-		return "", fmt.Errorf("project path is not a directory: %s", abs)
+		return "", fmt.Errorf("project path is not a directory: %q", abs)
 	}
 	return abs, nil
+}
+
+func formatProjectPathErr(path string, err error) error {
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		return fmt.Errorf("project path %q: %w", path, pe.Err)
+	}
+	return fmt.Errorf("project path %q: %w", path, err)
 }
 
 // TrustStore stores exact physical directories. Trust does not include descendants.

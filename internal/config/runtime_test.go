@@ -235,6 +235,37 @@ func TestCanonicalProjectSymlinkParentAndEmpty(t *testing.T) {
 	if got != canonB {
 		t.Fatalf("CanonicalProject(sym/..) = %q, want physical parent B %q", got, canonB)
 	}
+
+	// Running from a symlinked CWD (linkA -> dir1/realA) with relative symlink sym -> ../../dir2/child.
+	realA := filepath.Join(root, "dir1", "realA")
+	child2 := filepath.Join(root, "dir2", "child")
+	if err := os.MkdirAll(realA, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(child2, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linkA := filepath.Join(root, "linkA")
+	if err := os.Symlink(realA, linkA); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	if err := os.Symlink(filepath.Join("..", "..", "dir2", "child"), filepath.Join(realA, "sym")); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	canonDir2, err := CanonicalProject(filepath.Join(root, "dir2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(linkA); err != nil {
+		t.Fatal(err)
+	}
+	got2, err := CanonicalProject("sym/..")
+	if err != nil {
+		t.Fatalf("CanonicalProject(sym/..) from symlinked CWD: %v", err)
+	}
+	if got2 != canonDir2 {
+		t.Fatalf("CanonicalProject(sym/..) from symlinked CWD = %q, want %q", got2, canonDir2)
+	}
 }
 
 func TestLoadRuntimeMissingAPIKeyActionableError(t *testing.T) {

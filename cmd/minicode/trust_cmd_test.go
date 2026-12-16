@@ -289,3 +289,32 @@ func TestTrustDisplayEscapesControlChars(t *testing.T) {
 		t.Fatalf("untrust output leaked raw control char or extra newline: %q", untrustOut)
 	}
 }
+
+func TestTrustErrorStderrQuotesControlChars(t *testing.T) {
+	home := t.TempDir()
+	storePath := filepath.Join(home, "trust.json")
+	evilFile := filepath.Join(home, "bad\x1b[31m\nfile.txt")
+	if err := os.WriteFile(evilFile, []byte("x"), 0o600); err != nil {
+		t.Skipf("filesystem rejected control chars in file name: %v", err)
+	}
+	missingEvil := filepath.Join(home, "missing\x1b[31m\ndir")
+	env := []string{
+		"HOME=" + home, "USERPROFILE=" + home,
+		"MINI_AGENT_DIR=" + home, "MINICODE_TRUST_STORE=" + storePath,
+	}
+
+	for _, args := range [][]string{
+		{"trust", missingEvil},
+		{"untrust", missingEvil},
+		{"trust", evilFile},
+		{"untrust", evilFile},
+	} {
+		stdout, stderr, code := runTrustSubprocess(t, home, env, args...)
+		if code != 2 || stdout != "" {
+			t.Fatalf("args=%v got code=%d stdout=%q stderr=%q, want exit 2", args, code, stdout, stderr)
+		}
+		if strings.Contains(stderr, "\x1b") || strings.Count(stderr, "\n") != 1 {
+			t.Fatalf("args=%v stderr leaked raw ESC or extra newline: %q", args, stderr)
+		}
+	}
+}
