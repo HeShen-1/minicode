@@ -65,7 +65,7 @@ func pumpTestCmd(t *testing.T, m *Model, cmd tea.Cmd) string {
 			for _, sub := range v {
 				walk(sub)
 			}
-		case atFilesLoadedMsg, hookResultMsg, initialPromptMsg:
+		case atFilesLoadedMsg, hookResultMsg, initialPromptMsg, attachLoadedMsg, streamItem, streamClosedMsg:
 			_, follow := m.Update(msg)
 			walk(follow)
 		default:

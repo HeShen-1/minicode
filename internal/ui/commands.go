@@ -44,7 +44,7 @@ func (m *Model) canSubmitWhileBusy(trimmed string) bool {
 		return true
 	}
 	if !strings.HasPrefix(trimmed, "/") {
-		return m.running && !m.hookBusy && m.queuedPrompt == ""
+		return m.running && !m.hookBusy && m.queuedPrompt == "" && len(m.attach.items) == 0
 	}
 	fields := strings.Fields(trimmed)
 	if len(fields) == 0 {
@@ -99,6 +99,7 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 		m.queuedPrompt = ""
 		m.retainedDraft = ""
 		m.queueOverflowWarn = false
+		m.attach.clear()
 		m.atPicker.invalidateFiles()
 		if m.cfg.OnResetSession != nil {
 			m.cfg.OnResetSession()
@@ -114,9 +115,10 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 			return m.printLine(m.pal.Warn, "▸ "+fmt.Sprintf(m.msg.SlashHookUnavailableFmt, cmd))
 		}
 		fn, fb := m.cfg.Hooks.OnResume, m.msg.SlashResumed
+		hasTarget := strings.TrimSpace(arg) != ""
 		return m.startHookCmd(cmd, "running", func(ctx context.Context) hookResultMsg {
 			out, err := fn(ctx, arg)
-			return hookResultMsg{cmd: cmd, out: out, clearUsage: true, invalidateFiles: true, fallback: fb, err: err}
+			return hookResultMsg{cmd: cmd, out: out, clearUsage: hasTarget, invalidateFiles: hasTarget, fallback: fb, err: err}
 		})
 
 	case "/model":
@@ -180,8 +182,15 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 			return hookResultMsg{cmd: cmd, out: out, muted: true, err: err}
 		})
 
+	case "/attach":
+		return m.handleAttachSlash(arg)
+
+	case "/paste":
+		return m.handlePasteSlash(arg)
+
 	case "/exit", "/quit":
 		m.denyAllApprovals()
+		m.attach.cancelLoad()
 		if m.hookBusy && m.hookCancel != nil {
 			m.hookCanceled = true
 			m.hookCancel()
@@ -240,6 +249,7 @@ func (m *Model) handleHookResult(msg hookResultMsg) tea.Cmd {
 		m.queuedPrompt = ""
 		m.retainedDraft = ""
 		m.queueOverflowWarn = false
+		m.attach.clear()
 	}
 	if msg.invalidateFiles {
 		m.atPicker.invalidateFiles()

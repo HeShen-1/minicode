@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/runner"
 )
@@ -20,6 +21,27 @@ type thinkingState struct {
 }
 
 func (m *Model) startTurn(prompt string) tea.Cmd {
+	if m.running || m.hookBusy {
+		return m.printLine(m.pal.Warn, "▸ "+m.msg.SlashBusyBlocked)
+	}
+	attachments := m.attach.takeAll()
+	m.attach.advanceEpoch()
+	if strings.TrimSpace(prompt) == "" && len(attachments) > 0 {
+		prompt = m.msg.AttachDefaultPrompt
+	}
+	return m.startTurnWithAttachments(prompt, attachments)
+}
+
+// startQueuedTurn 仅派发运行期排队的纯文本后续提问，绝不窃取用户为下一轮手动暂存的图片。
+func (m *Model) startQueuedTurn(prompt string) tea.Cmd {
+	if m.running || m.hookBusy {
+		return nil
+	}
+	return m.startTurnWithAttachments(prompt, nil)
+}
+
+func (m *Model) startTurnWithAttachments(prompt string, attachments []llm.ImageData) tea.Cmd {
+
 	m.turnID++
 	m.running = true
 	m.turnEnded = false
@@ -33,14 +55,24 @@ func (m *Model) startTurn(prompt string) tea.Cmd {
 	m.activeToolOrder = m.activeToolOrder[:0]
 
 	req := runner.TurnRequest{
-		SessionID: m.cfg.SessionID,
-		Prompt:    prompt,
+		SessionID:   m.cfg.SessionID,
+		Prompt:      prompt,
+		Attachments: attachments,
 	}
 	ch, cancel := startTurnStream(m.parentCtx, m.progDone, m.cfg.Runner, m.turnID, req)
 	m.turnCh = ch
 	m.turnCancel = cancel
 
 	promptBlock := RenderUserPrompt(prompt, m.width, m.pal)
+	if len(attachments) > 0 {
+		if summary := formatCommittedAttachments(attachments, m.width, m.pal, m.msg); summary != "" {
+			if promptBlock != "" {
+				promptBlock += "\n" + summary
+			} else {
+				promptBlock = "\n" + summary
+			}
+		}
+	}
 	if promptBlock != "" {
 		m.lastCommitted = commitPrompt
 		// 先把用户提问按序落入原生 scrollback，再开始消费本轮事件流。
@@ -258,7 +290,7 @@ func (m *Model) finishTurn(res *runner.TurnResult) tea.Cmd {
 	if res != nil && res.Outcome == runner.TurnOK && !m.turnCanceled && strings.TrimSpace(m.queuedPrompt) != "" {
 		nextPrompt := strings.TrimSpace(m.queuedPrompt)
 		m.queuedPrompt = ""
-		nextCmd = m.startTurn(nextPrompt)
+		nextCmd = m.startQueuedTurn(nextPrompt)
 	} else if res == nil || res.Outcome != runner.TurnOK || m.turnCanceled {
 		nextCmd = m.restoreQueuedPrompt()
 	}

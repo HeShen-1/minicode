@@ -377,18 +377,7 @@ func subseqScore(haystack, needle string) (int, bool) {
 }
 
 func (m *Model) atPickerPageBudget() int {
-	budget := max(1, m.height)
-	used := min(budget, lineCount(m.input.View()))
-	if used < budget {
-		used++
-	}
-	if (strings.TrimSpace(m.queuedPrompt) != "" || strings.TrimSpace(m.retainedDraft) != "") && used < budget {
-		used++
-	}
-	if used < budget {
-		used++
-	}
-	return min(maxAtPickerRows, max(0, budget-used))
+	return m.pickerPageBudget(maxAtPickerRows)
 }
 
 func (m *Model) syncAtPicker() tea.Cmd {

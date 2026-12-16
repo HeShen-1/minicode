@@ -9,6 +9,7 @@ package attach
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"fmt"
 	"image"
@@ -42,6 +43,18 @@ const (
 	DefaultMaxEdge     = 2000
 	DefaultJPEGQuality = 80
 )
+
+// DefaultConfig 返回启用自动缩放与 SVG 转码的默认图片附件配置。
+func DefaultConfig() Config {
+	return Config{
+		Enabled:     true,
+		MaxBytes:    DefaultMaxBytes,
+		MaxEdge:     DefaultMaxEdge,
+		JPEGQuality: DefaultJPEGQuality,
+		AutoResize:  true,
+		SVGToPNG:    true,
+	}
+}
 
 // KnownFormats 是本包认得的图片扩展名(小写,不带点)。webp 只做透传不缩放:
 // 标准库无解码器,各模型对 webp 支持不一,交给协议层自己拒绝。
@@ -298,30 +311,48 @@ var svgConverters = []struct {
 		return []string{"--keep-aspect-ratio", "--max-width", fmt.Sprint(edge), "--max-height", fmt.Sprint(edge)}
 	}},
 	{"inkscape", func(edge int) []string { return []string{"--export-type=png", fmt.Sprintf("--export-width=%d", edge)} }},
-	{"magick", func(edge int) []string { return []string{"-", "-resize", fmt.Sprintf("%dx%d>", edge, edge), "png:-"} }},
-	{"convert", func(edge int) []string { return []string{"-", "-resize", fmt.Sprintf("%dx%d>", edge, edge), "png:-"} }},
+	{"magick", func(edge int) []string {
+		return []string{"-limit", "area", "64MP", "-limit", "memory", "64MiB", "-limit", "map", "64MiB", "-limit", "time", "3", "-", "-resize", fmt.Sprintf("%dx%d>", edge, edge), "png:-"}
+	}},
+	{"convert", func(edge int) []string {
+		return []string{"-limit", "area", "64MP", "-limit", "memory", "64MiB", "-limit", "map", "64MiB", "-limit", "time", "3", "-", "-resize", fmt.Sprintf("%dx%d>", edge, edge), "png:-"}
+	}},
 }
 
 func svgToPNG(data []byte, maxEdge int) ([]byte, error) {
+	return svgToPNGContext(context.Background(), data, maxEdge)
+}
+
+func svgToPNGContext(ctx context.Context, data []byte, maxEdge int) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, DefaultClipboardTimeout)
+		defer cancel()
+	}
 	if maxEdge <= 0 {
 		maxEdge = DefaultMaxEdge
 	}
 	for _, c := range svgConverters {
-		bin, err := exec.LookPath(c.bin)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if _, err := exec.LookPath(c.bin); err != nil {
+			continue
+		}
+		out, err := runBoundedCommandWithStdin(ctx, data, c.bin, c.args(maxEdge)...)
 		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			continue
 		}
-		cmd := exec.Command(bin, c.args(maxEdge)...)
-		cmd.Stdin = bytes.NewReader(data)
-		var out bytes.Buffer
-		cmd.Stdout = &out
-		if err := cmd.Run(); err != nil {
+		if len(out) == 0 {
 			continue
 		}
-		if out.Len() == 0 {
-			continue
-		}
-		return out.Bytes(), nil
+		return out, nil
 	}
 	return nil, fmt.Errorf("未找到 SVG 转换工具(rsvg-convert / inkscape / magick / convert)")
 }

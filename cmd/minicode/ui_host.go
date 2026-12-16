@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/HeShen-1/minicode/internal/attach"
 	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/history"
 	"github.com/HeShen-1/minicode/internal/i18n"
@@ -87,10 +88,12 @@ func newUIHost(cmd *cobra.Command) (*runner.Engine, ui.Options, error) {
 		fmt.Fprintln(stderr, uiModeSummary(cfg))
 	}
 	history.SetLimits(cfg.Agent.ToolOutputMaxLines, cfg.Agent.ToolOutputMaxChars)
-	host := uiHost{engine: engine, base: cfg.Base, sessionRoot: root, overrides: overrides, lang: lang}
+	// Note: config.RuntimeConfig does not export [attachments] settings yet; Wave 3B will wire
+	// configured attachment limits here once RuntimeConfig exposes them (internal/config is frozen in Wave 3A).
+	host := uiHost{engine: engine, base: cfg.Base, sessionRoot: root, overrides: overrides, lang: lang, attachCfg: attach.DefaultConfig()}
 	return engine, ui.Options{
 		Runner: engine, WorkDir: cfg.Base, ModelName: engine.ModelName(), Mode: engine.Mode(), Lang: lang,
-		ListFiles: host.listFiles, QueryTheme: true,
+		ListFiles: host.listFiles, PasteImage: host.pasteImage, AttachFile: host.attachFile, QueryTheme: true,
 		Hooks: ui.HostHooks{
 			OnNew: host.reset, OnResume: host.resume, OnModel: host.model, OnCompact: host.compact,
 			OnMode: host.mode, OnMCP: host.mcp, OnInspect: host.inspect,
@@ -126,6 +129,17 @@ type uiHost struct {
 	sessionRoot string
 	overrides   config.RuntimeOverrides
 	lang        i18n.Lang
+	attachCfg   attach.Config
+}
+
+func (h uiHost) pasteImage(ctx context.Context) (attach.Result, error) {
+	res := attach.ReadClipboardImage(ctx, h.attachCfg)
+	return res, res.Err
+}
+
+func (h uiHost) attachFile(ctx context.Context, path string) (attach.Result, error) {
+	res := attach.LoadImageFile(ctx, h.base, path, h.attachCfg)
+	return res, res.Err
 }
 
 func (h uiHost) reset(ctx context.Context) (string, error) {

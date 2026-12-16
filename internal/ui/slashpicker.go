@@ -33,6 +33,8 @@ var slashCatalog = []slashCommandSpec{
 	{name: "/lang", takesArg: true, desc: func(m i18n.Messages) string { return m.SlashDescLang }},
 	{name: "/language", takesArg: true, isAlias: true, desc: func(m i18n.Messages) string { return m.SlashDescLang }},
 	{name: "/inspect", takesArg: true, desc: func(m i18n.Messages) string { return m.SlashDescInspect }},
+	{name: "/attach", takesArg: true, desc: func(m i18n.Messages) string { return m.SlashDescAttach }},
+	{name: "/paste", desc: func(m i18n.Messages) string { return m.SlashDescPaste }},
 	{name: "/exit", desc: func(m i18n.Messages) string { return m.SlashDescExit }},
 	{name: "/quit", isAlias: true, desc: func(m i18n.Messages) string { return m.SlashDescExit }},
 }
@@ -218,18 +220,7 @@ func (p *slashPickerState) render(raw string, width, maxRows int, pal Palette, m
 }
 
 func (m *Model) slashPickerPageBudget() int {
-	budget := max(1, m.height)
-	used := min(budget, lineCount(m.input.View()))
-	if used < budget {
-		used++
-	}
-	if (strings.TrimSpace(m.queuedPrompt) != "" || strings.TrimSpace(m.retainedDraft) != "") && used < budget {
-		used++
-	}
-	if used < budget {
-		used++
-	}
-	return min(maxSlashPickerRows, max(0, budget-used))
+	return m.pickerPageBudget(maxSlashPickerRows)
 }
 
 func (m *Model) slashSuggestionsVisible() bool {
