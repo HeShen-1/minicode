@@ -17,29 +17,35 @@ import (
 // Config 配置 Bubble Tea v2 主屏流式 TUI 宿主。
 // Input 与 Output 显式注入，避免 internal/ui 直接读写 os.Stdin/os.Stdout。
 type Config struct {
-	Runner        runner.Runner
-	SessionID     string
-	ModelName     string
-	Mode          permission.Mode
-	Gate          *permission.Gate
-	GateID        string
-	WorkDir       string
-	Lang          i18n.Lang
-	Input         io.Reader
-	Output        io.Writer
-	InitialWidth  int
-	InitialHeight int
-	InitialPrompt string
-	IsDark        bool
-	QueryTheme    bool // true 时启动后向终端查询明暗背景色
-	ColorProfile  *colorprofile.Profile
-	OnClear       func()
+	Runner         runner.Runner
+	ParentCtx      context.Context // 可选父上下文；Run(ctx) 自动注入并在退出时级联取消
+	SessionID      string
+	ModelName      string
+	Mode           permission.Mode
+	Gate           *permission.Gate
+	GateID         string
+	WorkDir        string
+	Lang           i18n.Lang
+	Input          io.Reader
+	Output         io.Writer
+	InitialWidth   int
+	InitialHeight  int
+	InitialPrompt  string
+	IsDark         bool
+	QueryTheme     bool // true 时启动后向终端查询明暗背景色
+	ColorProfile   *colorprofile.Profile
+	OnClear        func() // 仅清对话历史（不宣称已清除权限授权）
+	OnResetSession func() // 同时重置对话历史与会话级权限授权
 }
 
 // Run 启动主屏流式 TUI（严禁启用 AltScreen），阻塞直到用户退出或 ctx 取消。
+// 外部 ctx 取消或程序退出时，自动级联取消活跃回合的 turnCtx 并回收全部监听协程。
 func Run(ctx context.Context, cfg Config) error {
 	if cfg.Runner == nil {
 		return fmt.Errorf("ui: Runner is required")
+	}
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	if cfg.Lang == "" {
 		cfg.Lang = i18n.LangEN
@@ -48,12 +54,16 @@ func Run(ctx context.Context, cfg Config) error {
 		cfg.Mode = permission.ModeDefault
 	}
 
+	progCtx, progCancel := context.WithCancel(ctx)
+	defer progCancel()
+	cfg.ParentCtx = progCtx
+
 	progDone := make(chan struct{})
 	defer close(progDone)
 
 	m := NewModel(cfg, progDone)
 	opts := []tea.ProgramOption{
-		tea.WithContext(ctx),
+		tea.WithContext(progCtx),
 	}
 	if cfg.Input != nil {
 		opts = append(opts, tea.WithInput(cfg.Input))
@@ -70,6 +80,9 @@ func Run(ctx context.Context, cfg Config) error {
 
 	p := tea.NewProgram(m, opts...)
 	_, err := p.Run()
+	// 退出时立即取消父上下文，确保任何在途 Runner / PromptFunc 立刻解除阻塞。
+	progCancel()
+	m.denyAllApprovals()
 	return err
 }
 
@@ -155,16 +168,20 @@ func startTurnStream(parent context.Context, progDone <-chan struct{}, r runner.
 	return ch, cancel
 }
 
-func waitStreamCmd(turnID int64, ch <-chan streamItem) tea.Cmd {
+func waitStreamCmd(turnID int64, ch <-chan streamItem, progDone <-chan struct{}) tea.Cmd {
 	if ch == nil {
 		return nil
 	}
 	return func() tea.Msg {
-		item, ok := <-ch
-		if !ok {
+		select {
+		case item, ok := <-ch:
+			if !ok {
+				return streamClosedMsg{turnID: turnID}
+			}
+			return item
+		case <-progDone:
 			return streamClosedMsg{turnID: turnID}
 		}
-		return item
 	}
 }
 

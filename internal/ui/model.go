@@ -33,8 +33,9 @@ type activeTool struct {
 // 已定稿内容通过 tea.Println 一次性写入原生 scrollback；底部受控 View 严格限高，
 // 仅承载流式尾部、活跃工具、单行状态条以及单焦点输入/审批区。
 type Model struct {
-	cfg      Config
-	progDone <-chan struct{}
+	cfg       Config
+	parentCtx context.Context
+	progDone  <-chan struct{}
 
 	width  int
 	height int
@@ -55,12 +56,13 @@ type Model struct {
 	turnCh          <-chan streamItem
 	statusKey       string
 	turnUsage       llm.Usage
-	streamBlockID   string
-	streamBuf       strings.Builder
+	streamBlocks    map[string]*strings.Builder
+	streamOrder     []string
 	activeTools     map[string]*activeTool
 	activeToolOrder []string
 
-	approval *approvalState
+	approval       *approvalState
+	pendingPrompts []*approvalState
 }
 
 // NewModel 构造主屏流式 TUI 模型（便于在单元测试与真实终端中复用同一状态机）。
@@ -71,6 +73,10 @@ func NewModel(cfg Config, progDone <-chan struct{}) *Model {
 	}
 	if cfg.Mode == "" {
 		cfg.Mode = permission.ModeDefault
+	}
+	parentCtx := cfg.ParentCtx
+	if parentCtx == nil {
+		parentCtx = context.Background()
 	}
 	w, h := cfg.InitialWidth, cfg.InitialHeight
 	if w <= 0 {
@@ -86,17 +92,19 @@ func NewModel(cfg Config, progDone <-chan struct{}) *Model {
 	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot))
 
 	return &Model{
-		cfg:         cfg,
-		progDone:    progDone,
-		width:       w,
-		height:      h,
-		pal:         pal,
-		lang:        lang,
-		msg:         msg,
-		input:       ta,
-		spinner:     sp,
-		focus:       focusInput,
-		activeTools: make(map[string]*activeTool),
+		cfg:          cfg,
+		parentCtx:    parentCtx,
+		progDone:     progDone,
+		width:        w,
+		height:       h,
+		pal:          pal,
+		lang:         lang,
+		msg:          msg,
+		input:        ta,
+		spinner:      sp,
+		focus:        focusInput,
+		streamBlocks: make(map[string]*strings.Builder),
+		activeTools:  make(map[string]*activeTool),
 	}
 }
 
@@ -223,15 +231,16 @@ func (m *Model) resize(w, h int) {
 	m.height = h
 	m.input.SetWidth(max(12, w-2))
 	m.input.MaxHeight = clampInputHeight(h)
+	if m.input.Height() > m.input.MaxHeight {
+		m.input.SetHeight(m.input.MaxHeight)
+	}
 }
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
-	ks := msg.String()
+	k := msg.Key()
 
-	if ks == "ctrl+c" {
-		if m.approval != nil {
-			m.resolveApproval(m.approval.Target, permission.OutcomeDeny)
-		}
+	if isCtrlC(k) {
+		m.denyAllApprovals()
 		if m.running {
 			m.cancelActiveTurn()
 			return nil
@@ -240,11 +249,11 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 
 	if m.focus == focusApproval && m.approval != nil {
-		return m.handleApprovalKey(ks)
+		return m.handleApprovalKey(k)
 	}
 
 	// Esc 严格单焦点优先级：1) 关斜杠建议 -> 2) 拒绝审批(上方已处理) -> 3) 取消运行中回合。
-	if ks == "esc" {
+	if k.Code == tea.KeyEsc && k.Mod == 0 && k.Text == "" {
 		if m.slashSuggestionsVisible() {
 			m.slashDismissed = true
 			return nil
@@ -255,8 +264,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 
-	// Enter 处理：支持末尾反斜杠续行兜底，否则提交当前输入。
-	if ks == "enter" || ks == "ctrl+m" {
+	// Enter 处理：仅匹配真实 Enter/Ctrl+M（拒绝 KeyExtended{Text:"enter"}），支持末尾 \ 续行。
+	if isPlainEnter(k) {
 		val := m.input.Value()
 		if hasTrailingContinuation(val) {
 			m.input.SetValue(val[:len(val)-1] + "\n")
@@ -267,6 +276,10 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		trimmed := strings.TrimSpace(val)
 		if trimmed == "" {
 			return nil
+		}
+		// 运行中按下 Enter 若该输入被忙状态拦截，必须原样保留草稿，绝不 Reset。
+		if !m.canSubmitWhileBusy(trimmed) {
+			return tea.Println(m.pal.Warn.Render(FitWidth("▸ "+m.msg.SlashBusyBlocked, m.width)))
 		}
 		m.input.Reset()
 		m.slashDismissed = false
@@ -282,38 +295,113 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	return cmd
 }
 
-func (m *Model) handleApprovalKey(ks string) tea.Cmd {
+func isCtrlC(k tea.Key) bool {
+	return k.Code == 'c' && k.Mod == tea.ModCtrl && k.Text == ""
+}
+
+func isPlainEnter(k tea.Key) bool {
+	if k.Text != "" {
+		return false
+	}
+	if k.Code == tea.KeyEnter && k.Mod == 0 {
+		return true
+	}
+	return k.Code == 'm' && k.Mod == tea.ModCtrl
+}
+
+// canSubmitWhileBusy 判断当前文本是否允许在运行中提交（不抹掉未提交的草稿）。
+func (m *Model) canSubmitWhileBusy(trimmed string) bool {
+	if !m.running {
+		return true
+	}
+	if !strings.HasPrefix(trimmed, "/") {
+		return false
+	}
+	fields := strings.Fields(trimmed)
+	if len(fields) == 0 {
+		return false
+	}
+	switch strings.ToLower(fields[0]) {
+	case "/help", "/lang", "/exit", "/quit":
+		return true
+	default:
+		return false
+	}
+}
+
+func (m *Model) handleApprovalKey(k tea.Key) tea.Cmd {
 	ap := m.approval
 	if ap == nil {
 		m.focus = focusInput
 		return nil
 	}
-	switch ks {
-	case "left", "shift+tab":
+	if k.IsRepeat {
+		return nil
+	}
+	switch {
+	case k.Code == tea.KeyLeft && k.Mod == 0 && k.Text == "",
+		k.Code == tea.KeyTab && k.Mod == tea.ModShift && k.Text == "":
 		ap.move(-1)
 		return nil
-	case "right", "tab":
+	case k.Code == tea.KeyRight && k.Mod == 0 && k.Text == "",
+		k.Code == tea.KeyTab && k.Mod == 0 && k.Text == "":
 		ap.move(1)
 		return nil
 	}
-	if decision, ok := ap.decisionForKey(ks); ok {
+	if decision, ok := ap.decisionForKey(k); ok {
 		m.resolveApproval(ap.Target, decision)
 	}
 	return nil
 }
 
-// resolveApproval 按归属目标校验后落槌，并原样恢复冻结的草稿。
+// resolveApproval 按归属目标校验后落槌；如还有排队的并发问询则顺序切至下一条，
+// 全部审批结束后原样恢复最初冻结的草稿。
 func (m *Model) resolveApproval(target ApprovalTarget, decision permission.GrantDecision) bool {
 	if m.approval == nil || !m.approval.resolve(target, decision) {
 		return false
 	}
 	draft := m.approval.FrozenDraft
+	if len(m.pendingPrompts) > 0 {
+		next := m.pendingPrompts[0]
+		m.pendingPrompts = m.pendingPrompts[1:]
+		next.FrozenDraft = draft
+		next.rebuildChoices(m.msg)
+		m.approval = next
+		m.focus = focusApproval
+		return true
+	}
 	m.approval = nil
 	m.focus = focusInput
 	m.input.SetValue(draft)
 	m.input.MoveToEnd()
 	m.input.Focus()
 	return true
+}
+
+// denyAllApprovals 在取消、结束或退出时拒绝当前及全部排队审批，并恢复冻结草稿，
+// 确保没有任何并发 PromptFunc 协程被永久挂起。
+func (m *Model) denyAllApprovals() {
+	if m.approval == nil && len(m.pendingPrompts) == 0 {
+		return
+	}
+	draft := ""
+	hasDraft := false
+	if m.approval != nil {
+		draft = m.approval.FrozenDraft
+		hasDraft = true
+		m.approval.resolve(m.approval.Target, permission.OutcomeDeny)
+		m.approval = nil
+	}
+	for _, queued := range m.pendingPrompts {
+		queued.resolve(queued.Target, permission.OutcomeDeny)
+	}
+	m.pendingPrompts = nil
+	m.focus = focusInput
+	if hasDraft {
+		m.input.SetValue(draft)
+		m.input.MoveToEnd()
+		m.input.Focus()
+	}
 }
 
 func (m *Model) cancelActiveTurn() {
@@ -359,14 +447,16 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 			return tea.Println(m.pal.Warn.Render(FitWidth("▸ "+m.msg.SlashBusyBlocked, m.width)))
 		}
 		m.turnUsage = llm.Usage{}
+		if m.cfg.OnResetSession != nil {
+			m.cfg.OnResetSession()
+			return tea.Println(m.pal.Muted.Render(FitWidth("✓ "+m.msg.SlashClearedWithGrants, m.width)))
+		}
 		if m.cfg.OnClear != nil {
 			m.cfg.OnClear()
 		}
 		return tea.Println(m.pal.Muted.Render(FitWidth("✓ "+m.msg.SlashCleared, m.width)))
 	case "/exit", "/quit":
-		if m.approval != nil {
-			m.resolveApproval(m.approval.Target, permission.OutcomeDeny)
-		}
+		m.denyAllApprovals()
 		if m.running {
 			m.cancelActiveTurn()
 		}
@@ -382,5 +472,8 @@ func (m *Model) setLang(lang i18n.Lang) {
 	m.input.Placeholder = m.msg.InputPlaceholder
 	if m.approval != nil {
 		m.approval.rebuildChoices(m.msg)
+	}
+	for _, queued := range m.pendingPrompts {
+		queued.rebuildChoices(m.msg)
 	}
 }

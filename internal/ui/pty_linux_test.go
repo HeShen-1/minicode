@@ -120,7 +120,7 @@ func drainPTYMaster(master *os.File, dst *syncedBuf) <-chan struct{} {
 	return done
 }
 
-func TestPTYScrollbackNumberedLinesAndTerminalRestore(t *testing.T) {
+func TestPTYScrollbackNumberedLinesMidSessionResizeAndRestore(t *testing.T) {
 	pty := openLinuxPTY(t, 80, 24)
 	origTermios, err := unix.IoctlGetTermios(int(pty.slave.Fd()), unix.TCGETS)
 	if err != nil {
@@ -130,12 +130,28 @@ func TestPTYScrollbackNumberedLinesAndTerminalRestore(t *testing.T) {
 	out := &syncedBuf{}
 	drainDone := drainPTYMaster(pty.master, out)
 
-	r := stubRunner{fn: func(_ context.Context, req runner.TurnRequest, _ runner.PromptFunc, emit runner.EventFunc) runner.TurnResult {
-		for i := 1; i <= 30; i++ {
+	halfDone := make(chan struct{})
+	resumeHalf := make(chan struct{})
+
+	r := stubRunner{fn: func(ctx context.Context, req runner.TurnRequest, _ runner.PromptFunc, emit runner.EventFunc) runner.TurnResult {
+		for i := 1; i <= 15; i++ {
 			emit(runner.Event{
 				Kind:    runner.EventTextFinalized,
 				BlockID: fmt.Sprintf("n_%02d", i),
 				Text:    fmt.Sprintf("SCROLL-%03d primary-screen line 中文🚀", i),
+			})
+		}
+		close(halfDone)
+		select {
+		case <-resumeHalf:
+		case <-ctx.Done():
+			return runner.TurnResult{SessionID: req.SessionID, Outcome: runner.TurnInterrupted}
+		}
+		for i := 16; i <= 30; i++ {
+			emit(runner.Event{
+				Kind:    runner.EventTextFinalized,
+				BlockID: fmt.Sprintf("n_%02d", i),
+				Text:    fmt.Sprintf("SCROLL-%03d after-resize line 中文🚀", i),
 			})
 		}
 		res := runner.TurnResult{SessionID: req.SessionID, Outcome: runner.TurnOK}
@@ -162,19 +178,20 @@ func TestPTYScrollbackNumberedLinesAndTerminalRestore(t *testing.T) {
 		})
 	}()
 
+	// 会话中途触发宽窄交替 resize（80x24 -> 40x16 -> 80x24），再继续输出后半段。
+	<-halfDone
+	waitForPlain(t, out, "SCROLL-015", 5*time.Second)
+	pty.resize(t, 40, 16)
+	time.Sleep(30 * time.Millisecond)
+	pty.resize(t, 80, 24)
+	time.Sleep(30 * time.Millisecond)
+	close(resumeHalf)
+
 	waitForPlain(t, out, "SCROLL-030", 5*time.Second)
 
-	// 退出前测试宽窄交替 resize（40x16 -> 80x24），确认不崩溃且不进入 AltScreen。
-	pty.resize(t, 40, 16)
-	time.Sleep(40 * time.Millisecond)
-	pty.resize(t, 80, 24)
-	time.Sleep(40 * time.Millisecond)
-
-	// 通过 /exit 干净退出。
 	if _, err := pty.master.Write([]byte("/exit\r")); err != nil {
 		t.Fatalf("write /exit: %v", err)
 	}
-
 	select {
 	case err := <-errCh:
 		if err != nil {
@@ -184,7 +201,6 @@ func TestPTYScrollbackNumberedLinesAndTerminalRestore(t *testing.T) {
 		t.Fatal("timed out waiting for ui.Run exit")
 	}
 
-	// 校验终端模式恢复：退出后 ICANON 与 ECHO 必须回到原状态。
 	afterTermios, err := unix.IoctlGetTermios(int(pty.slave.Fd()), unix.TCGETS)
 	if err != nil {
 		t.Fatalf("get post-exit termios: %v", err)
@@ -200,40 +216,37 @@ func TestPTYScrollbackNumberedLinesAndTerminalRestore(t *testing.T) {
 	<-drainDone
 
 	raw := out.String()
-	// 严禁进入 AltScreen。
 	if strings.Contains(raw, "\x1b[?1049h") || strings.Contains(raw, "\x1b[?47h") {
 		t.Fatal("primary-screen TUI must never emit alt-screen enter sequence")
 	}
-	// 退出必须恢复光标可见。
 	if !strings.Contains(raw, "\x1b[?25h") {
 		t.Fatal("expected cursor show sequence (?25h) on exit")
 	}
 
-	// 编号行核对：每一行恰好提交一次，无丢失、无重复、顺序严格递增。
 	plain := ansi.Strip(raw)
 	prevIdx := -1
 	for i := 1; i <= 30; i++ {
 		marker := fmt.Sprintf("SCROLL-%03d", i)
-		cnt := strings.Count(plain, marker)
-		if cnt != 1 {
-			t.Errorf("marker %s count = %d, want 1 (no lost or duplicate scrollback lines)", marker, cnt)
+		if cnt := strings.Count(plain, marker); cnt != 1 {
+			t.Errorf("marker %s count = %d, want 1", marker, cnt)
 		}
 		idx := strings.Index(plain, marker)
 		if idx <= prevIdx {
-			t.Errorf("marker %s appeared out of order (idx=%d <= prev=%d)", marker, idx, prevIdx)
+			t.Errorf("marker %s out of order (idx=%d <= prev=%d)", marker, idx, prevIdx)
 		}
 		prevIdx = idx
 	}
 }
 
-func TestPTYApprovalPasteImmunityDraftAndEscCancel(t *testing.T) {
+func TestPTYApprovalDraftSurvivesPasteAndEscCancel(t *testing.T) {
 	pty := openLinuxPTY(t, 80, 24)
 	out := &syncedBuf{}
 	drainDone := drainPTYMaster(pty.master, out)
 
-	approvalStarted := make(chan struct{})
-	var decisionMu sync.Mutex
-	var gotDecision permission.GrantDecision
+	readyForDraft := make(chan struct{})
+	proceedToAsk := make(chan struct{})
+	decisionCh := make(chan permission.GrantDecision, 1)
+	receivedDraftPrompt := make(chan string, 1)
 	slowStarted := make(chan struct{})
 	slowCanceled := make(chan struct{})
 
@@ -246,7 +259,8 @@ func TestPTYApprovalPasteImmunityDraftAndEscCancel(t *testing.T) {
 				CallID: "e1", Name: "edit_file", Status: sessions.ToolOK,
 				Diff: &runner.SemanticDiff{Path: "a.go", Lines: dl, Stats: ds},
 			}})
-			close(approvalStarted)
+			close(readyForDraft)
+			<-proceedToAsk
 			resp, err := prompt(ctx, permission.PromptRequest{
 				SessionID: req.SessionID,
 				CallID:    "b1",
@@ -258,10 +272,13 @@ func TestPTYApprovalPasteImmunityDraftAndEscCancel(t *testing.T) {
 				emit(runner.Event{Kind: runner.EventTurnInterrupted, Result: &res})
 				return res
 			}
-			decisionMu.Lock()
-			gotDecision = resp.Decision
-			decisionMu.Unlock()
+			decisionCh <- resp.Decision
 			emit(runner.Event{Kind: runner.EventTextFinalized, BlockID: "after", Text: "APPROVED:" + string(resp.Decision)})
+			res := runner.TurnResult{SessionID: req.SessionID, Outcome: runner.TurnOK}
+			emit(runner.Event{Kind: runner.EventTurnFinished, Result: &res})
+			return res
+		case "draft-keep-me":
+			receivedDraftPrompt <- req.Prompt
 			res := runner.TurnResult{SessionID: req.SessionID, Outcome: runner.TurnOK}
 			emit(runner.Event{Kind: runner.EventTurnFinished, Result: &res})
 			return res
@@ -293,29 +310,65 @@ func TestPTYApprovalPasteImmunityDraftAndEscCancel(t *testing.T) {
 			IsDark:        true,
 		})
 	}()
+	// 确保即使测试提前 Fatalf，也先取消 Run 并等待退出，再关闭 PTY slave，避免读循环竞态。
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-errCh:
+		case <-time.After(3 * time.Second):
+		}
+	})
 
-	<-approvalStarted
+	// 等 Edit 落屏后再键入草稿，避免与 insertAbove 并发差分刷新拆分字面串。
+	<-readyForDraft
+	waitForPlain(t, out, "Edit a.go", 5*time.Second)
+	if _, err := pty.master.Write([]byte("draft-keep-me")); err != nil {
+		t.Fatalf("write draft: %v", err)
+	}
+	waitForPlain(t, out, "keep-me", 5*time.Second)
+	close(proceedToAsk)
+
 	waitForPlain(t, out, "Approval required", 5*time.Second)
+	waitForPlain(t, out, "draft preserved", 5*time.Second)
 
-	// 发送真实 bracketed paste 序列，包含 y/s/a/Enter，绝不能误触发批准。
-	if _, err := pty.master.Write([]byte("\x1b[200~y\ns\na\n\x1b[201~")); err != nil {
+	// 发送包含 y/a/Enter（故意不含 s）的真实 bracketed paste，验证绝不误批。
+	if _, err := pty.master.Write([]byte("\x1b[200~y\na\n\x1b[201~")); err != nil {
 		t.Fatalf("write bracketed paste: %v", err)
 	}
-	time.Sleep(100 * time.Millisecond)
-	decisionMu.Lock()
-	premature := gotDecision
-	decisionMu.Unlock()
-	if premature != "" {
-		t.Fatalf("bracketed paste prematurely resolved approval with %q", premature)
+	select {
+	case got := <-decisionCh:
+		t.Fatalf("bracketed paste prematurely approved with %q", got)
+	case <-time.After(120 * time.Millisecond):
 	}
 
-	// 真实按键 'y' 批准。
-	if _, err := pty.master.Write([]byte("y")); err != nil {
-		t.Fatalf("write y: %v", err)
+	// 发送与粘贴内容完全不同的真实按键 's'（Session），排除粘贴掩盖真实决策的可能。
+	if _, err := pty.master.Write([]byte("s")); err != nil {
+		t.Fatalf("write s: %v", err)
 	}
-	waitForPlain(t, out, "APPROVED:once", 5*time.Second)
+	select {
+	case got := <-decisionCh:
+		if got != permission.OutcomeAllowSession {
+			t.Fatalf("decision = %q, want %q", got, permission.OutcomeAllowSession)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for approval decision")
+	}
+	waitForPlain(t, out, "APPROVED:session", 5*time.Second)
 
-	// 启动慢回合，测试 Esc 立即中断。
+	// 仅按 Enter 提交恢复出来的草稿，证实草稿在审批后毫发无损地留在输入框里。
+	if _, err := pty.master.Write([]byte("\r")); err != nil {
+		t.Fatalf("submit restored draft: %v", err)
+	}
+	select {
+	case gotPrompt := <-receivedDraftPrompt:
+		if gotPrompt != "draft-keep-me" {
+			t.Fatalf("submitted restored draft = %q, want %q", gotPrompt, "draft-keep-me")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("restored draft was not submitted cleanly")
+	}
+
+	// 启动慢回合，验证 Esc 立即中断。
 	if _, err := pty.master.Write([]byte("slow\r")); err != nil {
 		t.Fatalf("write slow: %v", err)
 	}
@@ -324,7 +377,6 @@ func TestPTYApprovalPasteImmunityDraftAndEscCancel(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for slow turn start")
 	}
-	time.Sleep(30 * time.Millisecond)
 	if _, err := pty.master.Write([]byte("\x1b")); err != nil {
 		t.Fatalf("write Esc: %v", err)
 	}
@@ -335,7 +387,6 @@ func TestPTYApprovalPasteImmunityDraftAndEscCancel(t *testing.T) {
 	}
 	waitForPlain(t, out, "Turn interrupted.", 5*time.Second)
 
-	// 退出。
 	if _, err := pty.master.Write([]byte("/exit\r")); err != nil {
 		t.Fatalf("write /exit: %v", err)
 	}
@@ -346,6 +397,65 @@ func TestPTYApprovalPasteImmunityDraftAndEscCancel(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for exit")
+	}
+	errCh <- nil
+
+	_ = pty.slave.Close()
+	<-drainDone
+}
+
+func TestPTYExternalContextCancelPropagatesToRunner(t *testing.T) {
+	pty := openLinuxPTY(t, 80, 24)
+	out := &syncedBuf{}
+	drainDone := drainPTYMaster(pty.master, out)
+
+	runnerStarted := make(chan struct{})
+	runnerCanceled := make(chan error, 1)
+	r := stubRunner{fn: func(ctx context.Context, req runner.TurnRequest, _ runner.PromptFunc, _ runner.EventFunc) runner.TurnResult {
+		close(runnerStarted)
+		<-ctx.Done()
+		runnerCanceled <- ctx.Err()
+		return runner.TurnResult{SessionID: req.SessionID, Outcome: runner.TurnInterrupted, Err: ctx.Err()}
+	}}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- Run(ctx, Config{
+			Runner:        r,
+			SessionID:     "pty-ctx-cancel",
+			ModelName:     "proto",
+			Mode:          permission.ModeDefault,
+			WorkDir:       "/tmp/work",
+			Lang:          i18n.LangEN,
+			Input:         pty.slave,
+			Output:        pty.slave,
+			InitialPrompt: "block",
+			IsDark:        true,
+		})
+	}()
+
+	select {
+	case <-runnerStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("runner did not start")
+	}
+
+	// 取消外部 Run(ctx)，Runner 收到的 turnCtx 必须立刻同步取消。
+	cancel()
+	select {
+	case err := <-runnerCanceled:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("runner ctx.Err() = %v, want context.Canceled", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("canceling Run(ctx) did not propagate to Runner ctx")
+	}
+
+	select {
+	case <-errCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run(ctx) did not exit after parent ctx cancel")
 	}
 
 	_ = pty.slave.Close()

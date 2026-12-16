@@ -2,6 +2,10 @@ package ui
 
 import (
 	"fmt"
+	"unicode"
+	"unicode/utf8"
+
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/HeShen-1/minicode/internal/i18n"
 	"github.com/HeShen-1/minicode/internal/permission"
@@ -71,8 +75,8 @@ func newApprovalState(target ApprovalTarget, req permission.PromptRequest, draft
 		Reply:       reply,
 	}
 	ap.rebuildChoices(msg)
-	// 默认高亮 Once（索引 1），既避免回车误放行 Always，也方便单键或回车确认。
-	ap.Selected = 1
+	// 默认高亮 Deny（索引 0，fail-safe），防止无意识回车或连续弹窗误放行。
+	ap.Selected = 0
 	return ap
 }
 
@@ -93,44 +97,91 @@ func (a *approvalState) move(delta int) {
 	if n == 0 {
 		return
 	}
+	step := 1
+	if delta < 0 {
+		step = -1
+	}
 	for i := 0; i < n; i++ {
-		next := (a.Selected + delta + n) % n
+		next := (a.Selected + step + n) % n
 		a.Selected = next
 		if a.Choices[next].Enabled {
 			return
 		}
-		if delta >= 0 {
-			delta = 1
-		} else {
-			delta = -1
-		}
 	}
 }
 
-func (a *approvalState) decisionForKey(keyStr string) (permission.GrantDecision, bool) {
-	switch keyStr {
-	case "esc", "n", "N":
+func (a *approvalState) keyHint(msg i18n.Messages) string {
+	switch {
+	case a.CanSession && a.CanAlways:
+		return msg.KeyHintApproval
+	case a.CanSession:
+		return msg.KeyHintApprovalSession
+	default:
+		return msg.KeyHintApprovalNoRemember
+	}
+}
+
+// decisionForKey 严格检查真实按键字段，防止 KeyExtended 多字符文本（如 Text="enter"）
+// 或长按连发（IsRepeat=true）误触发权限放行。
+func (a *approvalState) decisionForKey(k tea.Key) (permission.GrantDecision, bool) {
+	if k.IsRepeat {
+		return "", false
+	}
+	// 1) 真实控制键：必须无附加 Text 且无意外修饰键。
+	if k.Code == tea.KeyEsc && k.Mod == 0 && k.Text == "" {
 		return permission.OutcomeDeny, true
-	case "y", "Y":
-		return permission.OutcomeAllowOnce, true
-	case "s", "S":
-		if a.CanSession {
-			return permission.OutcomeAllowSession, true
-		}
-		return "", false
-	case "a", "A":
-		if a.CanAlways {
-			return permission.OutcomeAllowAlways, true
-		}
-		return "", false
-	case "enter":
+	}
+	if k.Code == tea.KeyEnter && k.Mod == 0 && k.Text == "" {
 		if a.Selected >= 0 && a.Selected < len(a.Choices) && a.Choices[a.Selected].Enabled {
 			return a.Choices[a.Selected].Decision, true
 		}
 		return permission.OutcomeDeny, true
+	}
+
+	// 2) 单字符快捷键：禁止 KeyExtended、禁止多字符 Text、禁止 Ctrl/Alt 等修饰键。
+	if k.Code == tea.KeyExtended || (k.Mod != 0 && k.Mod != tea.ModShift) {
+		return "", false
+	}
+	r, ok := singleKeyRune(k)
+	if !ok {
+		return "", false
+	}
+	switch unicode.ToLower(r) {
+	case 'n', 'd':
+		return permission.OutcomeDeny, true
+	case 'y':
+		return permission.OutcomeAllowOnce, true
+	case 's':
+		if a.CanSession {
+			return permission.OutcomeAllowSession, true
+		}
+		return "", false
+	case 'a':
+		if a.CanAlways {
+			return permission.OutcomeAllowAlways, true
+		}
+		return "", false
 	default:
 		return "", false
 	}
+}
+
+// singleKeyRune 提取严格单字符按键；若 Text 含多字符或与 Code 不符则拒绝。
+func singleKeyRune(k tea.Key) (rune, bool) {
+	if k.Text != "" {
+		if utf8.RuneCountInString(k.Text) != 1 {
+			return 0, false
+		}
+		r, _ := utf8.DecodeRuneInString(k.Text)
+		if k.Code != 0 && unicode.ToLower(k.Code) != unicode.ToLower(r) {
+			return 0, false
+		}
+		return r, true
+	}
+	if k.Code > 0 && k.Code < utf8.MaxRune {
+		return k.Code, true
+	}
+	return 0, false
 }
 
 // resolve 仅在归属目标完全一致且尚未落槌时发送决策，防重复/串台发送。

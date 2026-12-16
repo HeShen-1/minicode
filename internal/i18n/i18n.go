@@ -29,10 +29,12 @@ func ParseLang(raw string) (Lang, error) {
 
 // Messages 收纳交互界面所需的全部静态文案，按语言返回不可变值副本。
 type Messages struct {
-	InputPlaceholder string
-	KeyHintIdle      string
-	KeyHintBusy      string
-	KeyHintApproval  string
+	InputPlaceholder          string
+	KeyHintIdle               string
+	KeyHintBusy               string
+	KeyHintApproval           string
+	KeyHintApprovalSession    string
+	KeyHintApprovalNoRemember string
 
 	StatusReady       string
 	StatusThinking    string
@@ -61,18 +63,19 @@ type Messages struct {
 	DiffModified   string
 	MoreRunningFmt string
 
-	SlashHelp          string
-	SlashLangChanged   string
-	SlashLangUsage     string
-	SlashCleared       string
-	SlashGoodbye       string
-	SlashUnknownFmt    string
-	SlashBusyBlocked   string
-	TurnInterrupted    string
-	TurnFailedFmt      string
-	TurnDenied         string
-	TurnBudgetExceeded string
-	CompactedFmt       string
+	SlashHelp              string
+	SlashLangChanged       string
+	SlashLangUsage         string
+	SlashCleared           string
+	SlashClearedWithGrants string
+	SlashGoodbye           string
+	SlashUnknownFmt        string
+	SlashBusyBlocked       string
+	TurnInterrupted        string
+	TurnFailedFmt          string
+	TurnDenied             string
+	TurnBudgetExceeded     string
+	CompactedFmt           string
 }
 
 // For 返回指定语言的文案表；未识别值回落到默认英文表。
@@ -84,10 +87,12 @@ func For(lang Lang) Messages {
 }
 
 var enMessages = Messages{
-	InputPlaceholder: "Ask anything... (/help for commands)",
-	KeyHintIdle:      "Enter send · Shift+Enter/Ctrl+J/\\ newline · Ctrl+C exit",
-	KeyHintBusy:      "Esc cancel turn · Ctrl+C cancel · type to draft next message",
-	KeyHintApproval:  "y once · n/Esc deny · s session · a always · Tab/Arrows + Enter",
+	InputPlaceholder:          "Ask anything... (/help for commands)",
+	KeyHintIdle:               "Enter send · Shift+Enter/Ctrl+J/\\ newline · Ctrl+C exit",
+	KeyHintBusy:               "Esc cancel turn · Ctrl+C cancel · type to draft next message",
+	KeyHintApproval:           "y once · n/Esc deny · s session · a always · Tab/Arrows + Enter",
+	KeyHintApprovalSession:    "y once · n/Esc deny · s session · Tab/Arrows + Enter",
+	KeyHintApprovalNoRemember: "y once · n/Esc deny · Tab/Arrows + Enter",
 
 	StatusReady:       "ready",
 	StatusThinking:    "thinking",
@@ -123,24 +128,27 @@ var enMessages = Messages{
 		"  /clear, /new   Start a fresh conversation",
 		"  /exit, /quit   Exit minicode",
 	}, "\n"),
-	SlashLangChanged:   "UI language switched to English (en).",
-	SlashLangUsage:     "Usage: /lang [en|zh]",
-	SlashCleared:       "Conversation cleared; session grants reset.",
-	SlashGoodbye:       "Goodbye.",
-	SlashUnknownFmt:    "Unknown command: %s (try /help)",
-	SlashBusyBlocked:   "Wait for the active turn to finish or press Esc to cancel.",
-	TurnInterrupted:    "Turn interrupted.",
-	TurnFailedFmt:      "Turn failed: %s",
-	TurnDenied:         "Stopped: permission denied.",
-	TurnBudgetExceeded: "Stopped: budget exceeded.",
-	CompactedFmt:       "Compacted context: %d -> %d tokens",
+	SlashLangChanged:       "UI language switched to English (en).",
+	SlashLangUsage:         "Usage: /lang [en|zh]",
+	SlashCleared:           "Conversation cleared.",
+	SlashClearedWithGrants: "Conversation cleared; session grants reset.",
+	SlashGoodbye:           "Goodbye.",
+	SlashUnknownFmt:        "Unknown command: %s (try /help)",
+	SlashBusyBlocked:       "Wait for the active turn to finish or press Esc to cancel.",
+	TurnInterrupted:        "Turn interrupted.",
+	TurnFailedFmt:          "Turn failed: %s",
+	TurnDenied:             "Stopped: permission denied.",
+	TurnBudgetExceeded:     "Stopped: budget exceeded.",
+	CompactedFmt:           "Compacted context: %d -> %d tokens",
 }
 
 var zhMessages = Messages{
-	InputPlaceholder: "输入问题…（/help 查看命令）",
-	KeyHintIdle:      "Enter 发送 · Shift+Enter/Ctrl+J/\\ 换行 · Ctrl+C 退出",
-	KeyHintBusy:      "Esc 中断本轮 · Ctrl+C 中断 · 可继续编辑草稿",
-	KeyHintApproval:  "y 仅本次 · n/Esc 拒绝 · s 本会话 · a 永久 · Tab/方向键 + Enter",
+	InputPlaceholder:          "输入问题…（/help 查看命令）",
+	KeyHintIdle:               "Enter 发送 · Shift+Enter/Ctrl+J/\\ 换行 · Ctrl+C 退出",
+	KeyHintBusy:               "Esc 中断本轮 · Ctrl+C 中断 · 可继续编辑草稿",
+	KeyHintApproval:           "y 仅本次 · n/Esc 拒绝 · s 本会话 · a 永久 · Tab/方向键 + Enter",
+	KeyHintApprovalSession:    "y 仅本次 · n/Esc 拒绝 · s 本会话 · Tab/方向键 + Enter",
+	KeyHintApprovalNoRemember: "y 仅本次 · n/Esc 拒绝 · Tab/方向键 + Enter",
 
 	StatusReady:       "就绪",
 	StatusThinking:    "思考中",
@@ -176,15 +184,16 @@ var zhMessages = Messages{
 		"  /clear, /new   开启新对话",
 		"  /exit, /quit   退出 minicode",
 	}, "\n"),
-	SlashLangChanged:   "界面语言已切换为中文（zh）。",
-	SlashLangUsage:     "用法：/lang [en|zh]",
-	SlashCleared:       "已开启新对话，本会话临时授权已清除。",
-	SlashGoodbye:       "已退出。",
-	SlashUnknownFmt:    "未知命令：%s（输入 /help 查看）",
-	SlashBusyBlocked:   "当前回合执行中，请等待完成或按 Esc 中断。",
-	TurnInterrupted:    "本轮已中断。",
-	TurnFailedFmt:      "本轮失败：%s",
-	TurnDenied:         "已停止：权限被拒绝。",
-	TurnBudgetExceeded: "已停止：超出预算上限。",
-	CompactedFmt:       "上下文已压缩：%d -> %d tokens",
+	SlashLangChanged:       "界面语言已切换为中文（zh）。",
+	SlashLangUsage:         "用法：/lang [en|zh]",
+	SlashCleared:           "已开启新对话。",
+	SlashClearedWithGrants: "已开启新对话，本会话临时授权已清除。",
+	SlashGoodbye:           "已退出。",
+	SlashUnknownFmt:        "未知命令：%s（输入 /help 查看）",
+	SlashBusyBlocked:       "当前回合执行中，请等待完成或按 Esc 中断。",
+	TurnInterrupted:        "本轮已中断。",
+	TurnFailedFmt:          "本轮失败：%s",
+	TurnDenied:             "已停止：权限被拒绝。",
+	TurnBudgetExceeded:     "已停止：超出预算上限。",
+	CompactedFmt:           "上下文已压缩：%d -> %d tokens",
 }

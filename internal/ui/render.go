@@ -234,9 +234,14 @@ func RenderTurnFooter(res *runner.TurnResult, width int, pal Palette, msg i18n.M
 }
 
 // RenderApprovalBar 渲染位于底部受控区内的 4 态内联权限审批条（蓝图 §5.1）。
-func RenderApprovalBar(ap *approvalState, width int, pal Palette, msg i18n.Messages) string {
+// 按垂直预算严格保底：目标信息与全部可选按钮永远完整可见（窄屏自动折行、绝不右截断隐藏），
+// 选中项始终携带非颜色前缀标记 ▸，理由与 Diff 预览仅在剩余高度内展示。
+func RenderApprovalBar(ap *approvalState, width, maxHeight int, pal Palette, msg i18n.Messages) string {
 	if ap == nil {
 		return ""
+	}
+	if width < 10 {
+		width = 10
 	}
 	toolName := ToolDisplayName(ap.Req.Request.Tool)
 	target := ap.Req.Request.Command
@@ -248,43 +253,113 @@ func RenderApprovalBar(ap *approvalState, width int, pal Palette, msg i18n.Messa
 	}
 	target = SanitizeInline(target)
 
-	var lines []string
 	head := pal.Warn.Render("▸ "+msg.PermTitle) + pal.Muted.Render(" · ") + pal.Heading.Render(toolName)
 	if strings.TrimSpace(ap.FrozenDraft) != "" {
 		head += pal.Muted.Render(" · " + msg.PermDraftPreserved)
 	}
-	lines = append(lines, FitWidth(head, width))
-
+	mustHead := []string{FitWidth(head, width)}
 	if target != "" {
-		lines = append(lines, "  "+pal.Code.Render(FitWidth(target, max(4, width-2))))
+		mustHead = append(mustHead, "  "+pal.Code.Render(FitWidth(target, max(4, width-2))))
 	}
-	if reason := SanitizeInline(ap.Req.Reason); reason != "" {
-		lines = append(lines, "  "+pal.Muted.Render(FitWidth(reason, max(4, width-2))))
+
+	// 全部可选按钮按宽度自动换行，保证窄屏（40 列等）绝不隐藏任何可被确认的选项。
+	optRows := renderApprovalOptions(ap, width, pal)
+	mustCount := len(mustHead) + len(optRows)
+
+	var optional []string
+	availExtra := maxHeight - mustCount
+	if maxHeight <= 0 {
+		availExtra = 100
 	}
-	if ap.Req.Request.Diff != "" {
+	if availExtra > 0 && !ap.CanSession && !ap.CanAlways {
+		optional = append(optional, "  "+pal.Muted.Render(FitWidth(msg.PermCannotRemember, max(4, width-2))))
+		availExtra--
+	}
+	if availExtra > 0 {
+		if reason := SanitizeInline(ap.Req.Reason); reason != "" {
+			optional = append(optional, "  "+pal.Muted.Render(FitWidth(reason, max(4, width-2))))
+			availExtra--
+		}
+	}
+	if availExtra > 0 && ap.Req.Request.Diff != "" {
 		diffLines := diff.ParseText(ap.Req.Request.Diff)
 		if len(diffLines) > 0 {
-			lines = append(lines, renderDiffLines(diffLines, maxApprovalDiffLines, width, pal, msg)...)
+			limit := min(maxApprovalDiffLines, availExtra)
+			// 如果会追加隐藏行提示，为该提示留出 1 行，避免总行数越界。
+			if len(diffLines) > limit {
+				if limit <= 1 {
+					optional = append(optional, "  "+pal.Muted.Render(FitWidth(fmt.Sprintf(msg.HiddenLinesFmt, len(diffLines)), max(4, width-2))))
+				} else {
+					optional = append(optional, renderDiffLines(diffLines, limit-1, width, pal, msg)...)
+				}
+			} else {
+				optional = append(optional, renderDiffLines(diffLines, limit, width, pal, msg)...)
+			}
 		}
 	}
 
-	// 仅展示可用项；不可记忆命令明确提示并置灰/省略 Session 与 Always。
-	var opts []string
+	out := make([]string, 0, len(mustHead)+len(optional)+len(optRows))
+	out = append(out, mustHead...)
+	out = append(out, optional...)
+	out = append(out, optRows...)
+	return strings.Join(out, "\n")
+}
+
+// renderApprovalOptions 将全部可用审批按钮按宽度换行，并为选中项附加无色可见标记 ▸。
+func renderApprovalOptions(ap *approvalState, width int, pal Palette) []string {
+	var tokens []string
 	for i, c := range ap.Choices {
 		if !c.Enabled {
 			continue
 		}
-		label := fmt.Sprintf("[%s] %s", c.Shortcut, c.Label)
+		marker := " "
 		if i == ap.Selected {
-			opts = append(opts, pal.Select.Render(label))
+			marker = "▸"
+		}
+		label := fmt.Sprintf("%s[%s] %s", marker, c.Shortcut, c.Label)
+		var rendered string
+		if i == ap.Selected {
+			rendered = pal.Select.Render(label)
 		} else {
-			opts = append(opts, pal.Option.Render(label))
+			rendered = pal.Option.Render(label)
+		}
+		// 极窄终端退化为紧凑快捷键标记，保证仍可见且不溢出行宽。
+		if ansi.StringWidth(rendered)+2 > width {
+			compact := fmt.Sprintf("%s[%s]", marker, c.Shortcut)
+			if i == ap.Selected {
+				rendered = pal.Select.Render(compact)
+			} else {
+				rendered = pal.Option.Render(compact)
+			}
+		}
+		tokens = append(tokens, rendered)
+	}
+	if len(tokens) == 0 {
+		return nil
+	}
+
+	const indent = "  "
+	var rows []string
+	cur := indent
+	curW := ansi.StringWidth(indent)
+	for _, tok := range tokens {
+		tw := ansi.StringWidth(tok)
+		if curW > ansi.StringWidth(indent) && curW+1+tw > width {
+			rows = append(rows, cur)
+			cur = indent + tok
+			curW = ansi.StringWidth(indent) + tw
+			continue
+		}
+		if curW > ansi.StringWidth(indent) {
+			cur += " " + tok
+			curW += 1 + tw
+		} else {
+			cur += tok
+			curW += tw
 		}
 	}
-	lines = append(lines, FitWidth("  "+strings.Join(opts, " "), width))
-
-	if !ap.CanSession && !ap.CanAlways {
-		lines = append(lines, "  "+pal.Muted.Render(FitWidth(msg.PermCannotRemember, max(4, width-2))))
+	if curW > ansi.StringWidth(indent) {
+		rows = append(rows, cur)
 	}
-	return strings.Join(lines, "\n")
+	return rows
 }

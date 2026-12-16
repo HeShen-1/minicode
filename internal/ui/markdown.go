@@ -82,8 +82,8 @@ func RenderMarkdown(raw string, width int, pal Palette) string {
 			continue
 		}
 
-		// 6) 无序 / 有序列表
-		if bullet, body, ok := parseListItem(line); ok {
+		// 6) 无序 / 有序列表（缩进过大直接降级纯文本，防止每折行重复巨型缩进导致内存放大）
+		if bullet, body, ok := parseListItem(line, width); ok {
 			indentWidth := ansi.StringWidth(bullet)
 			bodyWidth := max(4, width-indentWidth)
 			wrapped := WrapLines(renderInline(body, pal), bodyWidth)
@@ -155,11 +155,22 @@ func parseHeading(trimmed string) (int, string, bool) {
 	return level, strings.TrimSpace(trimmed[level+1:]), true
 }
 
-func parseListItem(line string) (prefix, body string, ok bool) {
+func parseListItem(line string, width int) (prefix, body string, ok bool) {
 	leading := len(line) - len(strings.TrimLeft(line, " "))
+	maxIndent := width / 2
+	if maxIndent < 4 {
+		maxIndent = 4
+	}
+	if leading >= maxIndent {
+		return "", "", false
+	}
 	rest := line[leading:]
 	if len(rest) >= 2 && (rest[0] == '-' || rest[0] == '*') && rest[1] == ' ' {
-		return strings.Repeat(" ", leading) + "• ", strings.TrimSpace(rest[2:]), true
+		pref := strings.Repeat(" ", leading) + "• "
+		if ansi.StringWidth(pref) >= maxIndent {
+			return "", "", false
+		}
+		return pref, strings.TrimSpace(rest[2:]), true
 	}
 	dot := strings.IndexByte(rest, '.')
 	if dot > 0 && dot <= 3 && dot+1 < len(rest) && rest[dot+1] == ' ' {
@@ -171,7 +182,11 @@ func parseListItem(line string) (prefix, body string, ok bool) {
 			}
 		}
 		if allDigits {
-			return strings.Repeat(" ", leading) + rest[:dot+2], strings.TrimSpace(rest[dot+2:]), true
+			pref := strings.Repeat(" ", leading) + rest[:dot+2]
+			if ansi.StringWidth(pref) >= maxIndent {
+				return "", "", false
+			}
+			return pref, strings.TrimSpace(rest[dot+2:]), true
 		}
 	}
 	return "", "", false
@@ -203,31 +218,61 @@ func isTableSep(trimmed string) bool {
 	return true
 }
 
+// splitTableCells 按未转义的 '|' 拆单元格，保留单元格内转义的 '\|'（还原为 '|'）。
 func splitTableCells(row string) []string {
 	row = strings.TrimSpace(row)
-	row = strings.TrimPrefix(row, "|")
-	row = strings.TrimSuffix(row, "|")
-	parts := strings.Split(row, "|")
-	for i := range parts {
-		parts[i] = strings.TrimSpace(parts[i])
+	if strings.HasPrefix(row, "|") {
+		row = row[1:]
 	}
-	return parts
+	if hasUnescapedTrailingPipe(row) {
+		row = row[:len(row)-1]
+	}
+	var cells []string
+	var cur strings.Builder
+	for i := 0; i < len(row); i++ {
+		if row[i] == '\\' && i+1 < len(row) && row[i+1] == '|' {
+			cur.WriteByte('|')
+			i++
+			continue
+		}
+		if row[i] == '|' {
+			cells = append(cells, strings.TrimSpace(cur.String()))
+			cur.Reset()
+			continue
+		}
+		cur.WriteByte(row[i])
+	}
+	cells = append(cells, strings.TrimSpace(cur.String()))
+	return cells
+}
+
+func hasUnescapedTrailingPipe(s string) bool {
+	if s == "" || s[len(s)-1] != '|' {
+		return false
+	}
+	bs := 0
+	for i := len(s) - 2; i >= 0 && s[i] == '\\'; i-- {
+		bs++
+	}
+	return bs%2 == 0
 }
 
 func renderTable(rawRows []string, width int, pal Palette) []string {
 	header := splitTableCells(rawRows[0])
+	sepCells := splitTableCells(rawRows[1])
 	cols := len(header)
-	if cols == 0 {
-		return nil
+	if cols == 0 || len(sepCells) != cols {
+		return renderPlainFallback(rawRows, width)
 	}
 	rows := make([][]string, 0, len(rawRows)-1)
 	rows = append(rows, header)
 	for _, r := range rawRows[2:] {
 		cells := splitTableCells(r)
-		for len(cells) < cols {
-			cells = append(cells, "")
+		// 列数不一致时绝不静默丢列，直接降级原始文本安全折行。
+		if len(cells) != cols {
+			return renderPlainFallback(rawRows, width)
 		}
-		rows = append(rows, cells[:cols])
+		rows = append(rows, cells)
 	}
 
 	colW := make([]int, cols)
@@ -243,13 +288,9 @@ func renderTable(rawRows []string, width int, pal Palette) []string {
 		totalW += w
 	}
 
-	// 窄屏或超宽表格降级为干净的键值/分隔纯文本，杜绝错乱断行。
+	// 窄屏或超宽表格降级为干净纯文本，杜绝错乱断行。
 	if width < 30 || totalW > width {
-		var out []string
-		for _, r := range rawRows {
-			out = append(out, WrapLines(r, width)...)
-		}
-		return out
+		return renderPlainFallback(rawRows, width)
 	}
 
 	var out []string
@@ -275,6 +316,14 @@ func renderTable(rawRows []string, width int, pal Palette) []string {
 			}
 			out = append(out, pal.Gutter.Render(strings.Join(div, "─┼─")))
 		}
+	}
+	return out
+}
+
+func renderPlainFallback(rawRows []string, width int) []string {
+	var out []string
+	for _, r := range rawRows {
+		out = append(out, WrapLines(r, width)...)
 	}
 	return out
 }

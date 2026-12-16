@@ -31,6 +31,27 @@ func TestSanitizeControlChars(t *testing.T) {
 	if inline != "line1 line2" {
 		t.Fatalf("SanitizeInline = %q, want %q", inline, "line1 line2")
 	}
+
+	// 在 Strip 之前的原始渲染输出上校验：模型正文、工具输出与文件名中的恶意序列不得透传。
+	pal := NewPalette(true)
+	rawMD := RenderMarkdown("safe \x1b]52;c;ZGF0YQ==\x07 \x1b]8;;https://evil.test\x1b\\click\x1b]8;;\x1b\\ \x1b[31minjected\x1b[0m \u202eabc", 80, pal)
+	for _, forbidden := range []string{"\x1b]52", "\x1b]8;;", "\x1b[31m", "\x07", "\u202e"} {
+		if strings.Contains(rawMD, forbidden) {
+			t.Fatalf("raw RenderMarkdown leaked untrusted sequence %q in %q", forbidden, rawMD)
+		}
+	}
+
+	rawTool := RenderToolCommit(runner.ToolEvent{
+		CallID: "c-evil",
+		Name:   "run_command",
+		Text:   "cmd\n\x1b]52;c;YWJj\x07\x1b[31mFAIL\x1b[0m\u202e",
+		Status: sessions.ToolFailed,
+	}, 60, pal, i18n.For(i18n.LangEN))
+	for _, forbidden := range []string{"\x1b]52", "\x1b[31mFAIL", "\x07", "\u202e"} {
+		if strings.Contains(rawTool, forbidden) {
+			t.Fatalf("raw RenderToolCommit leaked untrusted sequence %q in %q", forbidden, rawTool)
+		}
+	}
 }
 
 func TestRenderHeaderSingleLine(t *testing.T) {
@@ -77,7 +98,6 @@ func TestRenderMarkdownWidthAndDegradation(t *testing.T) {
 		if !strings.Contains(plain, "Title 标题") || !strings.Contains(plain, "alpha") {
 			t.Errorf("width %d missing expected content: %q", w, plain)
 		}
-		// 宽屏走表格对齐分隔线，窄屏降级纯文本不画断裂竖线表格。
 		if w == 80 && !strings.Contains(plain, "─┼─") {
 			t.Errorf("width 80 expected aligned table divider, got:\n%s", plain)
 		}
@@ -91,6 +111,85 @@ func TestRenderMarkdownWidthAndDegradation(t *testing.T) {
 	out := RenderMarkdown(unclosed, 40, pal)
 	if !strings.Contains(ansi.Strip(out), "func broken()") {
 		t.Fatalf("unclosed fence lost code text: %q", ansi.Strip(out))
+	}
+}
+
+func TestRenderMarkdownHugeIndentAndEscapedPipeTable(t *testing.T) {
+	pal := NewPalette(true)
+
+	// 回归 P1-5：超大前导缩进列表不可按折行数平方级放大内存。
+	bomb := strings.Repeat(" ", 4096) + "- " + strings.Repeat("x", 4096)
+	rendered := RenderMarkdown(bomb, 80, pal)
+	if len(rendered) > len(bomb)*3 {
+		t.Fatalf("huge-indent markdown amplified size: input=%d output=%d", len(bomb), len(rendered))
+	}
+	for idx, line := range strings.Split(rendered, "\n") {
+		if cw := ansi.StringWidth(line); cw > 80 {
+			t.Fatalf("huge-indent line %d width %d > 80", idx, cw)
+		}
+	}
+
+	// 回归 P1-5：单元格含转义 \| 时绝不丢尾列。
+	escapedTable := strings.Join([]string{
+		"| Expr | Meaning | Tail |",
+		"| --- | --- | --- |",
+		`| a \| b | pipe | KEEP_TAIL |`,
+	}, "\n")
+	plain := ansi.Strip(RenderMarkdown(escapedTable, 80, pal))
+	if !strings.Contains(plain, "a | b") || !strings.Contains(plain, "KEEP_TAIL") {
+		t.Fatalf("escaped-pipe table lost content or tail column:\n%s", plain)
+	}
+
+	// 列数不一致的畸形表格必须降级原文保留全部列，不可截断丢列。
+	mismatched := strings.Join([]string{
+		"| A | B |",
+		"| --- | --- |",
+		"| 1 | 2 | EXTRA_COL |",
+	}, "\n")
+	plainBad := ansi.Strip(RenderMarkdown(mismatched, 80, pal))
+	if !strings.Contains(plainBad, "EXTRA_COL") {
+		t.Fatalf("mismatched table dropped trailing column:\n%s", plainBad)
+	}
+}
+
+func TestRenderApprovalBarNarrowVisibilityAndNonColorSelection(t *testing.T) {
+	pal := NewPalette(true)
+	req := permission.PromptRequest{
+		SessionID: "s1",
+		CallID:    "c1",
+		Request: permission.Request{
+			Tool:    "run_command",
+			Action:  permission.ActionExecute,
+			Command: "go test ./internal/ui/...",
+		},
+		Reason: "Run tests in default mode",
+	}
+
+	for _, lang := range []i18n.Lang{i18n.LangEN, i18n.LangZH} {
+		msg := i18n.For(lang)
+		ap := newApprovalState(ApprovalTarget{TurnID: 1, SessionID: "s1", CallID: "c1", GateID: "g1"}, req, "draft", nil, msg)
+
+		// 切到 Always（索引 3）并在 40 列窄屏渲染：全部 4 个选项必须 100% 可见，且选中项带无色标记 ▸。
+		ap.Selected = 3
+		raw := RenderApprovalBar(ap, 40, 12, pal, msg)
+		for idx, line := range strings.Split(raw, "\n") {
+			if cw := ansi.StringWidth(line); cw > 40 {
+				t.Errorf("lang=%s approval line %d width %d > 40: %q", lang, idx, cw, ansi.Strip(line))
+			}
+		}
+		plain := ansi.Strip(raw)
+		for _, want := range []string{"[n]", "[y]", "[s]", "[a]", msg.PermDeny, msg.PermOnce, msg.PermSession, msg.PermAlways} {
+			if !strings.Contains(plain, want) {
+				t.Fatalf("lang=%s narrow 40-col approval hid option %q:\n%s", lang, want, plain)
+			}
+		}
+		wantSelected := fmt.Sprintf("▸[a] %s", msg.PermAlways)
+		if !strings.Contains(plain, wantSelected) {
+			t.Fatalf("lang=%s plain stripped approval missing non-color marker %q:\n%s", lang, wantSelected, plain)
+		}
+		if strings.Contains(plain, "▸[n]") {
+			t.Fatalf("lang=%s unselected Deny should not carry ▸ marker:\n%s", lang, plain)
+		}
 	}
 }
 
@@ -118,15 +217,12 @@ func TestRenderToolCommitBoundedDiffAndBilingualHint(t *testing.T) {
 			}, 60, pal, msg)
 
 			plain := ansi.Strip(rendered)
-			// 双语下工具名恒为英文 Edit。
 			if !strings.Contains(plain, "Edit internal/ui/model.go") {
 				t.Fatalf("lang=%s dark=%v missing stable English tool name: %q", lang, isDark, plain)
 			}
-			// 必须携带 +/- 符号而非只靠颜色。
 			if !strings.Contains(plain, " + new 01") && !strings.Contains(plain, " - old 01") {
 				t.Fatalf("lang=%s dark=%v diff missing +/- markers:\n%s", lang, isDark, plain)
 			}
-			// 超过 maxInlineDiffLines 必须输出隐藏行数提示与 minicode inspect。
 			if !strings.Contains(plain, "minicode inspect") {
 				t.Fatalf("lang=%s dark=%v expected hidden lines hint:\n%s", lang, isDark, plain)
 			}
@@ -137,20 +233,6 @@ func TestRenderToolCommitBoundedDiffAndBilingualHint(t *testing.T) {
 			}
 		}
 	}
-
-	// 失败工具必须带 ✗ 标记并净化报错内容。
-	failOut := ansi.Strip(RenderToolCommit(runner.ToolEvent{
-		CallID: "c2",
-		Name:   "run_command",
-		Text:   "go test\n\x1b[31mFAIL\x1b[0m",
-		Status: sessions.ToolFailed,
-	}, 60, NewPalette(true), i18n.For(i18n.LangEN)))
-	if !strings.HasPrefix(failOut, "✗ Bash") {
-		t.Fatalf("failed tool should start with '✗ Bash', got: %q", failOut)
-	}
-	if strings.Contains(failOut, "\x1b") {
-		t.Fatalf("failed tool output leaked ANSI: %q", failOut)
-	}
 }
 
 func TestCanRememberRequest(t *testing.T) {
@@ -160,54 +242,14 @@ func TestCanRememberRequest(t *testing.T) {
 		wantSession bool
 		wantAlways  bool
 	}{
-		{
-			name:        "simple safe command",
-			req:         permission.Request{Action: permission.ActionExecute, Command: "go test ./internal/ui/..."},
-			wantSession: true,
-			wantAlways:  true,
-		},
-		{
-			name:        "compound command disallowed",
-			req:         permission.Request{Action: permission.ActionExecute, Command: "go test ./... && echo ok"},
-			wantSession: false,
-			wantAlways:  false,
-		},
-		{
-			name:        "piped command disallowed",
-			req:         permission.Request{Action: permission.ActionExecute, Command: "go test ./... | tee out.log"},
-			wantSession: false,
-			wantAlways:  false,
-		},
-		{
-			name:        "redirected command disallowed",
-			req:         permission.Request{Action: permission.ActionExecute, Command: "echo hi > out.txt"},
-			wantSession: false,
-			wantAlways:  false,
-		},
-		{
-			name:        "blacklisted rm -rf disallowed",
-			req:         permission.Request{Action: permission.ActionExecute, Command: "rm -rf /tmp/demo"},
-			wantSession: false,
-			wantAlways:  false,
-		},
-		{
-			name:        "blacklisted sudo disallowed",
-			req:         permission.Request{Action: permission.ActionExecute, Command: "sudo ls"},
-			wantSession: false,
-			wantAlways:  false,
-		},
-		{
-			name:        "unparseable command disallowed",
-			req:         permission.Request{Action: permission.ActionExecute, Command: `echo "unclosed`},
-			wantSession: false,
-			wantAlways:  false,
-		},
-		{
-			name:        "file write session only",
-			req:         permission.Request{Action: permission.ActionWrite, RelPath: "foo.go"},
-			wantSession: true,
-			wantAlways:  false,
-		},
+		{"simple safe command", permission.Request{Action: permission.ActionExecute, Command: "go test ./internal/ui/..."}, true, true},
+		{"compound command disallowed", permission.Request{Action: permission.ActionExecute, Command: "go test ./... && echo ok"}, false, false},
+		{"piped command disallowed", permission.Request{Action: permission.ActionExecute, Command: "go test ./... | tee out.log"}, false, false},
+		{"redirected command disallowed", permission.Request{Action: permission.ActionExecute, Command: "echo hi > out.txt"}, false, false},
+		{"blacklisted rm -rf disallowed", permission.Request{Action: permission.ActionExecute, Command: "rm -rf /tmp/demo"}, false, false},
+		{"blacklisted sudo disallowed", permission.Request{Action: permission.ActionExecute, Command: "sudo ls"}, false, false},
+		{"unparseable command disallowed", permission.Request{Action: permission.ActionExecute, Command: `echo "unclosed`}, false, false},
+		{"file write session only", permission.Request{Action: permission.ActionWrite, RelPath: "foo.go"}, true, false},
 	}
 
 	for _, tc := range cases {
