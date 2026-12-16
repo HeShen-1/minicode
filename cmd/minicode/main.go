@@ -84,6 +84,7 @@ func newRoot() *cobra.Command {
 	root.AddCommand(statsCmd)
 	addPrintFlags(root)
 	root.AddCommand(newInspectCommand())
+	root.AddCommand(newUIProtoCmd())
 	return root
 }
 
