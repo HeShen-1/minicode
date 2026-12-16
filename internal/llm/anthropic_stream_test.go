@@ -1,12 +1,14 @@
 package llm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"iter"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -229,5 +231,87 @@ func TestAnthropicStreamContextCancel(t *testing.T) {
 		[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("取消必须 errors.Is(err, context.Canceled), got %v", err)
+	}
+}
+
+// content_block_start 自带非空 thinking 文本时，必须立刻发射 EventThinkingDelta，
+// 且最终 EventThinking 不得重复拼接初始片段。
+func TestAnthropicStreamThinkingInContentBlockStart(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeSSE(w, []sseEvent{
+			{"message_start", `{"type":"message_start","message":{"id":"msg_s7","type":"message","role":"assistant","model":"glm-5.3-flash","content":[],"stop_reason":null,"usage":{"input_tokens":8,"output_tokens":1}}}`},
+			{"content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"起手推理"}}`},
+			{"content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"继续推导"}}`},
+			{"content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig-1"}}`},
+			{"content_block_stop", `{"type":"content_block_stop","index":0}`},
+			{"content_block_start", `{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}`},
+			{"content_block_delta", `{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"结论"}}`},
+			{"content_block_stop", `{"type":"content_block_stop","index":1}`},
+			{"message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"input_tokens":8,"output_tokens":20}}`},
+			{"message_stop", `{"type":"message_stop"}`},
+		})
+	}))
+	defer srv.Close()
+
+	m := NewAnthropicWithBaseURL("glm-5.3-flash", srv.URL)
+	seq, err := m.GenerateStream(context.Background(), "sys", nil,
+		[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}, map[string]any{"thinking": true})
+	if err != nil {
+		t.Fatalf("generate stream: %v", err)
+	}
+	got := collectStream(t, seq)
+	want := []StreamEvent{
+		{Kind: EventThinkingDelta, Text: "起手推理"},
+		{Kind: EventThinkingDelta, Text: "继续推导"},
+		{Kind: EventThinking, Thinking: ThinkingBlock{Text: "起手推理继续推导", Signature: "sig-1"}},
+		{Kind: EventTextDelta, Text: "结论"},
+		{Kind: EventUsage, Usage: Usage{InputKnown: true, OutputKnown: true, Input: 8, Output: 20}},
+		{Kind: EventDone, StopReason: "end_turn"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("事件序列不符:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+// 同时设置 ANTHROPIC_API_KEY 与 ANTHROPIC_AUTH_TOKEN 时，显式传入凭据不得触发 SDK
+// 默认 environmentCredential 的 log.Println 警告污染交互终端。
+func TestAnthropicDualEnvNoSDKLogPollution(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "sk-api-key")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "sk-auth-token")
+
+	var logBuf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(origOut) })
+
+	var gotAuthHeader string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuthHeader = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"id":"msg_ok","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","model":"m","usage":{"input_tokens":1,"output_tokens":1}}`))
+	}))
+	defer srv.Close()
+
+	m := NewAnthropicWithBaseURL("m", srv.URL)
+	if _, err := m.Generate(context.Background(), "sys", nil, []Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}, nil); err != nil {
+		t.Fatalf("generate with default dual env: %v", err)
+	}
+	if gotAuthHeader != "Bearer sk-api-key" {
+		t.Fatalf("expected Bearer from ANTHROPIC_API_KEY, got %q", gotAuthHeader)
+	}
+
+	gotAuthHeader = ""
+	p, err := NewProvider("anthropic", "m", srv.URL, "ANTHROPIC_AUTH_TOKEN", WithRetries(0))
+	if err != nil {
+		t.Fatalf("new provider: %v", err)
+	}
+	if _, err := p.Generate(context.Background(), "sys", nil, []Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}, nil); err != nil {
+		t.Fatalf("generate with explicit ANTHROPIC_AUTH_TOKEN: %v", err)
+	}
+	if gotAuthHeader != "Bearer sk-auth-token" {
+		t.Fatalf("expected Bearer auth header from ANTHROPIC_AUTH_TOKEN, got %q", gotAuthHeader)
+	}
+	if logBuf.Len() != 0 {
+		t.Fatalf("SDK polluted standard log output: %q", logBuf.String())
 	}
 }

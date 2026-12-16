@@ -37,10 +37,7 @@ func NewProvider(protocol, model, baseURL, apiKeyEnv string, opts ...ProviderOpt
 func newBareProvider(protocol, model, baseURL, apiKeyEnv string) (LanguageModel, error) {
 	switch protocol {
 	case "anthropic":
-		if baseURL == "" {
-			return NewAnthropic(model), nil
-		}
-		return NewAnthropicWithBaseURL(model, baseURL), nil
+		return newAnthropic(model, baseURL, apiKeyEnv), nil
 	case "openai-compat":
 		if baseURL == "" {
 			return nil, fmt.Errorf("openai-compat 必须配 base_url_env(端点只能来自配置,不硬编码任何端点)")

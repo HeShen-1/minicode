@@ -222,20 +222,6 @@ func runtimeModel(cfg config.RuntimeConfig) (llm.LanguageModel, error) {
 	if err := checkProviderAuth(sel); err != nil {
 		return nil, err
 	}
-	if sel.Protocol == "anthropic" && sel.APIKeyEnv != "" && sel.APIKeyEnv != "ANTHROPIC_API_KEY" {
-		// 旧 provider 工厂由 SDK 读取标准变量；只在独立 CLI 构造时临时映射。
-		old, existed := os.LookupEnv("ANTHROPIC_API_KEY")
-		if err := os.Setenv("ANTHROPIC_API_KEY", os.Getenv(sel.APIKeyEnv)); err != nil {
-			return nil, err
-		}
-		defer func() {
-			if existed {
-				_ = os.Setenv("ANTHROPIC_API_KEY", old)
-			} else {
-				_ = os.Unsetenv("ANTHROPIC_API_KEY")
-			}
-		}()
-	}
 	return llm.NewProvider(sel.Protocol, sel.Model, sel.BaseURL, sel.APIKeyEnv, llm.WithRetries(cfg.Agent.APIRetries))
 }
 

@@ -326,6 +326,9 @@ func (m *Model) pickerPageBudget(maxRows int) int {
 	if used < budget {
 		used++
 	}
+	if budget >= 6 && used < budget {
+		used++
+	}
 	return min(maxRows, max(0, budget-used))
 }
 

@@ -21,6 +21,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/runner"
 	"github.com/HeShen-1/minicode/internal/sessions"
 	"github.com/HeShen-1/minicode/internal/ui"
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 )
 
@@ -42,6 +43,11 @@ func runNewUI(cmd *cobra.Command) error {
 	}
 	defer engine.Close()
 	opts.Input, opts.Output = os.Stdin, os.Stdout
+	if w, h, err := term.GetSize(os.Stdout.Fd()); err == nil && w > 0 && h > 0 {
+		opts.InitialWidth, opts.InitialHeight = w, h
+	} else {
+		opts.InitialWidth, opts.InitialHeight = 80, 24
+	}
 	return printContextError(ctx, ui.Run(ctx, opts))
 }
 

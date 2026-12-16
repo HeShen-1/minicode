@@ -60,8 +60,8 @@ func TestCatalogCompletenessAndFallback(t *testing.T) {
 			t.Errorf("lang %q thinking formats must keep %%s placeholder: live=%q done=%q", lang, m.ThinkingLiveFmt, m.ThoughtDoneFmt)
 		}
 		lines := strings.Split(m.SlashHelp, "\n")
-		if len(lines) != 13 {
-			t.Fatalf("lang %q SlashHelp expected 13 lines (header + 12 commands), got %d:\n%s", lang, len(lines), m.SlashHelp)
+		if len(lines) != 14 {
+			t.Fatalf("lang %q SlashHelp expected 14 lines (header + 13 commands), got %d:\n%s", lang, len(lines), m.SlashHelp)
 		}
 		firstDescCol := strings.Index(lines[1], m.SlashDescHelp)
 		if firstDescCol <= len("  /help")+3 {
@@ -69,7 +69,7 @@ func TestCatalogCompletenessAndFallback(t *testing.T) {
 		}
 		descs := []string{
 			m.SlashDescHelp, m.SlashDescNew, m.SlashDescResume, m.SlashDescModel, m.SlashDescCompact,
-			m.SlashDescMode, m.SlashDescMCP, m.SlashDescLang, m.SlashDescInspect,
+			m.SlashDescMode, m.SlashDescMCP, m.SlashDescLang, m.SlashDescThinking, m.SlashDescInspect,
 			m.SlashDescAttach, m.SlashDescPaste, m.SlashDescExit,
 		}
 		for i, desc := range descs {

@@ -51,7 +51,7 @@ func (m *Model) canSubmitWhileBusy(trimmed string) bool {
 		return false
 	}
 	switch strings.ToLower(fields[0]) {
-	case "/help", "/lang", "/language", "/exit", "/quit":
+	case "/help", "/lang", "/language", "/thinking", "/exit", "/quit":
 		return true
 	default:
 		return false
@@ -99,6 +99,7 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 		m.queuedPrompt = ""
 		m.retainedDraft = ""
 		m.queueOverflowWarn = false
+		m.clearRetainedThinking()
 		m.attach.clear()
 		m.atPicker.invalidateFiles()
 		if m.cfg.OnResetSession != nil {
@@ -171,6 +172,9 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 			out, err := fn(ctx)
 			return hookResultMsg{cmd: cmd, out: out, fallback: fb, err: err}
 		})
+
+	case "/thinking":
+		return m.handleThinkingSlash(arg)
 
 	case "/inspect":
 		if m.cfg.Hooks.OnInspect == nil {
@@ -249,6 +253,7 @@ func (m *Model) handleHookResult(msg hookResultMsg) tea.Cmd {
 		m.queuedPrompt = ""
 		m.retainedDraft = ""
 		m.queueOverflowWarn = false
+		m.clearRetainedThinking()
 		m.attach.clear()
 	}
 	if msg.invalidateFiles {

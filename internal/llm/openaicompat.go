@@ -428,8 +428,10 @@ type chatStreamChunk struct {
 	Choices []struct {
 		Index int `json:"index"`
 		Delta struct {
-			Content   json.RawMessage      `json:"content"`
-			ToolCalls []chatStreamToolCall `json:"tool_calls"`
+			Content          json.RawMessage      `json:"content"`
+			ReasoningContent string               `json:"reasoning_content"`
+			Reasoning        string               `json:"reasoning"`
+			ToolCalls        []chatStreamToolCall `json:"tool_calls"`
 		} `json:"delta"`
 		FinishReason any `json:"finish_reason"` // null 或 string
 	} `json:"choices"`
@@ -477,6 +479,12 @@ func (a *chatStreamAcc) consume(c chatStreamChunk) []StreamEvent {
 	}
 	if len(c.Choices) > 0 {
 		ch := c.Choices[0]
+		// DeepSeek / GLM 等 OpenAI 兼容推理端点通过 reasoning_content 或 reasoning 流式返回思考增量。
+		if reasoning := ch.Delta.ReasoningContent; reasoning != "" {
+			out = append(out, StreamEvent{Kind: EventThinkingDelta, Text: reasoning})
+		} else if ch.Delta.Reasoning != "" {
+			out = append(out, StreamEvent{Kind: EventThinkingDelta, Text: ch.Delta.Reasoning})
+		}
 		if txt := extractChatText(ch.Delta.Content); txt != "" {
 			out = append(out, StreamEvent{Kind: EventTextDelta, Text: txt})
 		}

@@ -263,10 +263,10 @@ func formatThinkingDuration(d time.Duration) string {
 	return fmt.Sprintf("%dm%02ds", mins, secs)
 }
 
-// RenderThinkingCommit 渲染思考完成后的单行静默留证，避免向 scrollback 倾泻原始推理文本。
+// RenderThinkingCommit 渲染思考完成后的单行静默留证，并附带 Ctrl+O 展开提示。
 func RenderThinkingCommit(durationMS int64, width int, pal Palette, msg i18n.Messages) string {
 	dur := time.Duration(max(0, durationMS)) * time.Millisecond
-	line := "▸ " + fmt.Sprintf(msg.ThoughtDoneFmt, formatThinkingDuration(dur))
+	line := "▸ " + fmt.Sprintf(msg.ThoughtDoneFmt, formatThinkingDuration(dur)) + " · " + msg.ThoughtExpandHint
 	return pal.Muted.Render(FitWidth(line, width))
 }
 

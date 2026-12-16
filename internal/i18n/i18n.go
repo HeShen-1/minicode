@@ -39,6 +39,7 @@ type Messages struct {
 
 	StatusReady       string
 	StatusThinking    string
+	StatusStreaming   string
 	StatusRunning     string
 	StatusWaitingPerm string
 	StatusCompacting  string
@@ -68,8 +69,10 @@ type Messages struct {
 	DiffModified   string
 	MoreRunningFmt string
 
-	ThinkingLiveFmt string
-	ThoughtDoneFmt  string
+	ThinkingLiveFmt    string
+	ThoughtDoneFmt     string
+	ThoughtExpandHint  string
+	ThoughtExpandEmpty string
 
 	SlashCommandsHeader     string
 	SlashDescHelp           string
@@ -80,6 +83,7 @@ type Messages struct {
 	SlashDescMode           string
 	SlashDescMCP            string
 	SlashDescLang           string
+	SlashDescThinking       string
 	SlashDescInspect        string
 	SlashDescAttach         string
 	SlashDescPaste          string
@@ -87,6 +91,9 @@ type Messages struct {
 	SlashHelp               string
 	SlashLangChanged        string
 	SlashLangUsage          string
+	SlashThinkingUsage      string
+	SlashThinkingOn         string
+	SlashThinkingOff        string
 	SlashCleared            string
 	SlashClearedWithGrants  string
 	SlashResumed            string
@@ -148,6 +155,7 @@ var enMessages = Messages{
 
 	StatusReady:       "ready",
 	StatusThinking:    "thinking",
+	StatusStreaming:   "streaming",
 	StatusRunning:     "running",
 	StatusWaitingPerm: "awaiting approval",
 	StatusCompacting:  "compacting",
@@ -177,8 +185,10 @@ var enMessages = Messages{
 	DiffModified:   "modified",
 	MoreRunningFmt: "+%d more running",
 
-	ThinkingLiveFmt: "Thinking… (%s)",
-	ThoughtDoneFmt:  "thought %s",
+	ThinkingLiveFmt:    "Thinking… (%s)",
+	ThoughtDoneFmt:     "thought %s",
+	ThoughtExpandHint:  "Ctrl+O expand",
+	ThoughtExpandEmpty: "No thinking content to expand yet.",
 
 	SlashCommandsHeader:     "Commands:",
 	SlashDescHelp:           "Show available commands",
@@ -189,12 +199,16 @@ var enMessages = Messages{
 	SlashDescMode:           "Show or switch mode (default|work|plan|yolo)",
 	SlashDescMCP:            "Show MCP server status",
 	SlashDescLang:           "Show or switch UI language",
+	SlashDescThinking:       "Expand last thinking or toggle auto-expand (on|off)",
 	SlashDescInspect:        "Inspect recorded requests and usage",
 	SlashDescAttach:         "Attach, list, or clear staged images",
 	SlashDescPaste:          "Paste an image from the clipboard",
 	SlashDescExit:           "Exit minicode",
 	SlashLangChanged:        "UI language switched to English (en).",
 	SlashLangUsage:          "Usage: /lang [en|zh]",
+	SlashThinkingUsage:      "Usage: /thinking [on|off]",
+	SlashThinkingOn:         "Auto-expand thinking enabled.",
+	SlashThinkingOff:        "Auto-expand thinking disabled (press Ctrl+O to expand).",
 	SlashCleared:            "Conversation cleared.",
 	SlashClearedWithGrants:  "Conversation cleared; session grants reset.",
 	SlashResumed:            "Session resumed.",
@@ -248,6 +262,7 @@ var zhMessages = Messages{
 
 	StatusReady:       "就绪",
 	StatusThinking:    "思考中",
+	StatusStreaming:   "输出中",
 	StatusRunning:     "执行中",
 	StatusWaitingPerm: "等待审批",
 	StatusCompacting:  "压缩上下文",
@@ -277,8 +292,10 @@ var zhMessages = Messages{
 	DiffModified:   "已修改",
 	MoreRunningFmt: "另有 %d 个工具运行中",
 
-	ThinkingLiveFmt: "思考中… (%s)",
-	ThoughtDoneFmt:  "思考 %s",
+	ThinkingLiveFmt:    "思考中… (%s)",
+	ThoughtDoneFmt:     "思考 %s",
+	ThoughtExpandHint:  "Ctrl+O 展开",
+	ThoughtExpandEmpty: "暂无可展开的思考内容。",
 
 	SlashCommandsHeader:     "可用命令：",
 	SlashDescHelp:           "查看命令列表",
@@ -289,12 +306,16 @@ var zhMessages = Messages{
 	SlashDescMode:           "查看或切换模式（default|work|plan|yolo）",
 	SlashDescMCP:            "查看 MCP 服务状态",
 	SlashDescLang:           "查看或切换界面语言",
+	SlashDescThinking:       "展开上次思考或开关自动展开（on|off）",
 	SlashDescInspect:        "核查请求与用量记录",
 	SlashDescAttach:         "附加、查看或清除待发送图片",
 	SlashDescPaste:          "从剪贴板粘贴图片",
 	SlashDescExit:           "退出 minicode",
 	SlashLangChanged:        "界面语言已切换为中文（zh）。",
 	SlashLangUsage:          "用法：/lang [en|zh]",
+	SlashThinkingUsage:      "用法：/thinking [on|off]",
+	SlashThinkingOn:         "已开启思考自动展开。",
+	SlashThinkingOff:        "已关闭思考自动展开（按 Ctrl+O 可手动展开）。",
 	SlashCleared:            "已开启新对话。",
 	SlashClearedWithGrants:  "已开启新对话，本会话临时授权已清除。",
 	SlashResumed:            "已恢复会话。",
@@ -356,6 +377,7 @@ func buildSlashHelp(m Messages) string {
 		{"/mode", m.SlashDescMode},
 		{"/mcp", m.SlashDescMCP},
 		{"/lang", m.SlashDescLang},
+		{"/thinking", m.SlashDescThinking},
 		{"/inspect", m.SlashDescInspect},
 		{"/attach", m.SlashDescAttach},
 		{"/paste", m.SlashDescPaste},

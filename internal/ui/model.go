@@ -27,6 +27,7 @@ type commitKind int
 const (
 	commitNone commitKind = iota
 	commitPrompt
+	commitThinking
 	commitProse
 	commitTool
 	commitOther
@@ -64,24 +65,28 @@ type Model struct {
 	queueOverflowWarn bool
 	lastCommitted     commitKind
 
-	running           bool
-	turnID            int64
-	turnEnded         bool
-	turnCanceled      bool
-	turnCancel        context.CancelFunc
-	turnCh            <-chan streamItem
-	pendingTurnResult *runner.TurnResult
-	hookBusy          bool
-	hookCanceled      bool
-	hookID            int64
-	hookCancel        context.CancelFunc
-	statusKey         string
-	turnUsage         llm.Usage
-	streamBlocks      map[string]*strings.Builder
-	streamOrder       []string
-	thinking          thinkingState
-	activeTools       map[string]*activeTool
-	activeToolOrder   []string
+	running              bool
+	turnID               int64
+	turnEnded            bool
+	turnCanceled         bool
+	turnCancel           context.CancelFunc
+	turnCh               <-chan streamItem
+	pendingTurnResult    *runner.TurnResult
+	hookBusy             bool
+	hookCanceled         bool
+	hookID               int64
+	hookCancel           context.CancelFunc
+	statusKey            string
+	turnUsage            llm.Usage
+	streamBlocks         map[string]*streamBlock
+	streamOrder          []string
+	thinking             thinkingState
+	lastThinkingText     string
+	lastThinkingDurMS    int64
+	lastThinkingExpanded bool
+	expandThinking       bool
+	activeTools          map[string]*activeTool
+	activeToolOrder      []string
 
 	now            func() time.Time
 	approval       *approvalState
@@ -133,7 +138,7 @@ func NewModel(cfg Config, progDone <-chan struct{}) *Model {
 		input:        ta,
 		spinner:      sp,
 		focus:        focusInput,
-		streamBlocks: make(map[string]*strings.Builder),
+		streamBlocks: make(map[string]*streamBlock),
 		activeTools:  make(map[string]*activeTool),
 	}
 }
@@ -141,7 +146,8 @@ func NewModel(cfg Config, progDone <-chan struct{}) *Model {
 // Init 一次性打印极简单行启动头并启动转轮；如配置了初始提示词则紧随其后启动首轮。
 func (m *Model) Init() tea.Cmd {
 	header := RenderHeader(m.cfg.ModelName, string(m.currentMode()), m.cfg.WorkDir, m.width, m.pal)
-	seq := []tea.Cmd{tea.Println(header)}
+	// 启动头后附加 1 行呼吸空行，避免底部输入分隔线直接紧贴启动头。
+	seq := []tea.Cmd{tea.Println(header + "\n")}
 	if m.cfg.InitialPrompt != "" {
 		prompt := m.cfg.InitialPrompt
 		seq = append(seq, func() tea.Msg { return initialPromptMsg{prompt: prompt} })
@@ -175,6 +181,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case streamItem:
 		return m, m.handleStreamItem(msg)
+
+	case streamBatchMsg:
+		return m, m.handleStreamBatch(msg)
 
 	case streamClosedMsg:
 		if msg.turnID == m.turnID && m.running {
@@ -259,6 +268,10 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 
 	if m.focus == focusApproval && m.approval != nil {
 		return m.handleApprovalKey(k)
+	}
+
+	if isCtrlO(k) {
+		return m.expandLastThinking()
 	}
 
 	loadCmd := m.syncAtPickerIfNeeded()

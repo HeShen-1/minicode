@@ -13,6 +13,26 @@ import (
 
 const defaultBlockID = "_default"
 
+type streamBlock struct {
+	raw          strings.Builder
+	committedLen int
+	emitted      bool
+}
+
+func (b *streamBlock) uncommitted() string {
+	if b == nil {
+		return ""
+	}
+	s := b.raw.String()
+	if b.committedLen >= len(s) {
+		return ""
+	}
+	return s[b.committedLen:]
+}
+
+func (b *streamBlock) String() string { return b.uncommitted() }
+func (b *streamBlock) Len() int       { return len(b.uncommitted()) }
+
 type thinkingState struct {
 	active    bool
 	blockID   string
@@ -82,58 +102,95 @@ func (m *Model) startTurnWithAttachments(prompt string, attachments []llm.ImageD
 }
 
 func (m *Model) handleStreamItem(item streamItem) tea.Cmd {
-	if item.turnID != m.turnID || !m.running {
+	return m.handleStreamBatch([]streamItem{item})
+}
+
+func (m *Model) handleStreamBatch(items []streamItem) tea.Cmd {
+	if len(items) == 0 || !m.running {
 		return nil
 	}
-
-	if item.prompt != nil {
-		// 取消后的同回合缓冲问询立即拒绝，绝不重新弹出审批条。
-		if m.turnCanceled {
-			if item.prompt.reply != nil {
-				select {
-				case item.prompt.reply <- permission.AskResponse{Decision: permission.OutcomeDeny}:
-				default:
-				}
-			}
-			return waitStreamCmd(m.turnID, m.turnCh, m.progDone)
-		}
-		target := ApprovalTarget{
-			TurnID:    m.turnID,
-			SessionID: item.prompt.req.SessionID,
-			CallID:    item.prompt.req.CallID,
-			GateID:    gateIdentity(m.cfg.GateID, m.cfg.Gate),
-		}
-		if m.approval == nil {
-			draft := m.input.Value()
-			m.input.Blur()
-			m.atPicker.cancelLoad()
-			m.atPicker.close()
-			m.slashPicker.dismiss()
-			m.approval = newApprovalState(target, item.prompt.req, draft, item.prompt.reply, m.msg)
-			m.approvalGuard.markShown(m.nowTime())
-			m.focus = focusApproval
-		} else {
-			// 已有活跃审批时入队串行处理，绝不覆盖前一条问询或造成交叉误批。
-			queued := newApprovalState(target, item.prompt.req, "", item.prompt.reply, m.msg)
-			m.pendingPrompts = append(m.pendingPrompts, queued)
-		}
-		return waitStreamCmd(m.turnID, m.turnCh, m.progDone)
-	}
-
-	if item.done != nil {
-		res := item.done
-		if res.Outcome == "" && m.pendingTurnResult != nil {
-			res = m.pendingTurnResult
-		}
-		return m.finishTurn(res)
-	}
-
-	if item.event == nil {
-		return waitStreamCmd(m.turnID, m.turnCh, m.progDone)
-	}
-
-	ev := *item.event
 	var printBlocks []string
+	var finishCmd tea.Cmd
+	stopped := false
+	matched := false
+
+	for _, item := range items {
+		if item.turnID != m.turnID || !m.running {
+			continue
+		}
+		matched = true
+		if item.prompt != nil {
+			m.handleStreamPrompt(item.prompt)
+			continue
+		}
+		if item.done != nil {
+			res := item.done
+			if res.Outcome == "" && m.pendingTurnResult != nil {
+				res = m.pendingTurnResult
+			}
+			finishCmd = m.finishTurn(res)
+			stopped = true
+			break
+		}
+		if item.event != nil {
+			m.applyStreamEvent(*item.event, &printBlocks)
+		}
+	}
+	if !matched {
+		return nil
+	}
+	if stopped {
+		if len(printBlocks) == 0 {
+			return finishCmd
+		}
+		printCmd := tea.Println(strings.Join(printBlocks, "\n"))
+		if finishCmd != nil {
+			return tea.Sequence(printCmd, finishCmd)
+		}
+		return printCmd
+	}
+	next := waitStreamCmd(m.turnID, m.turnCh, m.progDone)
+	if len(printBlocks) > 0 {
+		// 单次有序提交，再继续监听下一批事件，彻底杜绝并发 Println 乱序。
+		return tea.Sequence(tea.Println(strings.Join(printBlocks, "\n")), next)
+	}
+	return next
+}
+
+func (m *Model) handleStreamPrompt(p *promptEnvelope) {
+	// 取消后的同回合缓冲问询立即拒绝，绝不重新弹出审批条。
+	if m.turnCanceled {
+		if p.reply != nil {
+			select {
+			case p.reply <- permission.AskResponse{Decision: permission.OutcomeDeny}:
+			default:
+			}
+		}
+		return
+	}
+	target := ApprovalTarget{
+		TurnID:    m.turnID,
+		SessionID: p.req.SessionID,
+		CallID:    p.req.CallID,
+		GateID:    gateIdentity(m.cfg.GateID, m.cfg.Gate),
+	}
+	if m.approval == nil {
+		draft := m.input.Value()
+		m.input.Blur()
+		m.atPicker.cancelLoad()
+		m.atPicker.close()
+		m.slashPicker.dismiss()
+		m.approval = newApprovalState(target, p.req, draft, p.reply, m.msg)
+		m.approvalGuard.markShown(m.nowTime())
+		m.focus = focusApproval
+		return
+	}
+	// 已有活跃审批时入队串行处理，绝不覆盖前一条问询或造成交叉误批。
+	queued := newApprovalState(target, p.req, "", p.reply, m.msg)
+	m.pendingPrompts = append(m.pendingPrompts, queued)
+}
+
+func (m *Model) applyStreamEvent(ev runner.Event, printBlocks *[]string) {
 	switch ev.Kind {
 	case runner.EventThinkingDelta:
 		if !m.turnCanceled {
@@ -141,29 +198,52 @@ func (m *Model) handleStreamItem(item streamItem) tea.Cmd {
 		}
 
 	case runner.EventThinkingFinalized:
+		text := ev.Text
+		if strings.TrimSpace(text) == "" && m.thinking.active {
+			text = m.thinking.buf.String()
+		}
 		m.finalizeThinking(ev.BlockID)
 		if !m.turnCanceled {
-			if rendered := RenderThinkingCommit(ev.DurationMS, m.width, m.pal, m.msg); rendered != "" {
-				if m.lastCommitted == commitTool {
+			hasText := strings.TrimSpace(text) != ""
+			if hasText {
+				m.lastThinkingText = text
+				m.lastThinkingDurMS = ev.DurationMS
+				m.lastThinkingExpanded = m.expandThinking
+			}
+			var rendered string
+			if m.expandThinking && hasText {
+				rendered = RenderThinkingExpanded(text, ev.DurationMS, m.width, m.pal, m.msg)
+			} else {
+				rendered = RenderThinkingCommit(ev.DurationMS, m.width, m.pal, m.msg)
+			}
+			if rendered != "" {
+				if m.lastCommitted == commitTool || m.lastCommitted == commitProse {
 					rendered = "\n" + rendered
 				}
-				m.lastCommitted = commitOther
-				printBlocks = append(printBlocks, rendered)
+				m.lastCommitted = commitThinking
+				*printBlocks = append(*printBlocks, rendered)
 			}
 		}
 
 	case runner.EventTextDelta:
-		m.appendStreamDelta(ev.BlockID, ev.Text)
+		if !m.turnCanceled {
+			m.statusKey = "streaming"
+			if rendered := m.appendAndCommitStreamDelta(ev.BlockID, ev.Text); rendered != "" {
+				*printBlocks = append(*printBlocks, rendered)
+			}
+		}
 
 	case runner.EventTextFinalized:
-		// 仅移除并提交对应 BlockID，绝不抹掉交错进行中的其他流式块。
-		m.deleteStreamBlock(ev.BlockID)
-		if rendered := RenderMarkdown(ev.Text, m.width, m.pal); rendered != "" {
-			if m.lastCommitted == commitTool {
-				rendered = "\n" + rendered
+		// 仅移除并提交对应 BlockID 尚未增量落盘的剩余尾部，绝不重复提交已落盘段落，也绝不抹掉交错块。
+		remaining, emitted := m.finalizeStreamBlock(ev.BlockID, ev.Text)
+		if !m.turnCanceled {
+			if rendered := RenderMarkdown(remaining, m.width, m.pal); rendered != "" {
+				if emitted || m.lastCommitted == commitTool || m.lastCommitted == commitThinking {
+					rendered = "\n" + rendered
+				}
+				m.lastCommitted = commitProse
+				*printBlocks = append(*printBlocks, rendered)
 			}
-			m.lastCommitted = commitProse
-			printBlocks = append(printBlocks, rendered)
 		}
 
 	case runner.EventToolStart:
@@ -181,17 +261,17 @@ func (m *Model) handleStreamItem(item streamItem) tea.Cmd {
 		if ev.Tool != nil {
 			m.removeActiveTool(ev.Tool.CallID)
 			if rendered := RenderToolCommit(*ev.Tool, m.width, m.pal, m.msg); rendered != "" {
-				if m.lastCommitted == commitProse {
+				if m.lastCommitted == commitProse || m.lastCommitted == commitThinking {
 					rendered = "\n" + rendered
 				}
 				m.lastCommitted = commitTool
-				printBlocks = append(printBlocks, rendered)
+				*printBlocks = append(*printBlocks, rendered)
 			}
 		}
 
 	case runner.EventCompaction:
 		if rendered := RenderCompaction(ev.Compaction, m.width, m.pal, m.msg); rendered != "" {
-			printBlocks = append(printBlocks, rendered)
+			*printBlocks = append(*printBlocks, rendered)
 		}
 
 	case runner.EventUsage:
@@ -207,26 +287,57 @@ func (m *Model) handleStreamItem(item streamItem) tea.Cmd {
 			m.pendingTurnResult = &resCopy
 		}
 	}
-
-	next := waitStreamCmd(m.turnID, m.turnCh, m.progDone)
-	if len(printBlocks) > 0 {
-		// 单次有序提交，再继续监听下一条事件，彻底杜绝并发 Println 乱序。
-		return tea.Sequence(tea.Println(strings.Join(printBlocks, "\n")), next)
-	}
-	return next
 }
 
-func (m *Model) appendStreamDelta(blockID, delta string) {
+func (m *Model) appendStreamDelta(blockID, delta string) *streamBlock {
 	if blockID == "" {
 		blockID = defaultBlockID
 	}
-	sb, exists := m.streamBlocks[blockID]
+	blk, exists := m.streamBlocks[blockID]
 	if !exists {
-		sb = &strings.Builder{}
-		m.streamBlocks[blockID] = sb
+		blk = &streamBlock{}
+		m.streamBlocks[blockID] = blk
 		m.streamOrder = append(m.streamOrder, blockID)
 	}
-	sb.WriteString(delta)
+	blk.raw.WriteString(delta)
+	return blk
+}
+
+func (m *Model) appendAndCommitStreamDelta(blockID, delta string) string {
+	blk := m.appendStreamDelta(blockID, delta)
+	uncommitted := blk.uncommitted()
+	n := splitMarkdownCommitIndex(uncommitted)
+	if n <= 0 {
+		return ""
+	}
+	prefix := uncommitted[:n]
+	blk.committedLen += n
+	rendered := RenderMarkdown(prefix, m.width, m.pal)
+	if rendered == "" {
+		return ""
+	}
+	if blk.emitted || m.lastCommitted == commitTool || m.lastCommitted == commitThinking {
+		rendered = "\n" + rendered
+	}
+	blk.emitted = true
+	m.lastCommitted = commitProse
+	return rendered
+}
+
+func (m *Model) finalizeStreamBlock(blockID, finalText string) (remaining string, emitted bool) {
+	if blockID == "" {
+		blockID = defaultBlockID
+	}
+	blk := m.streamBlocks[blockID]
+	m.deleteStreamBlock(blockID)
+	if blk == nil || blk.committedLen == 0 {
+		return finalText, false
+	}
+	committedPrefix := blk.raw.String()[:blk.committedLen]
+	if strings.HasPrefix(finalText, committedPrefix) {
+		return finalText[len(committedPrefix):], blk.emitted
+	}
+	return finalText, blk.emitted
 }
 
 func (m *Model) deleteStreamBlock(blockID string) {
@@ -263,7 +374,7 @@ func (m *Model) finishTurn(res *runner.TurnResult) tea.Cmd {
 		for _, id := range m.streamOrder {
 			if sb := m.streamBlocks[id]; sb != nil && sb.Len() > 0 {
 				if rendered := RenderMarkdown(sb.String(), m.width, m.pal); rendered != "" {
-					if m.lastCommitted == commitTool {
+					if sb.emitted || m.lastCommitted == commitTool || m.lastCommitted == commitThinking {
 						rendered = "\n" + rendered
 					}
 					m.lastCommitted = commitProse

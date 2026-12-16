@@ -408,3 +408,73 @@ func renderInlineStyled(s string, pal Palette, base anyStyle) string {
 	writePlain(s[plainStart:])
 	return b.String()
 }
+
+// splitMarkdownCommitIndex 返回流式未提交缓冲中可安全增量提交进 scrollback 的字节前缀长度。
+// 仅在顶层空行边界（处于围栏代码块 ``` / ~~~ 之外且已有非空内容）处切分，避免截断未闭合代码块或未完成表格。
+func splitMarkdownCommitIndex(s string) int {
+	inFence := false
+	var fenceChar byte
+	fenceLen := 0
+	hasContent := false
+	commitIdx := 0
+
+	for i := 0; i < len(s); {
+		nl := strings.IndexByte(s[i:], '\n')
+		if nl < 0 {
+			break
+		}
+		lineEnd := i + nl
+		line := strings.TrimSuffix(s[i:lineEnd], "\r")
+		trimmed := strings.TrimSpace(line)
+
+		if !inFence {
+			if ch, n, ok := parseFenceOpen(trimmed); ok {
+				inFence, fenceChar, fenceLen = true, ch, n
+				hasContent = true
+			} else if trimmed == "" {
+				if hasContent {
+					commitIdx = lineEnd + 1
+				}
+			} else {
+				hasContent = true
+			}
+		} else if isFenceClose(trimmed, fenceChar, fenceLen) {
+			inFence = false
+		}
+		i = lineEnd + 1
+	}
+	return commitIdx
+}
+
+func parseFenceOpen(trimmed string) (byte, int, bool) {
+	if len(trimmed) < 3 {
+		return 0, 0, false
+	}
+	ch := trimmed[0]
+	if ch != '`' && ch != '~' {
+		return 0, 0, false
+	}
+	n := 0
+	for n < len(trimmed) && trimmed[n] == ch {
+		n++
+	}
+	if n < 3 {
+		return 0, 0, false
+	}
+	if ch == '`' && strings.ContainsRune(trimmed[n:], '`') {
+		return 0, 0, false
+	}
+	return ch, n, true
+}
+
+func isFenceClose(trimmed string, ch byte, minLen int) bool {
+	if len(trimmed) < minLen {
+		return false
+	}
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] != ch {
+			return false
+		}
+	}
+	return true
+}

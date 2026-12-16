@@ -180,3 +180,35 @@ func TestOpenAIStreamBadToolArguments(t *testing.T) {
 		t.Fatalf("错误要带 tool_call id 以便定位, got %v", got[0].Err)
 	}
 }
+
+// OpenAI 兼容推理端点（DeepSeek / GLM 等）流式思考字段：优先读 reasoning_content，
+// 缺省回落 reasoning，且二者同 chunk 同时出现时不重复发射。
+func TestOpenAIStreamReasoningContentAndFallback(t *testing.T) {
+	srv, _ := newFakeOpenAIStream(t, []string{
+		`data: {"choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"先分析问题"}}],"finish_reason":null}`,
+		`data: {"choices":[{"index":0,"delta":{"reasoning":"再检查边界"}}],"finish_reason":null}`,
+		`data: {"choices":[{"index":0,"delta":{"reasoning_content":"优先字段","reasoning":"重复副本"}}],"finish_reason":null}`,
+		`data: {"choices":[{"index":0,"delta":{"content":"最终回答"}}],"finish_reason":null}`,
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":9}}`,
+		`data: [DONE]`,
+	})
+	m := NewOpenAICompat("deepseek-reasoner", srv.URL, "")
+	msgs := []Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}
+	seq, err := m.GenerateStream(context.Background(), "sys", nil, msgs, nil)
+	if err != nil {
+		t.Fatalf("generate stream: %v", err)
+	}
+	got := collectStream(t, seq)
+
+	want := []StreamEvent{
+		{Kind: EventThinkingDelta, Text: "先分析问题"},
+		{Kind: EventThinkingDelta, Text: "再检查边界"},
+		{Kind: EventThinkingDelta, Text: "优先字段"},
+		{Kind: EventTextDelta, Text: "最终回答"},
+		{Kind: EventUsage, Usage: Usage{InputKnown: true, OutputKnown: true, Input: 12, Output: 9}},
+		{Kind: EventDone, StopReason: "stop"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("推理事件序列不符:\n got %+v\nwant %+v", got, want)
+	}
+}

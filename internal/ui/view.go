@@ -24,17 +24,19 @@ func (m *Model) View() tea.View {
 	used := 0
 
 	var (
-		focusBlock   string
-		dividerLine  string
-		attachLine   string
-		queuedLine   string
-		pickerBlock  string
-		bottomBar    string
-		toolBlock    string
-		thinkBlock   string
-		streamBlock  string
-		cursorOffset int
-		hasInput     bool
+		focusBlock        string
+		dividerLine       string
+		bottomDividerLine string
+		attachLine        string
+		queuedLine        string
+		pickerBlock       string
+		bottomBar         string
+		toolBlock         string
+		thinkBlock        string
+		streamBlock       string
+		aboveGap          bool
+		cursorOffset      int
+		hasInput          bool
 	)
 
 	// 1) 最高优先级：单焦点交互区（审批条或输入框）
@@ -81,9 +83,14 @@ func (m *Model) View() tea.View {
 		}
 	}
 
-	// 4) 细水平分隔线：将原生 scrollback 对话流与底部受控交互区清晰隔开
+	// 4) 上下细水平分隔线：将原生 scrollback 对话流、输入框与底部状态栏清晰隔开；
+	// 高度不足（<6 行）时优先省去底部细线，确保 View() 严守 m.height 硬预算。
 	if used < budget {
 		dividerLine = m.pal.Gutter.Render(strings.Repeat("─", max(1, m.width)))
+		used++
+	}
+	if hasInput && budget >= 6 && used < budget {
+		bottomDividerLine = m.pal.Gutter.Render(strings.Repeat("─", max(1, m.width)))
 		used++
 	}
 
@@ -102,7 +109,14 @@ func (m *Model) View() tea.View {
 		}
 	}
 
-	// 6) 运行中工具行（受剩余垂直预算硬截断）
+	// 6) 若存在活跃思考/流式正文/工具输出且剩余垂直空间充裕，在顶部分隔线上方留 1 行呼吸空行。
+	hasAbove := len(m.activeToolOrder) > 0 || (m.running && (m.thinking.active || len(m.streamOrder) > 0))
+	if hasAbove && dividerLine != "" && budget-used >= 3 {
+		aboveGap = true
+		used++
+	}
+
+	// 7) 运行中工具行（受剩余垂直预算硬截断）
 	if len(m.activeToolOrder) > 0 && used < budget {
 		toolBudget := min(budget-used, maxActiveToolsVisible+1)
 		toolBlock = m.renderActiveTools(toolBudget)
@@ -111,7 +125,7 @@ func (m *Model) View() tea.View {
 		}
 	}
 
-	// 7) 最低优先级：活跃思考预览（<= 4 行）与流式正文尾部（严格受 budget-used 限制）
+	// 8) 最低优先级：活跃思考预览（<= 4 行）与流式正文尾部（严格受 budget-used 限制）
 	if m.running && m.thinking.active && used < budget {
 		thinkLimit := min(maxThinkingPreviewLines, budget-used)
 		thinkBlock = m.renderThinkingPreview(thinkLimit)
@@ -134,6 +148,9 @@ func (m *Model) View() tea.View {
 	if toolBlock != "" {
 		sections = append(sections, toolBlock)
 	}
+	if aboveGap && (thinkBlock != "" || streamBlock != "" || toolBlock != "") {
+		sections = append(sections, "")
+	}
 	if dividerLine != "" {
 		sections = append(sections, dividerLine)
 	}
@@ -146,6 +163,9 @@ func (m *Model) View() tea.View {
 	}
 	if queuedLine != "" {
 		sections = append(sections, queuedLine)
+	}
+	if bottomDividerLine != "" {
+		sections = append(sections, bottomDividerLine)
 	}
 	if pickerBlock != "" {
 		sections = append(sections, pickerBlock)
@@ -234,8 +254,10 @@ func (m *Model) renderStreamTail(maxLines int) string {
 	}
 	var parts []string
 	for _, id := range m.streamOrder {
-		if sb := m.streamBlocks[id]; sb != nil && sb.Len() > 0 {
-			parts = append(parts, sb.String())
+		if sb := m.streamBlocks[id]; sb != nil {
+			if tail := sb.String(); tail != "" {
+				parts = append(parts, tail)
+			}
 		}
 	}
 	if len(parts) == 0 {
@@ -305,6 +327,8 @@ func (m *Model) statusText() string {
 	switch m.statusKey {
 	case "compacting":
 		return m.msg.StatusCompacting
+	case "streaming":
+		return m.msg.StatusStreaming
 	case "running":
 		return m.msg.StatusRunning
 	case "interrupted":

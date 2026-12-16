@@ -112,6 +112,8 @@ type promptEnvelope struct {
 	reply chan permission.AskResponse
 }
 
+type streamBatchMsg []streamItem
+
 type streamClosedMsg struct {
 	turnID int64
 }
@@ -194,16 +196,68 @@ func waitStreamCmd(turnID int64, ch <-chan streamItem, progDone <-chan struct{})
 		return nil
 	}
 	return func() tea.Msg {
+		var first streamItem
 		select {
 		case item, ok := <-ch:
 			if !ok {
 				return streamClosedMsg{turnID: turnID}
 			}
-			return item
+			first = item
 		case <-progDone:
 			return streamClosedMsg{turnID: turnID}
 		}
+
+		// 若首条为文本或思考增量，非阻塞合并通道内紧随的同类型同 BlockID 增量，
+		// 遇到任意边界事件（不同 BlockID/非增量/审批/终态）立即停止并附于批次尾部，零丢包、零乱序。
+		if !isCoalescableDelta(first) {
+			return first
+		}
+		batch := []streamItem{first}
+		const maxDrain = 64
+		for drained := 0; drained < maxDrain; drained++ {
+			select {
+			case next, ok := <-ch:
+				if !ok {
+					if len(batch) == 1 {
+						return batch[0]
+					}
+					return streamBatchMsg(batch)
+				}
+				last := &batch[len(batch)-1]
+				if canCoalesceDelta(*last, next) {
+					merged := *last.event
+					merged.Text += next.event.Text
+					last.event = &merged
+					continue
+				}
+				batch = append(batch, next)
+				return streamBatchMsg(batch)
+			default:
+				if len(batch) == 1 {
+					return batch[0]
+				}
+				return streamBatchMsg(batch)
+			}
+		}
+		if len(batch) == 1 {
+			return batch[0]
+		}
+		return streamBatchMsg(batch)
 	}
+}
+
+func isCoalescableDelta(it streamItem) bool {
+	if it.event == nil || it.prompt != nil || it.done != nil {
+		return false
+	}
+	return it.event.Kind == runner.EventTextDelta || it.event.Kind == runner.EventThinkingDelta
+}
+
+func canCoalesceDelta(a, b streamItem) bool {
+	if a.turnID != b.turnID || !isCoalescableDelta(a) || !isCoalescableDelta(b) {
+		return false
+	}
+	return a.event.Kind == b.event.Kind && a.event.BlockID == b.event.BlockID
 }
 
 // hasTrailingContinuation 判断文本末尾是否存在未转义的续行反斜杠（如 "foo \"）。

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"iter"
+	"os"
 	"strings"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
@@ -51,13 +52,44 @@ func thinkingFromOpts(opts map[string]any) anthropic.ThinkingConfigParamUnion {
 // 两个构造函数都关掉 SDK 自带重试(默认 2 次):重试统一由 retry.go 的装饰器管,
 // 否则两套策略叠加——一次「重试」背后是 SDK 的三次尝试,退避节奏与可见性都对不上。
 func NewAnthropic(model string) *AnthropicModel {
-	return &AnthropicModel{client: anthropic.NewClient(option.WithMaxRetries(0), option.WithMiddleware(captureMiddleware)), model: model}
+	return newAnthropic(model, "", "")
 }
 
 // NewAnthropicWithBaseURL 显式指定 base URL(多中转/本地网关场景,#15 路由)。
-// 密钥仍走环境(ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY,SDK 自动读),永不落盘。
+// 密钥仍走环境(ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY),永不落盘。
 func NewAnthropicWithBaseURL(model, baseURL string) *AnthropicModel {
-	return &AnthropicModel{client: anthropic.NewClient(option.WithBaseURL(baseURL), option.WithMaxRetries(0), option.WithMiddleware(captureMiddleware)), model: model}
+	return newAnthropic(model, baseURL, "")
+}
+
+func newAnthropic(model, baseURL, apiKeyEnv string) *AnthropicModel {
+	opts := []option.RequestOption{option.WithMaxRetries(0), option.WithMiddleware(captureMiddleware)}
+	if baseURL != "" {
+		opts = append(opts, option.WithBaseURL(baseURL))
+	}
+	// 显式按优先级解析环境凭据，避免同时设置了 ANTHROPIC_API_KEY 与 ANTHROPIC_AUTH_TOKEN 时
+	// 触发 SDK 默认 environmentCredential 的 log.Println 污染交互终端。
+	if cred := resolveAnthropicCredential(apiKeyEnv); cred != nil {
+		opts = append(opts, cred)
+	}
+	return &AnthropicModel{client: anthropic.NewClient(opts...), model: model}
+}
+
+func resolveAnthropicCredential(apiKeyEnv string) option.RequestOption {
+	if apiKeyEnv != "" {
+		if v := os.Getenv(apiKeyEnv); v != "" {
+			if apiKeyEnv == "ANTHROPIC_AUTH_TOKEN" {
+				return option.WithAuthToken(v)
+			}
+			return option.WithAPIKey(v)
+		}
+	}
+	if v := os.Getenv("ANTHROPIC_API_KEY"); v != "" {
+		return option.WithAPIKey(v)
+	}
+	if v := os.Getenv("ANTHROPIC_AUTH_TOKEN"); v != "" {
+		return option.WithAuthToken(v)
+	}
+	return nil
 }
 
 func (m *AnthropicModel) Generate(ctx context.Context, system string, tis []ToolInfo, msgs []Message, opts map[string]any) (Result, error) {
@@ -256,6 +288,9 @@ func (a *anthropicStreamAcc) consume(ev anthropic.MessageStreamEventUnion) []Str
 			acc.text.WriteString(cb.Thinking)
 			acc.signature.WriteString(cb.Signature)
 			a.thinking[v.Index] = acc
+			if cb.Thinking != "" {
+				return []StreamEvent{{Kind: EventThinkingDelta, Text: cb.Thinking}}
+			}
 		}
 	case anthropic.ContentBlockDeltaEvent:
 		switch d := v.Delta.AsAny().(type) {
