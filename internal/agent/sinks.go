@@ -82,3 +82,9 @@ type BudgetTurnCompactor interface {
 type SteeringSource interface {
 	DrainSteering() []string
 }
+
+// RequestCompactor 用即将发送的 system 和工具估算请求，避免只数历史。
+// 上轮的实测 prompt token 只作为增量估算的基准。
+type RequestCompactor interface {
+	CompactBeforeRequest(ctx context.Context, model llm.LanguageModel, messages *[]llm.Message, out io.Writer, system string, tools []llm.ToolInfo, previous int, force bool) bool
+}

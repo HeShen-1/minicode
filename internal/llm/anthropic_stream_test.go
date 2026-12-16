@@ -67,7 +67,7 @@ func TestAnthropicStreamText(t *testing.T) {
 	want := []StreamEvent{
 		{Kind: EventTextDelta, Text: "你好"},
 		{Kind: EventTextDelta, Text: "世界"},
-		{Kind: EventUsage, Usage: Usage{Input: 17, Output: 28}},
+		{Kind: EventUsage, Usage: Usage{InputKnown: true, OutputKnown: true, Input: 17, Output: 28}},
 		{Kind: EventDone, StopReason: "end_turn"},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -106,7 +106,7 @@ func TestAnthropicStreamToolCall(t *testing.T) {
 
 	want := []StreamEvent{
 		{Kind: EventToolCall, Call: ToolCall{ID: "call_6e7d2b0e", Name: "read_file", Input: map[string]any{"path": "a.txt"}}},
-		{Kind: EventUsage, Usage: Usage{Input: 176, Output: 42}},
+		{Kind: EventUsage, Usage: Usage{InputKnown: true, OutputKnown: true, Input: 176, Output: 42}},
 		{Kind: EventDone, StopReason: "tool_use"},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -145,7 +145,7 @@ func TestAnthropicStreamThinking(t *testing.T) {
 		{Kind: EventThinkingDelta, Text: "让我想想"},
 		{Kind: EventThinking, Thinking: ThinkingBlock{Text: "让我想想", Signature: "sig-abc"}},
 		{Kind: EventTextDelta, Text: "答案"},
-		{Kind: EventUsage, Usage: Usage{Input: 10, Output: 88}},
+		{Kind: EventUsage, Usage: Usage{InputKnown: true, OutputKnown: true, Input: 10, Output: 88}},
 		{Kind: EventDone, StopReason: "end_turn"},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -181,8 +181,8 @@ func TestAnthropicStreamUsageMergesAcrossDeltas(t *testing.T) {
 
 	want := []StreamEvent{
 		{Kind: EventTextDelta, Text: "hi"},
-		{Kind: EventUsage, Usage: Usage{Input: 17, Output: 28}}, // input 从 message_start 合并而来
-		{Kind: EventUsage, Usage: Usage{Input: 17, Output: 35}}, // 更高的最终计数重发
+		{Kind: EventUsage, Usage: Usage{InputKnown: true, OutputKnown: true, Input: 17, Output: 28}}, // input 从 message_start 合并而来
+		{Kind: EventUsage, Usage: Usage{InputKnown: true, OutputKnown: true, Input: 17, Output: 35}}, // 更高的最终计数重发
 		{Kind: EventDone, StopReason: "end_turn"},
 	}
 	if !reflect.DeepEqual(got, want) {

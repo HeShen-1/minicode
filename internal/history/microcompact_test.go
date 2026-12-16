@@ -46,13 +46,13 @@ func TestMicroCompactFoldsOldLargeToolResults(t *testing.T) {
 
 // CompactAtTurnStartWithUsage:微压缩足以压回阈值以下时,不调用昂贵的 LLM 摘要。
 func TestTurnCompactorMicroCompactAvoidsLLMSummary(t *testing.T) {
-	// 每回合 2500 个中文字符(7500 字节),4 回合 = 30000 字节(> 20000);
-	// 折叠早先 2 个后回落到 ~15000 字节(< 20000),省掉 LLM 摘要。
+	// 每回合 2500 个中文字符(7500 字节),4 回合 = 30000 字节(约 10K tokens);
+	// 折叠早先 2 个后回落到 ~15000 字节(约 5K tokens),省掉 LLM 摘要。
 	msgs := []llm.Message{{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "开始"}}}}
 	for i := 0; i < 4; i++ {
 		msgs = append(msgs, turnPair(string(rune('a'+i)), 2500)...)
 	}
-	tc := NewTurnCompactor(nil).WithContextWindow(100000)
+	tc := NewTurnCompactor(nil).WithContextWindow(10000)
 	var out strings.Builder
 	// fakeModel{fail:true}:如果错误地调了 LLM 摘要会失败;微压缩成功时根本不调模型
 	if !tc.CompactAtTurnStartWithUsage(context.Background(), fakeModel{fail: true}, &msgs, &out, 5000, false) {
@@ -83,7 +83,7 @@ func TestTurnCompactorTriggersOnTokenRatio(t *testing.T) {
 // force=true(超窗自救):即使尾部是普通 user 消息也能强制压缩旧历史。
 func TestTurnCompactorForceOverflowRecovery(t *testing.T) {
 	msgs := []llm.Message{
-		{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "旧问"}}},
+		{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: strings.Repeat("旧问", 100)}}},
 		{Role: "assistant", Blocks: []llm.Block{{Type: llm.BlockText, Text: "旧答"}}},
 		{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "当前新问"}}},
 	}

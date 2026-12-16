@@ -50,7 +50,7 @@ func TestOpenAIStreamText(t *testing.T) {
 	want := []StreamEvent{
 		{Kind: EventTextDelta, Text: "你好"},
 		{Kind: EventTextDelta, Text: "世界"},
-		{Kind: EventUsage, Usage: Usage{Input: 11, Output: 7}},
+		{Kind: EventUsage, Usage: Usage{InputKnown: true, OutputKnown: true, Input: 11, Output: 7}},
 		{Kind: EventDone, StopReason: "stop"},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -87,7 +87,7 @@ func TestOpenAIStreamToolCall(t *testing.T) {
 	got := collectStream(t, seq)
 
 	want := []StreamEvent{
-		{Kind: EventUsage, Usage: Usage{Input: 30, Output: 15}}, // usage 即到即发,先于同 chunk 定稿的 ToolCall
+		{Kind: EventUsage, Usage: Usage{InputKnown: true, OutputKnown: true, Input: 30, Output: 15}}, // usage 即到即发,先于同 chunk 定稿的 ToolCall
 		{Kind: EventToolCall, Call: ToolCall{ID: "call_abc", Name: "read_file", Input: map[string]any{"path": "a.txt"}}},
 		{Kind: EventDone, StopReason: "tool_calls"},
 	}

@@ -51,16 +51,19 @@ func thinkingFromOpts(opts map[string]any) anthropic.ThinkingConfigParamUnion {
 // 两个构造函数都关掉 SDK 自带重试(默认 2 次):重试统一由 retry.go 的装饰器管,
 // 否则两套策略叠加——一次「重试」背后是 SDK 的三次尝试,退避节奏与可见性都对不上。
 func NewAnthropic(model string) *AnthropicModel {
-	return &AnthropicModel{client: anthropic.NewClient(option.WithMaxRetries(0)), model: model}
+	return &AnthropicModel{client: anthropic.NewClient(option.WithMaxRetries(0), option.WithMiddleware(captureMiddleware)), model: model}
 }
 
 // NewAnthropicWithBaseURL 显式指定 base URL(多中转/本地网关场景,#15 路由)。
 // 密钥仍走环境(ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY,SDK 自动读),永不落盘。
 func NewAnthropicWithBaseURL(model, baseURL string) *AnthropicModel {
-	return &AnthropicModel{client: anthropic.NewClient(option.WithBaseURL(baseURL), option.WithMaxRetries(0)), model: model}
+	return &AnthropicModel{client: anthropic.NewClient(option.WithBaseURL(baseURL), option.WithMaxRetries(0), option.WithMiddleware(captureMiddleware)), model: model}
 }
 
 func (m *AnthropicModel) Generate(ctx context.Context, system string, tis []ToolInfo, msgs []Message, opts map[string]any) (Result, error) {
+	if err := checkOptions("anthropic", opts); err != nil {
+		return Result{}, err
+	}
 	params := m.buildParams(system, tis, msgs, opts)
 	resp, err := m.client.Messages.New(ctx, params)
 	if err != nil {
@@ -68,11 +71,7 @@ func (m *AnthropicModel) Generate(ctx context.Context, system string, tis []Tool
 	}
 
 	var res Result
-	u := resp.Usage
-	res.Usage.CacheRead = int(u.CacheReadInputTokens)
-	res.Usage.CacheCreation = int(u.CacheCreationInputTokens)
-	res.Usage.Input = int(u.InputTokens) + res.Usage.CacheRead + res.Usage.CacheCreation
-	res.Usage.Output = int(u.OutputTokens)
+	res.Usage = anthropicUsage(resp.Usage)
 	res.StopReason = string(resp.StopReason)
 	var texts []string
 	for _, block := range resp.Content {
@@ -127,7 +126,7 @@ func (m *AnthropicModel) buildParams(system string, tis []ToolInfo, msgs []Messa
 			Name:        ti.Name,
 			Description: anthropic.String(ti.Description),
 			InputSchema: anthropic.ToolInputSchemaParam{
-				Properties: ti.Properties,
+				Properties: ti.properties(),
 				Required:   ti.Required,
 			},
 		}
@@ -180,6 +179,9 @@ func markLastUserCacheControl(msgs []anthropic.MessageParam) {
 // 请求级失败走返回值 error;流中途失败走 EventError 事件(之后不再有 Done)。
 func (m *AnthropicModel) GenerateStream(ctx context.Context, system string, tis []ToolInfo, msgs []Message, opts map[string]any) (iter.Seq[StreamEvent], error) {
 	params := m.buildParams(system, tis, msgs, opts)
+	if err := checkOptions("anthropic", opts); err != nil {
+		return nil, err
+	}
 	stream := m.client.Messages.NewStreaming(ctx, params)
 	if err := stream.Err(); err != nil {
 		return nil, err
@@ -198,6 +200,9 @@ func (m *AnthropicModel) GenerateStream(ctx context.Context, system string, tis 
 			}
 		}
 		if err := stream.Err(); err != nil {
+			if acc.usageSeen && !acc.usageEmitted && !yield(StreamEvent{Kind: EventUsage, Usage: acc.usage}) {
+				return
+			}
 			yield(StreamEvent{Kind: EventError, Err: err})
 			return
 		}
@@ -239,14 +244,9 @@ type anthropicStreamAcc struct {
 func (a *anthropicStreamAcc) consume(ev anthropic.MessageStreamEventUnion) []StreamEvent {
 	switch v := ev.AsAny().(type) {
 	case anthropic.MessageStartEvent:
-		u := v.Message.Usage
-		in, cr, cc := int(u.InputTokens), int(u.CacheReadInputTokens), int(u.CacheCreationInputTokens)
-		if in > 0 || cr > 0 || cc > 0 {
-			a.baseInput = in
-			a.usage.CacheRead, a.usage.CacheCreation = cr, cc
-			a.usage.Input = in + cr + cc // 总 prompt 口径(#39)
-			a.usageSeen = true
-		}
+		a.usage = anthropicUsage(v.Message.Usage)
+		a.baseInput = int(v.Message.Usage.InputTokens)
+		a.usageSeen = a.usage != (Usage{})
 	case anthropic.ContentBlockStartEvent:
 		switch cb := v.ContentBlock.AsAny().(type) {
 		case anthropic.ToolUseBlock:
@@ -294,34 +294,23 @@ func (a *anthropicStreamAcc) consume(ev anthropic.MessageStreamEventUnion) []Str
 			return []StreamEvent{{Kind: EventToolCall, Call: ToolCall{ID: acc.id, Name: acc.name, Input: input}}}
 		}
 	case anthropic.MessageDeltaEvent:
-		// 合并而非整体覆盖(Review #6):官方 wire 形状的 message_delta 常常只带
-		// output_tokens,整体覆盖会把 message_start 的 input_tokens 清零,而
-		// usageEmitted 又挡住重发,整轮 input 计数就丢了。零值字段一律不抹旧值,
-		// 非零字段按"最后一条为准"(官方 output_tokens 是累计口径);数值有更新
-		// 时重发 Usage,消费端取最后一条即得最终计数。
-		in, out := int(v.Usage.InputTokens), int(v.Usage.OutputTokens)
-		cr, cc := int(v.Usage.CacheReadInputTokens), int(v.Usage.CacheCreationInputTokens)
-		changed := false
-		// 非零才更新,最后一条为准;Input 始终由 base + cache 合成,不丢缓存口径。
-		if in > 0 && in != a.baseInput {
-			a.baseInput = in
-			changed = true
+		// delta 只更新实际报告的字段，不能因缺席抹掉 start 的计数。
+		before := a.usage
+		u := v.Usage
+		if u.JSON.InputTokens.Valid() {
+			a.baseInput, a.usage.InputKnown = int(u.InputTokens), true
 		}
-		if cr > 0 && cr != a.usage.CacheRead {
-			a.usage.CacheRead = cr
-			changed = true
+		if u.JSON.CacheReadInputTokens.Valid() {
+			a.usage.CacheRead, a.usage.CacheReadKnown = int(u.CacheReadInputTokens), true
 		}
-		if cc > 0 && cc != a.usage.CacheCreation {
-			a.usage.CacheCreation = cc
-			changed = true
+		if u.JSON.CacheCreationInputTokens.Valid() {
+			a.usage.CacheCreation, a.usage.CacheCreationKnown = int(u.CacheCreationInputTokens), true
 		}
-		if changed {
-			a.usage.Input = a.baseInput + a.usage.CacheRead + a.usage.CacheCreation
+		if u.JSON.OutputTokens.Valid() {
+			a.usage.Output, a.usage.OutputKnown = int(u.OutputTokens), true
 		}
-		if out > 0 && out != a.usage.Output {
-			a.usage.Output = out
-			changed = true
-		}
+		a.usage.Input = a.baseInput + a.usage.CacheRead + a.usage.CacheCreation
+		changed := before != a.usage
 		a.usageSeen = true
 		a.stop = string(v.Delta.StopReason)
 		if !a.usageEmitted || changed {
@@ -403,4 +392,13 @@ func imageSourceParam(img *ImageData) *anthropic.ImageBlockParam {
 
 func imageBlockParam(img *ImageData) anthropic.ContentBlockParamUnion {
 	return anthropic.ContentBlockParamUnion{OfImage: imageSourceParam(img)}
+}
+
+func anthropicUsage(u anthropic.Usage) Usage {
+	return Usage{
+		Input: int(u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens), Output: int(u.OutputTokens),
+		CacheRead: int(u.CacheReadInputTokens), CacheCreation: int(u.CacheCreationInputTokens),
+		InputKnown: u.JSON.InputTokens.Valid(), OutputKnown: u.JSON.OutputTokens.Valid(),
+		CacheReadKnown: u.JSON.CacheReadInputTokens.Valid(), CacheCreationKnown: u.JSON.CacheCreationInputTokens.Valid(),
+	}
 }

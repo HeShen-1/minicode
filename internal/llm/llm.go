@@ -7,6 +7,7 @@ package llm
 
 import (
 	"context"
+	"fmt"
 	"iter"
 )
 
@@ -52,11 +53,17 @@ type Message struct {
 // cache_read_input_tokens + cache_creation_input_tokens;OpenAI-compat =
 // prompt_tokens(cached 是它的子集,只填 CacheRead,不重复加)。缓存字段
 // omitempty:旧 JSONL 无这两列时正常读出零值。
+// 缓存读写已包含在 Input，不能再加一次。Known 区分协议明确的零与缺失，
+// 老记录未带标志时非零计数仍可用。CacheCreation 即审计的 CacheWrite。
 type Usage struct {
-	Input         int `json:"input"`
-	Output        int `json:"output"`
-	CacheRead     int `json:"cache_read,omitempty"`
-	CacheCreation int `json:"cache_creation,omitempty"`
+	InputKnown         bool `json:"input_known,omitempty"`
+	OutputKnown        bool `json:"output_known,omitempty"`
+	CacheReadKnown     bool `json:"cache_read_known,omitempty"`
+	CacheCreationKnown bool `json:"cache_creation_known,omitempty"`
+	Input              int  `json:"input"`
+	Output             int  `json:"output"`
+	CacheRead          int  `json:"cache_read,omitempty"`
+	CacheCreation      int  `json:"cache_creation,omitempty"`
 }
 
 type ToolCall struct {
@@ -123,7 +130,7 @@ type ToolInfo struct {
 // opts 是 ProviderOptions 逃生舱(fantasy 模式,#18):协议私有参数不进统一形状,
 // 按约定键名透传给适配器;nil = 全默认(各适配器自行决定默认值)。
 // 约定键:anthropic 适配器 "thinking"(bool,默认 false=显式关)。
-// 未知键被适配器忽略,永不报错。
+// 未知键忽略；显式开启适配器无法表达的推理或缓存选项时报错。
 //
 // GenerateStream 是 #23 的流式版本,与 Generate 同参数、同请求形状(含 opts 逃生舱);
 // 请求级失败(建连/鉴权/取消)走返回值 error,流中途失败走 EventError 事件
@@ -131,4 +138,25 @@ type ToolInfo struct {
 type LanguageModel interface {
 	Generate(ctx context.Context, system string, tools []ToolInfo, messages []Message, opts map[string]any) (Result, error)
 	GenerateStream(ctx context.Context, system string, tools []ToolInfo, messages []Message, opts map[string]any) (iter.Seq[StreamEvent], error)
+}
+
+// 无参数工具的 properties 也必须是对象，不能发 null。
+func (t ToolInfo) properties() map[string]any {
+	if t.Properties == nil {
+		return map[string]any{}
+	}
+	return t.Properties
+}
+
+func checkOptions(protocol string, opts map[string]any) error {
+	keys := []string{"reasoning", "reasoning_effort"}
+	if protocol == "openai-compat" {
+		keys = append(keys, "thinking", "thinking_budget", "prompt_cache")
+	}
+	for _, k := range keys {
+		if v := opts[k]; v != nil && v != false && v != "" && v != 0 {
+			return fmt.Errorf("%s: 不支持选项 %s，请关闭该选项或更换协议", protocol, k)
+		}
+	}
+	return nil
 }

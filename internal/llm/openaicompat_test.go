@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -201,7 +202,8 @@ func TestOpenAICompatToolHistoryRoundtrip(t *testing.T) {
 	if fn["name"] != "read_file" || fn["description"] != "读文件" {
 		t.Fatalf("want 说明书 name/description 透传, got %v", fn)
 	}
-	if _, ok := fn["parameters"].(map[string]any); !ok {
+	params, ok := fn["parameters"].(map[string]any)
+	if !ok || params["type"] != "object" || !reflect.DeepEqual(params["properties"], toolInfo.Properties) || !reflect.DeepEqual(params["required"], []any{"path"}) {
 		t.Fatalf("want parameters(JSON Schema)透传, got %v", fn["parameters"])
 	}
 

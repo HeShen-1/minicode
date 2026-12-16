@@ -86,6 +86,12 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 	}
 
 	var res RunResult
+	// 只在模型和摘要调用上传递累计器，工具启动的并发子代理自行记账。
+	modelCtx := llm.WithUsageObserver(ctx, func(r llm.UsageRecord) {
+		res.TokensIn += r.Usage.Input
+		res.TokensOut += r.Usage.Output
+	})
+	nextKind := "main"
 	// #47:plan 审批一个用户回合只弹一次(评审修复:此前声明在轮循环内,
 	// 每个模型轮都重置——「继续只读」后模型再写 todo 会连环重弹模态)。
 	planPaused := false
@@ -108,11 +114,18 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 			return res
 		}
 		res.Turns = turn
+		// 收尾轮(见 turnlimit.go):撤掉工具清单 + system prompt 追加收尾指令,
+		// 模型这一轮只能用文字总结。只改本次调用的入参,a.System / a.Opts 不动。
+		system, turnInfos := a.System, infos
+		landing := a.landingTurn(turn)
+		if landing {
+			system, turnInfos = system+"\n\n"+landingPrompt, nil
+		}
 		// #62:每轮模型调用前按阈值(或真实 token 占比)瘦身。轮边界是安全切点
 		// (历史以 tool_result 收口),先尝试廉价微压缩,仍超限再走摘要。
 		// 不触发时零输出、零事件,评测字节不变。
 		if a.TurnCompactor != nil && turn > 1 {
-			if a.compactTurn(ctx, messages, res.LastUsage.Input, false) {
+			if a.compactTurn(modelCtx, messages, system, turnInfos, res.LastUsage.Input, false) {
 				res.Compacted = true
 			}
 		}
@@ -122,25 +135,25 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 		if a.Progress != nil {
 			a.Progress.TurnStart(turn) // #49:子代理轮次进度
 		}
-		// 收尾轮(见 turnlimit.go):撤掉工具清单 + system prompt 追加收尾指令,
-		// 模型这一轮只能用文字总结。只改本次调用的入参,a.System / a.Opts 不动。
-		system, turnInfos := a.System, infos
-		landing := a.landingTurn(turn)
-		if landing {
-			system, turnInfos = system+"\n\n"+landingPrompt, nil
-		}
 		var gen llm.Result
 		var err error
+		kind := nextKind
+		nextKind = "main"
 		for {
+			if err = ctx.Err(); err != nil {
+				break
+			}
+			model := llm.Accounted(a.Model, kind)
 			if sink == nil {
-				gen, err = a.Model.Generate(ctx, system, turnInfos, *messages, a.Opts)
+				gen, err = model.Generate(modelCtx, system, turnInfos, *messages, a.Opts)
 			} else {
-				gen, err = a.streamTurn(ctx, system, turnInfos, *messages, sink)
+				gen, err = a.streamTurn(modelCtx, model, system, turnInfos, *messages, sink)
 			}
 			// 上下文超窗自动兜底:强制压缩一次旧历史后立即重试本轮,不轻易把整问作废。
 			if err != nil && overflowRecoveries < maxOverflowRecoveries && llm.IsContextOverflow(err) {
-				if a.compactTurn(ctx, messages, res.LastUsage.Input, true) {
+				if a.compactTurn(modelCtx, messages, system, turnInfos, res.LastUsage.Input, true) {
 					overflowRecoveries++
+					kind = "retry"
 					res.Compacted = true
 					continue
 				}
@@ -158,8 +171,6 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 			res.Failed = true
 			return res
 		}
-		res.TokensIn += gen.Usage.Input
-		res.TokensOut += gen.Usage.Output
 		res.LastUsage = gen.Usage // 最近一轮(#39);下面的轮次会覆盖,最终是最后一轮
 		// 打字机:正文已流完,进度行另起一行(否则黏在正文尾巴上)
 		if sink != nil && gen.Text != "" {
@@ -210,6 +221,7 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 			if !landing && llm.IsMaxTokensStop(gen.StopReason) {
 				if continuations < maxOutputContinuations && gen.Text != "" {
 					continuations++
+					nextKind = "continuation"
 					answerParts = append(answerParts, gen.Text)
 					contMsg := llm.Message{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: continuationPrompt}}}
 					*messages = append(*messages, contMsg)
@@ -270,8 +282,8 @@ func (a *Agent) run(ctx context.Context, messages *[]llm.Message, sink StreamSin
 // streamTurn 走 GenerateStream:TextDelta/ThinkingDelta 即时推给 sink,ToolCall/
 // Usage 缓冲;Done 后折算成与 Generate 同形状的 Result 交回 loop。流中途失败
 // (EventError)原样上抛,流式与非流式共享同一条错误路径(Ctrl-C 判定不变)。
-func (a *Agent) streamTurn(ctx context.Context, system string, infos []llm.ToolInfo, msgs []llm.Message, sink StreamSink) (llm.Result, error) {
-	seq, err := a.Model.GenerateStream(ctx, system, infos, msgs, a.Opts)
+func (a *Agent) streamTurn(ctx context.Context, model llm.LanguageModel, system string, infos []llm.ToolInfo, msgs []llm.Message, sink StreamSink) (llm.Result, error) {
+	seq, err := model.GenerateStream(ctx, system, infos, msgs, a.Opts)
 	if err != nil {
 		return llm.Result{}, err
 	}

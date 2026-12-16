@@ -169,24 +169,15 @@ type chatResponse struct {
 		} `json:"message"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
-	Usage struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
-		// cached_tokens 是 prompt_tokens 的子集:只填 CacheRead,不重复加进 Input(#39)
-		PromptTokensDetails *struct {
-			CachedTokens int `json:"cached_tokens"`
-		} `json:"prompt_tokens_details"`
-	} `json:"usage"`
+	Usage chatUsage `json:"usage"`
 }
 
 func (r chatResponse) toResult() (Result, error) {
 	var res Result
-	res.Usage.Input = r.Usage.PromptTokens
-	res.Usage.Output = r.Usage.CompletionTokens
-	res.Usage.CacheRead = cachedPromptTokens(r.Usage.PromptTokensDetails)
+	res.Usage = r.Usage.counts()
 	if len(r.Choices) == 0 {
-		return Result{}, fmt.Errorf("openai-compat: 响应没有 choices(usage in=%d out=%d)",
-			r.Usage.PromptTokens, r.Usage.CompletionTokens)
+		return res, fmt.Errorf("openai-compat: 响应没有 choices(usage in=%d out=%d)",
+			res.Usage.Input, res.Usage.Output)
 	}
 	first := r.Choices[0].Message
 	res.StopReason = r.Choices[0].FinishReason
@@ -195,7 +186,7 @@ func (r chatResponse) toResult() (Result, error) {
 		input := map[string]any{}
 		if strings.TrimSpace(tc.Function.Arguments) != "" {
 			if err := json.Unmarshal([]byte(tc.Function.Arguments), &input); err != nil {
-				return Result{}, fmt.Errorf("openai-compat: tool_call %s 参数不是合法 JSON: %w", tc.ID, err)
+				return res, fmt.Errorf("openai-compat: tool_call %s 参数不是合法 JSON: %w", tc.ID, err)
 			}
 		}
 		res.ToolCalls = append(res.ToolCalls, ToolCall{ID: tc.ID, Name: tc.Function.Name, Input: input})
@@ -203,15 +194,30 @@ func (r chatResponse) toResult() (Result, error) {
 	return res, nil
 }
 
-// cachedPromptTokens 从 OpenAI 的 prompt_tokens_details.cached_tokens 取缓存命中数。
-// 字段可能整个缺席(老后端/中转),零值即「没有缓存数据」。
-func cachedPromptTokens(d *struct {
-	CachedTokens int `json:"cached_tokens"`
-}) int {
-	if d == nil {
-		return 0
+// prompt_tokens 已含缓存命中，保留 nil 以区别后端未报告和明确返回零。
+type chatUsage struct {
+	PromptTokens     *int `json:"prompt_tokens"`
+	CompletionTokens *int `json:"completion_tokens"`
+	Details          struct {
+		Cached *int `json:"cached_tokens"`
+		Write  *int `json:"cache_write_tokens"`
+	} `json:"prompt_tokens_details"`
+}
+
+func (u chatUsage) counts() (out Usage) {
+	if u.PromptTokens != nil {
+		out.Input, out.InputKnown = *u.PromptTokens, true
 	}
-	return d.CachedTokens
+	if u.CompletionTokens != nil {
+		out.Output, out.OutputKnown = *u.CompletionTokens, true
+	}
+	if u.Details.Cached != nil {
+		out.CacheRead, out.CacheReadKnown = *u.Details.Cached, true
+	}
+	if u.Details.Write != nil {
+		out.CacheCreation, out.CacheCreationKnown = *u.Details.Write, true
+	}
+	return out
 }
 
 // extractChatText 处理 content 的两种形状:标准字符串,以及中转偶尔吐出的
@@ -293,15 +299,22 @@ func toChatMessages(system string, msgs []Message) []chatMessage {
 // newChatHTTPPost 是 Generate 与 GenerateStream 共用的请求组装:
 // POST {baseURL}/chat/completions,JSON body,可选 Bearer。
 func (m *OpenAICompatModel) newChatHTTPPost(ctx context.Context, system string, tis []ToolInfo, msgs []Message, opts map[string]any, stream bool) (*http.Request, error) {
+	if err := checkOptions("openai-compat", opts); err != nil {
+		return nil, err
+	}
 	req := chatRequest{Model: m.model, Messages: toChatMessages(system, msgs), Stream: stream}
 	if v, ok := opts["max_tokens"].(int); ok && v > 0 {
 		req.MaxTokens = v
 	}
 	for _, ti := range tis {
+		schema := map[string]any{"type": "object", "properties": ti.properties()}
+		if len(ti.Required) > 0 {
+			schema["required"] = ti.Required
+		}
 		req.Tools = append(req.Tools, chatTool{Type: "function", Function: chatToolSpec{
 			Name:        ti.Name,
 			Description: ti.Description,
-			Parameters:  ti.Properties,
+			Parameters:  schema,
 		}})
 	}
 	payload, err := json.Marshal(req)
@@ -317,6 +330,7 @@ func (m *OpenAICompatModel) newChatHTTPPost(ctx context.Context, system string, 
 	if m.apiKey != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+m.apiKey)
 	}
+	observeRequest(httpReq)
 	return httpReq, nil
 }
 
@@ -349,7 +363,7 @@ func decodeChatError(resp *http.Response, body []byte) error {
 
 // GenerateStream 同参数流式:POST /chat/completions 的 SSE,解析 data: 行与 [DONE]。
 // 请求级失败(建连/取消/非 200)走返回值 error;流中途失败走 EventError 事件,
-// 之后不再有 Done。opts 与 Generate 同款忽略(openai-compat 无协议私有约定键,#18)。
+// 之后不再有 Done。
 func (m *OpenAICompatModel) GenerateStream(ctx context.Context, system string, tis []ToolInfo, msgs []Message, opts map[string]any) (iter.Seq[StreamEvent], error) {
 	httpReq, err := m.newChatHTTPPost(ctx, system, tis, msgs, opts, true)
 	if err != nil {
@@ -418,13 +432,7 @@ type chatStreamChunk struct {
 		} `json:"delta"`
 		FinishReason any `json:"finish_reason"` // null 或 string
 	} `json:"choices"`
-	Usage *struct {
-		PromptTokens        int `json:"prompt_tokens"`
-		CompletionTokens    int `json:"completion_tokens"`
-		PromptTokensDetails *struct {
-			CachedTokens int `json:"cached_tokens"`
-		} `json:"prompt_tokens_details"`
-	} `json:"usage"`
+	Usage *chatUsage `json:"usage"`
 }
 
 type chatStreamToolCall struct {
@@ -462,11 +470,7 @@ func newChatStreamAcc() *chatStreamAcc {
 func (a *chatStreamAcc) consume(c chatStreamChunk) []StreamEvent {
 	var out []StreamEvent
 	if c.Usage != nil {
-		a.usage = Usage{
-			Input:     c.Usage.PromptTokens,
-			Output:    c.Usage.CompletionTokens,
-			CacheRead: cachedPromptTokens(c.Usage.PromptTokensDetails),
-		}
+		a.usage = c.Usage.counts()
 		a.usageSeen = true
 		out = append(out, StreamEvent{Kind: EventUsage, Usage: a.usage})
 	}

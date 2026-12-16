@@ -23,7 +23,7 @@ const (
 // 返回 (是否发生了折叠, 节省的字符数)。不满足轮边界安全切点或无旧大块时原地不动。
 func MicroCompactTurn(messages *[]llm.Message, out io.Writer, sink CompactSink) (folded bool, saved int) {
 	msgs := *messages
-	if len(msgs) < 2 || msgs[len(msgs)-1].Role != "user" || !hasToolResult(msgs[len(msgs)-1]) {
+	if len(msgs) < 2 || ValidateToolPairs(msgs) != nil || msgs[len(msgs)-1].Role != "user" || !hasToolResult(msgs[len(msgs)-1]) {
 		return false, 0
 	}
 	keep := keepFrom(msgs)

@@ -305,15 +305,22 @@ func (r *retried) state(ctx context.Context) *retryState {
 	return &retryState{ctx: ctx, policy: p}
 }
 
+func (s *retryState) attemptContext() context.Context {
+	if s.attempt == 0 {
+		return s.ctx
+	}
+	return context.WithValue(s.ctx, retryAttemptKey{}, true)
+}
+
 func (r *retried) Generate(ctx context.Context, system string, tools []ToolInfo, msgs []Message, opts map[string]any) (Result, error) {
 	s := r.state(ctx)
 	for {
-		res, err := r.inner.Generate(ctx, system, tools, msgs, opts)
+		res, err := r.inner.Generate(s.attemptContext(), system, tools, msgs, opts)
 		if err == nil {
 			return res, nil
 		}
 		if retry, final := s.wait(err); !retry {
-			return Result{}, final
+			return res, final
 		}
 	}
 }
@@ -323,7 +330,7 @@ func (r *retried) Generate(ctx context.Context, system string, tools []ToolInfo,
 func (r *retried) GenerateStream(ctx context.Context, system string, tools []ToolInfo, msgs []Message, opts map[string]any) (iter.Seq[StreamEvent], error) {
 	s := r.state(ctx)
 	open := func() (iter.Seq[StreamEvent], error) {
-		return r.inner.GenerateStream(ctx, system, tools, msgs, opts)
+		return r.inner.GenerateStream(s.attemptContext(), system, tools, msgs, opts)
 	}
 	seq, err := open()
 	for err != nil {

@@ -20,9 +20,12 @@ const (
 
 // compactTurn 调用注入的轮边界压缩器:优先走带真实 token 用量与强制标志的扩展口,
 // 旧实现(只满足基础 TurnCompactor)在非强制路径照常回落。
-func (a *Agent) compactTurn(ctx context.Context, messages *[]llm.Message, lastInputTokens int, force bool) bool {
+func (a *Agent) compactTurn(ctx context.Context, messages *[]llm.Message, system string, infos []llm.ToolInfo, lastInputTokens int, force bool) bool {
 	if a.TurnCompactor == nil {
 		return false
+	}
+	if rc, ok := a.TurnCompactor.(RequestCompactor); ok {
+		return rc.CompactBeforeRequest(ctx, a.Model, messages, a.Out, system, infos, lastInputTokens, force)
 	}
 	if bc, ok := a.TurnCompactor.(BudgetTurnCompactor); ok {
 		return bc.CompactAtTurnStartWithUsage(ctx, a.Model, messages, a.Out, lastInputTokens, force)
