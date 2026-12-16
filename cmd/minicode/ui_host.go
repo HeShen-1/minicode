@@ -133,7 +133,7 @@ func (h uiHost) reset(ctx context.Context) (string, error) {
 		return "", err
 	}
 	h.engine.Reset()
-	return i18n.For(h.lang).SlashClearedWithGrants, nil
+	return "", nil
 }
 
 func (h uiHost) resume(ctx context.Context, target string) (string, error) {
@@ -293,6 +293,9 @@ func (h uiHost) listFiles(ctx context.Context) ([]string, error) {
 			return err
 		}
 		if walkErr != nil {
+			if path != h.base && os.IsPermission(walkErr) {
+				return nil
+			}
 			return walkErr
 		}
 		if path == h.base {

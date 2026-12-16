@@ -240,7 +240,9 @@ func TestUIHostInteractive(t *testing.T) {
 	if err := os.Remove(marker); err != nil {
 		t.Fatal("remembered command did not write marker", err)
 	}
-	slash("/new", "session grants reset")
+	slash("/lang zh", i18n.For(i18n.LangZH).SlashLangChanged)
+	slash("/new", i18n.For(i18n.LangZH).SlashClearedWithGrants)
+	slash("/lang en", i18n.For(i18n.LangEN).SlashLangChanged)
 	if engine.SessionID() != "" {
 		t.Fatalf("/new retained session %q", engine.SessionID())
 	}
@@ -273,6 +275,31 @@ func TestUIHostInteractive(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("/exit did not return")
+	}
+}
+
+func TestUIHostListFilesSkipsUnreadableDirectory(t *testing.T) {
+	base := t.TempDir()
+	unreadable := filepath.Join(base, "a-blocked")
+	writeUIHostFile(t, filepath.Join(unreadable, "hidden.txt"), "")
+	writeUIHostFile(t, filepath.Join(base, "z-visible.txt"), "")
+	if err := os.Chmod(unreadable, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(unreadable, 0o700); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := os.ReadDir(unreadable); !os.IsPermission(err) {
+		t.Skipf("cannot enforce a directory permission failure: %v", err)
+	}
+	files, err := (uiHost{base: base}).listFiles(context.Background())
+	if err != nil || !slices.Equal(files, []string{"z-visible.txt"}) {
+		t.Fatalf("listing with unreadable child: %v, %v", files, err)
+	}
+	if files, err := (uiHost{base: unreadable}).listFiles(context.Background()); !os.IsPermission(err) {
+		t.Fatalf("listing unreadable root: %v, %v", files, err)
 	}
 }
 

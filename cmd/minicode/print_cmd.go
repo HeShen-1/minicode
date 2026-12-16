@@ -63,8 +63,10 @@ func runPrint(cmd *cobra.Command, args []string) error {
 	if len(values) != 1 || len(args) != 0 {
 		return usageError("provide exactly one --print <prompt> or --print -, with no positional arguments")
 	}
-	if f.Changed("theme") {
-		return usageError("--print conflicts with --theme")
+	for _, flag := range []string{"theme", "legacy-ui", "lang"} {
+		if f.Changed(flag) {
+			return usageError("--print conflicts with --%s", flag)
+		}
 	}
 	resumeID, continueSession, disabled, err := sessionFlags(cmd)
 	if err != nil {

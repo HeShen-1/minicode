@@ -2,16 +2,84 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/HeShen-1/minicode/internal/sessions"
 	"github.com/HeShen-1/minicode/internal/theme"
 	"github.com/HeShen-1/minicode/internal/tui"
+	"github.com/spf13/cobra"
 )
+
+func TestUIHostRejectsUnsupportedFlags(t *testing.T) {
+	const child = "MINICODE_TEST_UI_HOST_FLAG_ROUTE"
+	if route := os.Getenv(child); route != "" {
+		first := slices.Index(os.Args, "--") + 1
+		os.Args = append(os.Args[:1], os.Args[first:]...)
+		if route == "interactive" {
+			// 直接进入 TTY 分支的入口，管道仍用来单独采集 stderr。
+			root := newRoot()
+			root.RunE = func(cmd *cobra.Command, _ []string) error { return runNewUI(cmd) }
+			if err := root.Execute(); err != nil {
+				os.Exit(cliExitCode(err))
+			}
+			return
+		}
+		main()
+		return
+	}
+
+	dir := t.TempDir()
+	env := append(os.Environ(), "HOME="+dir, "USERPROFILE="+dir, "MINI_AGENT_DIR="+dir,
+		"MINICODE_CONFIG="+filepath.Join(dir, "missing.toml"), "MINICODE_TRUST_STORE="+filepath.Join(dir, "trust.json"),
+		"ANTHROPIC_API_KEY=test-dummy", "ANTHROPIC_AUTH_TOKEN=test-dummy", "ANTHROPIC_BASE_URL=http://127.0.0.1:1")
+	cases := []struct {
+		name, route, diagnostic string
+		args                    []string
+	}{
+		{"pipe no-session", "root", "--no-session", []string{"--no-session"}},
+		{"pipe no-session false", "root", "--no-session", []string{"--no-session=false"}},
+		{"pipe model", "root", "--model", []string{"--model=test-model"}},
+		{"pipe max-turns", "root", "--max-turns", []string{"--max-turns=1"}},
+		{"pipe timeout", "root", "--timeout", []string{"--timeout=0s"}},
+		{"pipe lang", "root", "--lang", []string{"--lang=zh"}},
+		{"legacy override", "root", "--no-session", []string{"--legacy-ui", "--no-session"}},
+		{"explicit theme", "root", "--model", []string{"--theme=plain", "--model=test-model"}},
+		{"print legacy", "root", "--print conflicts with --legacy-ui", []string{"-p", "hi", "--legacy-ui"}},
+		{"print lang", "root", "--print conflicts with --lang", []string{"-p", "hi", "--lang=zh"}},
+		{"interactive timeout", "interactive", "--timeout requires --print", []string{"--timeout=1s"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			args := append([]string{"-test.run=^TestUIHostRejectsUnsupportedFlags$", "--"}, tc.args...)
+			cmd := exec.CommandContext(ctx, os.Args[0], args...)
+			cmd.Env = append(slices.Clone(env), child+"="+tc.route)
+			cmd.Stdin = strings.NewReader("exit\n")
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			stdout, err := cmd.Output()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 2 || len(stdout) != 0 ||
+				!strings.Contains(stderr.String(), tc.diagnostic) {
+				t.Fatalf("expected exit 2 and diagnostic %q, got %v; stdout=%q stderr=%q",
+					tc.diagnostic, err, stdout, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), "--print") && !strings.Contains(stderr.String(), "default interactive TUI") {
+				t.Fatalf("missing supported alternative: %q", stderr.String())
+			}
+		})
+	}
+}
 
 // 打字机:TextDelta 原文直通(边到边出,不做缓冲/合并)。
 func TestStreamPrinterTextDelta(t *testing.T) {

@@ -42,6 +42,20 @@ func newRoot() *cobra.Command {
 			if !legacy && !cmd.Flags().Changed("theme") && term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()) {
 				return runNewUI(cmd)
 			}
+			for _, flag := range []string{"no-session", "model", "max-turns", "timeout", "lang"} {
+				if !cmd.Flags().Changed(flag) {
+					continue
+				}
+				cmd.SilenceUsage = true
+				switch flag {
+				case "timeout":
+					return usageError("--timeout requires --print")
+				case "lang":
+					return usageError("--lang requires the default interactive TUI")
+				default:
+					return usageError("--%s requires --print or the default interactive TUI", flag)
+				}
+			}
 			modeFlag, _ := cmd.Flags().GetString("mode")
 			mode, err := permission.ParseMode(modeFlag)
 			if err != nil {
