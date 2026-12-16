@@ -55,5 +55,26 @@ func TestCatalogCompletenessAndFallback(t *testing.T) {
 		if !strings.Contains(For(lang).HiddenLinesFmt, "minicode inspect") {
 			t.Errorf("lang %q HiddenLinesFmt must keep stable CLI hint 'minicode inspect'", lang)
 		}
+		m := For(lang)
+		if !strings.Contains(m.ThinkingLiveFmt, "%s") || !strings.Contains(m.ThoughtDoneFmt, "%s") {
+			t.Errorf("lang %q thinking formats must keep %%s placeholder: live=%q done=%q", lang, m.ThinkingLiveFmt, m.ThoughtDoneFmt)
+		}
+		lines := strings.Split(m.SlashHelp, "\n")
+		if len(lines) != 11 {
+			t.Fatalf("lang %q SlashHelp expected 11 lines (header + 10 commands), got %d:\n%s", lang, len(lines), m.SlashHelp)
+		}
+		firstDescCol := strings.Index(lines[1], m.SlashDescHelp)
+		if firstDescCol <= len("  /help")+3 {
+			t.Fatalf("lang %q SlashHelp description column too narrow (%d): %q", lang, firstDescCol, lines[1])
+		}
+		descs := []string{
+			m.SlashDescHelp, m.SlashDescNew, m.SlashDescResume, m.SlashDescModel, m.SlashDescCompact,
+			m.SlashDescMode, m.SlashDescMCP, m.SlashDescLang, m.SlashDescInspect, m.SlashDescExit,
+		}
+		for i, desc := range descs {
+			if gotCol := strings.Index(lines[i+1], desc); gotCol != firstDescCol {
+				t.Errorf("lang %q SlashHelp line %d desc col = %d, want %d: %q", lang, i+1, gotCol, firstDescCol, lines[i+1])
+			}
+		}
 	}
 }

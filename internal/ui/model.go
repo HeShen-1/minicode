@@ -58,7 +58,7 @@ type Model struct {
 	spinner spinner.Model
 	focus   focusState
 
-	slashDismissed    bool
+	slashPicker       slashPickerState
 	atPicker          atPickerState
 	queuedPrompt      string
 	retainedDraft     string
@@ -80,6 +80,7 @@ type Model struct {
 	turnUsage         llm.Usage
 	streamBlocks      map[string]*strings.Builder
 	streamOrder       []string
+	thinking          thinkingState
 	activeTools       map[string]*activeTool
 	activeToolOrder   []string
 
@@ -243,7 +244,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cleaned := SanitizeBlock(msg.Content)
 		if cleaned != "" {
 			m.input.InsertString(cleaned)
-			m.slashDismissed = false
+			m.slashPicker.onInputEdited(m.input.Value())
 			return m, m.syncAtPicker()
 		}
 		return m, nil
@@ -278,6 +279,9 @@ func (m *Model) resize(w, h int) {
 		m.atPicker.pageSize = m.atPickerPageBudget()
 		m.atPicker.clampSelection()
 	}
+	if m.slashSuggestionsVisible() {
+		m.slashPicker.clampSelection(len(matchingSlashItems(m.input.Value())), m.slashPickerPageBudget())
+	}
 }
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
@@ -300,7 +304,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 
 	loadCmd := m.syncAtPickerIfNeeded()
 
-	// @file 补全交互优先于普通回车发送与 Esc 取消回合，但不抢占审批焦点。
+	// @file 与斜杠菜单交互优先于普通回车发送与 Esc 取消回合，但不抢占审批焦点。
 	if m.atPickerVisible() {
 		switch {
 		case k.Code == tea.KeyEsc && k.Mod == 0 && k.Text == "":
@@ -318,14 +322,18 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 	}
 
-	// Esc 严格单焦点优先级：1) 关 @file 补全(含异步加载中) -> 2) 关斜杠建议 -> 3) 拒绝审批 -> 4) 取消异步钩子/运行中回合。
+	if cmd, handled := m.handleSlashPickerKey(k); handled {
+		return tea.Batch(loadCmd, cmd)
+	}
+
+	// Esc 严格单焦点优先级：1) 关 @file 补全(含异步加载中) -> 2) 关斜杠菜单 -> 3) 拒绝审批 -> 4) 取消异步钩子/运行中回合。
 	if k.Code == tea.KeyEsc && k.Mod == 0 && k.Text == "" {
 		if m.atPickerVisible() || m.atPicker.loading {
 			m.atPicker.dismiss()
 			return nil
 		}
 		if m.slashSuggestionsVisible() {
-			m.slashDismissed = true
+			m.slashPicker.dismiss()
 			return nil
 		}
 		if m.hookBusy {
@@ -347,7 +355,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		if hasTrailingContinuation(val) {
 			m.input.SetValue(val[:len(val)-1] + "\n")
 			m.input.MoveToEnd()
-			m.slashDismissed = false
+			m.slashPicker.onInputEdited(m.input.Value())
 			return tea.Batch(loadCmd, m.syncAtPicker())
 		}
 		trimmed := strings.TrimSpace(val)
@@ -371,7 +379,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			return tea.Batch(loadCmd, m.printLine(m.pal.Warn, "▸ "+warn))
 		}
 		m.input.Reset()
-		m.slashDismissed = false
+		m.slashPicker.reset()
 		m.atPicker.cancelLoad()
 		m.atPicker.close()
 		if m.running && !m.hookBusy && !strings.HasPrefix(trimmed, "/") {
@@ -387,7 +395,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
 	if m.input.Value() != prev {
-		m.slashDismissed = false
+		m.slashPicker.onInputEdited(m.input.Value())
 	}
 	if m.input.Value() != prev || m.input.Line() != prevLine || m.input.Column() != prevCol {
 		return tea.Batch(loadCmd, cmd, m.syncAtPicker())
@@ -439,7 +447,7 @@ func (m *Model) restoreQueuedPrompt() tea.Cmd {
 	m.queuedPrompt = ""
 	m.queueOverflowWarn = false
 	m.input.MoveToEnd()
-	m.slashDismissed = false
+	m.slashPicker.onInputEdited(m.input.Value())
 	return m.syncAtPicker()
 }
 

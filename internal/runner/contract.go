@@ -50,17 +50,19 @@ type TurnResult struct {
 type EventKind string
 
 const (
-	EventTextDelta       EventKind = "text_delta"
-	EventTextFinalized   EventKind = "text_finalized"
-	EventToolStart       EventKind = "tool_start"
-	EventToolProgress    EventKind = "tool_progress"
-	EventToolFinish      EventKind = "tool_finish"
-	EventCompaction      EventKind = "compaction"
-	EventUsage           EventKind = "usage"
-	EventStatus          EventKind = "status"
-	EventTurnFinished    EventKind = "turn_finished"
-	EventTurnFailed      EventKind = "turn_failed"
-	EventTurnInterrupted EventKind = "turn_interrupted"
+	EventTextDelta         EventKind = "text_delta"
+	EventTextFinalized     EventKind = "text_finalized"
+	EventThinkingDelta     EventKind = "thinking_delta"
+	EventThinkingFinalized EventKind = "thinking_finalized"
+	EventToolStart         EventKind = "tool_start"
+	EventToolProgress      EventKind = "tool_progress"
+	EventToolFinish        EventKind = "tool_finish"
+	EventCompaction        EventKind = "compaction"
+	EventUsage             EventKind = "usage"
+	EventStatus            EventKind = "status"
+	EventTurnFinished      EventKind = "turn_finished"
+	EventTurnFailed        EventKind = "turn_failed"
+	EventTurnInterrupted   EventKind = "turn_interrupted"
 )
 
 // EventFunc 同步按次序接收事件；即使工具并发执行，Runner 也串行调用 emit。
@@ -73,6 +75,7 @@ type Event struct {
 	Kind       EventKind
 	BlockID    string
 	Text       string
+	DurationMS int64 // EventThinkingFinalized 携带思考阶段耗时（毫秒）。
 	Tool       *ToolEvent
 	Compaction *sessions.CompactionAuditEvent
 	Usage      llm.Usage // EventUsage 更新本轮累计用量。

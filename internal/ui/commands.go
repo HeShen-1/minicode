@@ -37,25 +37,6 @@ type hookResultMsg struct {
 	err             error
 }
 
-var slashCommands = []string{
-	"/help", "/new", "/clear", "/resume", "/model",
-	"/compact", "/mode", "/mcp", "/lang", "/language", "/inspect", "/exit", "/quit",
-}
-
-func matchingSlashCommands(prefix string) []string {
-	p := strings.ToLower(strings.TrimSpace(prefix))
-	if !strings.HasPrefix(p, "/") || strings.ContainsAny(p, " \t\n") {
-		return nil
-	}
-	var out []string
-	for _, c := range slashCommands {
-		if strings.HasPrefix(c, p) {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
 // canSubmitWhileBusy 判断当前输入是否允许在回合或宿主钩子运行中提交（或排队）。
 // 仅在 Turn 运行中（非 hookBusy）才允许排队 1 条非斜杠后续消息；钩子运行中保留草稿不动。
 func (m *Model) canSubmitWhileBusy(trimmed string) bool {

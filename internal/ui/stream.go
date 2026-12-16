@@ -2,6 +2,7 @@ package ui
 
 import (
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -10,6 +11,13 @@ import (
 )
 
 const defaultBlockID = "_default"
+
+type thinkingState struct {
+	active    bool
+	blockID   string
+	startedAt time.Time
+	buf       strings.Builder
+}
 
 func (m *Model) startTurn(prompt string) tea.Cmd {
 	m.turnID++
@@ -20,6 +28,7 @@ func (m *Model) startTurn(prompt string) tea.Cmd {
 	m.pendingTurnResult = nil
 	clear(m.streamBlocks)
 	m.streamOrder = m.streamOrder[:0]
+	m.resetThinking()
 	clear(m.activeTools)
 	m.activeToolOrder = m.activeToolOrder[:0]
 
@@ -67,7 +76,7 @@ func (m *Model) handleStreamItem(item streamItem) tea.Cmd {
 			m.input.Blur()
 			m.atPicker.cancelLoad()
 			m.atPicker.close()
-			m.slashDismissed = false
+			m.slashPicker.dismiss()
 			m.approval = newApprovalState(target, item.prompt.req, draft, item.prompt.reply, m.msg)
 			m.approvalGuard.markShown(m.nowTime())
 			m.focus = focusApproval
@@ -94,6 +103,19 @@ func (m *Model) handleStreamItem(item streamItem) tea.Cmd {
 	ev := *item.event
 	var printBlocks []string
 	switch ev.Kind {
+	case runner.EventThinkingDelta:
+		m.appendThinkingDelta(ev.BlockID, ev.Text)
+
+	case runner.EventThinkingFinalized:
+		m.finalizeThinking(ev.BlockID)
+		if rendered := RenderThinkingCommit(ev.DurationMS, m.width, m.pal, m.msg); rendered != "" {
+			if m.lastCommitted == commitTool {
+				rendered = "\n" + rendered
+			}
+			m.lastCommitted = commitOther
+			printBlocks = append(printBlocks, rendered)
+		}
+
 	case runner.EventTextDelta:
 		m.appendStreamDelta(ev.BlockID, ev.Text)
 
@@ -216,6 +238,7 @@ func (m *Model) finishTurn(res *runner.TurnResult) tea.Cmd {
 	}
 	clear(m.streamBlocks)
 	m.streamOrder = m.streamOrder[:0]
+	m.resetThinking()
 
 	if res != nil {
 		if res.Usage.Input > 0 || res.Usage.Output > 0 {
@@ -263,6 +286,39 @@ func (m *Model) upsertActiveTool(callID, name, progress string) {
 		lines := strings.Split(strings.TrimSpace(SanitizeBlock(progress)), "\n")
 		t.Progress = strings.TrimSpace(lines[len(lines)-1])
 	}
+}
+
+func (m *Model) appendThinkingDelta(blockID, delta string) {
+	if delta == "" {
+		return
+	}
+	if blockID == "" {
+		blockID = defaultBlockID
+	}
+	if !m.thinking.active || m.thinking.blockID != blockID {
+		m.thinking.active = true
+		m.thinking.blockID = blockID
+		m.thinking.startedAt = m.nowTime()
+		m.thinking.buf.Reset()
+	}
+	m.thinking.buf.WriteString(delta)
+	m.statusKey = "thinking"
+}
+
+func (m *Model) finalizeThinking(blockID string) {
+	if blockID == "" {
+		blockID = defaultBlockID
+	}
+	if !m.thinking.active || m.thinking.blockID == blockID || m.thinking.blockID == defaultBlockID {
+		m.resetThinking()
+	}
+}
+
+func (m *Model) resetThinking() {
+	m.thinking.active = false
+	m.thinking.blockID = ""
+	m.thinking.startedAt = time.Time{}
+	m.thinking.buf.Reset()
 }
 
 func (m *Model) removeActiveTool(callID string) {

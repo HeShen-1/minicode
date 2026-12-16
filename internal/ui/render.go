@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -14,10 +15,11 @@ import (
 )
 
 const (
-	maxInlineDiffLines    = 16
-	maxToolPreviewLines   = 6
-	maxApprovalDiffLines  = 6
-	maxActiveToolsVisible = 4
+	maxInlineDiffLines      = 16
+	maxToolPreviewLines     = 6
+	maxApprovalDiffLines    = 6
+	maxActiveToolsVisible   = 4
+	maxThinkingPreviewLines = 4
 )
 
 // RenderHeader 渲染会话启动时一次性提交的单行极简头：minicode · <model> · <mode> · <cwd>。
@@ -236,6 +238,35 @@ func RenderCompaction(ev *sessions.CompactionAuditEvent, width int, pal Palette,
 	if ev.TriggerReason != "" {
 		line += " (" + SanitizeInline(ev.TriggerReason) + ")"
 	}
+	return pal.Muted.Render(FitWidth(line, width))
+}
+
+// formatThinkingDuration 将思考耗时格式化为克制紧凑的秒/分秒串（如 0.4s、1.5s、1m02s）。
+func formatThinkingDuration(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	if d < 60*time.Second {
+		tenths := (d + 50*time.Millisecond) / (100 * time.Millisecond)
+		if tenths < 600 {
+			return fmt.Sprintf("%d.%ds", tenths/10, tenths%10)
+		}
+		d = 60 * time.Second
+	}
+	totalSecs := int(d.Round(time.Second) / time.Second)
+	hours := totalSecs / 3600
+	mins := (totalSecs % 3600) / 60
+	secs := totalSecs % 60
+	if hours > 0 {
+		return fmt.Sprintf("%dh%02dm%02ds", hours, mins, secs)
+	}
+	return fmt.Sprintf("%dm%02ds", mins, secs)
+}
+
+// RenderThinkingCommit 渲染思考完成后的单行静默留证，避免向 scrollback 倾泻原始推理文本。
+func RenderThinkingCommit(durationMS int64, width int, pal Palette, msg i18n.Messages) string {
+	dur := time.Duration(max(0, durationMS)) * time.Millisecond
+	line := "▸ " + fmt.Sprintf(msg.ThoughtDoneFmt, formatThinkingDuration(dur))
 	return pal.Muted.Render(FitWidth(line, width))
 }
 

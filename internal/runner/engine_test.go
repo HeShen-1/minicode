@@ -212,3 +212,96 @@ func TestRunnerCancelledAtEntryStillEmitsTerminal(t *testing.T) {
 		t.Fatalf("unexpected terminal for pre-cancelled turn: %+v %+v", result, events)
 	}
 }
+
+func TestRunnerThinkingStreamOrderingAndAnswerIsolation(t *testing.T) {
+	base := t.TempDir()
+	if err := os.WriteFile(filepath.Join(base, "note.txt"), []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	modelCalls := 0
+	model := runnerModel{stream: func(_ context.Context, _ []llm.Message) []llm.StreamEvent {
+		modelCalls++
+		if modelCalls == 1 {
+			return []llm.StreamEvent{
+				{Kind: llm.EventThinkingDelta, Text: "step 1: "},
+				{Kind: llm.EventThinkingDelta, Text: "inspect note.txt"},
+				{Kind: llm.EventToolCall, Call: llm.ToolCall{ID: "read-1", Name: "read_file", Input: map[string]any{"path": "note.txt"}}},
+				{Kind: llm.EventDone, StopReason: "tool_calls"},
+			}
+		}
+		return []llm.StreamEvent{
+			{Kind: llm.EventThinkingDelta, Text: "step 2: "},
+			{Kind: llm.EventThinkingDelta, Text: "summarize"},
+			{Kind: llm.EventTextDelta, Text: "final answer"},
+			{Kind: llm.EventDone, StopReason: "stop"},
+		}
+	}}
+	rec := sessions.New(t.TempDir())
+	defer rec.Close()
+	engine := New(config.RuntimeConfig{Base: base, Mode: permission.ModeDefault}, model, rec)
+
+	var events []Event
+	result := engine.RunTurn(context.Background(), TurnRequest{Prompt: "read note"}, nil, func(e Event) {
+		events = append(events, e)
+	})
+	if result.Outcome != TurnOK || result.Answer != "final answer" {
+		t.Fatalf("unexpected result: %+v", result)
+	}
+	if strings.Contains(result.Answer, "step 1") || strings.Contains(result.Answer, "step 2") {
+		t.Fatalf("TurnResult.Answer leaked thinking text: %q", result.Answer)
+	}
+
+	var kinds []EventKind
+	var finalized []Event
+	for _, ev := range events {
+		switch ev.Kind {
+		case EventThinkingDelta, EventThinkingFinalized, EventTextDelta, EventTextFinalized, EventToolStart:
+			kinds = append(kinds, ev.Kind)
+			if ev.Kind == EventThinkingFinalized {
+				finalized = append(finalized, ev)
+			}
+		}
+	}
+	wantKinds := []EventKind{
+		EventThinkingDelta, EventThinkingDelta, EventThinkingFinalized, EventToolStart,
+		EventThinkingDelta, EventThinkingDelta, EventThinkingFinalized, EventTextDelta, EventTextFinalized,
+	}
+	if !reflect.DeepEqual(kinds, wantKinds) {
+		t.Fatalf("thinking/text/tool event order = %v, want %v", kinds, wantKinds)
+	}
+	if len(finalized) != 2 {
+		t.Fatalf("expected 2 EventThinkingFinalized events, got %d", len(finalized))
+	}
+	if finalized[0].Text != "step 1: inspect note.txt" || finalized[0].DurationMS < 0 {
+		t.Fatalf("turn 1 finalized thinking = %+v", finalized[0])
+	}
+	if finalized[1].Text != "step 2: summarize" || finalized[1].DurationMS < 0 {
+		t.Fatalf("turn 2 finalized thinking = %+v", finalized[1])
+	}
+	if finalized[0].BlockID == finalized[1].BlockID {
+		t.Fatalf("expected distinct BlockIDs across model turns, both were %q", finalized[0].BlockID)
+	}
+
+	// Interrupted mid-thinking must NOT emit EventThinkingFinalized.
+	ctx, cancel := context.WithCancel(context.Background())
+	interruptModel := runnerModel{stream: func(_ context.Context, _ []llm.Message) []llm.StreamEvent {
+		cancel()
+		return []llm.StreamEvent{
+			{Kind: llm.EventThinkingDelta, Text: "partial thought"},
+			{Kind: llm.EventError, Err: context.Canceled},
+		}
+	}}
+	engine2 := New(config.RuntimeConfig{Base: base, Mode: permission.ModeDefault}, interruptModel, rec)
+	var intEvents []Event
+	res2 := engine2.RunTurn(ctx, TurnRequest{Prompt: "interrupt"}, nil, func(e Event) {
+		intEvents = append(intEvents, e)
+	})
+	if res2.Outcome != TurnInterrupted {
+		t.Fatalf("expected TurnInterrupted, got %+v", res2)
+	}
+	for _, ev := range intEvents {
+		if ev.Kind == EventThinkingFinalized {
+			t.Fatalf("interrupted thinking must not emit EventThinkingFinalized: %+v", ev)
+		}
+	}
+}

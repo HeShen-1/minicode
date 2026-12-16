@@ -58,6 +58,8 @@ type turn struct {
 	promptMu           sync.Mutex
 	position           sessions.AuditPosition
 	block              strings.Builder
+	thinkingStart      time.Time
+	thinking           strings.Builder
 	continuation       bool
 	mainCalled         bool
 	compacting         bool
@@ -163,8 +165,13 @@ func (e *Engine) RunTurn(parent context.Context, req TurnRequest, prompt PromptF
 		ag.TurnCompactor = compactor
 	}
 	run := ag.RunStream(ctx, &e.messages, t)
-	t.flushText()
 	t.setOutcome(ctx, run)
+	if result.Outcome == TurnOK {
+		t.flushThinking()
+	} else {
+		t.resetThinking()
+	}
+	t.flushText()
 	if t.captureErr != nil {
 		t.publish(Event{Kind: EventStatus, Status: "private capture failed: " + t.captureErr.Error()})
 	}
@@ -209,27 +216,76 @@ func (t *turn) blockID() string {
 }
 
 func (t *turn) TextDelta(text string) {
+	t.mu.Lock()
+	t.flushThinkingLocked()
 	t.block.WriteString(text)
-	t.publish(Event{Kind: EventTextDelta, BlockID: t.blockID(), Text: text})
+	t.send(Event{Kind: EventTextDelta, BlockID: t.blockID(), Text: text})
+	t.mu.Unlock()
 }
 
-func (*turn) ThinkingDelta(string) {}
+func (t *turn) ThinkingDelta(text string) {
+	if text == "" {
+		return
+	}
+	t.mu.Lock()
+	if t.thinkingStart.IsZero() {
+		t.thinkingStart = time.Now()
+	}
+	t.thinking.WriteString(text)
+	t.send(Event{Kind: EventThinkingDelta, BlockID: t.blockID(), Text: text})
+	t.mu.Unlock()
+}
+
+func (t *turn) flushThinking() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.flushThinkingLocked()
+}
+
+func (t *turn) flushThinkingLocked() {
+	if t.thinking.Len() == 0 {
+		return
+	}
+	var dur int64
+	if !t.thinkingStart.IsZero() {
+		dur = max(0, time.Since(t.thinkingStart).Milliseconds())
+	}
+	t.send(Event{
+		Kind:       EventThinkingFinalized,
+		BlockID:    t.blockID(),
+		Text:       t.thinking.String(),
+		DurationMS: dur,
+	})
+	t.thinking.Reset()
+	t.thinkingStart = time.Time{}
+}
+
+func (t *turn) resetThinking() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.thinking.Reset()
+	t.thinkingStart = time.Time{}
+}
 
 func (t *turn) flushText() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.block.Len() != 0 {
-		t.publish(Event{Kind: EventTextFinalized, BlockID: t.blockID(), Text: t.block.String()})
+		t.send(Event{Kind: EventTextFinalized, BlockID: t.blockID(), Text: t.block.String()})
 		t.block.Reset()
 	}
 }
 
 func (t *turn) TurnStart(modelTurn int) {
 	if t.position.ModelTurn != modelTurn {
+		t.resetThinking()
 		t.position.ModelTurn, t.position.Attempt = modelTurn, 0
 	}
 	t.mainCalled = false
 	t.engine.rec.TurnStart(modelTurn)
 }
 func (t *turn) Message(m llm.Message) {
+	t.flushThinking()
 	t.flushText()
 	t.engine.rec.Message(m)
 }

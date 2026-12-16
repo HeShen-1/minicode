@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/HeShen-1/minicode/internal/permission"
 )
@@ -14,13 +15,6 @@ func (m *Model) currentMode() permission.Mode {
 		return m.cfg.Gate.Mode()
 	}
 	return m.cfg.Mode
-}
-
-func (m *Model) slashSuggestionsVisible() bool {
-	if m.focus != focusInput || m.running || m.hookBusy || m.slashDismissed {
-		return false
-	}
-	return len(matchingSlashCommands(m.input.Value())) > 0
 }
 
 // View 渲染底部受控区，严格按实际行数对 m.height 做硬预算，严禁启用 AltScreen 或鼠标接管。
@@ -34,9 +28,9 @@ func (m *Model) View() tea.View {
 		dividerLine  string
 		queuedLine   string
 		pickerBlock  string
-		slashLine    string
 		bottomBar    string
 		toolBlock    string
+		thinkBlock   string
 		streamBlock  string
 		cursorOffset int
 		hasInput     bool
@@ -94,9 +88,10 @@ func (m *Model) View() tea.View {
 				used += lineCount(pickerBlock)
 			}
 		} else if m.slashSuggestionsVisible() {
-			matches := matchingSlashCommands(m.input.Value())
-			slashLine = m.pal.Muted.Render(FitWidth("  "+strings.Join(matches, "  "), m.width))
-			used++
+			pickerBlock = m.slashPicker.render(m.input.Value(), m.width, budget-used, m.pal, m.msg)
+			if pickerBlock != "" {
+				used += lineCount(pickerBlock)
+			}
 		}
 	}
 
@@ -109,13 +104,23 @@ func (m *Model) View() tea.View {
 		}
 	}
 
-	// 7) 最低优先级：活跃流式正文尾部（严格限行 <= min(8, budget-used)）
+	// 7) 最低优先级：活跃思考预览（<= 4 行）与流式正文尾部（严格受 budget-used 限制）
+	if m.running && m.thinking.active && used < budget {
+		thinkLimit := min(maxThinkingPreviewLines, budget-used)
+		thinkBlock = m.renderThinkingPreview(thinkLimit)
+		if thinkBlock != "" {
+			used += lineCount(thinkBlock)
+		}
+	}
 	if m.running && len(m.streamOrder) > 0 && used < budget {
 		streamLimit := min(8, budget-used)
 		streamBlock = m.renderStreamTail(streamLimit)
 	}
 
 	var sections []string
+	if thinkBlock != "" {
+		sections = append(sections, thinkBlock)
+	}
 	if streamBlock != "" {
 		sections = append(sections, streamBlock)
 	}
@@ -134,9 +139,6 @@ func (m *Model) View() tea.View {
 	}
 	if pickerBlock != "" {
 		sections = append(sections, pickerBlock)
-	}
-	if slashLine != "" {
-		sections = append(sections, slashLine)
 	}
 	if bottomBar != "" {
 		sections = append(sections, bottomBar)
@@ -180,6 +182,38 @@ func (m *Model) renderActiveTools(limit int) string {
 	}
 	if extra > 0 && len(lines) < limit {
 		lines = append(lines, m.pal.Muted.Render(FitWidth(fmt.Sprintf(m.msg.MoreRunningFmt, extra), m.width)))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m *Model) renderThinkingPreview(maxLines int) string {
+	if maxLines <= 0 || !m.thinking.active {
+		return ""
+	}
+	elapsed := m.nowTime().Sub(m.thinking.startedAt)
+	headText := "▸ " + fmt.Sprintf(m.msg.ThinkingLiveFmt, formatThinkingDuration(elapsed))
+	lines := []string{m.pal.Muted.Render(FitWidth(headText, m.width))}
+	if maxLines == 1 {
+		return lines[0]
+	}
+
+	clean := strings.TrimSpace(SanitizeBlock(m.thinking.buf.String()))
+	if clean == "" {
+		return lines[0]
+	}
+	const gutterPlain = "  │ "
+	bodyW := max(4, m.width-ansi.StringWidth(gutterPlain))
+	wrapped := WrapLines(clean, bodyW)
+	if len(wrapped) == 0 {
+		return lines[0]
+	}
+	maxBody := min(maxThinkingPreviewLines-1, maxLines-1)
+	if len(wrapped) > maxBody {
+		wrapped = wrapped[len(wrapped)-maxBody:]
+	}
+	gutter := m.pal.Gutter.Render(gutterPlain)
+	for _, l := range wrapped {
+		lines = append(lines, FitWidth(gutter+m.pal.Muted.Render(l), m.width))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -235,7 +269,7 @@ func (m *Model) renderBottomBar() string {
 	default:
 		badge = m.pal.OK.Render("●")
 		label = m.msg.StatusReady
-		if m.atPickerVisible() {
+		if m.atPickerVisible() || m.slashSuggestionsVisible() {
 			hint = m.msg.KeyHintAtPicker
 		} else {
 			hint = m.msg.KeyHintIdle

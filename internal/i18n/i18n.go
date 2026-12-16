@@ -68,6 +68,20 @@ type Messages struct {
 	DiffModified   string
 	MoreRunningFmt string
 
+	ThinkingLiveFmt string
+	ThoughtDoneFmt  string
+
+	SlashCommandsHeader     string
+	SlashDescHelp           string
+	SlashDescNew            string
+	SlashDescResume         string
+	SlashDescModel          string
+	SlashDescCompact        string
+	SlashDescMode           string
+	SlashDescMCP            string
+	SlashDescLang           string
+	SlashDescInspect        string
+	SlashDescExit           string
 	SlashHelp               string
 	SlashLangChanged        string
 	SlashLangUsage          string
@@ -140,19 +154,20 @@ var enMessages = Messages{
 	DiffModified:   "modified",
 	MoreRunningFmt: "+%d more running",
 
-	SlashHelp: strings.Join([]string{
-		"Commands:",
-		"  /help             Show available commands",
-		"  /new, /clear      Start a fresh conversation",
-		"  /resume [id]      Resume a previous session",
-		"  /model [name]     Show or switch active model",
-		"  /compact          Compact conversation context",
-		"  /mode [mode]      Show or switch mode (default|work|plan|yolo)",
-		"  /mcp              Show MCP server status",
-		"  /lang [en|zh]     Show or switch UI language",
-		"  /inspect [turn]   Inspect recorded requests and usage",
-		"  /exit, /quit      Exit minicode",
-	}, "\n"),
+	ThinkingLiveFmt: "Thinking… (%s)",
+	ThoughtDoneFmt:  "thought %s",
+
+	SlashCommandsHeader:     "Commands:",
+	SlashDescHelp:           "Show available commands",
+	SlashDescNew:            "Start a fresh conversation",
+	SlashDescResume:         "Resume a previous session",
+	SlashDescModel:          "Show or switch active model",
+	SlashDescCompact:        "Compact conversation context",
+	SlashDescMode:           "Show or switch mode (default|work|plan|yolo)",
+	SlashDescMCP:            "Show MCP server status",
+	SlashDescLang:           "Show or switch UI language",
+	SlashDescInspect:        "Inspect recorded requests and usage",
+	SlashDescExit:           "Exit minicode",
 	SlashLangChanged:        "UI language switched to English (en).",
 	SlashLangUsage:          "Usage: /lang [en|zh]",
 	SlashCleared:            "Conversation cleared.",
@@ -216,19 +231,20 @@ var zhMessages = Messages{
 	DiffModified:   "已修改",
 	MoreRunningFmt: "另有 %d 个工具运行中",
 
-	SlashHelp: strings.Join([]string{
-		"可用命令：",
-		"  /help             查看命令列表",
-		"  /new, /clear      开启新对话",
-		"  /resume [id]      恢复历史会话",
-		"  /model [name]     查看或切换模型",
-		"  /compact          手动压缩上下文",
-		"  /mode [mode]      查看或切换模式（default|work|plan|yolo）",
-		"  /mcp              查看 MCP 服务状态",
-		"  /lang [en|zh]     查看或切换界面语言",
-		"  /inspect [turn]   核查请求与用量记录",
-		"  /exit, /quit      退出 minicode",
-	}, "\n"),
+	ThinkingLiveFmt: "思考中… (%s)",
+	ThoughtDoneFmt:  "思考 %s",
+
+	SlashCommandsHeader:     "可用命令：",
+	SlashDescHelp:           "查看命令列表",
+	SlashDescNew:            "开启新对话",
+	SlashDescResume:         "恢复历史会话",
+	SlashDescModel:          "查看或切换模型",
+	SlashDescCompact:        "手动压缩上下文",
+	SlashDescMode:           "查看或切换模式（default|work|plan|yolo）",
+	SlashDescMCP:            "查看 MCP 服务状态",
+	SlashDescLang:           "查看或切换界面语言",
+	SlashDescInspect:        "核查请求与用量记录",
+	SlashDescExit:           "退出 minicode",
 	SlashLangChanged:        "界面语言已切换为中文（zh）。",
 	SlashLangUsage:          "用法：/lang [en|zh]",
 	SlashCleared:            "已开启新对话。",
@@ -250,4 +266,40 @@ var zhMessages = Messages{
 	TurnDenied:              "已停止：权限被拒绝。",
 	TurnBudgetExceeded:      "已停止：超出预算上限。",
 	CompactedFmt:            "上下文已压缩：%d -> %d tokens",
+}
+
+func init() {
+	enMessages.SlashHelp = buildSlashHelp(enMessages)
+	zhMessages.SlashHelp = buildSlashHelp(zhMessages)
+}
+
+func buildSlashHelp(m Messages) string {
+	type row struct {
+		cmd  string
+		desc string
+	}
+	rows := []row{
+		{"/help", m.SlashDescHelp},
+		{"/new", m.SlashDescNew},
+		{"/resume", m.SlashDescResume},
+		{"/model", m.SlashDescModel},
+		{"/compact", m.SlashDescCompact},
+		{"/mode", m.SlashDescMode},
+		{"/mcp", m.SlashDescMCP},
+		{"/lang", m.SlashDescLang},
+		{"/inspect", m.SlashDescInspect},
+		{"/exit", m.SlashDescExit},
+	}
+	// 与交互式斜杠菜单保持同一左对齐列宽（含最宽别名 /language 9 + 4 = 13 列）。
+	const colW = 13
+	lines := make([]string, 0, len(rows)+1)
+	lines = append(lines, m.SlashCommandsHeader)
+	for _, r := range rows {
+		pad := colW - len(r.cmd)
+		if pad < 1 {
+			pad = 1
+		}
+		lines = append(lines, "  "+r.cmd+strings.Repeat(" ", pad)+r.desc)
+	}
+	return strings.Join(lines, "\n")
 }
