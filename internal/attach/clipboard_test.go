@@ -299,11 +299,11 @@ func TestLoadImageFileWorkspaceAndGuards(t *testing.T) {
 		t.Fatalf("in-workspace absolute LoadImageFile failed: %+v err=%v", res.Image, res.Err)
 	}
 
-	// [P0-1] 裸 "~" 与 "~/" 绝不 panic，安全拒绝。
-	for _, tilde := range []string{"~", "~/", `~\`} {
-		res = LoadImageFile(context.Background(), base, tilde, DefaultConfig())
-		if res.Image != nil || res.Err == nil {
-			t.Fatalf("expected error for %q, got %+v", tilde, res)
+	// [P0-1] 裸 "~" / "~/" 与空路径绝不 panic，安全拒绝。
+	for _, bad := range []string{"", "   ", "~", "~/", `~\`} {
+		res = LoadImageFile(context.Background(), base, bad, DefaultConfig())
+		if res.Image != nil || !errors.Is(res.Err, ErrPathInvalid) {
+			t.Fatalf("expected ErrPathInvalid for %q, got %+v err=%v", bad, res, res.Err)
 		}
 	}
 
@@ -379,10 +379,24 @@ func makeWebPVP8L(w, h uint32) []byte {
 	return buf.Bytes()
 }
 
+func makeWebPVP8(w, h uint16) []byte {
+	var buf bytes.Buffer
+	buf.WriteString("RIFF")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(22))
+	buf.WriteString("WEBP")
+	buf.WriteString("VP8 ")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(10))
+	buf.Write([]byte{0x10, 0x00, 0x00}) // frame tag
+	buf.Write([]byte{0x9d, 0x01, 0x2a}) // VP8 keyframe start code
+	_ = binary.Write(&buf, binary.LittleEndian, w&0x3fff)
+	_ = binary.Write(&buf, binary.LittleEndian, h&0x3fff)
+	return buf.Bytes()
+}
+
 func TestDecodeWebPAndSVGGuards(t *testing.T) {
 	base := t.TempDir()
 
-	// [P0-4] WebP VP8X 像素炸弹 (> 64 MP) 必须在接受前拦截。
+	// [P0-4] WebP VP8X 与 VP8 像素炸弹 (> 64 MP) 必须在接受前拦截。
 	webpBomb := filepath.Join(base, "bomb.webp")
 	if err := os.WriteFile(webpBomb, makeWebPVP8X(10_000, 10_000), 0o644); err != nil {
 		t.Fatal(err)
@@ -391,8 +405,16 @@ func TestDecodeWebPAndSVGGuards(t *testing.T) {
 	if res.Image != nil || !errors.Is(res.Err, ErrImageTooManyPixels) {
 		t.Fatalf("want ErrImageTooManyPixels for WebP VP8X bomb, got %+v err=%v", res, res.Err)
 	}
+	webpVP8Bomb := filepath.Join(base, "vp8bomb.webp")
+	if err := os.WriteFile(webpVP8Bomb, makeWebPVP8(9000, 9000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res = LoadImageFile(context.Background(), base, "vp8bomb.webp", DefaultConfig())
+	if res.Image != nil || !errors.Is(res.Err, ErrImageTooManyPixels) {
+		t.Fatalf("want ErrImageTooManyPixels for WebP VP8 bomb, got %+v err=%v", res, res.Err)
+	}
 
-	// 合法小 WebP VP8L 正确解析宽高并透传。
+	// 合法小 WebP VP8L 与 VP8 正确解析宽高并透传。
 	webpOK := filepath.Join(base, "ok.webp")
 	if err := os.WriteFile(webpOK, makeWebPVP8L(320, 240), 0o644); err != nil {
 		t.Fatal(err)
@@ -401,8 +423,16 @@ func TestDecodeWebPAndSVGGuards(t *testing.T) {
 	if res.Image == nil || res.Image.Width != 320 || res.Image.Height != 240 {
 		t.Fatalf("want valid WebP 320x240, got %+v err=%v", res.Image, res.Err)
 	}
+	webpVP8OK := filepath.Join(base, "vp8ok.webp")
+	if err := os.WriteFile(webpVP8OK, makeWebPVP8(640, 480), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res = LoadImageFile(context.Background(), base, "vp8ok.webp", DefaultConfig())
+	if res.Image == nil || res.Image.Width != 640 || res.Image.Height != 480 {
+		t.Fatalf("want valid WebP VP8 640x480, got %+v err=%v", res.Image, res.Err)
+	}
 
-	// [P0-4] 超大 SVG (> 2 MiB) 与超大尺寸 SVG (> 64 MP) 均在栅格化前拦截。
+	// [P0-4] 超大 SVG (> 2 MiB)、超大尺寸 SVG (> 64 MP) 及 >10KiB 注释掩盖的超大 SVG 均在栅格化前拦截。
 	bigSVG := `<svg xmlns="http://www.w3.org/2000/svg">` + strings.Repeat(" ", MaxSVGInputBytes+10) + `</svg>`
 	if err := os.WriteFile(filepath.Join(base, "big.svg"), []byte(bigSVG), 0o644); err != nil {
 		t.Fatal(err)
@@ -419,6 +449,15 @@ func TestDecodeWebPAndSVGGuards(t *testing.T) {
 	res = LoadImageFile(context.Background(), base, "bomb.svg", DefaultConfig())
 	if res.Image != nil || !errors.Is(res.Err, ErrImageTooManyPixels) {
 		t.Fatalf("want ErrImageTooManyPixels for 20000x20000 SVG, got %+v err=%v", res, res.Err)
+	}
+
+	commentBombSVG := "<!-- " + strings.Repeat("pad", 4000) + " -->\n" + bombSVG
+	if err := os.WriteFile(filepath.Join(base, "comment-bomb.svg"), []byte(commentBombSVG), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res = LoadImageFile(context.Background(), base, "comment-bomb.svg", DefaultConfig())
+	if res.Image != nil || !errors.Is(res.Err, ErrImageTooManyPixels) {
+		t.Fatalf("want ErrImageTooManyPixels for >10KiB commented SVG, got %+v err=%v", res, res.Err)
 	}
 }
 

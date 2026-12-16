@@ -5,29 +5,20 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/xml"
 	"fmt"
 	"image"
 	"io"
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/HeShen-1/minicode/internal/llm"
 )
 
-const (
-	maxSVGHeaderScanBytes = 8192
-	maxBoundedSVGEdge     = 8000
-)
-
-var (
-	svgWidthRe   = regexp.MustCompile(`(?i)\bwidth\s*=\s*(?:"([^"]*)"|'([^']*)')`)
-	svgHeightRe  = regexp.MustCompile(`(?i)\bheight\s*=\s*(?:"([^"]*)"|'([^']*)')`)
-	svgViewBoxRe = regexp.MustCompile(`(?i)\bviewBox\s*=\s*(?:"([^"]*)"|'([^']*)')`)
-)
+const maxBoundedSVGEdge = 8000
 
 // LoadImageFile 使用与剪贴板相同的有界安全解码管线加载图片文件，严格圈死在工作区 base 内。
 func LoadImageFile(ctx context.Context, base, rawPath string, cfg Config) Result {
@@ -93,52 +84,25 @@ func resolveWorkspaceImagePath(base, cleanPath string) (string, string, error) {
 	if err != nil {
 		return "", "", fmt.Errorf("%w: %v", ErrPathInvalid, err)
 	}
-	canonBase, err := canonicalPath(absBase)
+	canonBase, err := filepath.EvalSymlinks(absBase)
 	if err != nil {
 		return "", "", fmt.Errorf("%w: %v", ErrPathInvalid, err)
 	}
-	target := cleanPath
-	if !filepath.IsAbs(target) {
+	if !filepath.IsAbs(cleanPath) {
 		if !filepath.IsLocal(cleanPath) {
 			return "", "", fmt.Errorf("%w: path escapes workspace", ErrPathInvalid)
 		}
-		target = filepath.Join(canonBase, cleanPath)
+		return canonBase, cleanPath, nil
 	}
-	canonTarget, err := canonicalPath(target)
-	if err != nil {
-		return "", "", err
+	if rel, err := filepath.Rel(canonBase, cleanPath); err == nil && filepath.IsLocal(rel) {
+		return canonBase, rel, nil
 	}
-	rel, err := filepath.Rel(canonBase, canonTarget)
-	if err != nil {
-		return "", "", fmt.Errorf("%w: %v", ErrPathInvalid, err)
-	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return "", "", fmt.Errorf("%w: path outside workspace", ErrPathInvalid)
-	}
-	return canonBase, rel, nil
-}
-
-func canonicalPath(abs string) (string, error) {
-	ancestor := filepath.Clean(abs)
-	for {
-		_, err := os.Lstat(ancestor)
-		if err == nil {
-			break
+	if absBase != canonBase {
+		if rel, err := filepath.Rel(absBase, cleanPath); err == nil && filepath.IsLocal(rel) {
+			return canonBase, rel, nil
 		}
-		if !os.IsNotExist(err) || filepath.Dir(ancestor) == ancestor {
-			return "", err
-		}
-		ancestor = filepath.Dir(ancestor)
 	}
-	resolved, err := filepath.EvalSymlinks(ancestor)
-	if err != nil {
-		return "", fmt.Errorf("%w: invalid symlink: %v", ErrPathInvalid, err)
-	}
-	suffix, err := filepath.Rel(ancestor, abs)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(resolved, suffix), nil
+	return "", "", fmt.Errorf("%w: path outside workspace", ErrPathInvalid)
 }
 
 // readWorkspaceRegularFile 先以 O_NONBLOCK 经 os.Root 打开文件再 f.Stat()，消除 FIFO/TOCTOU 阻塞风险。
@@ -150,6 +114,9 @@ func readWorkspaceRegularFile(canonBase, relPath string) ([]byte, error) {
 	defer root.Close()
 	f, err := root.OpenFile(relPath, os.O_RDONLY|openNonBlockingFlags, 0)
 	if err != nil {
+		if strings.Contains(err.Error(), "escapes from parent") {
+			return nil, fmt.Errorf("%w: %v", ErrPathInvalid, err)
+		}
 		return nil, err
 	}
 	defer f.Close()
@@ -344,43 +311,56 @@ func validateSVGForRaster(data []byte) error {
 	if len(data) > MaxSVGInputBytes {
 		return fmt.Errorf("%w: SVG %d bytes exceeds %d bytes", ErrImageTooLarge, len(data), MaxSVGInputBytes)
 	}
-	head := string(data[:min(len(data), maxSVGHeaderScanBytes)])
-	low := strings.ToLower(head)
-	idx := strings.Index(low, "<svg")
-	if idx < 0 {
-		return fmt.Errorf("%w: missing <svg> root element", ErrUnsupportedImage)
-	}
-	tag := head[idx:]
-	if end := strings.IndexByte(tag, '>'); end >= 0 {
-		tag = tag[:end+1]
-	}
-	if w, okW := parseSVGAttrPixels(svgWidthRe, tag); okW {
-		if h, okH := parseSVGAttrPixels(svgHeightRe, tag); okH {
-			if w*h > float64(MaxImagePixels) {
-				return fmt.Errorf("%w: SVG dimensions exceed %d pixels", ErrImageTooManyPixels, MaxImagePixels)
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			if err == io.EOF {
+				return fmt.Errorf("%w: missing <svg> root element", ErrUnsupportedImage)
+			}
+			return fmt.Errorf("%w: invalid SVG XML: %v", ErrUnsupportedImage, err)
+		}
+		se, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		if !strings.EqualFold(se.Name.Local, "svg") {
+			return fmt.Errorf("%w: root element %q is not <svg>", ErrUnsupportedImage, se.Name.Local)
+		}
+		var wRaw, hRaw, vbRaw string
+		for _, attr := range se.Attr {
+			switch strings.ToLower(attr.Name.Local) {
+			case "width":
+				wRaw = attr.Value
+			case "height":
+				hRaw = attr.Value
+			case "viewbox":
+				vbRaw = attr.Value
 			}
 		}
-	}
-	if m := svgViewBoxRe.FindStringSubmatch(tag); len(m) > 0 {
-		raw := firstNonEmpty(m[1], m[2])
-		fields := strings.Fields(strings.ReplaceAll(raw, ",", " "))
-		if len(fields) == 4 {
-			vw, errW := strconv.ParseFloat(fields[2], 64)
-			vh, errH := strconv.ParseFloat(fields[3], 64)
-			if errW == nil && errH == nil && vw > 0 && vh > 0 && vw*vh > float64(MaxImagePixels) {
-				return fmt.Errorf("%w: SVG viewBox exceeds %d pixels", ErrImageTooManyPixels, MaxImagePixels)
+		if w, okW := parseSVGLengthPixels(wRaw); okW {
+			if h, okH := parseSVGLengthPixels(hRaw); okH {
+				if w*h > float64(MaxImagePixels) {
+					return fmt.Errorf("%w: SVG dimensions exceed %d pixels", ErrImageTooManyPixels, MaxImagePixels)
+				}
 			}
 		}
+		if vbRaw != "" {
+			fields := strings.Fields(strings.ReplaceAll(vbRaw, ",", " "))
+			if len(fields) == 4 {
+				vw, errW := strconv.ParseFloat(fields[2], 64)
+				vh, errH := strconv.ParseFloat(fields[3], 64)
+				if errW == nil && errH == nil && vw > 0 && vh > 0 && vw*vh > float64(MaxImagePixels) {
+					return fmt.Errorf("%w: SVG viewBox exceeds %d pixels", ErrImageTooManyPixels, MaxImagePixels)
+				}
+			}
+		}
+		return nil
 	}
-	return nil
 }
 
-func parseSVGAttrPixels(re *regexp.Regexp, tag string) (float64, bool) {
-	m := re.FindStringSubmatch(tag)
-	if len(m) == 0 {
-		return 0, false
-	}
-	val := strings.TrimSpace(firstNonEmpty(m[1], m[2]))
+func parseSVGLengthPixels(raw string) (float64, bool) {
+	val := strings.TrimSpace(raw)
 	if val == "" || strings.HasSuffix(val, "%") {
 		return 0, false
 	}
@@ -402,11 +382,4 @@ func parseSVGAttrPixels(re *regexp.Regexp, tag string) (float64, bool) {
 		return 0, false
 	}
 	return n * mult, true
-}
-
-func firstNonEmpty(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }

@@ -311,8 +311,12 @@ var svgConverters = []struct {
 		return []string{"--keep-aspect-ratio", "--max-width", fmt.Sprint(edge), "--max-height", fmt.Sprint(edge)}
 	}},
 	{"inkscape", func(edge int) []string { return []string{"--export-type=png", fmt.Sprintf("--export-width=%d", edge)} }},
-	{"magick", func(edge int) []string { return []string{"-", "-resize", fmt.Sprintf("%dx%d>", edge, edge), "png:-"} }},
-	{"convert", func(edge int) []string { return []string{"-", "-resize", fmt.Sprintf("%dx%d>", edge, edge), "png:-"} }},
+	{"magick", func(edge int) []string {
+		return []string{"-limit", "area", "64MP", "-limit", "memory", "64MiB", "-limit", "map", "64MiB", "-limit", "time", "3", "-", "-resize", fmt.Sprintf("%dx%d>", edge, edge), "png:-"}
+	}},
+	{"convert", func(edge int) []string {
+		return []string{"-limit", "area", "64MP", "-limit", "memory", "64MiB", "-limit", "map", "64MiB", "-limit", "time", "3", "-", "-resize", fmt.Sprintf("%dx%d>", edge, edge), "png:-"}
+	}},
 }
 
 func svgToPNG(data []byte, maxEdge int) ([]byte, error) {
@@ -322,6 +326,11 @@ func svgToPNG(data []byte, maxEdge int) ([]byte, error) {
 func svgToPNGContext(ctx context.Context, data []byte, maxEdge int) ([]byte, error) {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, DefaultClipboardTimeout)
+		defer cancel()
 	}
 	if maxEdge <= 0 {
 		maxEdge = DefaultMaxEdge

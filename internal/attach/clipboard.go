@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -92,37 +93,46 @@ func runBoundedCommandWithStdin(ctx context.Context, stdin []byte, name string, 
 		return nil, err
 	}
 
-	type pipeOut struct {
-		data    []byte
-		errOut  []byte
-		readErr error
-	}
-	readDone := make(chan pipeOut, 1)
+	var (
+		data, errOut []byte
+		readErr      error
+		wg           sync.WaitGroup
+	)
+	wg.Add(2)
 	go func() {
-		data, readErr := io.ReadAll(io.LimitReader(stdout, MaxInputImageBytes+1))
-		errOut, _ := io.ReadAll(io.LimitReader(stderr, maxStderrBytes))
-		readDone <- pipeOut{data: data, errOut: errOut, readErr: readErr}
+		defer wg.Done()
+		data, readErr = io.ReadAll(io.LimitReader(stdout, MaxInputImageBytes+1))
+	}()
+	go func() {
+		defer wg.Done()
+		errOut, _ = io.ReadAll(io.LimitReader(stderr, maxStderrBytes))
+		_, _ = io.Copy(io.Discard, stderr)
+	}()
+	readDone := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(readDone)
 	}()
 
-	var res pipeOut
 	select {
-	case res = <-readDone:
+	case <-readDone:
 	case <-cmdCtx.Done():
 		// 进程组已在 cmd.Cancel 中被 SIGKILL；若仍有脱离进程组占着管道，在 WaitDelay 后强制关闭读端避免卡死。
 		timer := time.NewTimer(commandWaitDelay)
 		select {
-		case res = <-readDone:
+		case <-readDone:
 			timer.Stop()
 		case <-timer.C:
 			_ = stdout.Close()
 			_ = stderr.Close()
-			res = <-readDone
+			<-readDone
 		}
 	}
 
-	if len(res.data) > MaxInputImageBytes {
+	if len(data) > MaxInputImageBytes {
 		cancel()
 		_ = stdout.Close()
+		_ = stderr.Close()
 		_ = cmd.Wait()
 		return nil, fmt.Errorf("%w: input exceeds %d bytes", ErrImageTooLarge, MaxInputImageBytes)
 	}
@@ -130,16 +140,16 @@ func runBoundedCommandWithStdin(ctx context.Context, stdin []byte, name string, 
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if res.readErr != nil {
-		return nil, res.readErr
+	if readErr != nil {
+		return nil, readErr
 	}
 	if waitErr != nil {
-		if msg := strings.TrimSpace(string(res.errOut)); msg != "" {
+		if msg := strings.TrimSpace(string(errOut)); msg != "" {
 			return nil, fmt.Errorf("%w: %s", waitErr, msg)
 		}
 		return nil, waitErr
 	}
-	return res.data, nil
+	return data, nil
 }
 
 // ReadClipboardImage 显式读取系统剪贴板中的图片，严格受限于超时、原始字节与解码像素上限。
