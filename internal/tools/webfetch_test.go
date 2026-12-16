@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bufio"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -273,4 +274,73 @@ func TestWebFetchConcurrencyAndTimeout(t *testing.T) {
 			t.Fatal(out, time.Since(start))
 		}
 	})
+}
+
+// 用内存连接让审批、排队和 HTTP 都走同一虚拟时钟，避免真实网络耗时影响断言。
+func TestWebFetchApprovalOutsideTimeoutAndSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := fetchGate()
+		gate.SetPromptV2(func(ctx context.Context, p permission.PromptRequest) (permission.AskResponse, error) {
+			if _, ok := ctx.Deadline(); ok {
+				t.Error("HTTP deadline active during approval")
+			}
+			time.Sleep(150 * time.Millisecond)
+			return permission.AskResponse{Decision: permission.OutcomeAllowOnce}, nil
+		})
+		d := fetchDialer{
+			lookup: func(ctx context.Context, _ string) ([]net.IPAddr, error) {
+				deadline, ok := ctx.Deadline()
+				if !ok || time.Until(deadline) != 80*time.Millisecond {
+					t.Errorf("remaining HTTP budget %v", time.Until(deadline))
+				}
+				time.Sleep(60 * time.Millisecond)
+				return []net.IPAddr{{IP: net.ParseIP("8.8.8.8")}}, nil
+			},
+			dial: func(context.Context, string, string) (net.Conn, error) {
+				client, server := net.Pipe()
+				go func() {
+					defer server.Close()
+					if _, err := http.ReadRequest(bufio.NewReader(server)); err != nil {
+						t.Error(err)
+						return
+					}
+					io.WriteString(server, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nok")
+				}()
+				return client, nil
+			},
+		}
+		tool := newWebFetch(gate, WebFetchConfig{TimeoutMS: 80, MaxConcurrent: 1}, d)
+		run := func(host string) {
+			out, failed := tool.Run(t.Context(), map[string]any{"url": "http://" + host + "/"})
+			if failed || !strings.Contains(out, "\n> ok\n") {
+				t.Errorf("%s: %s", host, out)
+			}
+		}
+		start := time.Now()
+		approved := make(chan struct{})
+		go func() { defer close(approved); run("ask.test") }()
+		synctest.Wait()
+		// 两个预先允许的请求应在审批结束前串行完成，第二个排队 60ms 后仍有完整预算。
+		go run("docs.test")
+		synctest.Wait()
+		run("docs.test")
+		if elapsed := time.Since(start); elapsed != 120*time.Millisecond {
+			t.Errorf("approval held slot or queue consumed timeout: %v", elapsed)
+		}
+		<-approved
+	})
+}
+
+func TestWebFetchRejectsHTTPSDowngrade(t *testing.T) {
+	gate := permission.NewGate(permission.ModeWork, permission.Rules{AllowHosts: []string{"docs.test", "cdn.test"}}, nil, nil)
+	previous, _ := url.Parse("https://docs.test/secure")
+	for _, raw := range []string{"http://docs.test/plain", "http://cdn.test/plain"} {
+		target, _ := url.Parse(raw)
+		if err := approveFetch(t.Context(), gate, target, previous); err == nil {
+			t.Errorf("allowed downgrade to %s", raw)
+		}
+		if err := approveFetch(t.Context(), gate, previous, target); err != nil {
+			t.Errorf("blocked upgrade from %s: %v", raw, err)
+		}
+	}
 }

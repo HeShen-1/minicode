@@ -42,10 +42,17 @@ func (w WebFetchConfig) Bounded() WebFetchConfig {
 }
 
 func (w WebFetchConfig) validate(md *toml.MetaData) error {
-	// TOML 解码器允许忽略大小写，但 IsDefined 精确匹配，不能让两者看到不同的配置。
+	// TOML 解码会将 ſ 等同于 s，而 IsDefined 精确匹配。只接受小写 ASCII 键。
 	for _, k := range md.Keys() {
-		if strings.EqualFold(k[0], "web_fetch") && k.String() != strings.ToLower(k.String()) {
-			return fmt.Errorf("unknown configuration field %s", k)
+		if strings.ToLower(k[0]) != "web_fetch" {
+			continue
+		}
+		for _, part := range k {
+			for _, r := range part {
+				if r != '_' && (r < 'a' || r > 'z') {
+					return fmt.Errorf("unknown configuration field %s", k)
+				}
+			}
 		}
 	}
 	for name, hosts := range map[string][]string{"allow_hosts": w.AllowHosts, "deny_hosts": w.DenyHosts} {

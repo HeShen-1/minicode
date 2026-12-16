@@ -38,18 +38,29 @@ func newWebFetch(gate *permission.Gate, cfg WebFetchConfig, d fetchDialer) Tool 
 		Properties:  map[string]any{"url": map[string]any{"type": "string", "description": "Public HTTP(S) URL without credentials"}},
 		Required:    []string{"url"},
 		Run: func(ctx context.Context, input map[string]any) (string, bool) {
-			ctx, cancel := context.WithTimeout(ctx, time.Duration(cfg.TimeoutMS)*time.Millisecond)
-			defer cancel()
+			raw, _ := input["url"].(string)
+			target, err := url.Parse(raw)
+			if err != nil {
+				return "web_fetch: invalid URL", true
+			}
+			if err := approveFetch(ctx, gate, target, nil); err != nil {
+				if ctx.Err() != nil {
+					return canceled(ctx.Err()), true
+				}
+				return err.Error(), true
+			}
+			// 初次审批和排队只受调用方取消控制，网络预算从取得名额后开始。
 			select {
 			case slots <- struct{}{}:
 				defer func() { <-slots }()
 			case <-ctx.Done():
 				return canceled(ctx.Err()), true
 			}
-			raw, _ := input["url"].(string)
-			out, err := d.fetch(ctx, gate, cfg, raw)
-			if ctx.Err() != nil {
-				return canceled(ctx.Err()), true
+			fetchCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.TimeoutMS)*time.Millisecond)
+			defer cancel()
+			out, err := d.fetch(fetchCtx, gate, cfg, raw)
+			if fetchCtx.Err() != nil {
+				return canceled(fetchCtx.Err()), true
 			}
 			if err != nil {
 				return err.Error(), true
@@ -59,28 +70,31 @@ func newWebFetch(gate *permission.Gate, cfg WebFetchConfig, d fetchDialer) Tool 
 	}
 }
 
-func (d fetchDialer) fetch(ctx context.Context, gate *permission.Gate, cfg WebFetchConfig, raw string) (string, error) {
-	target, err := url.Parse(raw)
-	if err != nil {
-		return "", fetchError("web_fetch: invalid URL")
-	}
+func approveFetch(ctx context.Context, gate *permission.Gate, target, previous *url.URL) error {
 	host, err := validateTarget(target)
 	if err != nil {
-		return "", err
+		return err
 	}
+	if previous != nil {
+		if previous.Scheme == "https" && target.Scheme == "http" {
+			return fetchError("web_fetch: HTTPS downgrade forbidden")
+		}
+		priorHost, _ := permission.CanonicalHost(previous.Hostname())
+		if host == priorHost {
+			return nil
+		}
+	}
+	r := permission.Request{Tool: "web_fetch", Action: permission.ActionNetwork, Host: host, RelPath: WebFetchTarget(target.String())}
+	if decision, _, _ := gate.CheckV2(ctx, r); decision != permission.Allow {
+		return fetchError("web_fetch: network permission denied")
+	}
+	return nil
+}
+
+func (d fetchDialer) fetch(ctx context.Context, gate *permission.Gate, cfg WebFetchConfig, raw string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	if err != nil {
 		return "", fetchError("web_fetch: invalid URL")
-	}
-	authorize := func(host string, u *url.URL) error {
-		r := permission.Request{Tool: "web_fetch", Action: permission.ActionNetwork, Host: host, RelPath: WebFetchTarget(u.String())}
-		if decision, _, _ := gate.CheckV2(ctx, r); decision != permission.Allow {
-			return fetchError("web_fetch: network permission denied")
-		}
-		return nil
-	}
-	if err := authorize(host, target); err != nil {
-		return "", err
 	}
 	headers := http.Header{
 		"User-Agent":      {"minicode-webfetch"},
@@ -98,19 +112,9 @@ func (d fetchDialer) fetch(ctx context.Context, gate *permission.Gate, cfg WebFe
 		if len(via) > cfg.MaxRedirects {
 			return fetchError("web_fetch: redirect limit exceeded")
 		}
-		nextHost, err := validateTarget(next.URL)
-		if err != nil {
-			return err
-		}
 		// 重建而非继承，连 net/http 自动添加的 Referer 也不能泄漏查询参数。
 		next.Header = headers.Clone()
-		if nextHost != host {
-			if err := authorize(nextHost, next.URL); err != nil {
-				return err
-			}
-			host = nextHost
-		}
-		return nil
+		return approveFetch(ctx, gate, next.URL, via[len(via)-1].URL)
 	}}
 	resp, err := client.Do(req)
 	if err != nil {

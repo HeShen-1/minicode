@@ -384,3 +384,17 @@ func TestRuntimeWebFetchInvalid(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimeWebFetchRejectsFoldedKeys(t *testing.T) {
+	base, _, _ := runtimeFixture(t)
+	for _, key := range []string{"allow_hoſts", "deny_hostſ", "timeout_mſ", "Allow_Hosts"} {
+		value := "['docs.test']"
+		if key == "timeout_mſ" {
+			value = "1"
+		}
+		writeConfigFixture(t, filepath.Join(base, configFileName), "[web_fetch]\n'"+key+"'="+value)
+		if _, err := LoadRuntime(base, RuntimeOverrides{}); err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("key %q: %v", key, err)
+		}
+	}
+}
