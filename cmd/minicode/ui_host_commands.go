@@ -19,7 +19,13 @@ import (
 	"github.com/HeShen-1/minicode/internal/ui"
 )
 
-var safeResumeIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+var (
+	safeResumeIDPattern        = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	safeMissingAPIKeyPattern   = regexp.MustCompile(`^missing API key for provider "([^"]+)" \(model ".*"\): set ([A-Za-z_][A-Za-z0-9_]*) in your environment or configure \[provider\.([^\]]+)\] in ~/.config/minicode/config\.toml$`)
+	safeMissingProtocolPattern = regexp.MustCompile(`^\[provider\.[^\]]+\] missing protocol field \(supported: "anthropic", "openai-compat"\)$`)
+	safeEndpointPattern        = regexp.MustCompile(`^\[provider\.[^\]]+\] endpoint must be an HTTP\(S\) URL without credentials, query or fragment$`)
+	safeBaseURLEnvPattern      = regexp.MustCompile(`^\[provider\.[^\]]+\] base_url_env="[A-Za-z_][A-Za-z0-9_]*" is empty; set [A-Za-z_][A-Za-z0-9_]* in your environment or configure \[provider\.[^\]]+\] in ~/.config/minicode/config\.toml$`)
+)
 
 type uiHostLang struct {
 	mu   sync.RWMutex
@@ -94,7 +100,7 @@ func (h uiHost) listModels(ctx context.Context) ([]ui.OptionItem, error) {
 	overrides.Model = ""
 	cfg, err := loadCLIRuntime(io.Discard, h.base, overrides)
 	if err != nil && curSel.Name != "" &&
-		(strings.Contains(err.Error(), "default_provider is required") || strings.Contains(err.Error(), "missing API key for provider ")) {
+		(err.Error() == "default_provider is required when multiple providers are configured" || strings.HasPrefix(err.Error(), "missing API key for provider ")) {
 		overrides.Model = curSel.Name
 		cfg, err = loadCLIRuntime(io.Discard, h.base, overrides)
 	}
@@ -149,28 +155,30 @@ func sanitizeConfigLoadErr(err error) error {
 		return fmt.Errorf("failed to reload config: %s", syntaxHint)
 	}
 	clean := ui.SanitizeInline(raw)
-	if isSafeConfigReloadError(clean) {
-		return errors.New(clean)
+	if safeMsg, ok := formatSafeConfigReloadError(clean); ok {
+		return errors.New(safeMsg)
 	}
 	return errors.New(valueHint)
 }
 
-func isSafeConfigReloadError(msg string) bool {
+func formatSafeConfigReloadError(msg string) (string, bool) {
 	switch {
+	case msg == "default_provider is required when multiple providers are configured":
+		return msg, true
 	case strings.HasPrefix(msg, "missing API key for provider "):
-		return true
+		if m := safeMissingAPIKeyPattern.FindStringSubmatch(msg); len(m) == 4 {
+			// 剥离 (model "...") 原始配置值，仅保留 provider 别名与所需环境变量名指引。
+			return fmt.Sprintf("missing API key for provider %q: set %s in your environment or configure [provider.%s] in ~/.config/minicode/config.toml", m[1], m[2], m[3]), true
+		}
+		return "", false
 	case strings.HasPrefix(msg, "unknown provider alias "):
-		return true
-	case strings.Contains(msg, "default_provider is required"):
-		return true
-	case strings.Contains(msg, "missing protocol field"):
-		return true
-	case strings.Contains(msg, "endpoint must be an HTTP(S) URL"):
-		return true
-	case strings.Contains(msg, "base_url_env=") && strings.Contains(msg, "is empty; set "):
-		return true
+		return msg, true
+	case safeMissingProtocolPattern.MatchString(msg),
+		safeEndpointPattern.MatchString(msg),
+		safeBaseURLEnvPattern.MatchString(msg):
+		return msg, true
 	default:
-		return false
+		return "", false
 	}
 }
 

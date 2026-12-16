@@ -240,6 +240,20 @@ func TestUIHostConfigReloadDoesNotLeakRawTOMLSecret(t *testing.T) {
 				`allow = [["fakeSecretMcp998"]]`,
 			}, "\n") + "\n",
 		},
+		{
+			name:     "effort_spoofing_allowlist_substring",
+			secret:   "secret123",
+			wantHint: "invalid configuration value",
+			body: strings.Join([]string{
+				`default_provider = "start"`,
+				`effort = "default_provider is required secret123"`,
+				`[provider.start]`,
+				`protocol = "openai-compat"`,
+				`base_url = "https://example.invalid/v1"`,
+				`api_key_env = "MOCK_API_KEY"`,
+				`model = "mock-start"`,
+			}, "\n") + "\n",
+		},
 	}
 
 	for _, tc := range cases {
@@ -270,6 +284,36 @@ func TestUIHostConfigReloadDoesNotLeakRawTOMLSecret(t *testing.T) {
 				}
 			}
 		})
+	}
+
+	// 缺失密钥且 model = "secretModel123" 时：保留缺失环境变量名提示，但绝不回显原始 model 值。
+	t.Setenv("MISSING_SECRET_MODEL_KEY", "")
+	writeUIHostFile(t, cfgPath, strings.Join([]string{
+		`default_provider = "start"`,
+		`[provider.start]`,
+		`protocol = "openai-compat"`,
+		`base_url = "https://example.invalid/v1"`,
+		`api_key_env = "MISSING_SECRET_MODEL_KEY"`,
+		`model = "secretModel123"`,
+	}, "\n")+"\n")
+	for _, fn := range []struct {
+		name string
+		call func() error
+	}{
+		{"ListModels", func() error { _, err := opts.Hooks.ListModels(context.Background()); return err }},
+		{"OnModel", func() error { _, _, err := opts.Hooks.OnModel(context.Background(), "start"); return err }},
+	} {
+		err := fn.call()
+		if err == nil {
+			t.Fatalf("%s must fail when API key env is missing", fn.name)
+		}
+		msg := err.Error()
+		if strings.Contains(msg, "secretModel123") {
+			t.Fatalf("%s leaked raw model value in missing-key error: %q", fn.name, msg)
+		}
+		if !strings.Contains(msg, "MISSING_SECRET_MODEL_KEY") || !strings.Contains(msg, `missing API key for provider "start"`) {
+			t.Fatalf("%s missing env var hint in missing-key error: %q", fn.name, msg)
+		}
 	}
 }
 
