@@ -67,11 +67,33 @@ func newAnthropic(model, baseURL, apiKeyEnv string) *AnthropicModel {
 		opts = append(opts, option.WithBaseURL(baseURL))
 	}
 	// 显式按优先级解析环境凭据，避免同时设置了 ANTHROPIC_API_KEY 与 ANTHROPIC_AUTH_TOKEN 时
-	// 触发 SDK 默认 environmentCredential 的 log.Println 污染交互终端。
+	// 触发 SDK 默认 environmentCredential 的 log.Println 污染交互终端；
+	// 同时在凭据之后重放 ANTHROPIC_CUSTOM_HEADERS，维持 SDK 原生优先级，不覆盖中转自定义 Authorization 头。
 	if cred := resolveAnthropicCredential(apiKeyEnv); cred != nil {
 		opts = append(opts, cred)
+		opts = append(opts, anthropicCustomHeaderOpts()...)
 	}
 	return &AnthropicModel{client: anthropic.NewClient(opts...), model: model}
+}
+
+func anthropicCustomHeaderOpts() []option.RequestOption {
+	raw, ok := os.LookupEnv("ANTHROPIC_CUSTOM_HEADERS")
+	if !ok || raw == "" {
+		return nil
+	}
+	var opts []option.RequestOption
+	for _, line := range strings.Split(raw, "\n") {
+		colon := strings.IndexByte(line, ':')
+		if colon < 0 {
+			continue
+		}
+		key := strings.TrimSpace(line[:colon])
+		if key == "" {
+			continue
+		}
+		opts = append(opts, option.WithHeader(key, strings.TrimSpace(line[colon+1:])))
+	}
+	return opts
 }
 
 func resolveAnthropicCredential(apiKeyEnv string) option.RequestOption {

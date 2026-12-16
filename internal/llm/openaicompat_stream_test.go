@@ -212,3 +212,30 @@ func TestOpenAIStreamReasoningContentAndFallback(t *testing.T) {
 		t.Fatalf("推理事件序列不符:\n got %+v\nwant %+v", got, want)
 	}
 }
+
+// 回归 P0-2：OpenRouter 等中转可能输出对象或数组形态的 delta.reasoning / delta.reasoning_content；
+// 解码必须宽容，不得导致整个 SSE chunk 反序列化失败而丢失同 chunk 的 content 与 finish_reason。
+func TestOpenAIStreamNonStringReasoningPreservesChunk(t *testing.T) {
+	srv, _ := newFakeOpenAIStream(t, []string{
+		`data: {"choices":[{"index":0,"delta":{"reasoning_content":[{"type":"reasoning","text":"结构化思考"}]},"finish_reason":null}]}`,
+		`data: {"choices":[{"index":0,"delta":{"reasoning":{"summary":"ignored object shape"},"content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":3}}`,
+		`data: [DONE]`,
+	})
+	m := NewOpenAICompat("openrouter/model", srv.URL, "")
+	seq, err := m.GenerateStream(context.Background(), "sys", nil,
+		[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}, nil)
+	if err != nil {
+		t.Fatalf("generate stream: %v", err)
+	}
+	got := collectStream(t, seq)
+
+	want := []StreamEvent{
+		{Kind: EventThinkingDelta, Text: "结构化思考"},
+		{Kind: EventUsage, Usage: Usage{InputKnown: true, OutputKnown: true, Input: 5, Output: 3}},
+		{Kind: EventTextDelta, Text: "hello"},
+		{Kind: EventDone, StopReason: "stop"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("非字符串 reasoning 导致事件异常:\n got %+v\nwant %+v", got, want)
+	}
+}

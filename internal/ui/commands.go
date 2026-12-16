@@ -238,6 +238,22 @@ func (m *Model) handleHookResult(msg hookResultMsg) tea.Cmd {
 	}
 	m.statusKey = ""
 
+	// 若 /new 或带目标的 /resume 已实际完成引擎会话切换（err == nil），
+	// 即便在结果抵达前触发了晚到 Esc 取消，也必须同步清空旧会话用量、附件与保留思考，防止跨会话泄漏。
+	if msg.err == nil && msg.clearUsage {
+		m.turnUsage = llm.Usage{}
+		m.clearRetainedThinking()
+		m.attach.clear()
+		if !wasCanceled {
+			m.queuedPrompt = ""
+			m.retainedDraft = ""
+			m.queueOverflowWarn = false
+		}
+	}
+	if msg.err == nil && msg.invalidateFiles {
+		m.atPicker.invalidateFiles()
+	}
+
 	if wasCanceled {
 		return m.printLine(m.pal.Warn, "▸ "+m.msg.TurnInterrupted)
 	}
@@ -248,17 +264,6 @@ func (m *Model) handleHookResult(msg hookResultMsg) tea.Cmd {
 		return tea.Batch(errCmd, restoreCmd)
 	}
 
-	if msg.clearUsage {
-		m.turnUsage = llm.Usage{}
-		m.queuedPrompt = ""
-		m.retainedDraft = ""
-		m.queueOverflowWarn = false
-		m.clearRetainedThinking()
-		m.attach.clear()
-	}
-	if msg.invalidateFiles {
-		m.atPicker.invalidateFiles()
-	}
 	if clean := strings.TrimSpace(SanitizeInline(msg.newModel)); clean != "" {
 		m.cfg.ModelName = clean
 	}

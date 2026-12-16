@@ -429,8 +429,8 @@ type chatStreamChunk struct {
 		Index int `json:"index"`
 		Delta struct {
 			Content          json.RawMessage      `json:"content"`
-			ReasoningContent string               `json:"reasoning_content"`
-			Reasoning        string               `json:"reasoning"`
+			ReasoningContent json.RawMessage      `json:"reasoning_content"`
+			Reasoning        json.RawMessage      `json:"reasoning"`
 			ToolCalls        []chatStreamToolCall `json:"tool_calls"`
 		} `json:"delta"`
 		FinishReason any `json:"finish_reason"` // null 或 string
@@ -479,11 +479,12 @@ func (a *chatStreamAcc) consume(c chatStreamChunk) []StreamEvent {
 	}
 	if len(c.Choices) > 0 {
 		ch := c.Choices[0]
-		// DeepSeek / GLM 等 OpenAI 兼容推理端点通过 reasoning_content 或 reasoning 流式返回思考增量。
-		if reasoning := ch.Delta.ReasoningContent; reasoning != "" {
+		// DeepSeek / GLM / OpenRouter 等 OpenAI 兼容推理端点通过 reasoning_content 或 reasoning 流式返回思考增量；
+		// 宽容解析 string / parts 数组，忽略未知对象形状，绝不因非字符串推理字段丢弃整条 SSE chunk。
+		if reasoning := extractChatText(ch.Delta.ReasoningContent); reasoning != "" {
 			out = append(out, StreamEvent{Kind: EventThinkingDelta, Text: reasoning})
-		} else if ch.Delta.Reasoning != "" {
-			out = append(out, StreamEvent{Kind: EventThinkingDelta, Text: ch.Delta.Reasoning})
+		} else if reasoning := extractChatText(ch.Delta.Reasoning); reasoning != "" {
+			out = append(out, StreamEvent{Kind: EventThinkingDelta, Text: reasoning})
 		}
 		if txt := extractChatText(ch.Delta.Content); txt != "" {
 			out = append(out, StreamEvent{Kind: EventTextDelta, Text: txt})

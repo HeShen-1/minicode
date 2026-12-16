@@ -114,11 +114,22 @@ func (m *Model) handleStreamBatch(items []streamItem) tea.Cmd {
 	stopped := false
 	matched := false
 
-	for _, item := range items {
+	for i, item := range items {
 		if item.turnID != m.turnID || !m.running {
 			continue
 		}
 		matched = true
+		if item.prompt != nil || item.done != nil {
+			// 若同一批次前面已产出待提交的 scrollback 内容，必须先顺序执行 Println 落盘，
+			// 再在后续消息中激活审批条或结束回合，确保正文/工具结果严格先于审批条出现。
+			if len(printBlocks) > 0 {
+				remaining := append([]streamItem(nil), items[i:]...)
+				return tea.Sequence(
+					tea.Println(strings.Join(printBlocks, "\n")),
+					func() tea.Msg { return streamBatchMsg(remaining) },
+				)
+			}
+		}
 		if item.prompt != nil {
 			m.handleStreamPrompt(item.prompt)
 			continue
@@ -334,10 +345,7 @@ func (m *Model) finalizeStreamBlock(blockID, finalText string) (remaining string
 		return finalText, false
 	}
 	committedPrefix := blk.raw.String()[:blk.committedLen]
-	if strings.HasPrefix(finalText, committedPrefix) {
-		return finalText[len(committedPrefix):], blk.emitted
-	}
-	return finalText, blk.emitted
+	return trimCommittedMarkdownPrefix(finalText, committedPrefix), blk.emitted
 }
 
 func (m *Model) deleteStreamBlock(blockID string) {

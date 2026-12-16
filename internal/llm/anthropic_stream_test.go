@@ -315,3 +315,56 @@ func TestAnthropicDualEnvNoSDKLogPollution(t *testing.T) {
 		t.Fatalf("SDK polluted standard log output: %q", logBuf.String())
 	}
 }
+
+// 回归 P0-1：显式解析环境凭据抑制双环境变量日志告警时，不得覆盖 ANTHROPIC_CUSTOM_HEADERS
+// 中为中转网关配置的自定义 Authorization 头。
+func TestAnthropicCustomRelayAuthorizationPreservedWithoutLogPollution(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "sk-env-key")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "sk-env-token")
+	t.Setenv("ANTHROPIC_CUSTOM_HEADERS", "Authorization: Custom relay-secret\nX-Relay-Tenant: tenant-42")
+
+	var logBuf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(origOut) })
+
+	var gotAuth, gotTenant string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotTenant = r.Header.Get("X-Relay-Tenant")
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"id":"msg_relay","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","model":"m","usage":{"input_tokens":1,"output_tokens":1}}`))
+	}))
+	defer srv.Close()
+
+	for _, tc := range []struct {
+		name string
+		m    LanguageModel
+	}{
+		{"NewAnthropicWithBaseURL", NewAnthropicWithBaseURL("m", srv.URL)},
+		{"NewProvider explicit apiKeyEnv", func() LanguageModel {
+			p, err := NewProvider("anthropic", "m", srv.URL, "ANTHROPIC_AUTH_TOKEN", WithRetries(0))
+			if err != nil {
+				t.Fatalf("NewProvider: %v", err)
+			}
+			return p
+		}()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gotAuth, gotTenant = "", ""
+			if _, err := tc.m.Generate(context.Background(), "sys", nil,
+				[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}, nil); err != nil {
+				t.Fatalf("generate: %v", err)
+			}
+			if gotAuth != "Custom relay-secret" {
+				t.Fatalf("custom relay Authorization clobbered: got %q, want %q", gotAuth, "Custom relay-secret")
+			}
+			if gotTenant != "tenant-42" {
+				t.Fatalf("custom relay header missing: got %q, want %q", gotTenant, "tenant-42")
+			}
+		})
+	}
+	if logBuf.Len() != 0 {
+		t.Fatalf("SDK polluted standard log output: %q", logBuf.String())
+	}
+}

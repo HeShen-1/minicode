@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/HeShen-1/minicode/internal/i18n"
+	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/runner"
 )
@@ -379,5 +381,68 @@ func TestThinkingExpandedSanitizationAndCtrlOIgnoredDuringApproval(t *testing.T)
 	case resp := <-replyCh:
 		t.Fatalf("Ctrl+O resolved approval unexpectedly: %+v", resp)
 	default:
+	}
+}
+
+// 回归 P1-2：/new 或带目标的 /resume 钩子在引擎已完成会话变更后才收到晚到的 Esc 取消，
+// 仍须清空旧会话保留的思考正文与用量，防止 Ctrl+O 串会话回放旧思考；失败钩子则保留当前思考。
+func TestLateCanceledNewAndResumeHooksClearRetainedThinking(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		slash string
+		hooks HostHooks
+	}{
+		{
+			name:  "late canceled /new",
+			slash: "/new",
+			hooks: HostHooks{OnNew: func(context.Context) (string, error) { return "cleared", nil }},
+		},
+		{
+			name:  "late canceled /resume target",
+			slash: "/resume sess-old",
+			hooks: HostHooks{OnResume: func(context.Context, string) (string, error) { return "resumed", nil }},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newInteractTestModel(nil, tc.hooks, nil)
+			m.lastThinkingText = "SECRET_PREVIOUS_SESSION_THOUGHT"
+			m.lastThinkingDurMS = 1400
+			m.turnUsage = llm.Usage{Input: 100, Output: 50}
+
+			cmd := m.handleSlash(tc.slash)
+			if !m.hookBusy {
+				t.Fatalf("%s expected hookBusy=true", tc.slash)
+			}
+			// 钩子在引擎侧成功返回，但结果投递到 Update 前用户触发了 Esc。
+			resMsg := cmd()
+			m.Update(keyPress(tea.KeyEsc, 0, ""))
+			if !m.hookCanceled {
+				t.Fatalf("%s expected hookCanceled=true after Esc", tc.slash)
+			}
+
+			_, _ = m.Update(resMsg)
+			if m.lastThinkingText != "" || m.turnUsage != (llm.Usage{}) {
+				t.Fatalf("%s leaked previous session state after late cancel: thinking=%q usage=%+v", tc.slash, m.lastThinkingText, m.turnUsage)
+			}
+			_, ctrlOCmd := m.Update(keyPress('o', tea.ModCtrl, ""))
+			out := pumpTestCmd(t, m, ctrlOCmd)
+			if strings.Contains(out, "SECRET_PREVIOUS_SESSION_THOUGHT") || !strings.Contains(out, m.msg.ThoughtExpandEmpty) {
+				t.Fatalf("%s Ctrl+O leaked old thinking: %q", tc.slash, out)
+			}
+		})
+	}
+
+	// 失败的 /resume（未切换会话）不得清空当前会话的思考。
+	m := newInteractTestModel(nil, HostHooks{
+		OnResume: func(context.Context, string) (string, error) { return "", fmt.Errorf("not found") },
+	}, nil)
+	m.lastThinkingText = "KEEP_CURRENT_THOUGHT"
+	m.lastThinkingDurMS = 600
+	cmd := m.handleSlash("/resume missing")
+	resMsg := cmd()
+	m.Update(keyPress(tea.KeyEsc, 0, ""))
+	_, _ = m.Update(resMsg)
+	if m.lastThinkingText != "KEEP_CURRENT_THOUGHT" {
+		t.Fatalf("failed /resume should preserve current retained thinking, got %q", m.lastThinkingText)
 	}
 }
