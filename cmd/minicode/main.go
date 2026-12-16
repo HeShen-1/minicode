@@ -73,6 +73,7 @@ func main() {
 	}
 	statsCmd.Flags().Int("days", 30, "统计最近多少个自然日(含今天)")
 	root.AddCommand(statsCmd)
+	root.AddCommand(newUIProtoCmd())
 	if err := root.Execute(); err != nil {
 		os.Exit(1)
 	}
