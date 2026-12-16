@@ -128,3 +128,24 @@ func TestStatsReportRejectsBadDays(t *testing.T) {
 		t.Fatalf("days=0 必须报错并点名 --days, got %v", err)
 	}
 }
+
+func TestStatsReportSanitizesSummaryANSIAndNewlines(t *testing.T) {
+	root, cwd := t.TempDir(), "/home/river/work/proj-x"
+	evil := "\x1b[31mspoof\x1b[0m\ninjected-line\r\nend"
+	writeStatsSession(t, root, cwd, evil,
+		time.Date(2026, 11, 17, 10, 0, 0, 0, statsTZ),
+		llm.Usage{Input: 10, Output: 1})
+	now := time.Date(2026, 11, 17, 20, 0, 0, 0, statsTZ)
+
+	var out, errOut bytes.Buffer
+	if err := statsReport(&out, &errOut, root, cwd, now, 30); err != nil {
+		t.Fatalf("statsReport: %v", err)
+	}
+	got := out.String()
+	if strings.Contains(got, "\x1b") || strings.Contains(got, "\r") {
+		t.Fatalf("statsReport leaked control characters: %q", got)
+	}
+	if !strings.Contains(got, "spoof injected-line end") {
+		t.Fatalf("statsReport did not collapse sanitized summary on one line:\n%s", got)
+	}
+}

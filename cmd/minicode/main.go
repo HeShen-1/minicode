@@ -11,6 +11,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/eval"
 	"github.com/HeShen-1/minicode/internal/sessions"
+	"github.com/HeShen-1/minicode/internal/ui"
 )
 
 func main() {
@@ -89,7 +90,7 @@ func listSessions(out io.Writer) error {
 		if r.Name != "" { // #58:重命名优先显示
 			shown = r.Name
 		}
-		fmt.Fprintf(out, "%s  %s  %s\n", ts, r.ID, displaySummary(shown))
+		fmt.Fprintf(out, "%s  %s  %s\n", ts, ui.SanitizeInline(r.ID), displaySummary(shown))
 		if r.Name != "" { // 原首问降级为次行
 			fmt.Fprintf(out, "    (原首问: %s)\n", displaySummary(r.Summary))
 		}
@@ -97,13 +98,14 @@ func listSessions(out io.Writer) error {
 	return nil
 }
 
-// displaySummary 摘要限长显示(#26):超过 40 rune 截断加 …。
+// displaySummary 摘要限长显示(#26):先净化 ANSI/换行,再按 40 rune 截断加 …。
 // 只限显示层,List 返回的数据不截断;完整首问在会话文件本体里。
 func displaySummary(s string) string {
 	const max = 40
-	rs := []rune(s)
+	clean := ui.SanitizeInline(s)
+	rs := []rune(clean)
 	if len(rs) <= max {
-		return s
+		return clean
 	}
 	return string(rs[:max]) + "…"
 }

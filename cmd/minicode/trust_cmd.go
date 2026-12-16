@@ -1,7 +1,13 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"syscall"
+	"unicode"
 
 	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/spf13/cobra"
@@ -12,7 +18,7 @@ func newTrustCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:          "trust [path]",
 		Short:        "Trust a project directory so its .minicode.toml can configure providers and tools",
-		Args:         cobra.MaximumNArgs(1),
+		Args:         maxOnePathArg,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			store, err := config.UserTrustStore()
@@ -32,22 +38,18 @@ func newTrustCommand() *cobra.Command {
 					return nil
 				}
 				for _, p := range paths {
-					fmt.Fprintln(cmd.OutOrStdout(), p)
+					fmt.Fprintln(cmd.OutOrStdout(), safeDisplayPath(p))
 				}
 				return nil
 			}
-			target := config.BaseDir()
-			if len(args) == 1 {
-				target = args[0]
-			}
-			canonical, err := config.CanonicalProject(target)
+			canonical, err := resolveTrustTarget(args)
 			if err != nil {
 				return err
 			}
 			if err := store.Set(canonical, true); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Trusted: %s\n", canonical)
+			fmt.Fprintf(cmd.OutOrStdout(), "Trusted: %s\n", safeDisplayPath(canonical))
 			return nil
 		},
 	}
@@ -60,28 +62,79 @@ func newUntrustCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:          "untrust [path]",
 		Short:        "Remove a project directory from the trusted projects store",
-		Args:         cobra.MaximumNArgs(1),
+		Args:         maxOnePathArg,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			store, err := config.UserTrustStore()
 			if err != nil {
 				return err
 			}
-			target := config.BaseDir()
-			if len(args) == 1 {
-				target = args[0]
-			}
-			canonical, err := config.CanonicalProject(target)
+			canonical, err := resolveTrustTarget(args)
 			if err != nil {
 				return err
 			}
 			if err := store.Set(canonical, false); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Untrusted: %s\n", canonical)
+			fmt.Fprintf(cmd.OutOrStdout(), "Untrusted: %s\n", safeDisplayPath(canonical))
 			return nil
 		},
 	}
 	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return cliError{2, err} })
 	return cmd
+}
+
+func maxOnePathArg(_ *cobra.Command, args []string) error {
+	if len(args) > 1 {
+		return usageError("expected at most 1 path argument, got %d", len(args))
+	}
+	return nil
+}
+
+func resolveTrustTarget(args []string) (string, error) {
+	target := config.BaseDir()
+	if len(args) == 1 {
+		if strings.TrimSpace(args[0]) == "" {
+			return "", usageError("project path must not be empty")
+		}
+		target = args[0]
+	}
+	canonical, err := config.CanonicalProject(target)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) ||
+			strings.Contains(err.Error(), "not a directory") || strings.Contains(err.Error(), "empty") {
+			return "", cliError{2, err}
+		}
+		return "", err
+	}
+	return canonical, nil
+}
+
+func safeDisplayPath(path string) string {
+	for _, r := range path {
+		if isControlOrBidi(r) {
+			var b strings.Builder
+			b.Grow(len(path))
+			for _, ch := range path {
+				if isControlOrBidi(ch) {
+					q := strconv.QuoteRuneToASCII(ch)
+					b.WriteString(q[1 : len(q)-1])
+				} else {
+					b.WriteRune(ch)
+				}
+			}
+			return b.String()
+		}
+	}
+	return path
+}
+
+func isControlOrBidi(r rune) bool {
+	if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+		return true
+	}
+	if (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) {
+		return true
+	}
+	return unicode.Is(unicode.Cc, r)
 }

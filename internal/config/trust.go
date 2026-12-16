@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 func configDirectory() (string, error) {
@@ -18,22 +19,26 @@ func configDirectory() (string, error) {
 }
 
 func CanonicalProject(path string) (string, error) {
-	abs, err := filepath.Abs(path)
+	if strings.TrimSpace(path) == "" {
+		return "", fmt.Errorf("project path must not be empty")
+	}
+	// Resolve symlinks left-to-right before Abs() so "sym/.." resolves to sym's physical parent.
+	physical, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return "", err
 	}
-	physical, err := filepath.EvalSymlinks(abs)
+	abs, err := filepath.Abs(physical)
 	if err != nil {
 		return "", err
 	}
-	fi, err := os.Stat(physical)
+	fi, err := os.Stat(abs)
 	if err != nil {
 		return "", err
 	}
 	if !fi.IsDir() {
-		return "", fmt.Errorf("project path is not a directory: %s", physical)
+		return "", fmt.Errorf("project path is not a directory: %s", abs)
 	}
-	return physical, nil
+	return abs, nil
 }
 
 // TrustStore stores exact physical directories. Trust does not include descendants.

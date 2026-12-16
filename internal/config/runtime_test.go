@@ -192,3 +192,99 @@ func TestRuntimePromptUsesEnvironment(t *testing.T) {
 		}
 	}
 }
+
+func TestCanonicalProjectSymlinkParentAndEmpty(t *testing.T) {
+	for _, empty := range []string{"", "   ", "\t"} {
+		if _, err := CanonicalProject(empty); err == nil {
+			t.Fatalf("CanonicalProject(%q) must fail", empty)
+		}
+	}
+
+	root := t.TempDir()
+	dirA := filepath.Join(root, "A")
+	dirB := filepath.Join(root, "B")
+	childB := filepath.Join(dirB, "child")
+	if err := os.MkdirAll(dirA, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(childB, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sym := filepath.Join(dirA, "sym")
+	if err := os.Symlink(childB, sym); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	canonB, err := CanonicalProject(dirB)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Relative "sym/.." from A must resolve symlink A/sym -> B/child BEFORE "..", yielding B.
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(wd) })
+	if err := os.Chdir(dirA); err != nil {
+		t.Fatal(err)
+	}
+	got, err := CanonicalProject("sym/..")
+	if err != nil {
+		t.Fatalf("CanonicalProject(sym/..): %v", err)
+	}
+	if got != canonB {
+		t.Fatalf("CanonicalProject(sym/..) = %q, want physical parent B %q", got, canonB)
+	}
+}
+
+func TestLoadRuntimeMissingAPIKeyActionableError(t *testing.T) {
+	base, global, _ := runtimeFixture(t)
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("CUSTOM_MISSING_KEY", "")
+
+	// Built-in cloud preset missing key.
+	_, err := LoadRuntime(base, RuntimeOverrides{Model: "openai"})
+	if err == nil {
+		t.Fatal("expected error for openai preset with unset OPENAI_API_KEY")
+	}
+	for _, want := range []string{"openai", "OPENAI_API_KEY", "~/.config/minicode/config.toml"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error missing %q: %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "secret.env") {
+		t.Errorf("error must not mention obsolete secret.env: %v", err)
+	}
+
+	// Custom provider missing key.
+	writeConfigFixture(t, global, `default_provider = "custom"
+[provider.custom]
+protocol = "openai-compat"
+base_url = "https://api.example.com/v1"
+api_key_env = "CUSTOM_MISSING_KEY"
+model = "custom-model"
+`)
+	_, err = LoadRuntime(base, RuntimeOverrides{})
+	if err == nil {
+		t.Fatal("expected error for custom provider with unset CUSTOM_MISSING_KEY")
+	}
+	for _, want := range []string{"custom", "CUSTOM_MISSING_KEY", "~/.config/minicode/config.toml"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error missing %q: %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "secret.env") {
+		t.Errorf("error must not mention obsolete secret.env: %v", err)
+	}
+
+	// Anonymous local openai-compat endpoint (no api_key_env) stays allowed.
+	writeConfigFixture(t, global, `default_provider = "local"
+[provider.local]
+protocol = "openai-compat"
+base_url = "http://127.0.0.1:11434/v1"
+model = "qwen2.5"
+`)
+	if _, err := LoadRuntime(base, RuntimeOverrides{}); err != nil {
+		t.Fatalf("anonymous local openai-compat endpoint failed: %v", err)
+	}
+}

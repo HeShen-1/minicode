@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/HeShen-1/minicode/internal/config"
+	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/sessions"
 	"github.com/spf13/cobra"
 )
@@ -56,6 +57,7 @@ func TestRootCLIRoutingAndMissingAPIKey(t *testing.T) {
 		{"print conflicts with lang", "root", 2, []string{"-p", "hi", "--lang=zh"}, []string{"--print conflicts with --lang"}},
 		{"interactive rejects timeout", "interactive", 2, []string{"--timeout=1s"}, []string{"--timeout requires --print"}},
 		{"print missing api key gives actionable error", "root", 1, []string{"-p", "hi"}, []string{"default", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "~/.config/minicode/config.toml"}},
+		{"named openai preset missing key skips secret.env", "root", 1, []string{"--model", "openai", "-p", "hi"}, []string{"openai", "OPENAI_API_KEY", "~/.config/minicode/config.toml"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -63,7 +65,7 @@ func TestRootCLIRoutingAndMissingAPIKey(t *testing.T) {
 			defer cancel()
 			args := append([]string{"-test.run=^TestRootCLIRoutingAndMissingAPIKey$", "--"}, tc.args...)
 			cmd := exec.CommandContext(ctx, os.Args[0], args...)
-			cmd.Env = append(slices.Clone(baseEnv), child+"="+tc.route)
+			cmd.Env = append(slices.Clone(baseEnv), "OPENAI_API_KEY=", child+"="+tc.route)
 			cmd.Stdin = strings.NewReader("hi\n")
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
@@ -78,8 +80,43 @@ func TestRootCLIRoutingAndMissingAPIKey(t *testing.T) {
 					t.Fatalf("stderr missing %q:\n%s", want, stderr.String())
 				}
 			}
+			if strings.Contains(stderr.String(), "secret.env") {
+				t.Fatalf("stderr must not mention obsolete secret.env:\n%s", stderr.String())
+			}
 		})
 	}
+
+	t.Run("custom api_key_env missing key skips secret.env", func(t *testing.T) {
+		customCfg := filepath.Join(dir, "custom.toml")
+		if err := os.WriteFile(customCfg, []byte(`default_provider = "custom"
+[provider.custom]
+protocol = "openai-compat"
+base_url = "https://api.example.com/v1"
+api_key_env = "CUSTOM_MISSING_KEY"
+model = "custom-model"
+`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestRootCLIRoutingAndMissingAPIKey$", "--", "-p", "hi")
+		cmd.Env = append(slices.Clone(baseEnv), "MINICODE_CONFIG="+customCfg, "CUSTOM_MISSING_KEY=", child+"=root")
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		stdout, err := cmd.Output()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 || len(stdout) != 0 {
+			t.Fatalf("expected exit 1 and empty stdout, got err=%v stdout=%q stderr=%q", err, stdout, stderr.String())
+		}
+		for _, want := range []string{"custom", "CUSTOM_MISSING_KEY", "~/.config/minicode/config.toml"} {
+			if !strings.Contains(stderr.String(), want) {
+				t.Fatalf("stderr missing %q:\n%s", want, stderr.String())
+			}
+		}
+		if strings.Contains(stderr.String(), "secret.env") {
+			t.Fatalf("stderr must not mention obsolete secret.env:\n%s", stderr.String())
+		}
+	})
 }
 
 func TestRuntimeModelAuthValidation(t *testing.T) {
@@ -219,5 +256,36 @@ func TestListSessionsEmptyProject(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "还没有历史会话") {
 		t.Fatalf("empty project must print guidance, got %q", out.String())
+	}
+}
+
+func TestListSessionsSanitizesANSIAndNewlines(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	cwd := filepath.Join(root, "proj")
+	if err := os.MkdirAll(cwd, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MINI_AGENT_DIR", cwd)
+
+	evil := "\x1b[31mred\x1b[0m\x1b]52;c;ZGF0YQ==\x07\nline2\r\nline3"
+	rec := sessions.New(filepath.Join(root, ".minicode", "sessions"))
+	rec.Open(sessions.Meta{Cwd: cwd, StartedAt: time.Date(2026, 11, 17, 9, 0, 0, 0, time.Local), Profile: "default", Model: "glm-5.3-flash"}, evil)
+	rec.Message(llm.Message{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: evil}}})
+	rec.Close()
+
+	var out bytes.Buffer
+	if err := listSessions(&out); err != nil {
+		t.Fatalf("listSessions: %v", err)
+	}
+	got := out.String()
+	if strings.Contains(got, "\x1b") || strings.Contains(got, "\x07") || strings.Contains(got, "\r") {
+		t.Fatalf("listSessions leaked control characters: %q", got)
+	}
+	if strings.Count(got, "\n") != 1 {
+		t.Fatalf("listSessions leaked extra newlines: %q", got)
+	}
+	if !strings.Contains(got, "red line2 line3") {
+		t.Fatalf("listSessions lost sanitized text: %q", got)
 	}
 }

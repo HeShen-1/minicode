@@ -90,6 +90,12 @@ var coreSemanticPackages = map[string]bool{
 
 var uiPresentationImportPrefixes = []string{
 	archModulePrefix + "internal/ui",
+	archModulePrefix + "internal/tui",
+	archModulePrefix + "internal/theme",
+	archModulePrefix + "internal/mdrender",
+	archModulePrefix + "internal/keybind",
+	archModulePrefix + "internal/syntax",
+	archModulePrefix + "internal/uiconfig",
 	"charm.land/lipgloss",
 	"charm.land/bubbletea",
 	"charm.land/bubbles",

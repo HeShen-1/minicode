@@ -28,7 +28,6 @@ type Palette struct {
 	Err        lipgloss.Style // 错误与拒绝标记 (✗)
 	Select     lipgloss.Style // 审批与候选当前选中项
 	Option     lipgloss.Style // 审批未选中项
-	Disable    lipgloss.Style // 审批不可用项
 }
 
 // NewPalette 根据终端明暗背景生成高可读性的克制语义样式。
@@ -68,6 +67,5 @@ func NewPalette(isDark bool) Palette {
 		Err:        lipgloss.NewStyle().Foreground(errFg),
 		Select:     lipgloss.NewStyle().Bold(true).Foreground(selFg).Background(selBg).Padding(0, 1),
 		Option:     lipgloss.NewStyle().Foreground(muted).Padding(0, 1),
-		Disable:    lipgloss.NewStyle().Foreground(gutterFg).Strikethrough(true).Padding(0, 1),
 	}
 }

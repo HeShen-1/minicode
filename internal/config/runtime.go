@@ -190,12 +190,9 @@ func LoadRuntime(base string, cli RuntimeOverrides) (RuntimeConfig, error) {
 	if model != "" {
 		spec.Model = model
 	}
-	out.Selection, err = resolveNamedChecks(name, spec.providerSpec)
+	out.Selection, err = resolveRuntimeSelection(name, spec)
 	if err != nil {
 		return out, err
-	}
-	if out.Selection.BaseURL == "" {
-		out.Selection.BaseURL = spec.BaseURL
 	}
 	if out.Selection.Protocol == "anthropic" && out.Selection.BaseURL == "" {
 		out.Selection.BaseURL = os.Getenv("ANTHROPIC_BASE_URL")
@@ -207,6 +204,36 @@ func LoadRuntime(base string, cli RuntimeOverrides) (RuntimeConfig, error) {
 		return out, fmt.Errorf("[provider.%s] endpoint must be an HTTP(S) URL without credentials, query or fragment", name)
 	}
 	return out, nil
+}
+
+func resolveRuntimeSelection(name string, spec runtimeProvider) (Selection, error) {
+	if spec.Protocol == "" {
+		return Selection{}, fmt.Errorf("[provider.%s] missing protocol field (supported: \"anthropic\", \"openai-compat\")", name)
+	}
+	sel := Selection{
+		Name:       name,
+		Protocol:   spec.Protocol,
+		BaseURLEnv: spec.BaseURLEnv,
+		BaseURL:    spec.BaseURL,
+		APIKeyEnv:  spec.APIKeyEnv,
+		Model:      stripModelSuffix(spec.Model),
+	}
+	if sel.Model == "" {
+		sel.Model = Model()
+	}
+	if spec.BaseURLEnv != "" {
+		v := os.Getenv(spec.BaseURLEnv)
+		if v == "" {
+			return Selection{}, fmt.Errorf("[provider.%s] base_url_env=%q is empty; set %s in your environment or configure [provider.%s] in ~/.config/minicode/config.toml",
+				name, spec.BaseURLEnv, spec.BaseURLEnv, name)
+		}
+		sel.BaseURL = v
+	}
+	if spec.APIKeyEnv != "" && os.Getenv(spec.APIKeyEnv) == "" {
+		return Selection{}, fmt.Errorf("missing API key for provider %q (model %q): set %s in your environment or configure [provider.%s] in ~/.config/minicode/config.toml",
+			name, sel.Model, spec.APIKeyEnv, name)
+	}
+	return sel, nil
 }
 
 func validEndpoint(raw string) bool {
