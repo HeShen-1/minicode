@@ -45,7 +45,7 @@ func TestReadFileImageWithoutReaderIsText(t *testing.T) {
 	}
 	reg := NewRegistry(NewReadFile(dir, fixedGate()))
 	blocks, isErr := reg.RunBlocks(context.Background(), "read_file", map[string]any{"path": "a.png"})
-	if isErr || len(blocks) != 1 || blocks[0].Type != llm.BlockText {
+	if !isErr || len(blocks) != 1 || blocks[0].Type != llm.BlockText || !strings.Contains(blocks[0].Text, "二进制") {
 		t.Fatalf("want 单文本块, got %+v err=%v", blocks, isErr)
 	}
 	text, _ := reg.Run(context.Background(), "read_file", map[string]any{"path": "a.png"})
@@ -66,7 +66,8 @@ func TestReadFileImageWithReader(t *testing.T) {
 	os.WriteFile(txt, []byte("hello"), 0o644)
 	var gotAbs, gotRel string
 	SetImageReader(func(abs, rel string) (string, *llm.ImageData) {
-		gotAbs, gotRel = abs, rel
+		gotAbs, _ = os.Readlink(abs)
+		gotRel = rel
 		return "[image: pic.png 4x2]", &llm.ImageData{MIME: "image/png", Base64: base64.StdEncoding.EncodeToString(makePNGBytes(t, 4, 2)), Width: 4, Height: 2, Name: "pic.png"}
 	})
 	reads := NewReadTracker()

@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/HeShen-1/minicode/internal/history"
 	"github.com/HeShen-1/minicode/internal/permission"
 )
 
@@ -111,6 +111,7 @@ func NewRunCommand(base string, gate *permission.Gate) Tool {
 func (r *CommandRunner) NewTool(base string, gate *permission.Gate) Tool {
 	base, _ = filepath.Abs(base)
 	return Tool{
+		gate:        gate,
 		Name:        "run_command",
 		Description: "在工作目录内执行一条 shell 命令。",
 		Action:      permission.ActionExecute,
@@ -143,12 +144,12 @@ func (r *CommandRunner) NewOutputTool() Tool {
 			},
 		},
 		Required: []string{"id"},
-		Run: func(_ context.Context, input map[string]any) (string, bool) {
+		Run: func(ctx context.Context, input map[string]any) (string, bool) {
 			id, _ := input["id"].(int)
 			if f, ok := input["id"].(float64); ok {
 				id = int(f)
 			}
-			out, ok := r.bg.output(id)
+			out, ok := r.bg.output(ctx, id)
 			if !ok {
 				return fmt.Sprintf("错误: 没有后台任务 #%d(用 list_background_tasks 查看现有任务)", id), true
 			}
@@ -191,15 +192,15 @@ func (r *CommandRunner) run(ctx context.Context, base string, gate *permission.G
 		return "错误: 缺少 command 参数", true
 	}
 	req := permission.Request{Tool: "run_command", Action: permission.ActionExecute, Command: command}
-	switch d, reason := gate.Check(req); d {
-	case permission.Deny:
-		return fmt.Sprintf("错误: 权限拒绝: %s(如需执行,请让用户调整 --mode 档位或 .minicode.toml [permissions] 规则)", reason), true
-	case permission.Ask:
-		// 问询端负责展示与决策(v3):模态在 alt-screen,行模式退回文本三段式;
-		// 工具层不再直接 Printf,免得与模态抢屏。
-		if !gate.Prompt(req, reason) {
+	d, reason, answer := gate.CheckV2(ctx, req)
+	if err := ctx.Err(); err != nil {
+		return canceled(err), true
+	}
+	if d != permission.Allow {
+		if answer.Decision == permission.OutcomeDeny {
 			return "用户拒绝执行该命令。", false
 		}
+		return fmt.Sprintf("错误: 权限拒绝: %s(如需执行,请让用户调整 --mode 档位或 .minicode.toml [permissions] 规则)", reason), true
 	}
 	if why := r.interactiveCommand(command); why != "" {
 		return fmt.Sprintf("错误: 命令 %q 需要交互式终端(TTY:%s),minicode 不分配 PTY,请改用非交互方式。", command, why), true
@@ -212,6 +213,7 @@ func (r *CommandRunner) run(ctx context.Context, base string, gate *permission.G
 
 	cmd := exec.Command("sh", "-c", command)
 	cmd.Dir = base
+	cmd.Env = MinimalEnv()
 	configureProcessGroup(cmd)
 	hardenProcess(cmd) // Linux:Pdeathsig 防 minicode 崩溃留孤儿(#48)
 	var observe func(CommandStream, []byte)
@@ -229,6 +231,9 @@ func (r *CommandRunner) run(ctx context.Context, base string, gate *permission.G
 				processHooks.ForegroundEnded(jobID)
 			}
 		}()
+	}
+	if err := ctx.Err(); err != nil {
+		return canceled(err), true
 	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Sprintf("错误: 命令无法启动: %v", err), true
@@ -259,12 +264,17 @@ func (r *CommandRunner) run(ctx context.Context, base string, gate *permission.G
 	for {
 		select {
 		case err := <-done:
-			return commandResult(cmd, err, stdout, stderr)
+			return commandResult(ctx, cmd, err, stdout, stderr)
 		case <-soonC:
 			if r.hooks != nil {
 				r.hooks.TimeoutSoon(jobID, 5*time.Second)
 			}
 		case <-to.C:
+			if ctx.Err() != nil {
+				_ = killProcessGroup(cmd.Process)
+				<-done
+				return canceled(ctx.Err()), true
+			}
 			// 超时转后台:进程照跑,工具立即返回,agent 继续干别的(#48)。
 			foreground = false
 			bg := r.bg.add(command, jobID, cmd.Process, stdout, stderr, started)
@@ -296,7 +306,7 @@ func (r *CommandRunner) follow(bg *bgJob, done <-chan error, cmd *exec.Cmd) {
 }
 
 // commandResult 组装回传模型的工具结果:截断口径与 #48 之前逐字节一致。
-func commandResult(cmd *exec.Cmd, err error, stdout, stderr *streamCollector) (string, bool) {
+func commandResult(ctx context.Context, cmd *exec.Cmd, err error, stdout, stderr *streamCollector) (string, bool) {
 	if err != nil {
 		if _, ok := err.(*exec.ExitError); !ok {
 			return fmt.Sprintf("错误: 命令无法启动: %v", err), true
@@ -310,7 +320,7 @@ func commandResult(cmd *exec.Cmd, err error, stdout, stderr *streamCollector) (s
 	if cmd.ProcessState != nil {
 		code = cmd.ProcessState.ExitCode()
 	}
-	return history.Truncate(fmt.Sprintf("[exit %d]\n%s", code, strings.TrimRight(out, "\n"))), false
+	return Truncate(ctx, fmt.Sprintf("[exit %d]\n%s", code, strings.TrimRight(out, "\n"))), false
 }
 
 // streamCollector 把输出按行切开回调显示层,同时保留完整文本供模型结果使用。
@@ -441,4 +451,21 @@ func (r *CommandRunner) interactiveSegment(seg string, depth int) string {
 		}
 	}
 	return ""
+}
+
+// MinimalEnv 不把宿主凭据继承给模型发起的命令或 MCP。
+func MinimalEnv() []string {
+	env := []string{}
+	for _, entry := range os.Environ() {
+		k, _, _ := strings.Cut(entry, "=")
+		switch k {
+		case "PATH", "HOME", "USER", "LANG", "TMPDIR", "TERM":
+			env = append(env, entry)
+		default:
+			if strings.HasPrefix(k, "LC_") {
+				env = append(env, entry)
+			}
+		}
+	}
+	return env
 }

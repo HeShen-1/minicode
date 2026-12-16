@@ -6,16 +6,16 @@ import (
 )
 
 // 命令类四档语义 + 前缀规则优先级(#14 spec 表):
-// default:命令逐问;work:白名单命令自动,越界才问;plan:只读命令自动,其余拒;
+// default:安全子集外逐问;work:白名单命令自动,越界才问;plan:只读命令自动,其余拒;
 // yolo:全自动;deny 永远压过 allow,窄 allow 钻不进宽 deny。
 func TestDecideExecuteModes(t *testing.T) {
 	req := func(cmd string) Request {
 		return Request{Tool: "run_command", Action: ActionExecute, Command: cmd}
 	}
 
-	t.Run("default 档命令逐条问(allow 规则不改默认档行为)", func(t *testing.T) {
+	t.Run("default 档安全子集外逐条问(allow 规则不改默认档行为)", func(t *testing.T) {
 		rules := Rules{AllowCommands: []string{"ls"}}
-		for _, cmd := range []string{"ls", "go test ./...", "anything"} {
+		for _, cmd := range []string{"ls /", "go test ./...", "anything"} {
 			d, reason := DecideDetail(ModeDefault, rules, req(cmd))
 			if d != Ask {
 				t.Fatalf("default 档 %q 应问, got %s(%s)", cmd, d, reason)

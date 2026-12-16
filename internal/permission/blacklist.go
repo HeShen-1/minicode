@@ -39,7 +39,7 @@ func blacklistHit(command string, segs []Segment) (string, bool) {
 // 绕过,Review #3);rm 按旗标判定(递归/强制旗标 → 拦);"--" 之后一律当
 // 文件名,不再看旗标。
 func matchBlacklist(text string) (string, bool) {
-	fields := strings.Fields(text)
+	fields := strings.Fields(unquoteForDeny(text))
 	// 前导 VAR=value 环境赋值剥掉:FOO=1 sudo x 同样要拦
 	for len(fields) > 0 && isEnvAssign(fields[0]) {
 		fields = fields[1:]

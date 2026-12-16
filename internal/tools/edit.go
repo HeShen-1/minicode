@@ -26,6 +26,7 @@ import (
 func NewEditFile(base string, gate *permission.Gate, reads *ReadTracker) Tool {
 	base, _ = filepath.Abs(base)
 	return Tool{
+		gate:        gate,
 		Name:        "edit_file",
 		Description: "在工作目录内的一个文本文件里做精确字符串替换(old_string 必须唯一精确命中);没读过的文件先 read_file。",
 		Action:      permission.ActionWrite,
@@ -48,7 +49,7 @@ func NewEditFile(base string, gate *permission.Gate, reads *ReadTracker) Tool {
 			},
 		},
 		Required: []string{"path", "old_string", "new_string"},
-		Run: func(_ context.Context, input map[string]any) (string, bool) {
+		Run: func(ctx context.Context, input map[string]any) (string, bool) {
 			path, _ := input["path"].(string)
 			old, _ := input["old_string"].(string)
 			new, _ := input["new_string"].(string)
@@ -69,15 +70,18 @@ func NewEditFile(base string, gate *permission.Gate, reads *ReadTracker) Tool {
 			if !reads.Seen(target) {
 				return fmt.Sprintf("错误: 会话未读过该文件,先 read_file %s 再编辑", path), true
 			}
-			rel, err := filepath.Rel(base, target)
-			if err != nil {
-				rel = path
+			if err := ctx.Err(); err != nil {
+				return canceled(err), true
 			}
-			// 先读、先校验、再问人(v3):模态里的 diff 必须来自真实命中结果;
-			// 未命中/多命中在问询前就作为可执行错误回给模型,不浪费用户决策。
-			data, err := os.ReadFile(target)
+			root, err := os.OpenRoot(base)
 			if err != nil {
-				return fmt.Sprintf("错误: 文件不存在或不可读: %s(新建文件用 write_file)", path), true
+				return fmt.Sprintf("错误: %v", err), true
+			}
+			defer root.Close()
+			rel, _ := filepath.Rel(base, target)
+			data, before, err := snapshot(root, rel)
+			if err != nil || !reads.matches(target, before) {
+				return errReread.Error(), true
 			}
 			content := string(data)
 			n := strings.Count(content, old)
@@ -99,24 +103,21 @@ func NewEditFile(base string, gate *permission.Gate, reads *ReadTracker) Tool {
 				OldText: content, // 原文交给全屏查看器重渲染(#50,评审修复)
 				NewText: updated,
 			}
-			d, reason := gate.Check(req)
-			switch d {
-			case permission.Deny:
-				return fmt.Sprintf("错误: 权限拒绝: %s(如需写入,请让用户调整权限档位或 .minicode.toml [permissions] 规则)", reason), true
-			case permission.Ask:
-				if !gate.Prompt(req, reason) {
+			d, reason, answer := gate.CheckV2(ctx, req)
+			if err := ctx.Err(); err != nil {
+				return canceled(err), true
+			}
+			if d != permission.Allow {
+				if answer.Decision == permission.OutcomeDeny {
 					return "用户拒绝编辑该文件。", false
 				}
+				return fmt.Sprintf("错误: 权限拒绝: %s(如需写入,请让用户调整权限档位或 .minicode.toml [permissions] 规则)", reason), true
 			}
-			// 写回前 stat 保住原文件权限(Review #9):0755 脚本不掉执行位,
-			// 0600 密钥不放大;读写间隙文件被删的极端情况下按收紧口径重建。
-			perm := os.FileMode(0o600)
-			if info, err := os.Stat(target); err == nil {
-				perm = info.Mode().Perm()
-			}
-			if err := os.WriteFile(target, []byte(updated), perm); err != nil {
+			after, err := replaceFile(ctx, root, rel, updated, before)
+			if err != nil {
 				return fmt.Sprintf("错误: 写入失败: %v", err), true
 			}
+			reads.record(target, after)
 			return fmt.Sprintf("已编辑 %s:替换 %d 处。", path, n), false
 		},
 	}

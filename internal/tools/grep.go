@@ -52,7 +52,7 @@ func NewGrep(base string, gate *permission.Gate) Tool {
 			},
 		},
 		Required: []string{"pattern"},
-		Run: func(_ context.Context, input map[string]any) (string, bool) {
+		Run: func(ctx context.Context, input map[string]any) (string, bool) {
 			pattern, _ := input["pattern"].(string)
 			if pattern == "" {
 				return "错误: 缺少 pattern 参数", true
@@ -77,7 +77,7 @@ func NewGrep(base string, gate *permission.Gate) Tool {
 			if err != nil {
 				rel = scope
 			}
-			if d, reason := gate.Check(permission.Request{
+			if d, reason, _ := gate.CheckV2(ctx, permission.Request{
 				Tool: "grep", Action: permission.ActionRead,
 				AbsPath: root, RelPath: rel,
 			}); d == permission.Deny {

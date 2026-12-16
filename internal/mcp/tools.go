@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/HeShen-1/minicode/internal/history"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/tools"
 )
@@ -27,29 +26,20 @@ func (m *Manager) ToolDefs(gate *permission.Gate) []tools.Tool {
 				Action:      permission.ActionExecute,
 				Properties:  props,
 				Required:    required,
-				Run: func(_ context.Context, input map[string]any) (string, bool) {
+				Run: func(ctx context.Context, input map[string]any) (string, bool) {
 					req := permission.Request{
-						Tool: toolName, Action: permission.ActionExecute,
+						MCP: true, Trusted: m.allowed(server), Tool: toolName, Action: permission.ActionExecute,
 						Command: "mcp:" + server + ":" + ti.Name,
 					}
-					if m.allowed(server) {
-						// 白名单 = 配置即信任:不弹窗,但审计照常落一条 allow。
-						gate.RecordAllow(req, "[mcp].allow 白名单放行")
-					} else {
-						d, reason := gate.Check(req)
-						if d == permission.Deny {
-							return fmt.Sprintf("错误: MCP 工具被权限拒绝: %s", reason), true
-						}
-						if d == permission.Ask && !gate.Prompt(req, reason) {
-							return fmt.Sprintf("错误: MCP 工具未获批准: %s", reason), true
-						}
+					if d, reason, _ := gate.CheckV2(ctx, req); d != permission.Allow {
+						return fmt.Sprintf("错误: MCP 工具未获批准: %s", reason), true
 					}
-					text, isErr, err := m.callTool(server, ti.Name, input)
+					text, isErr, err := m.callTool(ctx, server, ti.Name, input)
 					if err != nil {
 						return fmt.Sprintf("错误: MCP %s/%s 调用失败: %v", server, ti.Name, err), true
 					}
 					// 与内置工具同一截断口径(#57):MaxToolLines/Chars 走 history.Truncate。
-					return history.Truncate(text), isErr
+					return tools.Truncate(ctx, text), isErr
 				},
 			})
 		}

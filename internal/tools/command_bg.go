@@ -1,14 +1,13 @@
 package tools
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"sort"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/HeShen-1/minicode/internal/history"
 )
 
 // BackgroundJobs 追踪所有超时转后台的命令(#48)。/tasks 面板、退出确认都
@@ -153,7 +152,7 @@ func (b *BackgroundJobs) KillAll() {
 // output 返回后台任务 #id 的完整输出快照(给 task_output 工具):状态行 +
 // stdout + stderr,与 commandResult 同一截断口径(history.Truncate)。
 // 不存在返回 ok=false。
-func (b *BackgroundJobs) output(id int) (string, bool) {
+func (b *BackgroundJobs) output(ctx context.Context, id int) (string, bool) {
 	b.mu.Lock()
 	j := b.jobs[id]
 	if j == nil {
@@ -169,12 +168,12 @@ func (b *BackgroundJobs) output(id int) (string, bool) {
 		body += "\n[stderr]\n" + s
 	}
 	b.mu.Unlock()
-	return history.Truncate(fmt.Sprintf("[后台任务 #%d %s] %s\n%s", id, state, j.Command, strings.TrimRight(body, "\n"))), true
+	return Truncate(ctx, fmt.Sprintf("[后台任务 #%d %s] %s\n%s", id, state, j.Command, strings.TrimRight(body, "\n"))), true
 }
 
 // Output 是 output 的导出形态:REPL 的后台任务注入(#65)在任务完成时
 // 读取同一份输出去组装注入消息——与 task_output 工具同一口径。
-func (b *BackgroundJobs) Output(id int) (string, bool) { return b.output(id) }
+func (b *BackgroundJobs) Output(id int) (string, bool) { return b.output(context.Background(), id) }
 
 // tailCombined 合并两个 collector 的最近 n 行,并标注来源(#48)。
 func tailCombined(out, errOut *streamCollector, n int) []string {
