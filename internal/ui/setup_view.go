@@ -379,18 +379,6 @@ func (m *setupModel) localizedValidationError(err *config.SetupInputError) strin
 	}
 }
 
-func isSecretLikePaste(val string) bool {
-	if val == "" {
-		return false
-	}
-	lower := strings.ToLower(val)
-	return strings.HasPrefix(lower, "sk-") ||
-		strings.HasPrefix(lower, "sk_live_") ||
-		strings.HasPrefix(lower, "sk_test_") ||
-		strings.HasPrefix(lower, "bearer ") ||
-		strings.ContainsAny(val, "-: \t\r\n")
-}
-
 func isInvalidAPIKeyEnv(val string) bool {
 	if val == "" {
 		return false

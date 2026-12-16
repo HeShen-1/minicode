@@ -191,8 +191,8 @@ func TestSetupFormSecretPasteRejectedInlineWithoutQuitting(t *testing.T) {
 	m.setFocus(setupFieldAPIKeyEnv)
 	m.inputs[setupFieldAPIKeyEnv].SetValue("")
 
-	// 粘贴原始密钥（sk-... / Bearer ...）必须直接丢弃，绝不进入输入框或渲染到终端。
-	for _, pastedSecret := range []string{"sk-secret-12345", "Bearer raw-token-999"} {
+	// 粘贴原始密钥（sk-... / sk_live_ / sk_test_ / Bearer ...）必须直接丢弃，绝不进入输入框或渲染到终端。
+	for _, pastedSecret := range []string{"sk-abc", "sk-secret-12345", "sk_live_123", "sk_test_123", "Bearer xyz"} {
 		sendSetupKey(m, tea.PasteMsg{Content: pastedSecret})
 		rawView := m.View().Content
 		plain := ansi.Strip(rawView)
@@ -221,15 +221,18 @@ func TestSetupFormSecretPasteRejectedInlineWithoutQuitting(t *testing.T) {
 		t.Fatalf("unsafe or empty submitErr: %q", m.submitErr)
 	}
 
-	// 粘贴合法环境变量名必须正常明文写入并可保存。
+	// 粘贴合法大写环境变量名 SK_TEST_TOKEN 必须放行、明文显示并可正常保存。
 	m.inputs[setupFieldAPIKeyEnv].SetValue("")
-	sendSetupKey(m, tea.PasteMsg{Content: "ANTHROPIC_API_KEY"})
-	if got := m.inputs[setupFieldAPIKeyEnv].Value(); got != "ANTHROPIC_API_KEY" {
-		t.Fatalf("valid env var paste = %q, want ANTHROPIC_API_KEY", got)
+	sendSetupKey(m, tea.PasteMsg{Content: "SK_TEST_TOKEN"})
+	if got := m.inputs[setupFieldAPIKeyEnv].Value(); got != "SK_TEST_TOKEN" {
+		t.Fatalf("valid env var paste = %q, want SK_TEST_TOKEN", got)
+	}
+	if !strings.Contains(ansi.Strip(m.View().Content), "SK_TEST_TOKEN") {
+		t.Fatalf("valid pasted SK_TEST_TOKEN not visible in View():\n%s", ansi.Strip(m.View().Content))
 	}
 	sendSetupKey(m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
-	if !m.submitted || m.result.APIKeyEnv != "ANTHROPIC_API_KEY" {
-		t.Fatalf("expected clean submit after fixing env var, submitted=%v result=%+v err=%q", m.submitted, m.result, m.submitErr)
+	if !m.submitted || m.result.APIKeyEnv != "SK_TEST_TOKEN" {
+		t.Fatalf("expected clean submit after pasting SK_TEST_TOKEN, submitted=%v result=%+v err=%q", m.submitted, m.result, m.submitErr)
 	}
 }
 

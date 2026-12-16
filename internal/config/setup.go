@@ -84,7 +84,7 @@ func WriteGlobalConfig(path string, in SetupInput) error {
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return err
+			return formatConfigPathErr(path, err)
 		}
 		var existing map[string]any
 		if _, err := toml.Decode(string(data), &existing); err != nil {
@@ -96,7 +96,7 @@ func WriteGlobalConfig(path string, in SetupInput) error {
 	case errors.Is(lstatErr, os.ErrNotExist):
 		// 仅在目标文件确实不存在时从空文档起步。
 	default:
-		return lstatErr
+		return formatConfigPathErr(path, lstatErr)
 	}
 
 	var providers map[string]any
@@ -127,11 +127,11 @@ func WriteGlobalConfig(path string, in SetupInput) error {
 
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+		return formatConfigPathErr(path, err)
 	}
 	tmp, err := os.CreateTemp(dir, ".minicode-setup-*")
 	if err != nil {
-		return err
+		return formatConfigPathErr(path, err)
 	}
 	defer os.Remove(tmp.Name())
 	writeErr := toml.NewEncoder(tmp).Encode(doc)
@@ -139,17 +139,36 @@ func WriteGlobalConfig(path string, in SetupInput) error {
 		writeErr = tmp.Sync()
 	}
 	if err := errors.Join(writeErr, tmp.Close()); err != nil {
-		return err
+		return formatConfigPathErr(path, err)
 	}
 
 	// 复用 LoadRuntime 的配置层校验，允许用户保存后再导出密钥。
 	// 完整加载还会读取当前工程、信任库和进程环境，不能验证指定的临时文件。
+	encoded, err := os.ReadFile(tmp.Name())
+	if err != nil {
+		return formatConfigPathErr(path, err)
+	}
 	loaded := runtimeFile{WebFetch: defaultWebFetch()}
 	var cfg RuntimeConfig
-	if _, _, err := cfg.readLayer(tmp.Name(), &loaded); err != nil {
+	if _, _, err := cfg.readLayerData(fmt.Sprintf("%q", path), encoded, &loaded); err != nil {
 		return fmt.Errorf("validate generated global config: %w", err)
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return formatConfigPathErr(path, err)
+	}
+	return nil
+}
+
+func formatConfigPathErr(path string, err error) error {
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		return fmt.Errorf("global config %q: %w", path, pe.Err)
+	}
+	var le *os.LinkError
+	if errors.As(err, &le) {
+		return fmt.Errorf("global config %q: %w", path, le.Err)
+	}
+	return fmt.Errorf("global config %q: %w", path, err)
 }
 
 // NeedsFirstRunSetup reports whether an interactive host should offer setup.

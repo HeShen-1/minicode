@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -133,6 +134,51 @@ model = "glm-4.7"
 			t.Fatalf("expected project top-level model glm-5.4 applied to glm, got %+v", got.Providers)
 		}
 	})
+
+	t.Run("trusted project top-level model targets single global provider without explicit default_provider", func(t *testing.T) {
+		clearSetupEnv(t)
+		base, global, store := runtimeFixture(t)
+		writeConfigFixture(t, global, `
+[provider.glm]
+model = "glm-4.7"
+`)
+		if err := store.Set(base, true); err != nil {
+			t.Fatal(err)
+		}
+		writeConfigFixture(t, filepath.Join(base, configFileName), `model = "glm-5.4"`)
+
+		got := DetectExistingSetup(base)
+		if len(got.Providers) != 1 || got.Providers[0].Name != "glm" || got.Providers[0].Model != "glm-5.4" {
+			t.Fatalf("expected single global provider glm updated to glm-5.4 without creating anthropic, got %+v", got.Providers)
+		}
+	})
+}
+
+func TestWriteGlobalConfigQuotesPathControlCharsInOSErrors(t *testing.T) {
+	dir := t.TempDir()
+	blocker := filepath.Join(dir, "file-\x1b[31m-blocker")
+	writeConfigFixture(t, blocker, "not a dir")
+	badPath := filepath.Join(blocker, "config.toml")
+	t.Setenv("MINICODE_CONFIG", badPath)
+
+	in := SetupInput{
+		ProviderName: "openai",
+		Protocol:     "openai-compat",
+		BaseURL:      "https://api.openai.com/v1",
+		APIKeyEnv:    "OPENAI_API_KEY",
+		Model:        "gpt-5",
+		Language:     "en",
+	}
+	err := WriteGlobalConfig(badPath, in)
+	if err == nil {
+		t.Fatal("expected WriteGlobalConfig to fail when parent path is a regular file")
+	}
+	if strings.Contains(err.Error(), "\x1b") {
+		t.Fatalf("OS error leaked raw ESC from MINICODE_CONFIG: %q", err.Error())
+	}
+	if !strings.Contains(err.Error(), `\x1b[31m`) {
+		t.Fatalf("expected quoted path in error message, got: %q", err.Error())
+	}
 }
 
 func TestValidateSetupInputRejectsReservedTemplateAliases(t *testing.T) {

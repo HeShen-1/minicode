@@ -127,6 +127,12 @@ func detectFromLayerData(path string, data []byte, source string, presets map[st
 		layerProvider(presets, name, file.Providers[name])
 		byName[name] = detectedFromSpec(name, presets[name], source)
 	}
+	// 与 LoadRuntime 对齐：全局仅配置单个供应商且未显式写 default_provider 时，该供应商即有效默认项。
+	if source == "global" && out.DefaultProvider == "" && len(file.Providers) == 1 {
+		for k := range file.Providers {
+			out.DefaultProvider = k
+		}
+	}
 
 	// 与 LoadRuntime 对齐：顶层 model 生效时覆盖当前默认供应商模型（或在 model 本身是别名时指向该别名）。
 	topModel := stripModelSuffix(strings.TrimSpace(file.Model))
@@ -140,6 +146,11 @@ func detectFromLayerData(path string, data []byte, source string, presets map[st
 	}
 	if target == "" {
 		target = out.DefaultProvider
+	}
+	if target == "" && len(byName) == 1 {
+		for k := range byName {
+			target = k
+		}
 	}
 	if topModel != "" && topModelIsAlias {
 		target = topModel

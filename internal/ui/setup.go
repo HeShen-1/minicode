@@ -207,10 +207,13 @@ func (m *setupModel) handlePaste(raw string) {
 	next = append(next, val[pos:]...)
 	nextStr := string(next)
 
-	// 在 api_key_env 字段粘贴疑似明文密钥或非法环境变量名时直接丢弃，绝不回显到终端。
+	// 在 api_key_env 字段粘贴非法环境变量名或明文密钥时直接丢弃，绝不回显到终端。
+	// 规则与 config.ValidateSetupInput 完全一致，放行 SK_TEST_TOKEN 等合法大写变量名。
 	if m.focus == setupFieldAPIKeyEnv {
 		trimmed := strings.TrimSpace(cleaned)
-		if isSecretLikePaste(trimmed) || isInvalidAPIKeyEnv(strings.TrimSpace(nextStr)) {
+		if isInvalidAPIKeyEnv(strings.TrimSpace(nextStr)) ||
+			strings.HasPrefix(trimmed, "sk_live_") || strings.HasPrefix(trimmed, "sk_test_") ||
+			strings.ContainsAny(trimmed, "-: \t\r\n") {
 			m.apiKeyPasteErr = true
 			m.submitErr = m.tr(
 				"Enter an ENV VAR NAME like GLM_API_KEY, not the actual secret key.",
