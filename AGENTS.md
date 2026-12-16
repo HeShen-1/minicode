@@ -1,6 +1,6 @@
 # AGENTS.md
 
-minicode:个人 CLI code agent。Go 单模块:`cmd/` + `internal/`。代码导读见 [README.md](README.md);产品档案与原则见 [PRODUCT.md](PRODUCT.md);规范演进调研见 [docs/agent-harness-standards-research.md](docs/agent-harness-standards-research.md)。
+minicode:个人 CLI code agent。Go 单模块:`cmd/` + `internal/`。代码导读见 [README.md](README.md);产品档案与原则见 [PRODUCT.md](PRODUCT.md);重塑架构与 M0–M3 执行蓝图见 [docs/redesign-blueprint.md](docs/redesign-blueprint.md);规范演进调研见 [docs/agent-harness-standards-research.md](docs/agent-harness-standards-research.md)。
 
 本文件是 standing orders:每条 1–3 行,细节归归属文档,不在本文件展开。
 
@@ -25,9 +25,9 @@ minicode:个人 CLI code agent。Go 单模块:`cmd/` + `internal/`。代码导�
 
 ## 环境事实
 
-- 密钥只在环境变量 / `secret.env`(已 gitignore):不进代码、不进日志、不进 git 历史(`.githooks/pre-commit` 自动拦截误暂存密钥与 >1 MiB 大文件)。
-- 沙箱根 = 启动目录(`MINI_AGENT_DIR` 可覆盖),工具读写圈死其中。
-- 单用户、GLM 中转是产品前提;评测与管道是非 TTY 路径,零终端假设。
+- 密钥通过环境变量名或受保护凭据提供,TOML 配置不落明文密钥;不进代码、不进日志、不进 git 历史(`.githooks/pre-commit` 自动拦截误暂存密钥与 >1 MiB 大文件)。
+- 工作区根 = 启动目录(`MINI_AGENT_DIR` 可覆盖),文件工具读写圈死其中(命令执行为 `sh -c`,不得假称沙箱);全局配置在 `~/.config/minicode/`,会话日志在 `~/.minicode/sessions/`。
+- 单用户、多模型协议(`anthropic` / `openai-compat`)并行支持;非交互路径朝 `-p/--print` 收敛,零终端假设。
 
 ## 风格与克制
 
@@ -37,17 +37,17 @@ minicode:个人 CLI code agent。Go 单模块:`cmd/` + `internal/`。代码导�
 
 ## 架构不变量
 
-- 配置即产品:新功能必须带配置口;能进 `.minicode.toml` 的不硬编码;未知字段/非法值点名报错,绝不静默吞。见 [PRODUCT.md](PRODUCT.md) Product Principles。
-- 非交互确定性:管道/评测/测试输出逐字节稳定;TTY 专属样式必须经降级出口,plain 主题 = 既定基线(2026-11-20 v3 波次起:提示符 `> `、权限问句由问询端负责显示——非 TTY 不打印 `[确认]` 三段式;以 `main_test.go` 的字节断言为准,此后不得再动)。
-- 依赖方向与边界:`internal/*` 禁依 `cmd/`;核心数据/业务包(`agent`/`tools`/`llm`/`history`/`sessions`/`permission`/`task`/`mcp`)禁依渲染/UI 包(`internal/tui*`/`internal/theme`/`internal/mdrender`/`lipgloss`);`internal/`(除 `eval`)禁止直写 `os.Stdout` / `fmt.Print*`。
+- 配置与信任边界:全局配置优先,项目级 `.minicode.toml` 仅作可选覆盖;未经信任的项目配置默认只能收紧权限,禁止私自改 API 端点、放宽权限或自启 MCP;未知字段/非法值点名报错,绝不静默吞。见 [PRODUCT.md](PRODUCT.md)。
+- 公开透明与事件单一事实源:执行时留证,同一条结构化事件流同时支撑 UI 展示、会话回放与 `inspect` 核查(不造第二套日志或全屏查看器)。
+- 依赖方向与边界:`internal/*` 禁依 `cmd/`;核心数据/业务包(`agent`/`tools`/`llm`/`history`/`sessions`/`permission`/`task`/`mcp`)禁直接或传递依赖渲染/UI 包(`internal/ui`/`internal/tui*`/`internal/theme`/`internal/mdrender`/`bubbletea`/`bubbles`/`lipgloss`);`internal/`(除 `eval`)禁止直写 `os.Stdout` / `fmt.Print*`。
 - `internal/agent` 是心脏:不依赖 `config`/`sessions`/`mcp`/`task`/`eval` 等上层编排包;改 loop 行为必须带 eval 回归与测试,不顺手重构。
-- 模块规模:单文件目标 <500 行;超过 800 行的文件不再加新功能——先拆新模块再继续(新配置进 `internal/config/` 主题新文件,如 `ui.go`;TUI 状态面按 `box_state/linesource_perm/exitguard` 的拆法)。
+- 模块规模与重塑冻结:单文件目标 <500 行,超过 800 行先拆再改;重塑过渡期(M1–M2)禁止向旧手搓终端层(`cmd/minicode` 旧 box/viewer/altscreen、`internal/tui`/`theme`/`keybind`)继续堆新功能;新宿主 + `internal/ui` 合并分项预算警戒线为 3,000–4,000 行。
+- 非交互与旧外观契约(过渡期):M2 新 TUI 验收并切换前暂保现有测试绿灯;切换完成后按 [docs/redesign-blueprint.md](docs/redesign-blueprint.md) 正式退役旧 `plain` 双轨逐字节契约、`eclipse` 多主题规格与过时外观棘轮,统一收口到 `-p/--print` 与单一克制主屏配色。
 
 ## 可验证性
 
-- 行为改动带契约测试(禁 `source-grep` 文本断言);渲染/输出改动保持既有断言绿(尤其 plain 逐字节契约)。
-- 已固化进 `go test ./...` 自动拦截的红线:ADR-0001 纯函数边界与零硬编码颜色字面量、包依赖 DAG 与语义/UI 隔离、`internal/` 零直写 stdout、单文件 800 行棘轮、`statusTheme` 读者棘轮、`self_knowledge` 第 85 行锚点、主题规格令牌比对。
-- 主题外观真值规格是 [.claude/tui-preview.html](.claude/tui-preview.html):改主题先对规格,规格变了先改规格。
+- 行为改动带契约测试(禁 `source-grep` 文本断言);非交互与主屏验收按 [docs/redesign-blueprint.md](docs/redesign-blueprint.md) 执行。
+- 永久保留的架构红线:包依赖 DAG 与核心/UI 传递依赖隔离、`internal/` 零直写 stdout、单文件 800 行棘轮、`self_knowledge` 第 85 行锚点(至夹具显式更换);旧 `statusTheme` 与 `.claude/tui-preview.html` 外观令牌棘轮随 M2 删除旧宿主同步退役。
 
 ## Agent skills
 
