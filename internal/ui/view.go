@@ -74,7 +74,7 @@ func (m *Model) View() tea.View {
 			queuedLine = m.pal.Muted.Render(FitWidth("▸ "+fmt.Sprintf(m.msg.QueuedPrefixFmt, summary), m.width))
 			used++
 		} else if summary := strings.TrimSpace(SanitizeInline(m.retainedDraft)); summary != "" {
-			text := "▸ " + m.msg.QueueRestoreOverflow + " (" + summary + ")"
+			text := "▸ " + fmt.Sprintf(m.msg.QueueRestoreOverflow, summary)
 			queuedLine = m.pal.Muted.Render(FitWidth(text, m.width))
 			used++
 		}

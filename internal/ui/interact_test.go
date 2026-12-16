@@ -371,3 +371,103 @@ func (m *Model) UpdateAndRunEnterForTest(t *testing.T) tea.Cmd {
 	}
 	return cmd
 }
+
+func TestRound3NoQueueDuringHooksAndClearOnSessionSwitch(t *testing.T) {
+	newStarted := make(chan struct{}, 1)
+	releaseNew := make(chan struct{})
+	submitted := make(chan string, 4)
+
+	m := newInteractTestModel(nil, HostHooks{
+		OnNew: func(context.Context) (string, error) {
+			newStarted <- struct{}{}
+			<-releaseNew
+			return "session reset", nil
+		},
+	}, stubRunner{fn: func(_ context.Context, req runner.TurnRequest, _ runner.PromptFunc, emit runner.EventFunc) runner.TurnResult {
+		submitted <- req.Prompt
+		res := runner.TurnResult{SessionID: req.SessionID, Outcome: runner.TurnOK}
+		emit(runner.Event{Kind: runner.EventTurnFinished, Result: &res})
+		return res
+	}})
+
+	m.queuedPrompt = "stale-pre-new"
+	m.retainedDraft = "stale-retained"
+
+	// 1) 发起异步 /new 钩子，期间按下 Enter 输入 "old prompt" 不得写入 queuedPrompt。
+	m.input.SetValue("/new")
+	m.input.MoveToEnd()
+	_, hookCmd := m.Update(keyPress(tea.KeyEnter, 0, ""))
+	hookResCh := make(chan tea.Msg, 1)
+	go func() { hookResCh <- hookCmd() }()
+	<-newStarted
+
+	m.input.SetValue("old prompt")
+	m.input.MoveToEnd()
+	m.Update(keyPress(tea.KeyEnter, 0, ""))
+	if m.input.Value() != "old prompt" {
+		t.Fatalf("Enter during hookBusy modified draft: %q", m.input.Value())
+	}
+	if m.queuedPrompt != "stale-pre-new" {
+		t.Fatalf("Enter during hookBusy must not overwrite queuedPrompt: %q", m.queuedPrompt)
+	}
+
+	// 2) /new 成功后清空一切残留队列与暂存草稿，首轮提交 "new prompt" 绝不自动触发 "old prompt"。
+	close(releaseNew)
+	m.Update(<-hookResCh)
+	if m.queuedPrompt != "" || m.retainedDraft != "" {
+		t.Fatalf("/new success did not clear queue/retainedDraft: queued=%q retained=%q", m.queuedPrompt, m.retainedDraft)
+	}
+
+	m.input.SetValue("new prompt")
+	m.input.MoveToEnd()
+	m.Update(keyPress(tea.KeyEnter, 0, ""))
+	if got := <-submitted; got != "new prompt" {
+		t.Fatalf("submitted = %q, want %q", got, "new prompt")
+	}
+	m.finishTurn(&runner.TurnResult{SessionID: "sess-interact", Outcome: runner.TurnOK})
+	select {
+	case extra := <-submitted:
+		t.Fatalf("unexpected auto-dispatched prompt %q after TurnOK", extra)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestRound3RetainedDraftRecoverySendAndEscDiscard(t *testing.T) {
+	submitted := make(chan string, 2)
+	m := newInteractTestModel(nil, HostHooks{}, stubRunner{fn: func(_ context.Context, req runner.TurnRequest, _ runner.PromptFunc, emit runner.EventFunc) runner.TurnResult {
+		submitted <- req.Prompt
+		res := runner.TurnResult{SessionID: req.SessionID, Outcome: runner.TurnOK}
+		emit(runner.Event{Kind: runner.EventTurnFinished, Result: &res})
+		return res
+	}})
+
+	m.retainedDraft = "recovered overflow prompt"
+	m.queueOverflowWarn = true
+	viewPlain := ansi.Strip(m.View().Content)
+	if !strings.Contains(viewPlain, "Enter on empty to send") || !strings.Contains(viewPlain, "Esc to discard") {
+		t.Fatalf("missing retainedDraft recovery hint in View:\n%s", viewPlain)
+	}
+
+	// 空输入框下按 Enter 直接发送 retainedDraft。
+	m.Update(keyPress(tea.KeyEnter, 0, ""))
+	if m.retainedDraft != "" || m.queueOverflowWarn {
+		t.Fatalf("sending retainedDraft did not clear state: retained=%q warn=%v", m.retainedDraft, m.queueOverflowWarn)
+	}
+	select {
+	case got := <-submitted:
+		if got != "recovered overflow prompt" {
+			t.Fatalf("submitted = %q, want %q", got, "recovered overflow prompt")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for retainedDraft submission")
+	}
+
+	// 空闲时按 Esc 丢弃 retainedDraft。
+	m.finishTurn(&runner.TurnResult{SessionID: "sess-interact", Outcome: runner.TurnOK})
+	m.retainedDraft = "discard me"
+	m.queueOverflowWarn = true
+	m.Update(keyPress(tea.KeyEsc, 0, ""))
+	if m.retainedDraft != "" || m.queueOverflowWarn {
+		t.Fatalf("Esc when idle did not discard retainedDraft: retained=%q warn=%v", m.retainedDraft, m.queueOverflowWarn)
+	}
+}

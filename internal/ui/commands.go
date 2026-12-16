@@ -57,12 +57,13 @@ func matchingSlashCommands(prefix string) []string {
 }
 
 // canSubmitWhileBusy 判断当前输入是否允许在回合或宿主钩子运行中提交（或排队）。
+// 仅在 Turn 运行中（非 hookBusy）才允许排队 1 条非斜杠后续消息；钩子运行中保留草稿不动。
 func (m *Model) canSubmitWhileBusy(trimmed string) bool {
 	if !m.running && !m.hookBusy {
 		return true
 	}
 	if !strings.HasPrefix(trimmed, "/") {
-		return m.queuedPrompt == ""
+		return m.running && !m.hookBusy && m.queuedPrompt == ""
 	}
 	fields := strings.Fields(trimmed)
 	if len(fields) == 0 {
@@ -114,6 +115,9 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 			})
 		}
 		m.turnUsage = llm.Usage{}
+		m.queuedPrompt = ""
+		m.retainedDraft = ""
+		m.queueOverflowWarn = false
 		m.atPicker.invalidateFiles()
 		if m.cfg.OnResetSession != nil {
 			m.cfg.OnResetSession()
@@ -252,6 +256,9 @@ func (m *Model) handleHookResult(msg hookResultMsg) tea.Cmd {
 
 	if msg.clearUsage {
 		m.turnUsage = llm.Usage{}
+		m.queuedPrompt = ""
+		m.retainedDraft = ""
+		m.queueOverflowWarn = false
 	}
 	if msg.invalidateFiles {
 		m.atPicker.invalidateFiles()

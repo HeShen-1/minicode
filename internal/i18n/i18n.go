@@ -121,7 +121,7 @@ var enMessages = Messages{
 
 	QueuedPrefixFmt:      "queued: %s",
 	QueueFull:            "Follow-up already queued; keep editing or press Esc to cancel.",
-	QueueRestoreOverflow: "Queued prompt kept separately; send or trim current draft first.",
+	QueueRestoreOverflow: "retained draft (Enter on empty to send · Esc to discard): %s",
 
 	PermTitle:            "Approval required",
 	PermDeny:             "Deny",
@@ -197,7 +197,7 @@ var zhMessages = Messages{
 
 	QueuedPrefixFmt:      "已排队：%s",
 	QueueFull:            "已有排队消息，可继续编辑或按 Esc 中断。",
-	QueueRestoreOverflow: "已保留排队消息；当前草稿超出输入行数上限，请先发送或精简草稿。",
+	QueueRestoreOverflow: "已暂存草稿（空行按 Enter 发送 · Esc 丢弃）：%s",
 
 	PermTitle:            "需要权限确认",
 	PermDeny:             "拒绝",

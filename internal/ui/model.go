@@ -334,10 +334,14 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		if m.running {
 			return m.cancelActiveTurn()
 		}
+		if m.retainedDraft != "" {
+			m.retainedDraft = ""
+			m.queueOverflowWarn = false
+		}
 		return nil
 	}
 
-	// Enter 处理：仅匹配真实 Enter/Ctrl+M（拒绝 KeyExtended{Text:"enter"}），支持末尾 \ 续行与忙期单条排队。
+	// Enter 处理：仅匹配真实 Enter/Ctrl+M（拒绝 KeyExtended{Text:"enter"}），支持末尾 \ 续行、空输入恢复暂存草稿与运行期单条排队。
 	if isPlainEnter(k) {
 		val := m.input.Value()
 		if hasTrailingContinuation(val) {
@@ -348,12 +352,20 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		trimmed := strings.TrimSpace(val)
 		if trimmed == "" {
+			if !m.running && !m.hookBusy && m.retainedDraft != "" {
+				draft := strings.TrimSpace(m.retainedDraft)
+				m.retainedDraft = ""
+				m.queueOverflowWarn = false
+				if draft != "" {
+					return tea.Batch(loadCmd, m.submitText(draft))
+				}
+			}
 			return loadCmd
 		}
-		// 运行中按下 Enter 若该输入被忙状态拦截（如被拒斜杠或已有排队消息），原样保留草稿绝不清空。
+		// 运行中按下 Enter 若该输入被忙状态拦截（如钩子运行中、被拒斜杠或已有排队消息），原样保留草稿绝不清空。
 		if !m.canSubmitWhileBusy(trimmed) {
 			warn := m.msg.SlashBusyBlocked
-			if !strings.HasPrefix(trimmed, "/") && m.queuedPrompt != "" {
+			if !strings.HasPrefix(trimmed, "/") && m.running && !m.hookBusy && m.queuedPrompt != "" {
 				warn = m.msg.QueueFull
 			}
 			return tea.Batch(loadCmd, m.printLine(m.pal.Warn, "▸ "+warn))
@@ -362,7 +374,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.slashDismissed = false
 		m.atPicker.cancelLoad()
 		m.atPicker.close()
-		if (m.running || m.hookBusy) && !strings.HasPrefix(trimmed, "/") {
+		if m.running && !m.hookBusy && !strings.HasPrefix(trimmed, "/") {
 			m.queuedPrompt = val
 			m.queueOverflowWarn = false
 			return loadCmd
@@ -435,7 +447,10 @@ func (m *Model) submitText(text string) tea.Cmd {
 	if strings.HasPrefix(text, "/") {
 		return m.handleSlash(text)
 	}
-	if m.running || m.hookBusy {
+	if m.hookBusy {
+		return m.printLine(m.pal.Warn, "▸ "+m.msg.SlashBusyBlocked)
+	}
+	if m.running {
 		if m.queuedPrompt == "" {
 			m.queuedPrompt = text
 			m.queueOverflowWarn = false
