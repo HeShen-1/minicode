@@ -2,7 +2,6 @@ package config
 
 import (
 	"cmp"
-	"net/url"
 	"os"
 	"slices"
 )
@@ -30,7 +29,7 @@ func buildProviderChoices(presets map[string]runtimeProvider, configured map[str
 			if active.Model != "" {
 				model = active.Model
 			}
-			if active.BaseURL != "" {
+			if active.BaseURL != "" && validEndpoint(active.BaseURL) {
 				baseURL = active.BaseURL
 			}
 		} else if model == "" {
@@ -72,34 +71,22 @@ func providerChoiceRank(c ProviderChoice) int {
 }
 
 func resolveChoiceBaseURL(spec runtimeProvider) string {
+	var baseURL string
 	if spec.BaseURLEnv != "" {
-		return redactChoiceEndpoint(os.Getenv(spec.BaseURLEnv))
-	}
-	baseURL := spec.BaseURL
-	if spec.Protocol == "anthropic" && baseURL == "" {
-		baseURL = os.Getenv("ANTHROPIC_BASE_URL")
-		if baseURL == "" {
-			baseURL = "https://api.anthropic.com"
+		baseURL = os.Getenv(spec.BaseURLEnv)
+	} else {
+		baseURL = spec.BaseURL
+		if spec.Protocol == "anthropic" && baseURL == "" {
+			baseURL = os.Getenv("ANTHROPIC_BASE_URL")
+			if baseURL == "" {
+				baseURL = "https://api.anthropic.com"
+			}
 		}
 	}
-	return redactChoiceEndpoint(baseURL)
-}
-
-func redactChoiceEndpoint(raw string) string {
-	if raw == "" {
+	// 非活跃候选的环境变量未经 LoadRuntime 活跃校验，所有写入 ProviderChoice.BaseURL 的地址
+	// 必须通过 validEndpoint，否则一律置空，避免泄漏误填密钥或含凭据/查询串的 URL。
+	if !validEndpoint(baseURL) {
 		return ""
 	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return ""
-	}
-	if u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" {
-		return raw
-	}
-	// 非活跃 provider 未经 validEndpoint 校验，剥离凭据与查询串以防选择器暴露敏感信息。
-	u.User = nil
-	u.RawQuery = ""
-	u.ForceQuery = false
-	u.Fragment = ""
-	return u.String()
+	return baseURL
 }

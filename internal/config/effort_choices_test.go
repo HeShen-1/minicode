@@ -152,7 +152,7 @@ func TestRuntimeProviderChoicesOrderingAndMetadata(t *testing.T) {
 	}
 	t.Setenv("OPENAI_API_KEY", "sk-openai-ready")
 	t.Setenv("CUSTOM_READY_KEY", "sk-custom-ready")
-	t.Setenv("PROXY_URL_WITH_CRED", "https://user:supersecret@proxy.example.com/v1?token=leak#frag")
+	t.Setenv("VALID_PROXY_URL", "https://proxy.example.com/v1")
 
 	writeConfigFixture(t, global, `default_provider = "glm"
 [provider.glm]
@@ -163,7 +163,7 @@ model = "glm-5[1M]"
 
 [provider.zeta]
 protocol = "openai-compat"
-base_url_env = "PROXY_URL_WITH_CRED"
+base_url_env = "VALID_PROXY_URL"
 api_key_env = "CUSTOM_READY_KEY"
 model = "zeta-1[2M]"
 
@@ -248,5 +248,54 @@ model = "proj-model"
 	}
 	if projChoice.Active || !projChoice.Configured || !projChoice.KeyReady || projChoice.Model != "proj-model" {
 		t.Fatalf("unexpected trusted proj_only choice: %+v", projChoice)
+	}
+}
+
+func TestRuntimeProviderChoicesRejectsInvalidInactiveEndpoints(t *testing.T) {
+	base, global, _ := runtimeFixture(t)
+	t.Setenv("ACTIVE_KEY", "sk-active")
+	t.Setenv("LEAKED_SECRET_URL", "sk-fake-secret")
+	t.Setenv("CRED_URL", "https://user:pass@example.com/v1")
+	t.Setenv("QUERY_URL", "https://proxy.example.com/v1?token=secret#frag")
+	t.Setenv("ANTHROPIC_BASE_URL", "sk-anthropic-secret-misplaced")
+
+	writeConfigFixture(t, global, `default_provider = "active_oai"
+[provider.active_oai]
+protocol = "openai-compat"
+base_url = "https://api.example.com/v1"
+api_key_env = "ACTIVE_KEY"
+model = "gpt-5"
+
+[provider.bad_secret]
+protocol = "openai-compat"
+base_url_env = "LEAKED_SECRET_URL"
+model = "m1"
+
+[provider.bad_cred]
+protocol = "openai-compat"
+base_url_env = "CRED_URL"
+model = "m2"
+
+[provider.bad_query]
+protocol = "openai-compat"
+base_url_env = "QUERY_URL"
+model = "m3"
+`)
+
+	cfg, err := LoadRuntime(base, RuntimeOverrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byAlias := make(map[string]ProviderChoice, len(cfg.ProviderChoices))
+	for _, c := range cfg.ProviderChoices {
+		byAlias[c.Alias] = c
+	}
+	for _, alias := range []string{"bad_secret", "bad_cred", "bad_query", "default"} {
+		if got := byAlias[alias].BaseURL; got != "" {
+			t.Errorf("inactive provider %q leaked invalid BaseURL = %q, want empty", alias, got)
+		}
+	}
+	if got := byAlias["active_oai"].BaseURL; got != "https://api.example.com/v1" {
+		t.Errorf("active provider BaseURL = %q, want https://api.example.com/v1", got)
 	}
 }

@@ -2,8 +2,13 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"iter"
 	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"sync"
 	"testing"
 
@@ -183,4 +188,93 @@ func TestEngineEffortConcurrentAccessRace(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+}
+
+func TestEngineAnthropicEffortMaxTokensWireConstraint(t *testing.T) {
+	cases := []struct {
+		name          string
+		agentMax      int
+		effort        string
+		wantBudget    int
+		wantMaxTokens int
+	}{
+		{"max effort with default max_tokens", 0, "max", 12288, 20480},
+		{"high effort with explicit low max_tokens", 2048, "high", 3072, 5120},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("TEST_ANTHROPIC_TOKEN", "sk-test-token")
+			var rawBody []byte
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				rawBody, _ = io.ReadAll(r.Body)
+				w.Header().Set("Content-Type", "text/event-stream")
+				io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"type\":\"message\",\"role\":\"assistant\",\"usage\":{\"input_tokens\":1}}}\n\n"+
+					"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"+
+					"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\n"+
+					"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"+
+					"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\n"+
+					"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+			}))
+			t.Cleanup(srv.Close)
+
+			provider, err := llm.NewProvider("anthropic", "claude-sonnet-4-6", srv.URL, "TEST_ANTHROPIC_TOKEN", llm.WithRetries(0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := sessions.New(t.TempDir())
+			defer rec.Close()
+
+			engine := New(config.RuntimeConfig{
+				Base:      t.TempDir(),
+				Mode:      permission.ModeDefault,
+				Selection: config.Selection{Name: "anthropic", Protocol: "anthropic", Model: "claude-sonnet-4-6", BaseURL: srv.URL},
+				Agent:     config.AgentSpec{PromptCache: true, MaxTokens: tc.agentMax},
+			}, provider, rec)
+			if _, err := engine.SetEffort(tc.effort); err != nil {
+				t.Fatal(err)
+			}
+
+			res := engine.RunTurn(t.Context(), TurnRequest{Prompt: "think carefully"}, nil, nil)
+			if res.Outcome != TurnOK {
+				t.Fatalf("RunTurn failed: %+v", res)
+			}
+
+			var wire struct {
+				MaxTokens int `json:"max_tokens"`
+				Thinking  struct {
+					Type         string `json:"type"`
+					BudgetTokens int    `json:"budget_tokens"`
+				} `json:"thinking"`
+			}
+			if err := json.Unmarshal(rawBody, &wire); err != nil {
+				t.Fatalf("unmarshal wire payload: %v", err)
+			}
+			if wire.Thinking.Type != "enabled" || wire.Thinking.BudgetTokens != tc.wantBudget {
+				t.Fatalf("wire thinking = %+v, want enabled/%d", wire.Thinking, tc.wantBudget)
+			}
+			if wire.MaxTokens != tc.wantMaxTokens || wire.MaxTokens <= wire.Thinking.BudgetTokens {
+				t.Fatalf("wire max_tokens = %d (budget=%d), want %d", wire.MaxTokens, wire.Thinking.BudgetTokens, tc.wantMaxTokens)
+			}
+
+			// 校验 RequestAuditEvent.EffectiveOptions 也同步记录真实线缆上的 max_tokens 与 thinking。
+			f, err := os.Open(rec.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			audit, err := sessions.ReadAudit(f, res.SessionID, 1)
+			if err != nil || len(audit.Requests) != 1 {
+				t.Fatalf("ReadAudit = (%+v, %v), want 1 request", audit, err)
+			}
+			eff := audit.Requests[0].EffectiveOptions
+			if eff["max_tokens"] != float64(tc.wantMaxTokens) {
+				t.Fatalf("audit EffectiveOptions[max_tokens] = %v (%T), want %d", eff["max_tokens"], eff["max_tokens"], tc.wantMaxTokens)
+			}
+			gotThinking, _ := eff["thinking"].(map[string]any)
+			if gotThinking["type"] != "enabled" || gotThinking["budget_tokens"] != float64(tc.wantBudget) {
+				t.Fatalf("audit EffectiveOptions[thinking] = %v, want enabled/%d", eff["thinking"], tc.wantBudget)
+			}
+		})
+	}
 }

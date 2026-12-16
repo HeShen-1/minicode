@@ -159,6 +159,12 @@ func (m *AnthropicModel) buildParams(system string, tis []ToolInfo, msgs []Messa
 	if v, ok := opts["max_tokens"].(int); ok && v > 0 {
 		maxTokens = int64(v) // 逃生舱覆盖;effort 不写此键(思考程度与生成上限无关)
 	}
+	thinking := thinkingFromOpts(opts)
+	// Anthropic Messages API 要求启用手动 thinking 时 max_tokens 严格大于 thinking.budget_tokens；
+	// 不足时把思考预算叠加到回复上限之上，既守住协议约束又保留完整回复余量。
+	if thinking.OfEnabled != nil && maxTokens <= thinking.OfEnabled.BudgetTokens {
+		maxTokens += thinking.OfEnabled.BudgetTokens
+	}
 	promptCache := promptCacheEnabled(opts)
 	sysBlock := anthropic.TextBlockParam{Text: system}
 	if promptCache && system != "" {
@@ -173,7 +179,7 @@ func (m *AnthropicModel) buildParams(system string, tis []ToolInfo, msgs []Messa
 		MaxTokens: maxTokens,
 		System:    []anthropic.TextBlockParam{sysBlock},
 		Messages:  sdkMsgs,
-		Thinking:  thinkingFromOpts(opts),
+		Thinking:  thinking,
 	}
 	for i, ti := range tis {
 		tp := &anthropic.ToolParam{

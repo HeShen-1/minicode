@@ -154,18 +154,18 @@ func checkOptions(protocol string, opts map[string]any) error {
 		keys = []string{"reasoning", "thinking", "thinking_budget", "prompt_cache"}
 	}
 	for _, k := range keys {
-		if v := opts[k]; v != nil && v != false && v != "" && v != 0 {
+		if _, exists := opts[k]; exists {
 			return fmt.Errorf("%s: 不支持选项 %s，请关闭该选项或更换协议", protocol, k)
 		}
 	}
 	if protocol == "openai-compat" {
-		if v, exists := opts["reasoning_effort"]; exists && v != nil {
+		if v, exists := opts["reasoning_effort"]; exists {
 			s, ok := v.(string)
 			if !ok {
 				return fmt.Errorf("openai-compat: 选项 reasoning_effort 必须为字符串 (low|medium|high)，收到 %T", v)
 			}
 			switch s {
-			case "", "low", "medium", "high":
+			case "low", "medium", "high":
 			default:
 				return fmt.Errorf("openai-compat: 非法 reasoning_effort 值 %q（仅支持 low|medium|high）", s)
 			}
