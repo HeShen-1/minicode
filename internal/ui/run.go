@@ -4,24 +4,24 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
 
 	"github.com/HeShen-1/minicode/internal/i18n"
-	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/runner"
 )
 
-// Config 配置 Bubble Tea v2 主屏流式 TUI 宿主。
-// Input 与 Output 显式注入，避免 internal/ui 直接读写 os.Stdin/os.Stdout。
-type Config struct {
+// Options 配置 Bubble Tea v2 主屏流式 TUI 宿主。
+// Input、Output、ListFiles 与 Hooks 显式注入，避免 internal/ui 直接耦合文件系统或 OS 标准流。
+type Options struct {
 	Runner         runner.Runner
-	ParentCtx      context.Context  // 可选父上下文；Run(ctx) 自动注入并在退出时级联取消
-	Now            func() time.Time // 可选时钟源（测试注入）；nil 默认 time.Now
+	ParentCtx      context.Context                         // 可选父上下文；Run(ctx) 自动注入并在退出时级联取消
+	Now            func() time.Time                        // 可选时钟源（测试注入）；nil 默认 time.Now
+	ListFiles      func(context.Context) ([]string, error) // 可选工作区文件列表源，供 @file 模糊补全使用
+	Hooks          HostHooks                               // 宿主斜杠命令钩子（/new /resume /model /compact /mode /mcp /inspect）
 	SessionID      string
 	ModelName      string
 	Mode           permission.Mode
@@ -37,13 +37,16 @@ type Config struct {
 	IsDark         bool
 	QueryTheme     bool // true 时启动后向终端查询明暗背景色
 	ColorProfile   *colorprofile.Profile
-	OnClear        func() // 仅清对话历史（不宣称已清除权限授权）
-	OnResetSession func() // 同时重置对话历史与会话级权限授权
+	OnClear        func() // 兼容 M1 回调：仅清对话历史（不宣称已清除权限授权）
+	OnResetSession func() // 兼容 M1 回调：同时重置对话历史与会话级权限授权
 }
+
+// Config 保留 M1 命名兼容，与 Options 等价。
+type Config = Options
 
 // Run 启动主屏流式 TUI（严禁启用 AltScreen），阻塞直到用户退出或 ctx 取消。
 // 外部 ctx 取消或程序退出时，自动级联取消活跃回合的 turnCtx 并回收全部监听协程。
-func Run(ctx context.Context, cfg Config) error {
+func Run(ctx context.Context, cfg Options) error {
 	if cfg.Runner == nil {
 		return fmt.Errorf("ui: Runner is required")
 	}
@@ -119,12 +122,7 @@ func startTurnStream(parent context.Context, progDone <-chan struct{}, r runner.
 	turnCtx, cancel := context.WithCancel(parent)
 	ch := make(chan streamItem, 64)
 
-	terminalEmitted := false
 	emit := func(ev runner.Event) {
-		switch ev.Kind {
-		case runner.EventTurnFinished, runner.EventTurnFailed, runner.EventTurnInterrupted:
-			terminalEmitted = true
-		}
 		evCopy := ev
 		select {
 		case ch <- streamItem{turnID: turnID, event: &evCopy}:
@@ -166,9 +164,7 @@ func startTurnStream(parent context.Context, progDone <-chan struct{}, r runner.
 	go func() {
 		defer close(ch)
 		res := r.RunTurn(turnCtx, req, promptFn, emit)
-		if terminalEmitted {
-			return
-		}
+		// 必须在 RunTurn 真正返回后再投递 done 终态信号，确保不会在 RunTurn 退出前启动后续回合或 /new。
 		select {
 		case ch <- streamItem{turnID: turnID, done: &res}:
 		case <-progDone:
@@ -204,22 +200,6 @@ func waitStreamCmd(turnID int64, ch <-chan streamItem, progDone <-chan struct{})
 	}
 }
 
-var slashCommands = []string{"/help", "/lang", "/clear", "/new", "/exit", "/quit"}
-
-func matchingSlashCommands(prefix string) []string {
-	p := strings.ToLower(strings.TrimSpace(prefix))
-	if !strings.HasPrefix(p, "/") || strings.ContainsAny(p, " \t\n") {
-		return nil
-	}
-	var out []string
-	for _, c := range slashCommands {
-		if strings.HasPrefix(c, p) {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
 // hasTrailingContinuation 判断文本末尾是否存在未转义的续行反斜杠（如 "foo \"）。
 func hasTrailingContinuation(s string) bool {
 	if s == "" || s[len(s)-1] != '\\' {
@@ -244,91 +224,4 @@ func isPlainEnter(k tea.Key) bool {
 		return true
 	}
 	return k.Code == 'm' && k.Mod == tea.ModCtrl
-}
-
-// canSubmitWhileBusy 判断当前文本是否允许在运行中提交（不抹掉未提交的草稿）。
-func (m *Model) canSubmitWhileBusy(trimmed string) bool {
-	if !m.running {
-		return true
-	}
-	if !strings.HasPrefix(trimmed, "/") {
-		return false
-	}
-	fields := strings.Fields(trimmed)
-	if len(fields) == 0 {
-		return false
-	}
-	switch strings.ToLower(fields[0]) {
-	case "/help", "/lang", "/exit", "/quit":
-		return true
-	default:
-		return false
-	}
-}
-
-func (m *Model) submitText(text string) tea.Cmd {
-	if strings.HasPrefix(text, "/") {
-		return m.handleSlash(text)
-	}
-	if m.running {
-		return tea.Println(m.pal.Warn.Render(FitWidth("▸ "+m.msg.SlashBusyBlocked, m.width)))
-	}
-	return m.startTurn(text)
-}
-
-func (m *Model) handleSlash(line string) tea.Cmd {
-	fields := strings.Fields(line)
-	if len(fields) == 0 {
-		return nil
-	}
-	cmd := strings.ToLower(fields[0])
-	switch cmd {
-	case "/help":
-		return tea.Println(m.pal.Muted.Render(m.msg.SlashHelp))
-	case "/lang":
-		if len(fields) == 1 {
-			info := fmt.Sprintf("lang=%s · %s", m.lang, m.msg.SlashLangUsage)
-			return tea.Println(m.pal.Muted.Render(FitWidth(info, m.width)))
-		}
-		lang, err := i18n.ParseLang(fields[1])
-		if err != nil {
-			errLine := fmt.Sprintf("✗ %s · %s", SanitizeInline(err.Error()), m.msg.SlashLangUsage)
-			return tea.Println(m.pal.Err.Render(FitWidth(errLine, m.width)))
-		}
-		m.setLang(lang)
-		return tea.Println(m.pal.OK.Render(FitWidth("✓ "+m.msg.SlashLangChanged, m.width)))
-	case "/clear", "/new":
-		if m.running {
-			return tea.Println(m.pal.Warn.Render(FitWidth("▸ "+m.msg.SlashBusyBlocked, m.width)))
-		}
-		m.turnUsage = llm.Usage{}
-		if m.cfg.OnResetSession != nil {
-			m.cfg.OnResetSession()
-			return tea.Println(m.pal.Muted.Render(FitWidth("✓ "+m.msg.SlashClearedWithGrants, m.width)))
-		}
-		if m.cfg.OnClear != nil {
-			m.cfg.OnClear()
-		}
-		return tea.Println(m.pal.Muted.Render(FitWidth("✓ "+m.msg.SlashCleared, m.width)))
-	case "/exit", "/quit":
-		m.denyAllApprovals()
-		if m.running {
-			m.cancelActiveTurn()
-		}
-		return tea.Sequence(tea.Println(m.pal.Muted.Render(m.msg.SlashGoodbye)), tea.Quit)
-	default:
-		return tea.Println(m.pal.Err.Render(FitWidth("✗ "+fmt.Sprintf(m.msg.SlashUnknownFmt, SanitizeInline(cmd)), m.width)))
-	}
-}
-
-func (m *Model) setLang(lang i18n.Lang) {
-	m.lang = lang
-	m.msg = i18n.For(lang)
-	m.input.Placeholder = m.msg.InputPlaceholder
-	if m.approval != nil {
-		m.approval.rebuildChoices(m.msg)
-	}
-	for _, queued := range m.pendingPrompts {
-		queued.rebuildChoices(m.msg)
-	}
 }

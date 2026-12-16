@@ -14,6 +14,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/i18n"
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/permission"
+	"github.com/HeShen-1/minicode/internal/runner"
 )
 
 type focusState int
@@ -21,6 +22,16 @@ type focusState int
 const (
 	focusInput focusState = iota
 	focusApproval
+)
+
+type commitKind int
+
+const (
+	commitNone commitKind = iota
+	commitPrompt
+	commitProse
+	commitTool
+	commitOther
 )
 
 type activeTool struct {
@@ -47,20 +58,30 @@ type Model struct {
 	spinner spinner.Model
 	focus   focusState
 
-	slashDismissed bool
+	slashDismissed    bool
+	atPicker          atPickerState
+	queuedPrompt      string
+	retainedDraft     string
+	queueOverflowWarn bool
+	lastCommitted     commitKind
 
-	running         bool
-	turnID          int64
-	turnEnded       bool
-	turnCanceled    bool
-	turnCancel      context.CancelFunc
-	turnCh          <-chan streamItem
-	statusKey       string
-	turnUsage       llm.Usage
-	streamBlocks    map[string]*strings.Builder
-	streamOrder     []string
-	activeTools     map[string]*activeTool
-	activeToolOrder []string
+	running           bool
+	turnID            int64
+	turnEnded         bool
+	turnCanceled      bool
+	turnCancel        context.CancelFunc
+	turnCh            <-chan streamItem
+	pendingTurnResult *runner.TurnResult
+	hookBusy          bool
+	hookCanceled      bool
+	hookID            int64
+	hookCancel        context.CancelFunc
+	statusKey         string
+	turnUsage         llm.Usage
+	streamBlocks      map[string]*strings.Builder
+	streamOrder       []string
+	activeTools       map[string]*activeTool
+	activeToolOrder   []string
 
 	now            func() time.Time
 	approval       *approvalState
@@ -201,9 +222,18 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case streamClosedMsg:
 		if msg.turnID == m.turnID && m.running {
-			return m, m.finishTurn(nil)
+			return m, m.finishTurn(m.pendingTurnResult)
 		}
 		return m, nil
+
+	case atFilesLoadedMsg:
+		if m.focus == focusInput {
+			m.atPicker.onLoaded(msg, m.input, m.nowTime(), m.atPickerPageBudget())
+		}
+		return m, nil
+
+	case hookResultMsg:
+		return m, m.handleHookResult(msg)
 
 	case tea.PasteMsg:
 		// 审批激活期间坚决吞掉粘贴，绝不允许粘贴正文里的 y/s/a/Enter 误批（蓝图 §5.1）。
@@ -214,6 +244,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if cleaned != "" {
 			m.input.InsertString(cleaned)
 			m.slashDismissed = false
+			return m, m.syncAtPicker()
 		}
 		return m, nil
 
@@ -243,6 +274,10 @@ func (m *Model) resize(w, h int) {
 	if m.input.Height() > m.input.MaxHeight {
 		m.input.SetHeight(m.input.MaxHeight)
 	}
+	if m.atPicker.active {
+		m.atPicker.pageSize = m.atPickerPageBudget()
+		m.atPicker.clampSelection()
+	}
 }
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
@@ -250,9 +285,11 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 
 	if isCtrlC(k) {
 		m.denyAllApprovals()
+		if m.hookBusy {
+			return m.cancelActiveHook()
+		}
 		if m.running {
-			m.cancelActiveTurn()
-			return nil
+			return m.cancelActiveTurn()
 		}
 		return tea.Quit
 	}
@@ -261,75 +298,101 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.handleApprovalKey(k)
 	}
 
-	// Esc 严格单焦点优先级：1) 关斜杠建议 -> 2) 拒绝审批(上方已处理) -> 3) 取消运行中回合。
+	loadCmd := m.syncAtPickerIfNeeded()
+
+	// @file 补全交互优先于普通回车发送与 Esc 取消回合，但不抢占审批焦点。
+	if m.atPickerVisible() {
+		switch {
+		case k.Code == tea.KeyEsc && k.Mod == 0 && k.Text == "":
+			m.atPicker.dismiss()
+			return nil
+		case (k.Code == tea.KeyUp && k.Mod == 0 && k.Text == "") || (k.Code == 'p' && k.Mod == tea.ModCtrl && k.Text == ""):
+			m.atPicker.move(-1, m.atPickerPageBudget())
+			return nil
+		case (k.Code == tea.KeyDown && k.Mod == 0 && k.Text == "") || (k.Code == 'n' && k.Mod == tea.ModCtrl && k.Text == ""):
+			m.atPicker.move(1, m.atPickerPageBudget())
+			return nil
+		case (k.Code == tea.KeyTab && k.Mod == 0 && k.Text == "") || isPlainEnter(k):
+			m.atPicker.accept(&m.input)
+			return nil
+		}
+	}
+
+	// Esc 严格单焦点优先级：1) 关 @file 补全(含异步加载中) -> 2) 关斜杠建议 -> 3) 拒绝审批 -> 4) 取消异步钩子/运行中回合。
 	if k.Code == tea.KeyEsc && k.Mod == 0 && k.Text == "" {
+		if m.atPickerVisible() || m.atPicker.loading {
+			m.atPicker.dismiss()
+			return nil
+		}
 		if m.slashSuggestionsVisible() {
 			m.slashDismissed = true
 			return nil
 		}
+		if m.hookBusy {
+			return m.cancelActiveHook()
+		}
 		if m.running {
-			m.cancelActiveTurn()
+			return m.cancelActiveTurn()
+		}
+		if m.retainedDraft != "" {
+			m.retainedDraft = ""
+			m.queueOverflowWarn = false
 		}
 		return nil
 	}
 
-	// Enter 处理：仅匹配真实 Enter/Ctrl+M（拒绝 KeyExtended{Text:"enter"}），支持末尾 \ 续行。
+	// Enter 处理：仅匹配真实 Enter/Ctrl+M（拒绝 KeyExtended{Text:"enter"}），支持末尾 \ 续行、空输入恢复暂存草稿与运行期单条排队。
 	if isPlainEnter(k) {
 		val := m.input.Value()
 		if hasTrailingContinuation(val) {
 			m.input.SetValue(val[:len(val)-1] + "\n")
 			m.input.MoveToEnd()
 			m.slashDismissed = false
-			return nil
+			return tea.Batch(loadCmd, m.syncAtPicker())
 		}
 		trimmed := strings.TrimSpace(val)
 		if trimmed == "" {
-			return nil
+			if !m.running && !m.hookBusy && m.retainedDraft != "" {
+				draft := strings.TrimSpace(m.retainedDraft)
+				m.retainedDraft = ""
+				m.queueOverflowWarn = false
+				if draft != "" {
+					return tea.Batch(loadCmd, m.submitText(draft))
+				}
+			}
+			return loadCmd
 		}
-		// 运行中按下 Enter 若该输入被忙状态拦截，必须原样保留草稿，绝不 Reset。
+		// 运行中按下 Enter 若该输入被忙状态拦截（如钩子运行中、被拒斜杠或已有排队消息），原样保留草稿绝不清空。
 		if !m.canSubmitWhileBusy(trimmed) {
-			return tea.Println(m.pal.Warn.Render(FitWidth("▸ "+m.msg.SlashBusyBlocked, m.width)))
+			warn := m.msg.SlashBusyBlocked
+			if !strings.HasPrefix(trimmed, "/") && m.running && !m.hookBusy && m.queuedPrompt != "" {
+				warn = m.msg.QueueFull
+			}
+			return tea.Batch(loadCmd, m.printLine(m.pal.Warn, "▸ "+warn))
 		}
 		m.input.Reset()
 		m.slashDismissed = false
-		return m.submitText(trimmed)
+		m.atPicker.cancelLoad()
+		m.atPicker.close()
+		if m.running && !m.hookBusy && !strings.HasPrefix(trimmed, "/") {
+			m.queuedPrompt = val
+			m.queueOverflowWarn = false
+			return loadCmd
+		}
+		return tea.Batch(loadCmd, m.submitText(trimmed))
 	}
 
 	prev := m.input.Value()
+	prevLine, prevCol := m.input.Line(), m.input.Column()
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
 	if m.input.Value() != prev {
 		m.slashDismissed = false
 	}
-	return cmd
-}
-
-func (m *Model) handleApprovalKey(k tea.Key) tea.Cmd {
-	ap := m.approval
-	if ap == nil {
-		m.focus = focusInput
-		return nil
+	if m.input.Value() != prev || m.input.Line() != prevLine || m.input.Column() != prevCol {
+		return tea.Batch(loadCmd, cmd, m.syncAtPicker())
 	}
-	if k.IsRepeat {
-		return nil
-	}
-	switch {
-	case k.Code == tea.KeyLeft && k.Mod == 0 && k.Text == "",
-		k.Code == tea.KeyTab && k.Mod == tea.ModShift && k.Text == "":
-		ap.move(-1)
-		return nil
-	case k.Code == tea.KeyRight && k.Mod == 0 && k.Text == "",
-		k.Code == tea.KeyTab && k.Mod == 0 && k.Text == "":
-		ap.move(1)
-		return nil
-	}
-	if decision, keyID, bypass, ok := ap.decisionForKey(k); ok {
-		if !m.approvalGuard.allow(keyID, bypass, m.nowTime()) {
-			return nil
-		}
-		m.resolveApproval(ap.Target, decision)
-	}
-	return nil
+	return tea.Batch(loadCmd, cmd)
 }
 
 func (m *Model) nowTime() time.Time {
@@ -339,63 +402,73 @@ func (m *Model) nowTime() time.Time {
 	return time.Now()
 }
 
-// resolveApproval 按归属目标校验后落槌；如还有排队的并发问询则顺序切至下一条，
-// 全部审批结束后原样恢复最初冻结的草稿。
-func (m *Model) resolveApproval(target ApprovalTarget, decision permission.GrantDecision) bool {
-	if m.approval == nil || !m.approval.resolve(target, decision) {
-		return false
-	}
-	draft := m.approval.FrozenDraft
-	if len(m.pendingPrompts) > 0 {
-		next := m.pendingPrompts[0]
-		m.pendingPrompts = m.pendingPrompts[1:]
-		next.FrozenDraft = draft
-		next.rebuildChoices(m.msg)
-		m.approval = next
-		m.approvalGuard.markShown(m.nowTime())
-		m.focus = focusApproval
-		return true
-	}
-	m.approval = nil
-	m.approvalGuard.clearShown()
-	m.focus = focusInput
-	m.input.SetValue(draft)
-	m.input.MoveToEnd()
-	m.input.Focus()
-	return true
-}
-
-// denyAllApprovals 在取消、结束或退出时拒绝当前及全部排队审批，并恢复冻结草稿，
-// 确保没有任何并发 PromptFunc 协程被永久挂起。
-func (m *Model) denyAllApprovals() {
-	if m.approval == nil && len(m.pendingPrompts) == 0 {
-		return
-	}
-	draft := ""
-	hasDraft := false
-	if m.approval != nil {
-		draft = m.approval.FrozenDraft
-		hasDraft = true
-		m.approval.resolve(m.approval.Target, permission.OutcomeDeny)
-		m.approval = nil
-	}
-	for _, queued := range m.pendingPrompts {
-		queued.resolve(queued.Target, permission.OutcomeDeny)
-	}
-	m.pendingPrompts = nil
-	m.approvalGuard.clearShown()
-	m.focus = focusInput
-	if hasDraft {
-		m.input.SetValue(draft)
-		m.input.MoveToEnd()
-		m.input.Focus()
-	}
-}
-
-func (m *Model) cancelActiveTurn() {
+func (m *Model) cancelActiveTurn() tea.Cmd {
 	m.turnCanceled = true
 	if m.turnCancel != nil {
 		m.turnCancel()
 	}
 	m.statusKey = "interrupted"
+	return m.restoreQueuedPrompt()
+}
+
+func (m *Model) restoreQueuedPrompt() tea.Cmd {
+	if m.queuedPrompt == "" {
+		return nil
+	}
+	restored := m.queuedPrompt
+	cur := m.input.Value()
+	combined := restored
+	if cur != "" {
+		combined = restored + "\n" + cur
+	}
+	m.input.SetValue(combined)
+	if m.input.Value() != combined {
+		// 当合并内容超出 textarea 行数容量（如 >10,000 行）时，绝不静默丢弃任意一侧草稿，
+		// 改存到不可自动派发的 retainedDraft 中并清空 queuedPrompt，防止切会话或后续回合误自动提交。
+		m.input.SetValue(cur)
+		m.input.MoveToEnd()
+		if m.retainedDraft != "" {
+			m.retainedDraft = restored + "\n" + m.retainedDraft
+		} else {
+			m.retainedDraft = restored
+		}
+		m.queuedPrompt = ""
+		m.queueOverflowWarn = true
+		return nil
+	}
+	m.queuedPrompt = ""
+	m.queueOverflowWarn = false
+	m.input.MoveToEnd()
+	m.slashDismissed = false
+	return m.syncAtPicker()
+}
+
+func (m *Model) submitText(text string) tea.Cmd {
+	if strings.HasPrefix(text, "/") {
+		return m.handleSlash(text)
+	}
+	if m.hookBusy {
+		return m.printLine(m.pal.Warn, "▸ "+m.msg.SlashBusyBlocked)
+	}
+	if m.running {
+		if m.queuedPrompt == "" {
+			m.queuedPrompt = text
+			m.queueOverflowWarn = false
+			return nil
+		}
+		return m.printLine(m.pal.Warn, "▸ "+m.msg.QueueFull)
+	}
+	return m.startTurn(text)
+}
+
+func (m *Model) setLang(lang i18n.Lang) {
+	m.lang = lang
+	m.msg = i18n.For(lang)
+	m.input.Placeholder = m.msg.InputPlaceholder
+	if m.approval != nil {
+		m.approval.rebuildChoices(m.msg)
+	}
+	for _, queued := range m.pendingPrompts {
+		queued.rebuildChoices(m.msg)
+	}
 }

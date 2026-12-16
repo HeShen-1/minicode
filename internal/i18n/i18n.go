@@ -32,6 +32,7 @@ type Messages struct {
 	InputPlaceholder          string
 	KeyHintIdle               string
 	KeyHintBusy               string
+	KeyHintAtPicker           string
 	KeyHintApproval           string
 	KeyHintApprovalSession    string
 	KeyHintApprovalNoRemember string
@@ -45,6 +46,10 @@ type Messages struct {
 	StatusFailed      string
 	StatusDenied      string
 	StatusBudget      string
+
+	QueuedPrefixFmt      string
+	QueueFull            string
+	QueueRestoreOverflow string
 
 	PermTitle            string
 	PermDeny             string
@@ -63,19 +68,28 @@ type Messages struct {
 	DiffModified   string
 	MoreRunningFmt string
 
-	SlashHelp              string
-	SlashLangChanged       string
-	SlashLangUsage         string
-	SlashCleared           string
-	SlashClearedWithGrants string
-	SlashGoodbye           string
-	SlashUnknownFmt        string
-	SlashBusyBlocked       string
-	TurnInterrupted        string
-	TurnFailedFmt          string
-	TurnDenied             string
-	TurnBudgetExceeded     string
-	CompactedFmt           string
+	SlashHelp               string
+	SlashLangChanged        string
+	SlashLangUsage          string
+	SlashCleared            string
+	SlashClearedWithGrants  string
+	SlashResumed            string
+	SlashModelFmt           string
+	SlashModelChangedFmt    string
+	SlashCompacted          string
+	SlashModeUsage          string
+	SlashModeChangedFmt     string
+	SlashMCPNone            string
+	SlashInspectEmpty       string
+	SlashHookUnavailableFmt string
+	SlashGoodbye            string
+	SlashUnknownFmt         string
+	SlashBusyBlocked        string
+	TurnInterrupted         string
+	TurnFailedFmt           string
+	TurnDenied              string
+	TurnBudgetExceeded      string
+	CompactedFmt            string
 }
 
 // For 返回指定语言的文案表；未识别值回落到默认英文表。
@@ -87,9 +101,10 @@ func For(lang Lang) Messages {
 }
 
 var enMessages = Messages{
-	InputPlaceholder:          "Ask anything... (/help for commands)",
-	KeyHintIdle:               "Enter send · Shift+Enter/Ctrl+J/\\ newline · Ctrl+C exit",
-	KeyHintBusy:               "Esc cancel turn · Ctrl+C cancel · type to draft next message",
+	InputPlaceholder:          "Ask anything... (/help for commands, @ for files)",
+	KeyHintIdle:               "Enter send · Shift+Enter newline · Ctrl+C exit",
+	KeyHintBusy:               "Esc cancel · Enter queue · Ctrl+C cancel",
+	KeyHintAtPicker:           "Tab/Enter select · ↑↓ move · Esc close",
 	KeyHintApproval:           "y once · n/Esc deny · s session · a always · Tab/Arrows + Enter",
 	KeyHintApprovalSession:    "y once · n/Esc deny · s session · Tab/Arrows + Enter",
 	KeyHintApprovalNoRemember: "y once · n/Esc deny · Tab/Arrows + Enter",
@@ -103,6 +118,10 @@ var enMessages = Messages{
 	StatusFailed:      "failed",
 	StatusDenied:      "denied",
 	StatusBudget:      "budget exceeded",
+
+	QueuedPrefixFmt:      "queued: %s",
+	QueueFull:            "Follow-up already queued; keep editing or press Esc to cancel.",
+	QueueRestoreOverflow: "retained draft (Enter on empty to send · Esc to discard): %s",
 
 	PermTitle:            "Approval required",
 	PermDeny:             "Deny",
@@ -123,29 +142,45 @@ var enMessages = Messages{
 
 	SlashHelp: strings.Join([]string{
 		"Commands:",
-		"  /help          Show available commands",
-		"  /lang [en|zh]  Show or switch UI language",
-		"  /clear, /new   Start a fresh conversation",
-		"  /exit, /quit   Exit minicode",
+		"  /help             Show available commands",
+		"  /new, /clear      Start a fresh conversation",
+		"  /resume [id]      Resume a previous session",
+		"  /model [name]     Show or switch active model",
+		"  /compact          Compact conversation context",
+		"  /mode [mode]      Show or switch mode (default|work|plan|yolo)",
+		"  /mcp              Show MCP server status",
+		"  /lang [en|zh]     Show or switch UI language",
+		"  /inspect [turn]   Inspect recorded requests and usage",
+		"  /exit, /quit      Exit minicode",
 	}, "\n"),
-	SlashLangChanged:       "UI language switched to English (en).",
-	SlashLangUsage:         "Usage: /lang [en|zh]",
-	SlashCleared:           "Conversation cleared.",
-	SlashClearedWithGrants: "Conversation cleared; session grants reset.",
-	SlashGoodbye:           "Goodbye.",
-	SlashUnknownFmt:        "Unknown command: %s (try /help)",
-	SlashBusyBlocked:       "Wait for the active turn to finish or press Esc to cancel.",
-	TurnInterrupted:        "Turn interrupted.",
-	TurnFailedFmt:          "Turn failed: %s",
-	TurnDenied:             "Stopped: permission denied.",
-	TurnBudgetExceeded:     "Stopped: budget exceeded.",
-	CompactedFmt:           "Compacted context: %d -> %d tokens",
+	SlashLangChanged:        "UI language switched to English (en).",
+	SlashLangUsage:          "Usage: /lang [en|zh]",
+	SlashCleared:            "Conversation cleared.",
+	SlashClearedWithGrants:  "Conversation cleared; session grants reset.",
+	SlashResumed:            "Session resumed.",
+	SlashModelFmt:           "Current model: %s",
+	SlashModelChangedFmt:    "Model switched to %s.",
+	SlashCompacted:          "Context compacted.",
+	SlashModeUsage:          "Usage: /mode [default|work|plan|yolo]",
+	SlashModeChangedFmt:     "Permission mode switched to %s.",
+	SlashMCPNone:            "No MCP servers configured.",
+	SlashInspectEmpty:       "No inspect records available.",
+	SlashHookUnavailableFmt: "%s requires an active session host.",
+	SlashGoodbye:            "Goodbye.",
+	SlashUnknownFmt:         "Unknown command: %s (try /help)",
+	SlashBusyBlocked:        "Wait for the active turn to finish or press Esc to cancel.",
+	TurnInterrupted:         "Turn interrupted.",
+	TurnFailedFmt:           "Turn failed: %s",
+	TurnDenied:              "Stopped: permission denied.",
+	TurnBudgetExceeded:      "Stopped: budget exceeded.",
+	CompactedFmt:            "Compacted context: %d -> %d tokens",
 }
 
 var zhMessages = Messages{
-	InputPlaceholder:          "输入问题…（/help 查看命令）",
-	KeyHintIdle:               "Enter 发送 · Shift+Enter/Ctrl+J/\\ 换行 · Ctrl+C 退出",
-	KeyHintBusy:               "Esc 中断本轮 · Ctrl+C 中断 · 可继续编辑草稿",
+	InputPlaceholder:          "输入问题…（/help 查看命令，@ 选择文件）",
+	KeyHintIdle:               "Enter 发送 · Shift+Enter 换行 · Ctrl+C 退出",
+	KeyHintBusy:               "Esc 中断 · Enter 排队 · Ctrl+C 中断",
+	KeyHintAtPicker:           "Tab/Enter 选择 · ↑↓ 移动 · Esc 关闭",
 	KeyHintApproval:           "y 仅本次 · n/Esc 拒绝 · s 本会话 · a 永久 · Tab/方向键 + Enter",
 	KeyHintApprovalSession:    "y 仅本次 · n/Esc 拒绝 · s 本会话 · Tab/方向键 + Enter",
 	KeyHintApprovalNoRemember: "y 仅本次 · n/Esc 拒绝 · Tab/方向键 + Enter",
@@ -159,6 +194,10 @@ var zhMessages = Messages{
 	StatusFailed:      "失败",
 	StatusDenied:      "已拒绝",
 	StatusBudget:      "超出预算",
+
+	QueuedPrefixFmt:      "已排队：%s",
+	QueueFull:            "已有排队消息，可继续编辑或按 Esc 中断。",
+	QueueRestoreOverflow: "已暂存草稿（空行按 Enter 发送 · Esc 丢弃）：%s",
 
 	PermTitle:            "需要权限确认",
 	PermDeny:             "拒绝",
@@ -179,21 +218,36 @@ var zhMessages = Messages{
 
 	SlashHelp: strings.Join([]string{
 		"可用命令：",
-		"  /help          查看命令列表",
-		"  /lang [en|zh]  查看或切换界面语言",
-		"  /clear, /new   开启新对话",
-		"  /exit, /quit   退出 minicode",
+		"  /help             查看命令列表",
+		"  /new, /clear      开启新对话",
+		"  /resume [id]      恢复历史会话",
+		"  /model [name]     查看或切换模型",
+		"  /compact          手动压缩上下文",
+		"  /mode [mode]      查看或切换模式（default|work|plan|yolo）",
+		"  /mcp              查看 MCP 服务状态",
+		"  /lang [en|zh]     查看或切换界面语言",
+		"  /inspect [turn]   核查请求与用量记录",
+		"  /exit, /quit      退出 minicode",
 	}, "\n"),
-	SlashLangChanged:       "界面语言已切换为中文（zh）。",
-	SlashLangUsage:         "用法：/lang [en|zh]",
-	SlashCleared:           "已开启新对话。",
-	SlashClearedWithGrants: "已开启新对话，本会话临时授权已清除。",
-	SlashGoodbye:           "已退出。",
-	SlashUnknownFmt:        "未知命令：%s（输入 /help 查看）",
-	SlashBusyBlocked:       "当前回合执行中，请等待完成或按 Esc 中断。",
-	TurnInterrupted:        "本轮已中断。",
-	TurnFailedFmt:          "本轮失败：%s",
-	TurnDenied:             "已停止：权限被拒绝。",
-	TurnBudgetExceeded:     "已停止：超出预算上限。",
-	CompactedFmt:           "上下文已压缩：%d -> %d tokens",
+	SlashLangChanged:        "界面语言已切换为中文（zh）。",
+	SlashLangUsage:          "用法：/lang [en|zh]",
+	SlashCleared:            "已开启新对话。",
+	SlashClearedWithGrants:  "已开启新对话，本会话临时授权已清除。",
+	SlashResumed:            "已恢复会话。",
+	SlashModelFmt:           "当前模型：%s",
+	SlashModelChangedFmt:    "模型已切换为 %s。",
+	SlashCompacted:          "上下文已压缩。",
+	SlashModeUsage:          "用法：/mode [default|work|plan|yolo]",
+	SlashModeChangedFmt:     "权限模式已切换为 %s。",
+	SlashMCPNone:            "未配置 MCP 服务。",
+	SlashInspectEmpty:       "暂无可核查的请求记录。",
+	SlashHookUnavailableFmt: "%s 需要完整会话宿主支持。",
+	SlashGoodbye:            "已退出。",
+	SlashUnknownFmt:         "未知命令：%s（输入 /help 查看）",
+	SlashBusyBlocked:        "当前回合执行中，请等待完成或按 Esc 中断。",
+	TurnInterrupted:         "本轮已中断。",
+	TurnFailedFmt:           "本轮失败：%s",
+	TurnDenied:              "已停止：权限被拒绝。",
+	TurnBudgetExceeded:      "已停止：超出预算上限。",
+	CompactedFmt:            "上下文已压缩：%d -> %d tokens",
 }

@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/HeShen-1/minicode/internal/i18n"
+	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/runner"
 	"github.com/HeShen-1/minicode/internal/sessions"
@@ -164,7 +166,7 @@ func TestFinishTurnSkipsUnfinalizedBlocksOnInterrupt(t *testing.T) {
 	m.turnID = 10
 	m.turnCh = make(chan streamItem)
 
-	// ΔA -> FinalA -> ΔB -> TurnInterrupted：只提交已定稿的 A，绝不把未定稿草稿 B 写入 scrollback。
+	// ΔA -> FinalA -> ΔB -> TurnInterrupted + done：只提交已定稿的 A，绝不把未定稿草稿 B 写入 scrollback。
 	m.handleStreamItem(streamItem{turnID: 10, event: &runner.Event{Kind: runner.EventTextDelta, BlockID: "A", Text: "part-A"}})
 	finalCmd := m.handleStreamItem(streamItem{turnID: 10, event: &runner.Event{Kind: runner.EventTextFinalized, BlockID: "A", Text: "FINAL-A"}})
 	if finalCmd == nil {
@@ -172,10 +174,17 @@ func TestFinishTurnSkipsUnfinalizedBlocksOnInterrupt(t *testing.T) {
 	}
 	m.handleStreamItem(streamItem{turnID: 10, event: &runner.Event{Kind: runner.EventTextDelta, BlockID: "B", Text: "UNFINALIZED-DRAFT-B"}})
 
-	interruptCmd := m.handleStreamItem(streamItem{turnID: 10, event: &runner.Event{
+	evCmd := m.handleStreamItem(streamItem{turnID: 10, event: &runner.Event{
 		Kind:   runner.EventTurnInterrupted,
 		Result: &runner.TurnResult{Outcome: runner.TurnInterrupted},
 	}})
+	if evCmd == nil {
+		t.Fatal("expected wait cmd after EventTurnInterrupted before RunTurn returns")
+	}
+	if !m.running {
+		t.Fatal("m.running must remain true until RunTurn returns done")
+	}
+	interruptCmd := m.handleStreamItem(streamItem{turnID: 10, done: &runner.TurnResult{Outcome: runner.TurnInterrupted}})
 	if interruptCmd == nil {
 		t.Fatal("expected interrupted footer print cmd")
 	}
@@ -191,18 +200,34 @@ func TestFinishTurnSkipsUnfinalizedBlocksOnInterrupt(t *testing.T) {
 	}
 }
 
-func TestEnterWhileBusyPreservesDraft(t *testing.T) {
+func TestEnterWhileBusyQueuesOnceAndPreservesBlockedDraft(t *testing.T) {
 	m := newTestModel(nil)
 	m.running = true
 	m.turnID = 8
-	m.input.SetValue("important draft text")
-	m.input.MoveToEnd()
 
+	// 1) 运行中首次非斜杠 Enter 排队 1 条后续消息，并在底部视图展示排队提示。
+	m.input.SetValue("first follow-up")
+	m.input.MoveToEnd()
 	m.Update(keyPress(tea.KeyEnter, 0, ""))
-	if got := m.input.Value(); got != "important draft text" {
-		t.Fatalf("Enter while busy wiped draft: got %q, want %q", got, "important draft text")
+	if m.queuedPrompt != "first follow-up" {
+		t.Fatalf("expected queuedPrompt=%q, got %q", "first follow-up", m.queuedPrompt)
 	}
-	// 运行中 /clear 被拒时同样不可清空草稿。
+	if got := m.input.Value(); got != "" {
+		t.Fatalf("expected input cleared after queuing, got %q", got)
+	}
+	if !strings.Contains(ansi.Strip(m.View().Content), "queued: first follow-up") {
+		t.Fatalf("View should show queued indicator:\n%s", ansi.Strip(m.View().Content))
+	}
+
+	// 2) 已有排队消息时，再次非斜杠 Enter 必须原样保留草稿，不得覆盖已排队文本或抹掉新草稿。
+	m.input.SetValue("second draft kept")
+	m.input.MoveToEnd()
+	m.Update(keyPress(tea.KeyEnter, 0, ""))
+	if m.queuedPrompt != "first follow-up" || m.input.Value() != "second draft kept" {
+		t.Fatalf("second Enter while queue full altered state: queued=%q input=%q", m.queuedPrompt, m.input.Value())
+	}
+
+	// 3) 运行中 /clear 被拒时同样不可清空草稿。
 	m.input.SetValue("/clear")
 	m.Update(keyPress(tea.KeyEnter, 0, ""))
 	if got := m.input.Value(); got != "/clear" {
@@ -336,5 +361,112 @@ func TestParallelSameNameToolsAndOrderedStream(t *testing.T) {
 done:
 	if got := strings.Join(events, ","); got != "STEP-1,PROMPT,STEP-2,DONE" {
 		t.Fatalf("stream order = %q", got)
+	}
+}
+
+func TestViewHairlineDividerBottomBarAndToolBreathingLine(t *testing.T) {
+	m := newTestModel(nil)
+	m.turnUsage = llm.Usage{Input: 1240, Output: 380}
+
+	for _, w := range []int{80, 40} {
+		m.Update(tea.WindowSizeMsg{Width: w, Height: 16})
+		plain := ansi.Strip(m.View().Content)
+		lines := strings.Split(plain, "\n")
+		if !strings.Contains(plain, strings.Repeat("─", w)) {
+			t.Fatalf("width %d missing full-width hairline divider:\n%s", w, plain)
+		}
+		last := lines[len(lines)-1]
+		if !strings.Contains(last, "default") || !strings.Contains(last, "en") {
+			t.Fatalf("width %d bottom status+hints bar missing expected metadata: %q", w, last)
+		}
+		if w == 80 && (!strings.Contains(last, "1240/380 tok") || !strings.Contains(last, "Enter send")) {
+			t.Fatalf("width 80 bottom bar should merge tokens and key hints on 1 line, got %q", last)
+		}
+		if cw := ansi.StringWidth(last); cw > w {
+			t.Fatalf("width %d bottom bar exceeded width (%d): %q", w, cw, last)
+		}
+	}
+
+	// 验证定稿正文与随后工具块之间自动插入 1 个呼吸空行。
+	m.running = true
+	m.turnID = 20
+	m.turnCh = make(chan streamItem)
+	m.handleStreamItem(streamItem{turnID: 20, event: &runner.Event{Kind: runner.EventTextFinalized, BlockID: "p1", Text: "prose block"}})
+	toolCmd := m.handleStreamItem(streamItem{turnID: 20, event: &runner.Event{
+		Kind: runner.EventToolFinish,
+		Tool: &runner.ToolEvent{CallID: "t1", Name: "read_file", Text: "a.go", Status: sessions.ToolOK},
+	}})
+	if toolCmd == nil {
+		t.Fatal("expected print command for tool block")
+	}
+	rv := reflect.ValueOf(toolCmd())
+	if rv.Kind() != reflect.Slice || rv.Len() == 0 {
+		t.Fatalf("expected non-empty sequence slice from EventToolFinish, got %v", rv.Kind())
+	}
+	firstCmd := rv.Index(0).Interface().(tea.Cmd)
+	printed := ansi.Strip(fmt.Sprint(firstCmd()))
+	if !strings.Contains(printed, "\n● Read a.go") {
+		t.Fatalf("expected leading blank line separating prose and subsequent tool block, got %q", printed)
+	}
+}
+
+func TestBusyQueueAutoDispatchesOnTurnOKAndRestoresOnCancelOrFail(t *testing.T) {
+	dispatched := make(chan string, 4)
+	r := stubRunner{fn: func(_ context.Context, req runner.TurnRequest, _ runner.PromptFunc, emit runner.EventFunc) runner.TurnResult {
+		dispatched <- req.Prompt
+		res := runner.TurnResult{SessionID: req.SessionID, Outcome: runner.TurnOK}
+		emit(runner.Event{Kind: runner.EventTurnFinished, Result: &res})
+		return res
+	}}
+	m := newTestModel(r)
+	m.running = true
+	m.turnID = 1
+	m.queuedPrompt = "follow-up turn"
+
+	// TurnOK 完成时自动派发排队的 follow-up 回合。
+	cmd := m.finishTurn(&runner.TurnResult{SessionID: "sess-1", Outcome: runner.TurnOK})
+	if cmd == nil {
+		t.Fatal("expected auto-dispatch cmd when queued prompt exists on TurnOK")
+	}
+	if m.queuedPrompt != "" || !m.running || m.turnID != 2 {
+		t.Fatalf("expected queued prompt dispatched as turn 2, running=%v turnID=%d queued=%q", m.running, m.turnID, m.queuedPrompt)
+	}
+	select {
+	case got := <-dispatched:
+		if got != "follow-up turn" {
+			t.Fatalf("dispatched = %q, want %q", got, "follow-up turn")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for auto-dispatched queued turn")
+	}
+
+	// Esc 中断运行期回合时，把排队文本无损恢复到输入框，绝不丢失字符。
+	_, cancel := context.WithCancel(context.Background())
+	m.turnCancel = cancel
+	m.input.SetValue("steer @internal/ui/model.go carefully")
+	m.input.MoveToEnd()
+	m.Update(keyPress(tea.KeyEnter, 0, ""))
+	if m.queuedPrompt != "steer @internal/ui/model.go carefully" || m.input.Value() != "" {
+		t.Fatalf("expected queued steering prompt, got queued=%q input=%q", m.queuedPrompt, m.input.Value())
+	}
+	m.Update(keyPress(tea.KeyEsc, 0, ""))
+	if m.queuedPrompt != "" || m.input.Value() != "steer @internal/ui/model.go carefully" {
+		t.Fatalf("Esc did not restore queued prompt verbatim: queued=%q input=%q", m.queuedPrompt, m.input.Value())
+	}
+	m.finishTurn(&runner.TurnResult{Outcome: runner.TurnInterrupted})
+	if m.input.Value() != "steer @internal/ui/model.go carefully" {
+		t.Fatalf("finishTurn(TurnInterrupted) altered restored input: %q", m.input.Value())
+	}
+
+	// 回合失败或权限被拒时同样恢复排队文本。
+	m.running = true
+	m.turnID = 3
+	m.turnEnded = false
+	m.turnCanceled = false
+	m.queuedPrompt = "retry after fail"
+	m.input.Reset()
+	m.finishTurn(&runner.TurnResult{Outcome: runner.TurnFailed, Err: fmt.Errorf("boom")})
+	if m.queuedPrompt != "" || m.input.Value() != "retry after fail" {
+		t.Fatalf("TurnFailed did not restore queued prompt: queued=%q input=%q", m.queuedPrompt, m.input.Value())
 	}
 }

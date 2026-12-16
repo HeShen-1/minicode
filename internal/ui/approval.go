@@ -237,3 +237,84 @@ func gateIdentity(gateID string, gate *permission.Gate) string {
 	}
 	return "gate:none"
 }
+
+func (m *Model) handleApprovalKey(k tea.Key) tea.Cmd {
+	ap := m.approval
+	if ap == nil {
+		m.focus = focusInput
+		return nil
+	}
+	if k.IsRepeat {
+		return nil
+	}
+	switch {
+	case k.Code == tea.KeyLeft && k.Mod == 0 && k.Text == "",
+		k.Code == tea.KeyTab && k.Mod == tea.ModShift && k.Text == "":
+		ap.move(-1)
+		return nil
+	case k.Code == tea.KeyRight && k.Mod == 0 && k.Text == "",
+		k.Code == tea.KeyTab && k.Mod == 0 && k.Text == "":
+		ap.move(1)
+		return nil
+	}
+	if decision, keyID, bypass, ok := ap.decisionForKey(k); ok {
+		if !m.approvalGuard.allow(keyID, bypass, m.nowTime()) {
+			return nil
+		}
+		m.resolveApproval(ap.Target, decision)
+	}
+	return nil
+}
+
+// resolveApproval 按归属目标校验后落槌；如还有排队的并发问询则顺序切至下一条，
+// 全部审批结束后原样恢复最初冻结的草稿。
+func (m *Model) resolveApproval(target ApprovalTarget, decision permission.GrantDecision) bool {
+	if m.approval == nil || !m.approval.resolve(target, decision) {
+		return false
+	}
+	draft := m.approval.FrozenDraft
+	if len(m.pendingPrompts) > 0 {
+		next := m.pendingPrompts[0]
+		m.pendingPrompts = m.pendingPrompts[1:]
+		next.FrozenDraft = draft
+		next.rebuildChoices(m.msg)
+		m.approval = next
+		m.approvalGuard.markShown(m.nowTime())
+		m.focus = focusApproval
+		return true
+	}
+	m.approval = nil
+	m.approvalGuard.clearShown()
+	m.focus = focusInput
+	m.input.SetValue(draft)
+	m.input.MoveToEnd()
+	m.input.Focus()
+	return true
+}
+
+// denyAllApprovals 在取消、结束或退出时拒绝当前及全部排队审批，并恢复冻结草稿，
+// 确保没有任何并发 PromptFunc 协程被永久挂起。
+func (m *Model) denyAllApprovals() {
+	if m.approval == nil && len(m.pendingPrompts) == 0 {
+		return
+	}
+	draft := ""
+	hasDraft := false
+	if m.approval != nil {
+		draft = m.approval.FrozenDraft
+		hasDraft = true
+		m.approval.resolve(m.approval.Target, permission.OutcomeDeny)
+		m.approval = nil
+	}
+	for _, queued := range m.pendingPrompts {
+		queued.resolve(queued.Target, permission.OutcomeDeny)
+	}
+	m.pendingPrompts = nil
+	m.approvalGuard.clearShown()
+	m.focus = focusInput
+	if hasDraft {
+		m.input.SetValue(draft)
+		m.input.MoveToEnd()
+		m.input.Focus()
+	}
+}

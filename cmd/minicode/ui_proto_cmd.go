@@ -5,7 +5,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -43,14 +45,15 @@ func newUIProtoCmd() *cobra.Command {
 			cwd, _ := os.Getwd()
 			gate := permission.NewGate(mode, permission.Rules{}, nil, nil)
 			dr := &demoRunner{step: stepDelay}
+			activeModel := "proto-demo"
 			initialPrompt := ""
 			if demoFlag && !waitFlag {
 				initialPrompt = "demo"
 			}
-			return ui.Run(cmd.Context(), ui.Config{
+			return ui.Run(cmd.Context(), ui.Options{
 				Runner:        dr,
 				SessionID:     "proto-demo-session",
-				ModelName:     "proto-demo",
+				ModelName:     activeModel,
 				Mode:          mode,
 				Gate:          gate,
 				WorkDir:       cwd,
@@ -60,8 +63,52 @@ func newUIProtoCmd() *cobra.Command {
 				InitialPrompt: initialPrompt,
 				IsDark:        true,
 				QueryTheme:    true,
-				OnClear: func() {
-					dr.turnCount = 0
+				ListFiles: func(ctx context.Context) ([]string, error) {
+					return demoListFiles(ctx, cwd), nil
+				},
+				Hooks: ui.HostHooks{
+					OnNew: func(context.Context) (string, error) {
+						dr.turnCount = 0
+						gate.ResetSessionGrants("proto-demo-session")
+						return "Demo conversation and session grants reset.", nil
+					},
+					OnResume: func(_ context.Context, target string) (string, error) {
+						if target == "" {
+							target = "proto-demo-session"
+						}
+						return fmt.Sprintf("Resumed session %s (demo).", target), nil
+					},
+					OnModel: func(_ context.Context, name string) (string, string, error) {
+						if name == "" {
+							return activeModel, fmt.Sprintf("Active model: %s (demo)", activeModel), nil
+						}
+						activeModel = name
+						return activeModel, fmt.Sprintf("Switched model to %s (demo).", activeModel), nil
+					},
+					OnCompact: func(context.Context) (string, error) {
+						return "Compacted context: 1240 -> 420 tokens (demo).", nil
+					},
+					OnMode: func(_ context.Context, raw string) (string, string, error) {
+						if raw == "" {
+							return string(gate.Mode()), fmt.Sprintf("Current mode: %s", gate.Mode()), nil
+						}
+						parsed, parseErr := permission.ParseMode(raw)
+						if parseErr != nil {
+							return "", "", parseErr
+						}
+						gate.SetMode(parsed)
+						return string(parsed), fmt.Sprintf("Mode switched to %s.", parsed), nil
+					},
+					OnMCP: func(context.Context) (string, error) {
+						return "MCP servers: none configured (demo).", nil
+					},
+					OnInspect: func(_ context.Context, args string) (string, error) {
+						turn := max(1, dr.turnCount)
+						if args != "" {
+							return fmt.Sprintf("inspect (%s): model=%s · mode=%s · usage=1240/380 tok", args, activeModel, gate.Mode()), nil
+						}
+						return fmt.Sprintf("inspect turn=%d · model=%s · mode=%s · usage=1240/380 tok · tools=4", turn, activeModel, gate.Mode()), nil
+					},
 				},
 			})
 		},
@@ -116,9 +163,11 @@ func (d *demoRunner) sleep(ctx context.Context, mult int) bool {
 func (d *demoRunner) runFullDemoScenario(ctx context.Context, req runner.TurnRequest, prompt runner.PromptFunc, emit runner.EventFunc) runner.TurnResult {
 	emit(runner.Event{Kind: runner.EventStatus, Status: "thinking"})
 
-	// 1) 流式正文 + Markdown 标题/代码块/表格（含中文与宽字符）
+	// 1) 流式正文 + Markdown 标题/行内代码/代码块/表格（含中文与宽字符）
 	intro := strings.Join([]string{
-		"## M1 Primary-Screen Streaming Prototype",
+		"# M2 Primary-Screen Streaming TUI",
+		"",
+		"## Architecture & Interaction",
 		"",
 		"Streaming prose stays bounded at the bottom while finalized blocks commit **once** to native scrollback (`tea.Println`). 支持中文宽字符与 emoji 🚀。",
 		"",
@@ -126,6 +175,7 @@ func (d *demoRunner) runFullDemoScenario(ctx context.Context, req runner.TurnReq
 		"| --- | --- | --- |",
 		"| Stream | Ready | Single ordered writer |",
 		"| Approval | 4-state | Preserves draft verbatim |",
+		"| @file Picker | Ready | Fuzzy match + Tab/Enter |",
 		"",
 		"```go",
 		"func commitOnce(block string) tea.Cmd {",
@@ -211,8 +261,8 @@ func (d *demoRunner) runFullDemoScenario(ctx context.Context, req runner.TurnReq
 		}
 	}
 
-	// 5) 收尾提示：告知用户后续可尝试的交互命令
-	outro := "Demo turn complete. Try typing `cancel` (press Esc mid-stream), `compound` (non-rememberable command), `numbered`, `cjk`, `/lang zh`, `/help`, or `/exit`."
+	// 5) 收尾提示：告知用户后续可尝试的交互命令与 @file 补全
+	outro := "Demo turn complete. Try typing `@model` (`@file` picker), queuing a message while running (`slow`), `compound`, `numbered`, `cjk`, `/mode plan`, `/model claude-sonnet`, `/inspect`, `/lang zh`, `/help`, or `/exit`."
 	if !d.streamBlock(ctx, "blk_outro", outro, emit) {
 		return d.interrupted(req, emit)
 	}
@@ -374,4 +424,49 @@ func sampleDiffPair() (string, string) {
 	oldLines = append(oldLines, "\t}", "}")
 	newLines = append(newLines, "\t}", "}")
 	return strings.Join(oldLines, "\n") + "\n", strings.Join(newLines, "\n") + "\n"
+}
+
+func demoListFiles(ctx context.Context, root string) []string {
+	var files []string
+	if root != "" {
+		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err != nil {
+				return nil
+			}
+			name := d.Name()
+			if d.IsDir() {
+				if name == ".git" || name == "vendor" || name == "bin" || name == "node_modules" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if rel, relErr := filepath.Rel(root, path); relErr == nil {
+				files = append(files, filepath.ToSlash(rel))
+			}
+			if len(files) >= 300 {
+				return fs.SkipAll
+			}
+			return nil
+		})
+	}
+	if len(files) > 0 {
+		return files
+	}
+	return []string{
+		"cmd/minicode/main.go",
+		"cmd/minicode/ui_proto_cmd.go",
+		"internal/agent/agent.go",
+		"internal/i18n/i18n.go",
+		"internal/permission/gate.go",
+		"internal/runner/contract.go",
+		"internal/ui/atpicker.go",
+		"internal/ui/commands.go",
+		"internal/ui/markdown.go",
+		"internal/ui/model.go",
+		"internal/ui/render.go",
+		"internal/ui/view.go",
+	}
 }
