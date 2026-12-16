@@ -6,15 +6,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/BurntSushi/toml"
 
 	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/i18n"
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/ui"
 )
+
+var safeResumeIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 type uiHostLang struct {
 	mu   sync.RWMutex
@@ -81,7 +86,7 @@ func (h uiHost) listModels(ctx context.Context) ([]ui.OptionItem, error) {
 	}
 	cfg, err := loadCLIRuntime(io.Discard, h.base, h.overrides)
 	if err != nil {
-		return nil, err
+		return nil, sanitizeConfigLoadErr(err)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -92,39 +97,119 @@ func (h uiHost) listModels(ctx context.Context) ([]ui.OptionItem, error) {
 	return buildModelOptionItems(cfg.ProviderChoices, curSel, curModel, h.currentLang()), nil
 }
 
+// sanitizeConfigLoadErr 清洗配置重载失败时的报错，防止 BurntSushi/toml 将未加引号的
+// 明文假密钥或原始配置行内容回显到终端与 scrollback（P0-1）。
+func sanitizeConfigLoadErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	const syntaxHint = "invalid TOML syntax; check syntax and ensure no plaintext secrets are stored"
+	var (
+		pe      toml.ParseError
+		pep     *toml.ParseError
+		isParse bool
+		line    int
+	)
+	switch {
+	case errors.As(err, &pe):
+		isParse = true
+		line = pe.Position.Line
+		if line <= 0 {
+			line = pe.Line
+		}
+	case errors.As(err, &pep) && pep != nil:
+		isParse = true
+		line = pep.Position.Line
+		if line <= 0 {
+			line = pep.Line
+		}
+	}
+	raw := err.Error()
+	if isParse || strings.Contains(raw, "toml: line ") || strings.Contains(raw, "toml: error:") {
+		pathClean := ""
+		if prefix, _, ok := strings.Cut(raw, ": "); ok {
+			cand := strings.TrimSpace(ui.SanitizeInline(prefix))
+			if cand != "" && !strings.HasPrefix(cand, "toml:") {
+				pathClean = cand
+			}
+		}
+		switch {
+		case pathClean != "" && line > 0:
+			return fmt.Errorf("%s (line %d): %s", pathClean, line, syntaxHint)
+		case line > 0:
+			return fmt.Errorf("failed to parse config file (line %d): %s", line, syntaxHint)
+		case pathClean != "":
+			return fmt.Errorf("%s: %s", pathClean, syntaxHint)
+		default:
+			return fmt.Errorf("failed to parse config file: %s", syntaxHint)
+		}
+	}
+	return errors.New(ui.SanitizeInline(raw))
+}
+
 func buildModelOptionItems(choices []config.ProviderChoice, curSel config.Selection, curModel string, lang i18n.Lang) []ui.OptionItem {
-	reconciled := make([]config.ProviderChoice, 0, len(choices)+1)
+	type modelEntry struct {
+		choice   config.ProviderChoice
+		value    string
+		isCustom bool
+	}
+	entries := make([]modelEntry, 0, len(choices)+1)
 	matchedActive := false
 	for _, c := range choices {
-		c.Active = curSel.Name != "" && c.Alias == curSel.Name
-		if c.Active {
+		isCurrentProvider := curSel.Name != "" && c.Alias == curSel.Name
+		if isCurrentProvider {
 			matchedActive = true
+			if curModel != "" && curModel != c.Model {
+				// 运行态已切到自定义模型：将自定义模型作为独立 Active 首项（Value 为真实模型名），
+				// 同时保留原 provider 别名项在下方供用户随时切回默认模型（P1-4）。
+				customChoice := c
+				customChoice.Model = curModel
+				customChoice.Active = true
+				entries = append(entries, modelEntry{choice: customChoice, value: curModel, isCustom: true})
+
+				c.Active = false
+				entries = append(entries, modelEntry{choice: c, value: c.Alias})
+				continue
+			}
+			c.Active = true
 			if curModel != "" {
 				c.Model = curModel
 			}
+			entries = append(entries, modelEntry{choice: c, value: c.Alias})
+			continue
 		}
-		reconciled = append(reconciled, c)
+		c.Active = false
+		entries = append(entries, modelEntry{choice: c, value: c.Alias})
 	}
 	if !matchedActive && (curSel.Name != "" || curModel != "") {
-		reconciled = append(reconciled, config.ProviderChoice{
-			Alias:    curSel.Name,
-			Model:    curModel,
-			Protocol: curSel.Protocol,
-			KeyReady: true,
-			Active:   true,
+		val := curModel
+		if val == "" {
+			val = curSel.Name
+		}
+		entries = append(entries, modelEntry{
+			choice: config.ProviderChoice{
+				Alias:    curSel.Name,
+				Model:    curModel,
+				Protocol: curSel.Protocol,
+				KeyReady: true,
+				Active:   true,
+			},
+			value:    val,
+			isCustom: curModel != "",
 		})
 	}
-	slices.SortFunc(reconciled, func(a, b config.ProviderChoice) int {
-		if r := cmp.Compare(modelChoiceRank(a), modelChoiceRank(b)); r != 0 {
+	slices.SortFunc(entries, func(a, b modelEntry) int {
+		if r := cmp.Compare(modelChoiceRank(a.choice), modelChoiceRank(b.choice)); r != 0 {
 			return r
 		}
-		return cmp.Compare(a.Alias, b.Alias)
+		return cmp.Compare(a.choice.Alias, b.choice.Alias)
 	})
 
 	isZH := lang == i18n.LangZH
-	items := make([]ui.OptionItem, 0, len(reconciled))
-	for _, c := range reconciled {
-		val := c.Alias
+	items := make([]ui.OptionItem, 0, len(entries))
+	for _, e := range entries {
+		c := e.choice
+		val := e.value
 		if val == "" {
 			val = c.Model
 		}
@@ -139,7 +224,13 @@ func buildModelOptionItems(choices []config.ProviderChoice, curSel config.Select
 		if c.Protocol != "" {
 			descParts = append(descParts, c.Protocol)
 		}
-		if c.Configured {
+		if e.isCustom {
+			if isZH {
+				descParts = append(descParts, "自定义")
+			} else {
+				descParts = append(descParts, "custom")
+			}
+		} else if c.Configured {
 			if isZH {
 				descParts = append(descParts, "已配置")
 			} else {
@@ -222,10 +313,9 @@ func (h uiHost) listSessions(ctx context.Context) ([]ui.OptionItem, error) {
 }
 
 // formatExitSummary 构造退出后紧接对话末尾的 1–2 行克制续聊提示；
-// 未产生有效会话（sessionID 为空）时返回空字符串，退出后不留任何多余输出。
+// 未产生有效会话（sessionID 为空）或含控制字符的异常 ID 时返回空字符串，绝不伪造无法恢复的假命令（P1-1）。
 func formatExitSummary(sessionID string, usage llm.Usage, lang i18n.Lang) string {
-	id := strings.TrimSpace(ui.SanitizeInline(sessionID))
-	if id == "" {
+	if strings.TrimSpace(sessionID) == "" || ui.SanitizeInline(sessionID) != sessionID {
 		return ""
 	}
 	msg := i18n.For(lang)
@@ -233,9 +323,9 @@ func formatExitSummary(sessionID string, usage llm.Usage, lang i18n.Lang) string
 	if usage.Input > 0 || usage.Output > 0 {
 		header = fmt.Sprintf(msg.ExitResumeHeaderUsageFmt, usage.Input, usage.Output)
 	}
-	arg := id
-	if strings.ContainsAny(arg, " \t") {
-		arg = fmt.Sprintf("%q", arg)
+	arg := sessionID
+	if !safeResumeIDPattern.MatchString(arg) {
+		arg = "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
 	}
 	return fmt.Sprintf("\n%s\n  minicode --resume %s\n", header, arg)
 }

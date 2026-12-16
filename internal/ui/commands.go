@@ -319,20 +319,31 @@ func (m *Model) handleHookResult(msg hookResultMsg) tea.Cmd {
 	}
 	m.statusKey = ""
 
-	// 若 /new 或带目标的 /resume 已实际完成引擎会话切换（err == nil），
-	// 即便在结果抵达前触发了晚到 Esc 取消，也必须同步清空旧会话用量、附件与保留思考，防止跨会话泄漏。
-	if msg.err == nil && msg.clearUsage {
-		m.turnUsage = llm.Usage{}
-		m.clearRetainedThinking()
-		m.attach.clear()
-		if !wasCanceled {
-			m.queuedPrompt = ""
-			m.retainedDraft = ""
-			m.queueOverflowWarn = false
+	// 若 /new、带目标的 /resume 或 /model /effort /mode 已实际完成引擎状态更新（err == nil），
+	// 即便在结果抵达前触发了晚到 Esc 取消，也必须同步刷新 UI 状态栏与会话缓存，避免 UI 与引擎脱节（P1-5）。
+	if msg.err == nil {
+		if msg.clearUsage {
+			m.turnUsage = llm.Usage{}
+			m.clearRetainedThinking()
+			m.attach.clear()
+			if !wasCanceled {
+				m.queuedPrompt = ""
+				m.retainedDraft = ""
+				m.queueOverflowWarn = false
+			}
 		}
-	}
-	if msg.err == nil && msg.invalidateFiles {
-		m.atPicker.invalidateFiles()
+		if msg.invalidateFiles {
+			m.atPicker.invalidateFiles()
+		}
+		if clean := strings.TrimSpace(SanitizeInline(msg.newModel)); clean != "" {
+			m.cfg.ModelName = clean
+		}
+		if clean := strings.TrimSpace(SanitizeInline(msg.newEffort)); clean != "" {
+			m.effort = clean
+		}
+		if msg.newMode != "" {
+			m.applyModeLabel(msg.newMode)
+		}
 	}
 
 	if wasCanceled {
@@ -343,16 +354,6 @@ func (m *Model) handleHookResult(msg hookResultMsg) tea.Cmd {
 		restoreCmd := m.restoreQueuedPrompt()
 		errCmd := m.printLine(m.pal.Err, "✗ "+SanitizeInline(msg.err.Error()))
 		return tea.Batch(errCmd, restoreCmd)
-	}
-
-	if clean := strings.TrimSpace(SanitizeInline(msg.newModel)); clean != "" {
-		m.cfg.ModelName = clean
-	}
-	if clean := strings.TrimSpace(SanitizeInline(msg.newEffort)); clean != "" {
-		m.effort = clean
-	}
-	if msg.newMode != "" {
-		m.applyModeLabel(msg.newMode)
 	}
 
 	if msg.cmd == "/inspect" {

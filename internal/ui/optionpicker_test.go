@@ -305,3 +305,50 @@ func TestEffortSlashStandaloneValidationAndBusyGuard(t *testing.T) {
 		t.Fatalf("busy /effort should be blocked: effort=%q out=%q", m.currentEffort(), busyOut)
 	}
 }
+
+// TestLateEscAfterSuccessfulModelModeEffortHookSyncsUIState 回归 P1-5：
+// OnModel / OnMode / OnEffort 已在引擎完成状态写入（err == nil）但在回执前遇到晚到 Esc 取消，
+// UI 状态栏仍必须同步到最新值，绝不与引擎脱节。
+func TestLateEscAfterSuccessfulModelModeEffortHookSyncsUIState(t *testing.T) {
+	hooks := HostHooks{
+		OnModel: func(context.Context, string) (string, string, error) {
+			return "late-model", "", nil
+		},
+		OnEffort: func(context.Context, string) (string, string, error) {
+			return "xhigh", "", nil
+		},
+		OnMode: func(context.Context, string) (string, string, error) {
+			return string(permission.ModeWork), "", nil
+		},
+	}
+	m := newInteractTestModel(nil, hooks, nil)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+
+	for _, cmdLine := range []string{"/model late-model", "/effort xhigh", "/mode work"} {
+		hookCmd := m.handleSlash(cmdLine)
+		if hookCmd == nil || !m.hookBusy {
+			t.Fatalf("%s did not start async hook", cmdLine)
+		}
+		// 模拟引擎已完成提交、回执尚未送达前用户按 Esc。
+		resMsg := hookCmd()
+		m.Update(keyPress(tea.KeyEsc, 0, ""))
+		if !m.hookCanceled {
+			t.Fatalf("%s Esc did not mark hookCanceled", cmdLine)
+		}
+		_, outCmd := m.Update(resMsg)
+		out := pumpTestCmd(t, m, outCmd)
+		if !strings.Contains(out, m.msg.TurnInterrupted) {
+			t.Fatalf("%s late Esc output = %q, want interrupted notice", cmdLine, out)
+		}
+	}
+
+	if m.cfg.ModelName != "late-model" || m.currentEffort() != "xhigh" || m.currentMode() != permission.ModeWork {
+		t.Fatalf("late Esc desynced UI state: model=%q effort=%q mode=%q", m.cfg.ModelName, m.currentEffort(), m.currentMode())
+	}
+	viewPlain := ansi.Strip(m.View().Content)
+	for _, want := range []string{"late-model", "effort:xhigh", "work"} {
+		if !strings.Contains(viewPlain, want) {
+			t.Fatalf("bottom bar missing synced %q after late Esc:\n%s", want, viewPlain)
+		}
+	}
+}

@@ -347,7 +347,7 @@ func TestRound2CancelActiveHookWaitsForHookReturn(t *testing.T) {
 			hookStarted <- struct{}{}
 			<-ctx.Done()
 			<-allowHookReturn
-			return "stale-model", "should-be-ignored", nil
+			return "stale-model", "should-be-ignored", ctx.Err()
 		},
 		OnNew: func(context.Context) (string, error) {
 			newCalled = true

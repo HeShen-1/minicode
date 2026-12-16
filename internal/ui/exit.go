@@ -2,13 +2,18 @@ package ui
 
 import tea "charm.land/bubbletea/v2"
 
+type externalQuitMsg struct{}
+type quitFlushMsg struct{}
+
+func quitFlushCmd() tea.Msg { return quitFlushMsg{} }
+
 func isCtrlD(k tea.Key) bool {
 	return k.Code == 'd' && k.Mod == tea.ModCtrl && k.Text == ""
 }
 
-// beginQuit 统一收口所有退出入口（/exit、/quit、空闲 Ctrl+C、空行 Ctrl+D）：
+// beginQuit 统一收口所有退出入口（/exit、/quit、空闲 Ctrl+C、空行 Ctrl+D 及外部 ctx/SIGTERM）：
 // 释放待决审批、异步加载与活跃回合，关闭全部选择器并置 quitting=true 使 View() 返回空帧，
-// 让 Bubble Tea v2 在退出前彻底擦除底部输入区、分隔线、状态栏与贴底填充空白。
+// 再经 quitFlushMsg 触发 tea.Quit，确保 Bubble Tea v2 在退出前完整刷出空帧擦除主屏旧界面（P1-3）。
 func (m *Model) beginQuit() tea.Cmd {
 	m.denyAllApprovals()
 	m.attach.cancelLoad()
@@ -21,7 +26,7 @@ func (m *Model) beginQuit() tea.Cmd {
 		_ = m.cancelActiveTurn()
 	}
 	m.quitting = true
-	return tea.Quit
+	return quitFlushCmd
 }
 
 // handleCtrlC 处理 Ctrl+C 优先级：先关交互选择器（不退出）-> 取消活跃钩子/回合 -> 空闲干净退出。

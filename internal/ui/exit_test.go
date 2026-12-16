@@ -1,13 +1,21 @@
 package ui
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/HeShen-1/minicode/internal/i18n"
 	"github.com/HeShen-1/minicode/internal/permission"
+	"github.com/HeShen-1/minicode/internal/runner"
 )
 
 // findLineIndex 返回包含 needle 的首个视图行号，未找到返回 -1。
@@ -152,6 +160,13 @@ func TestCleanExitPathsRenderEmptyViewAndDenyPendingApprovals(t *testing.T) {
 				return cmd
 			},
 		},
+		{
+			name: "externalQuitMsg",
+			trigger: func(m *Model) tea.Cmd {
+				_, cmd := m.Update(externalQuitMsg{})
+				return cmd
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -161,11 +176,8 @@ func TestCleanExitPathsRenderEmptyViewAndDenyPendingApprovals(t *testing.T) {
 			_ = extractPrintText(m.Init())
 
 			cmd := tc.trigger(m)
-			if cmd == nil {
-				t.Fatalf("%s returned nil cmd, want tea.Quit", tc.name)
-			}
-			if _, ok := cmd().(tea.QuitMsg); !ok {
-				t.Fatalf("%s cmd did not produce tea.QuitMsg", tc.name)
+			if !isQuitCmd(m, cmd) {
+				t.Fatalf("%s did not produce quit flush -> tea.QuitMsg", tc.name)
 			}
 			if !m.quitting {
 				t.Fatalf("%s did not set m.quitting=true", tc.name)
@@ -182,14 +194,14 @@ func TestCleanExitPathsRenderEmptyViewAndDenyPendingApprovals(t *testing.T) {
 	m.input.SetValue("hello")
 	m.input.MoveToEnd()
 	_, cmd := m.Update(keyPress('d', tea.ModCtrl, ""))
-	if m.quitting || (cmd != nil && isQuitCmd(cmd)) {
+	if m.quitting || isQuitCmd(m, cmd) {
 		t.Fatal("Ctrl+D with non-empty input must not quit")
 	}
 
 	m.input.Reset()
 	m.running = true
 	_, cmd = m.Update(keyPress('d', tea.ModCtrl, ""))
-	if m.quitting || (cmd != nil && isQuitCmd(cmd)) {
+	if m.quitting || isQuitCmd(m, cmd) {
 		t.Fatal("Ctrl+D while running must not quit")
 	}
 
@@ -221,10 +233,163 @@ func TestCleanExitPathsRenderEmptyViewAndDenyPendingApprovals(t *testing.T) {
 	}
 }
 
-func isQuitCmd(cmd tea.Cmd) bool {
+func isQuitCmd(m *Model, cmd tea.Cmd) bool {
 	if cmd == nil {
 		return false
 	}
-	_, ok := cmd().(tea.QuitMsg)
-	return ok
+	msg := cmd()
+	if _, ok := msg.(tea.QuitMsg); ok {
+		return true
+	}
+	if _, ok := msg.(quitFlushMsg); ok {
+		_, next := m.Update(msg)
+		if next != nil {
+			_, isQ := next().(tea.QuitMsg)
+			return isQ
+		}
+	}
+	return false
+}
+
+// TestShortScreen40x8And40x10PickerStability 回归 P1-2：
+// 40×8 与 40×10 短屏在空闲 -> 打开 /effort -> 过滤无匹配 -> 关闭 四态下，
+// View() 高度恒为 m.height-1、输入行与顶部分隔线行号零跳动、宽不超 40。
+func TestShortScreen40x8And40x10PickerStability(t *testing.T) {
+	divider := strings.Repeat("─", 20)
+	for _, h := range []int{8, 10} {
+		t.Run(fmt.Sprintf("40x%d", h), func(t *testing.T) {
+			m := newInteractTestModel(nil, HostHooks{}, nil)
+			m.Update(tea.WindowSizeMsg{Width: 40, Height: h})
+
+			wantHeight := h - 1
+			checkState := func(label string, expectCursor bool) (int, int) {
+				t.Helper()
+				v := m.View()
+				lines := strings.Split(ansi.Strip(v.Content), "\n")
+				if len(lines) != wantHeight {
+					t.Fatalf("%s: View height = %d, want %d:\n%s", label, len(lines), wantHeight, ansi.Strip(v.Content))
+				}
+				for i, l := range lines {
+					if cw := ansi.StringWidth(l); cw > 40 {
+						t.Errorf("%s line %d width %d > 40: %q", label, i, cw, l)
+					}
+				}
+				topDiv := findLineIndex(lines, divider)
+				inputIdx := findLineIndex(lines, "› ")
+				if expectCursor && (v.Cursor == nil || v.Cursor.Y != inputIdx) {
+					t.Fatalf("%s: cursor=%+v, want Y=%d", label, v.Cursor, inputIdx)
+				}
+				return topDiv, inputIdx
+			}
+
+			baseDiv, baseIn := checkState("idle", true)
+
+			_ = m.handleSlash("/effort")
+			openDiv, openIn := checkState("open /effort", false)
+			if openDiv != baseDiv || openIn != baseIn {
+				t.Fatalf("open /effort jumped composer: div %d->%d, input %d->%d", baseDiv, openDiv, baseIn, openIn)
+			}
+
+			for _, r := range "zzz" {
+				m.Update(keyPress(r, 0, string(r)))
+			}
+			zeroDiv, zeroIn := checkState("filter 0 match", false)
+			if zeroDiv != baseDiv || zeroIn != baseIn {
+				t.Fatalf("0-match filter jumped composer: div %d->%d, input %d->%d", baseDiv, zeroDiv, baseIn, zeroIn)
+			}
+
+			m.Update(keyPress(tea.KeyEsc, 0, ""))
+			closeDiv, closeIn := checkState("closed", true)
+			if closeDiv != baseDiv || closeIn != baseIn {
+				t.Fatalf("closing picker jumped composer: div %d->%d, input %d->%d", baseDiv, closeDiv, baseIn, closeIn)
+			}
+		})
+	}
+}
+
+// TestExternalCtxCancelCleanExitInIdleRunningAndApproval 回归 P1-3：
+// 外部 ctx 取消（对应 SIGTERM）在空闲、回合运行中、审批挂起三种场景下均经空帧安全退出，
+// 释放待决审批并返回 context.Canceled。
+func TestExternalCtxCancelCleanExitInIdleRunningAndApproval(t *testing.T) {
+	for _, mode := range []string{"idle", "running", "approval"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			turnStarted := make(chan struct{}, 1)
+			approvalReturned := make(chan permission.GrantDecision, 1)
+			r := stubRunner{fn: func(tCtx context.Context, req runner.TurnRequest, ask runner.PromptFunc, _ runner.EventFunc) runner.TurnResult {
+				select {
+				case turnStarted <- struct{}{}:
+				default:
+				}
+				if mode == "approval" {
+					resp, _ := ask(tCtx, permission.PromptRequest{
+						SessionID: req.SessionID,
+						CallID:    "call-sigterm",
+						Request:   permission.Request{Tool: "run_command", Action: permission.ActionExecute, Command: "echo hi"},
+					})
+					approvalReturned <- resp.Decision
+					return runner.TurnResult{SessionID: req.SessionID, Outcome: runner.TurnInterrupted, Err: tCtx.Err()}
+				}
+				<-tCtx.Done()
+				return runner.TurnResult{SessionID: req.SessionID, Outcome: runner.TurnInterrupted, Err: tCtx.Err()}
+			}}
+
+			inR, inW := io.Pipe()
+			defer inW.Close()
+			var out bytes.Buffer
+			opts := Options{
+				Runner:        r,
+				ModelName:     "test-model",
+				Mode:          permission.ModeDefault,
+				WorkDir:       "/tmp/work",
+				Lang:          i18n.LangEN,
+				Input:         inR,
+				Output:        &out,
+				InitialWidth:  80,
+				InitialHeight: 24,
+			}
+			if mode != "idle" {
+				opts.InitialPrompt = "start turn"
+			}
+
+			errCh := make(chan error, 1)
+			go func() {
+				errCh <- Run(ctx, opts)
+			}()
+
+			if mode == "idle" {
+				time.Sleep(80 * time.Millisecond)
+			} else {
+				select {
+				case <-turnStarted:
+					time.Sleep(80 * time.Millisecond)
+				case <-time.After(3 * time.Second):
+					t.Fatal("timed out waiting for turn start")
+				}
+			}
+			cancel()
+
+			select {
+			case err := <-errCh:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("Run error = %v, want context.Canceled", err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("ui.Run did not exit after external ctx cancel")
+			}
+
+			if mode == "approval" {
+				select {
+				case dec := <-approvalReturned:
+					if dec != permission.OutcomeDeny {
+						t.Fatalf("approval decision on external cancel = %v, want deny", dec)
+					}
+				case <-time.After(time.Second):
+					t.Fatal("PromptFunc did not unblock on external cancel")
+				}
+			}
+		})
+	}
 }

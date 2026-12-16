@@ -101,14 +101,20 @@ func (m *Model) View() tea.View {
 	}
 
 	// 5) 交互选项选择器、@file 补全或斜杠命令菜单（渲染在顶部分隔线上方，绝不抢占审批焦点）
-	if hasInput && used < budget {
+	// 非审批模式下为 picker 预留与贴底布局一致的 m.height-1 安全预算（height >= 6），
+	// 确保 40×8 / 40×10 短屏在空闲、打开选择器、0 匹配、关闭四态下总高恒为 m.height-1，输入行零跳动（P1-2）。
+	pickerBudget := budget - used
+	if budget >= 6 {
+		pickerBudget = max(0, (budget-1)-used)
+	}
+	if hasInput && pickerBudget > 0 {
 		switch {
 		case m.optionPickerVisible():
-			pickerBlock = m.optionPicker.render(m.width, budget-used, m.pal, m.msg)
+			pickerBlock = m.optionPicker.render(m.width, pickerBudget, m.pal, m.msg)
 		case m.atPickerVisible():
-			pickerBlock = m.atPicker.render(m.width, budget-used, m.pal)
+			pickerBlock = m.atPicker.render(m.width, pickerBudget, m.pal)
 		case m.slashSuggestionsVisible():
-			pickerBlock = m.slashPicker.render(m.input.Value(), m.width, budget-used, m.pal, m.msg)
+			pickerBlock = m.slashPicker.render(m.input.Value(), m.width, pickerBudget, m.pal, m.msg)
 		}
 		if pickerBlock != "" {
 			used += lineCount(pickerBlock)
@@ -186,11 +192,17 @@ func (m *Model) View() tea.View {
 	// 活跃回合运行期（m.running）暂停填充，确保流式输出紧跟 prompt 且缩窗时绝不把实时尾部重复刷进 scrollback。
 	realUsed := countViewLines(aboveSections) + lineCount(pickerBlock) + countViewLines(composerSections)
 	filler := 0
-	if !m.running && !m.committedSaturated && m.height >= 12 && realUsed < budget {
-		// 预留 1 行安全余量（m.height - 1），避免首次启动或后续提交将顶部启动头顶出主屏视口。
+	if !m.running && !m.committedSaturated && m.height >= 6 && realUsed < budget {
+		// 预留 1 行安全余量（m.height - 1），避免首次启动或后续提交将顶部启动头顶出主屏视口；
+		// 若短屏下打开选择器已将顶部启动头顶入 scrollback，扣减已滚出部分使收起/过滤后输入行仍纹丝不动（P1-2）。
 		targetTotal := m.height - 1
+		onScreenCommitted := max(0, m.committedLines-m.viewScrolledAbove)
+		if overflow := onScreenCommitted + realUsed - targetTotal; overflow > 0 {
+			m.viewScrolledAbove += min(onScreenCommitted, overflow)
+			onScreenCommitted = max(0, m.committedLines-m.viewScrolledAbove)
+		}
 		maxFiller := max(0, targetTotal-realUsed)
-		filler = targetTotal - max(0, m.committedLines) - realUsed
+		filler = targetTotal - onScreenCommitted - realUsed
 		if filler < 0 {
 			filler = 0
 		}

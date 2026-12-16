@@ -67,16 +67,35 @@ func Run(ctx context.Context, cfg Options) error {
 		cfg.Mode = permission.ModeDefault
 	}
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	// progCtx 负责立即级联取消活跃 Runner 回合与宿主钩子；teaCtx 独立控制 Bubble Tea
+	// 生命周期，使外部 ctx 取消 / SIGTERM 时先经 externalQuitMsg 刷出空帧擦除旧界面（P1-3）。
 	progCtx, progCancel := context.WithCancel(ctx)
 	defer progCancel()
 	cfg.ParentCtx = progCtx
 
+	teaCtx, teaCancel := context.WithCancel(context.Background())
+	defer teaCancel()
+
 	progDone := make(chan struct{})
-	defer close(progDone)
+	progClosed := false
+	closeProgDone := func() {
+		if !progClosed {
+			progClosed = true
+			close(progDone)
+		}
+	}
+	defer closeProgDone()
 
 	m := NewModel(cfg, progDone)
 	opts := []tea.ProgramOption{
-		tea.WithContext(progCtx),
+		tea.WithContext(teaCtx),
+		// 禁用 Bubble Tea 内置 SIGINT/SIGTERM 监听，防止它在 externalQuitMsg 之前直接发 QuitMsg
+		// 跳过 m.beginQuit() 空帧擦除；由宿主 ctx 取消统一驱动干净退场（P1-3）。
+		tea.WithoutSignalHandler(),
 	}
 	if cfg.Input != nil {
 		opts = append(opts, tea.WithInput(cfg.Input))
@@ -92,10 +111,40 @@ func Run(ctx context.Context, cfg Options) error {
 	}
 
 	p := tea.NewProgram(m, opts...)
+
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		select {
+		case <-ctx.Done():
+			progCancel()
+			sendDone := make(chan struct{})
+			go func() {
+				defer close(sendDone)
+				p.Send(externalQuitMsg{})
+			}()
+			timer := time.NewTimer(300 * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-progDone:
+			case <-timer.C:
+				teaCancel()
+			}
+			<-sendDone
+		case <-progDone:
+		}
+	}()
+
 	_, err := p.Run()
-	// 退出时立即取消父上下文，确保任何在途 Runner / PromptFunc 立刻解除阻塞。
+	// 退出时立即取消上下文并回收监控协程，确保任何在途 Runner / PromptFunc 立刻解除阻塞。
 	progCancel()
+	teaCancel()
+	closeProgDone()
+	<-watchDone
 	m.denyAllApprovals()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
 	return err
 }
 

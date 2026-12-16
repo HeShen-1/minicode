@@ -91,7 +91,8 @@ func TestUIHostEffortListModelsListSessionsAndLangSync(t *testing.T) {
 		t.Fatalf("ListModels missing configured provider 'other': %+v", models)
 	}
 
-	// 3) 切到自定义模型后，ListModels 必须把当前活跃项更新为实时 engine.ModelName()。
+	// 3) 切到自定义模型后，ListModels 必须把自定义模型作为首位 Active 项（Value 为真实模型名），
+	// 同时保留原 provider 别名项在下方供用户随时切回默认模型（P1-4）。
 	customCfg := engine.Config()
 	customCfg.Selection.Name = "start"
 	customCfg.Selection.Model = "custom-sonnet-4"
@@ -100,8 +101,24 @@ func TestUIHostEffortListModelsListSessionsAndLangSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListModels after custom SetModel: %v", err)
 	}
-	if !modelsAfter[0].Active || !strings.Contains(modelsAfter[0].Label, "custom-sonnet-4") {
-		t.Fatalf("ListModels did not reflect live custom model name: %+v", modelsAfter[0])
+	if !modelsAfter[0].Active || modelsAfter[0].Value != "custom-sonnet-4" || !strings.Contains(modelsAfter[0].Label, "custom-sonnet-4") {
+		t.Fatalf("ListModels first item must keep active custom model value: %+v", modelsAfter[0])
+	}
+	foundDefaultAlias := false
+	for _, it := range modelsAfter[1:] {
+		if it.Value == "start" && !it.Active && strings.Contains(it.Label, "mock-start") {
+			foundDefaultAlias = true
+			break
+		}
+	}
+	if !foundDefaultAlias {
+		t.Fatalf("ListModels missing inactive provider alias 'start' to switch back to default: %+v", modelsAfter)
+	}
+	if newM, _, err := opts.Hooks.OnModel(context.Background(), modelsAfter[0].Value); err != nil || newM != "custom-sonnet-4" || engine.ModelName() != "custom-sonnet-4" {
+		t.Fatalf("re-confirming active custom model switched unexpectedly: (%q, %v) engine=%q", newM, err, engine.ModelName())
+	}
+	if newM, _, err := opts.Hooks.OnModel(context.Background(), "start"); err != nil || newM != "mock-start" || engine.ModelName() != "mock-start" {
+		t.Fatalf("selecting provider alias did not restore default model: (%q, %v) engine=%q", newM, err, engine.ModelName())
 	}
 
 	// 4) OnLangChange 并发读写无竞态，且 listModels 中文说明同步更新。
@@ -148,6 +165,66 @@ func TestUIHostEffortListModelsListSessionsAndLangSync(t *testing.T) {
 	}
 }
 
+func TestUIHostConfigReloadDoesNotLeakRawTOMLSecret(t *testing.T) {
+	home := t.TempDir()
+	base := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("MINICODE_TRUST_STORE", filepath.Join(home, "trust.json"))
+	t.Setenv("MINICODE_CONFIG", filepath.Join(home, "config.toml"))
+	t.Setenv("MINI_AGENT_DIR", base)
+	t.Setenv("MOCK_API_KEY", "dummy-valid-token")
+
+	cfgPath := filepath.Join(home, "config.toml")
+	writeUIHostFile(t, cfgPath, strings.Join([]string{
+		`default_provider = "start"`,
+		`[provider.start]`,
+		`protocol = "openai-compat"`,
+		`base_url = "https://example.invalid/v1"`,
+		`api_key_env = "MOCK_API_KEY"`,
+		`model = "mock-start"`,
+	}, "\n")+"\n")
+
+	engine, _, opts, err := buildUIHost(uiHostCommand(t, io.Discard, nil), nil)
+	if err != nil {
+		t.Fatalf("buildUIHost: %v", err)
+	}
+	defer engine.Close()
+
+	// 运行期间用户在配置文件误写未加引号的假明文密钥导致 TOML 语法错（P0-1）。
+	const fakeSecret = "fakeplaintextsecretvalue999"
+	writeUIHostFile(t, cfgPath, strings.Join([]string{
+		`default_provider = "start"`,
+		`[provider.start]`,
+		`protocol = "openai-compat"`,
+		`api_key = ` + fakeSecret,
+	}, "\n")+"\n")
+
+	if _, err := opts.Hooks.ListModels(context.Background()); err == nil {
+		t.Fatal("ListModels must fail on invalid TOML")
+	} else {
+		msg := err.Error()
+		if strings.Contains(msg, fakeSecret) {
+			t.Fatalf("ListModels error leaked raw TOML secret: %q", msg)
+		}
+		if !strings.Contains(msg, "line 4") || !strings.Contains(msg, "invalid TOML syntax") {
+			t.Fatalf("ListModels error missing line/syntax hint: %q", msg)
+		}
+	}
+
+	if _, _, err := opts.Hooks.OnModel(context.Background(), "start"); err == nil {
+		t.Fatal("OnModel must fail on invalid TOML")
+	} else {
+		msg := err.Error()
+		if strings.Contains(msg, fakeSecret) {
+			t.Fatalf("OnModel error leaked raw TOML secret: %q", msg)
+		}
+		if !strings.Contains(msg, "line 4") || !strings.Contains(msg, "invalid TOML syntax") {
+			t.Fatalf("OnModel error missing line/syntax hint: %q", msg)
+		}
+	}
+}
+
 func TestFormatExitSummary(t *testing.T) {
 	if got := formatExitSummary("", llm.Usage{Input: 10, Output: 5}, i18n.LangEN); got != "" {
 		t.Fatalf("empty sessionID must produce empty exit summary, got %q", got)
@@ -156,19 +233,36 @@ func TestFormatExitSummary(t *testing.T) {
 		t.Fatalf("whitespace sessionID must produce empty exit summary, got %q", got)
 	}
 
+	// 普通安全 ID 直接裸输出。
 	enNoUsage := formatExitSummary("20261216-180000_fix", llm.Usage{}, i18n.LangEN)
-	if !strings.Contains(enNoUsage, "Resume this session with:") || !strings.Contains(enNoUsage, "minicode --resume 20261216-180000_fix") {
+	if !strings.Contains(enNoUsage, "Resume this session with:") || !strings.Contains(enNoUsage, "minicode --resume 20261216-180000_fix\n") {
 		t.Fatalf("unexpected EN exit summary: %q", enNoUsage)
 	}
 
-	zhWithUsage := formatExitSummary("20261216-180000_fix\x1b[31m", llm.Usage{Input: 1200, Output: 340}, i18n.LangZH)
-	if strings.Contains(zhWithUsage, "\x1b") {
-		t.Fatalf("exit summary leaked escape sequence: %q", zhWithUsage)
+	// 含 shell 元字符 / 单引号的 ID 必须使用 POSIX 单引号安全转义（P1-1）。
+	metaOut := formatExitSummary("fixture-$USER", llm.Usage{Input: 1200, Output: 340}, i18n.LangZH)
+	if !strings.Contains(metaOut, "可用以下命令续聊本次会话") || !strings.Contains(metaOut, "1200/340 tok") || !strings.Contains(metaOut, "minicode --resume 'fixture-$USER'\n") {
+		t.Fatalf("shell metachar ID not safely single-quoted: %q", metaOut)
 	}
-	if !strings.Contains(zhWithUsage, "可用以下命令续聊本次会话") || !strings.Contains(zhWithUsage, "1200/340 tok") || !strings.Contains(zhWithUsage, "minicode --resume 20261216-180000_fix") {
-		t.Fatalf("unexpected ZH exit summary: %q", zhWithUsage)
+	if lines := strings.Split(strings.TrimSpace(metaOut), "\n"); len(lines) != 2 {
+		t.Fatalf("exit summary should be compact 2 lines, got %d: %q", len(lines), metaOut)
 	}
-	if lines := strings.Split(strings.TrimSpace(zhWithUsage), "\n"); len(lines) != 2 {
-		t.Fatalf("exit summary should be compact 2 lines, got %d: %q", len(lines), zhWithUsage)
+
+	quoteOut := formatExitSummary("it's-$HOME", llm.Usage{}, i18n.LangEN)
+	if !strings.Contains(quoteOut, `minicode --resume 'it'\''s-$HOME'`) {
+		t.Fatalf("single-quote ID not safely escaped: %q", quoteOut)
+	}
+
+	// 含控制字符（CSI/OSC/换行/制表符）的异常 ID 绝不伪造篡改后的假 --resume 命令（P1-1）。
+	for _, bad := range []string{
+		"20261216-180000\x1b[31mred",
+		"20261216\x1b]0;title\x07_id",
+		"line1\nline2",
+		"line1\rline2",
+		"tab\tid",
+	} {
+		if got := formatExitSummary(bad, llm.Usage{Input: 10, Output: 2}, i18n.LangEN); got != "" {
+			t.Fatalf("control-char sessionID %q must not emit forged resume command, got %q", bad, got)
+		}
 	}
 }

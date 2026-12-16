@@ -329,7 +329,11 @@ func (m *Model) pickerPageBudget(maxRows int) int {
 	if budget >= 6 && used < budget {
 		used++
 	}
-	return min(maxRows, max(0, budget-used))
+	avail := budget - used
+	if budget >= 6 {
+		avail = (budget - 1) - used
+	}
+	return min(maxRows, max(0, avail))
 }
 
 func isImagePasteKey(k tea.Key) bool {

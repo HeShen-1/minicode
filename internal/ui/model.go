@@ -72,6 +72,7 @@ type Model struct {
 	committedHistory   []string
 	committedSaturated bool
 	lastFillerLines    int
+	viewScrolledAbove  int
 	pendingPrintSync   int
 	cursorSyncFlip     bool
 
@@ -176,7 +177,25 @@ func (m *Model) Init() tea.Cmd {
 
 // Update 处理键盘、粘贴、窗口尺寸变化与串行 Runner 流消息。
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.quitting {
+		switch msg := msg.(type) {
+		case quitFlushMsg:
+			return m, tea.Quit
+		case streamItem:
+			if msg.prompt != nil && msg.prompt.reply != nil {
+				select {
+				case msg.prompt.reply <- permission.AskResponse{Decision: permission.OutcomeDeny}:
+				default:
+				}
+			}
+		}
+		return m, nil
+	}
+
 	switch msg := msg.(type) {
+	case externalQuitMsg:
+		return m, m.beginQuit()
+
 	case tea.WindowSizeMsg:
 		m.resize(msg.Width, msg.Height)
 		return m, nil

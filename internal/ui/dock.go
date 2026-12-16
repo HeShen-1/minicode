@@ -97,6 +97,7 @@ func (m *Model) recountCommittedLines(width int) int {
 // onResizeCommitted 在窗口尺寸变化后重算折行行数，并把缩窗前已滚动进入 scrollback 的填充行计入偏移。
 func (m *Model) onResizeCommitted(oldW, oldH, newW, newH int) {
 	m.pendingPrintSync = 0
+	m.viewScrolledAbove = 0
 	if m.committedSaturated {
 		m.lastFillerLines = 0
 		return

@@ -384,22 +384,19 @@ func TestBottomDockedPrimaryScreenLayout(t *testing.T) {
 		}
 	})
 
-	t.Run("short terminals 40x8 and 40x10 disable filler and respect height", func(t *testing.T) {
+	t.Run("short terminals 40x8 and 40x10 dock within height-1 budget", func(t *testing.T) {
 		for _, sz := range [][2]int{{40, 8}, {40, 10}} {
 			m := newTestModel(nil)
 			m.Update(tea.WindowSizeMsg{Width: sz[0], Height: sz[1]})
 			_ = extractPrintText(m.Init())
 			v := m.View()
 			lines := strings.Split(ansi.Strip(v.Content), "\n")
-			if len(lines) > sz[1] {
-				t.Fatalf("size %v View height %d > %d", sz, len(lines), sz[1])
+			wantViewLines := (sz[1] - 1) - m.committedLines
+			if len(lines) != wantViewLines {
+				t.Fatalf("size %v View height = %d, want %d (committed=%d):\n%s", sz, len(lines), wantViewLines, m.committedLines, strings.Join(lines, "\n"))
 			}
-			// 极矮视口禁填空白行：空闲状态严格为 4 行（上细线+输入+下细线+状态栏）。
-			if len(lines) != 4 {
-				t.Fatalf("size %v expected 4 compact lines with zero filler, got %d:\n%s", sz, len(lines), strings.Join(lines, "\n"))
-			}
-			if v.Cursor == nil || v.Cursor.Y != 1 {
-				t.Fatalf("size %v cursor %+v expected Y=1", sz, v.Cursor)
+			if v.Cursor == nil || !strings.HasPrefix(lines[v.Cursor.Y], "› ") {
+				t.Fatalf("size %v cursor %+v not aligned with input row:\n%s", sz, v.Cursor, strings.Join(lines, "\n"))
 			}
 		}
 	})

@@ -230,11 +230,11 @@ func (h uiHost) model(ctx context.Context, name string) (string, string, error) 
 	var diagnostics strings.Builder
 	cfg, err := loadCLIRuntime(&diagnostics, h.base, overrides)
 	if err != nil {
-		return "", "", fmt.Errorf("%s%w", diagnostics.String(), err)
+		return "", "", sanitizeConfigLoadErr(err)
 	}
 	model, err := runtimeModel(cfg)
 	if err != nil {
-		return "", "", fmt.Errorf("%s%w", diagnostics.String(), err)
+		return "", "", fmt.Errorf("%s%s", ui.SanitizeBlock(diagnostics.String()), ui.SanitizeInline(err.Error()))
 	}
 	if err := ctx.Err(); err != nil {
 		return "", "", err
