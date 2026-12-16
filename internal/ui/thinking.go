@@ -55,7 +55,7 @@ func (m *Model) expandLastThinking() tea.Cmd {
 		rendered = "\n" + rendered
 	}
 	m.lastCommitted = commitThinking
-	return tea.Println(rendered)
+	return m.commitPrintln(rendered)
 }
 
 func (m *Model) handleThinkingSlash(arg string) tea.Cmd {

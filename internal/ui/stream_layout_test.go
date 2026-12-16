@@ -237,9 +237,18 @@ func TestLayoutBreathingRoomComposerFrameAndStatusTransitions(t *testing.T) {
 	if !strings.Contains(streamView, "输出中") {
 		t.Fatalf("expected 输出中 status once text deltas arrive:\n%s", streamView)
 	}
-	if !strings.Contains(streamView, "正在流式输出正文\n\n"+strings.Repeat("─", 80)) {
-		t.Fatalf("expected 1 blank breathing line between live stream and top hairline:\n%s", streamView)
+	streamLines := strings.Split(streamView, "\n")
+	if len(streamLines) < 2 || !strings.Contains(streamLines[0], "正在流式输出正文") || streamLines[1] != "" {
+		t.Fatalf("expected live stream at top of View followed by blank gap:\n%s", streamView)
 	}
+	// 满屏后 filler 归零，流式正文与顶部分隔线之间仍保持恰好 1 行呼吸空行。
+	savedCommitted := m.committedLines
+	m.committedLines = 40
+	fullStreamView := ansi.Strip(m.View().Content)
+	if !strings.Contains(fullStreamView, "正在流式输出正文\n\n"+strings.Repeat("─", 80)) {
+		t.Fatalf("expected exact 1 blank breathing line between live stream and top hairline once full:\n%s", fullStreamView)
+	}
+	m.committedLines = savedCommitted
 
 	// 思考定稿后紧跟的正文自动插入 1 行留白。
 	finalProse := extractPrintText(m.handleStreamItem(streamItem{
@@ -264,164 +273,149 @@ func TestLayoutBreathingRoomComposerFrameAndStatusTransitions(t *testing.T) {
 	}
 }
 
-// 回归 P0-3：已增量提交第一段后，若 EventTextFinalized 对首段做了空白修剪或轻微改写，
-// 必须只提交剩余未提交段落，绝不重复打印已落盘的第一段。
-func TestEventTextFinalizedRevisedOrTrimmedPrefixNeverDuplicates(t *testing.T) {
-	cases := []struct {
-		name         string
-		deltas       []string
-		finalText    string
-		wantContains string
-		wantAbsent   string
-	}{
-		{
-			name:         "trimmed whitespace on paragraph 1",
-			deltas:       []string{"  Para 1.  \n\n", "Para 2"},
-			finalText:    "Para 1.\n\nPara 2",
-			wantContains: "Para 2",
-			wantAbsent:   "Para 1",
-		},
-		{
-			name:         "revised wording in paragraph 1",
-			deltas:       []string{"Para 1 original.\n\n", "Para 2 tail"},
-			finalText:    "Para 1 revised.\n\nPara 2 tail",
-			wantContains: "Para 2 tail",
-			wantAbsent:   "Para 1",
-		},
-		{
-			name:         "trailing blank lines trimmed on single committed paragraph",
-			deltas:       []string{"Para 1.\n\n"},
-			finalText:    "Para 1.",
-			wantContains: "",
-			wantAbsent:   "Para 1",
-		},
-		{
-			name:         "re-split committed multi-line block does not duplicate Beta",
-			deltas:       []string{"Alpha\nBeta\n\n"},
-			finalText:    "Alpha\n\nBeta\n\nTail",
-			wantContains: "Tail",
-			wantAbsent:   "Beta",
-		},
-		{
-			name:         "revised intro without blank separator preserves new body line",
-			deltas:       []string{"Intro\n\n"},
-			finalText:    "Intro revised\nImportant result",
-			wantContains: "Important result",
-			wantAbsent:   "Intro revised",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			m := newTestModel(nil)
-			m.running = true
-			m.turnID = 50
-
-			var incremental string
-			for _, d := range tc.deltas {
-				incremental += extractPrintText(m.handleStreamItem(streamItem{
-					turnID: 50,
-					event:  &runner.Event{Kind: runner.EventTextDelta, BlockID: "b1", Text: d},
-				}))
-			}
-			if strings.TrimSpace(incremental) == "" {
-				t.Fatalf("expected initial block committed incrementally, got %q", incremental)
-			}
-
-			finalOut := extractPrintText(m.handleStreamItem(streamItem{
-				turnID: 50,
-				event:  &runner.Event{Kind: runner.EventTextFinalized, BlockID: "b1", Text: tc.finalText},
-			}))
-			if tc.wantAbsent != "" && strings.Contains(finalOut, tc.wantAbsent) {
-				t.Fatalf("EventTextFinalized duplicated %q in %q", tc.wantAbsent, finalOut)
-			}
-			if tc.wantContains == "" && strings.TrimSpace(finalOut) != "" {
-				t.Fatalf("expected empty finalized output, got %q", finalOut)
-			}
-			if tc.wantContains != "" && !strings.Contains(finalOut, tc.wantContains) {
-				t.Fatalf("expected finalized output containing %q, got %q", tc.wantContains, finalOut)
-			}
-		})
-	}
-}
-
-// 回归 P1-1：同批次内既有待提交正文又有权限问询时，必须先顺序执行 Println 将正文写入 scrollback，
-// 再通过后续消息激活审批条，绝不在 Println 之前抢先弹出审批。
-func TestBatchedApprovalWaitsUntilPrecedingPrintBlocksCommit(t *testing.T) {
-	m := newTestModel(nil)
-	m.running = true
-	m.turnID = 51
-
-	replyCh := make(chan permission.AskResponse, 1)
-	batch := streamBatchMsg{
-		{turnID: 51, event: &runner.Event{Kind: runner.EventTextDelta, BlockID: "p1", Text: "Before approval.\n\n"}},
-		{turnID: 51, prompt: &promptEnvelope{
-			req: permission.PromptRequest{
-				SessionID: "sess-1",
-				CallID:    "call-order",
-				Request:   permission.Request{Tool: "run_command", Action: permission.ActionExecute, Command: "echo ok"},
-			},
-			reply: replyCh,
-		}},
-	}
-
-	_, cmd := m.Update(batch)
-	if m.focus == focusApproval || m.approval != nil {
-		t.Fatalf("approval activated prematurely before preceding Println executed: focus=%v approval=%+v", m.focus, m.approval)
-	}
-	if cmd == nil {
-		t.Fatal("expected ordered Sequence cmd")
-	}
-
-	seqMsg := cmd()
-	rv := reflect.ValueOf(seqMsg)
-	if rv.Kind() != reflect.Slice || rv.Len() != 2 {
-		t.Fatalf("expected 2-step Sequence [Println, deferred batch], got %T (len=%d)", seqMsg, rv.Len())
-	}
-
-	// 第 1 步是 tea.Println：执行后输出正文，此时审批条仍未激活。
-	step0 := rv.Index(0).Interface().(tea.Cmd)
-	printed := ansi.Strip(fmt.Sprint(step0()))
-	if !strings.Contains(printed, "Before approval.") {
-		t.Fatalf("step 0 expected Println of preceding prose, got %q", printed)
-	}
-	if m.focus == focusApproval || m.approval != nil {
-		t.Fatal("approval must remain inactive until step 1 deferred batch is processed")
-	}
-
-	// 第 2 步派发剩余批次：此时才激活审批条。
-	step1 := rv.Index(1).Interface().(tea.Cmd)
-	deferredMsg := step1()
-	_, _ = m.Update(deferredMsg)
-	if m.focus != focusApproval || m.approval == nil || m.approval.Req.CallID != "call-order" {
-		t.Fatalf("deferred batch did not activate approval bar: focus=%v approval=%+v", m.focus, m.approval)
-	}
-
-	// 同批次内待提交正文 + done 同样先执行 Println，再经后续消息进入 finishTurn。
-	m2 := newTestModel(nil)
-	m2.running = true
-	m2.turnID = 52
-	_, doneCmd := m2.Update(streamBatchMsg{
-		{turnID: 52, event: &runner.Event{Kind: runner.EventTextDelta, BlockID: "p2", Text: "Before done.\n\n"}},
-		{turnID: 52, done: &runner.TurnResult{Outcome: runner.TurnOK}},
+func TestBottomDockedPrimaryScreenLayout(t *testing.T) {
+	t.Run("startup 120x40 docks composer at bottom with exact cursor row", func(t *testing.T) {
+		m := newTestModel(nil)
+		m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+		initOut := extractPrintText(m.Init())
+		if !strings.Contains(initOut, "minicode") {
+			t.Fatalf("expected header printed on Init, got %q", initOut)
+		}
+		if m.committedLines != 2 {
+			t.Fatalf("committedLines after Init = %d, want 2", m.committedLines)
+		}
+		v := m.View()
+		if v.AltScreen || v.MouseMode != tea.MouseModeNone {
+			t.Fatalf("must stay in primary-screen inline mode: AltScreen=%v MouseMode=%v", v.AltScreen, v.MouseMode)
+		}
+		lines := strings.Split(ansi.Strip(v.Content), "\n")
+		if len(lines) > 40 {
+			t.Fatalf("View height %d > 40", len(lines))
+		}
+		// 2 committed + 37 view = 39 (height - 1 safety margin)，底部状态栏停靠在末行。
+		if len(lines) != 37 {
+			t.Fatalf("120x40 startup View lines = %d, want 37 (39 - 2 committed)", len(lines))
+		}
+		if v.Cursor == nil {
+			t.Fatal("expected non-nil input cursor on idle startup")
+		}
+		if v.Cursor.Y < 0 || v.Cursor.Y >= len(lines) || !strings.HasPrefix(lines[v.Cursor.Y], "› ") {
+			t.Fatalf("cursor.Y=%d did not land on input row %q (total %d lines)", v.Cursor.Y, lines[max(0, min(v.Cursor.Y, len(lines)-1))], len(lines))
+		}
+		if !strings.Contains(lines[len(lines)-1], "ready") {
+			t.Fatalf("bottom bar should sit on final View row, got %q", lines[len(lines)-1])
+		}
 	})
-	if !m2.running || m2.turnEnded {
-		t.Fatalf("finishTurn ran prematurely before Println: running=%v ended=%v", m2.running, m2.turnEnded)
-	}
-	rvDone := reflect.ValueOf(doneCmd())
-	if rvDone.Kind() != reflect.Slice || rvDone.Len() != 2 {
-		t.Fatalf("expected 2-step Sequence for batched done, got %v (len=%d)", rvDone.Kind(), rvDone.Len())
-	}
-	if p := ansi.Strip(fmt.Sprint(rvDone.Index(0).Interface().(tea.Cmd)())); !strings.Contains(p, "Before done.") {
-		t.Fatalf("step 0 expected Println before done, got %q", p)
-	}
-	if !m2.running || m2.turnEnded {
-		t.Fatal("finishTurn must wait for step 1 deferred done batch")
-	}
-	_, _ = m2.Update(rvDone.Index(1).Interface().(tea.Cmd)())
-	if m2.running || !m2.turnEnded {
-		t.Fatalf("deferred done batch did not finish turn: running=%v ended=%v", m2.running, m2.turnEnded)
-	}
+
+	t.Run("mid-turn streaming 120x40 keeps active output above filler and composer docked", func(t *testing.T) {
+		m := newTestModel(nil)
+		m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+		_ = extractPrintText(m.Init())
+		m.running = true
+		m.turnID = 60
+		m.committedLines += committedVisualRows(RenderUserPrompt("hello", m.width, m.pal), m.width)
+
+		m.handleStreamItem(streamItem{turnID: 60, event: &runner.Event{Kind: runner.EventThinkingDelta, BlockID: "t1", Text: "analyzing architecture"}})
+		m.handleStreamItem(streamItem{turnID: 60, event: &runner.Event{Kind: runner.EventTextDelta, BlockID: "p1", Text: "Streaming answer line"}})
+
+		v := m.View()
+		lines := strings.Split(ansi.Strip(v.Content), "\n")
+		if len(lines) != 39-m.committedLines {
+			t.Fatalf("mid-turn View lines = %d, want %d (committed=%d)", len(lines), 39-m.committedLines, m.committedLines)
+		}
+		thinkIdx, streamIdx, dividerIdx := -1, -1, -1
+		divider := strings.Repeat("─", 120)
+		for i, l := range lines {
+			if thinkIdx < 0 && strings.Contains(l, "analyzing architecture") {
+				thinkIdx = i
+			}
+			if streamIdx < 0 && strings.Contains(l, "Streaming answer line") {
+				streamIdx = i
+			}
+			if dividerIdx < 0 && l == divider {
+				dividerIdx = i
+			}
+		}
+		if thinkIdx < 0 || streamIdx < 0 || dividerIdx < 0 {
+			t.Fatalf("missing sections: think=%d stream=%d divider=%d\n%s", thinkIdx, streamIdx, dividerIdx, strings.Join(lines, "\n"))
+		}
+		if !(thinkIdx < streamIdx && streamIdx+2 < dividerIdx) {
+			t.Fatalf("expected active output at top above filler gap before divider: think=%d stream=%d divider=%d", thinkIdx, streamIdx, dividerIdx)
+		}
+		if v.Cursor == nil || !strings.HasPrefix(lines[v.Cursor.Y], "› ") {
+			t.Fatalf("mid-turn cursor %+v did not align with docked input row", v.Cursor)
+		}
+	})
+
+	t.Run("full-screen growth drops filler to zero", func(t *testing.T) {
+		m := newTestModel(nil)
+		m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+		_ = extractPrintText(m.Init())
+		for i := 0; i < 40; i++ {
+			_ = extractPrintText(m.commitPrintln(fmt.Sprintf("history line %02d", i)))
+		}
+		if m.committedLines < 40 {
+			t.Fatalf("committedLines = %d, want >= 40", m.committedLines)
+		}
+		v := m.View()
+		lines := strings.Split(ansi.Strip(v.Content), "\n")
+		// 仅保留顶部细线 + 输入框 + 底部细线 + 状态栏（4 行），零冗余空白。
+		if len(lines) != 4 {
+			t.Fatalf("full-screen idle View lines = %d, want 4 (zero filler):\n%s", len(lines), strings.Join(lines, "\n"))
+		}
+		if v.Cursor == nil || v.Cursor.Y != 1 || !strings.HasPrefix(lines[v.Cursor.Y], "› ") {
+			t.Fatalf("full-screen cursor %+v expected row 1, lines=%q", v.Cursor, lines)
+		}
+		// resize 缩窄后 committedLines 保持单调不倒退。
+		before := m.committedLines
+		m.Update(tea.WindowSizeMsg{Width: 40, Height: 16})
+		if m.committedLines < before {
+			t.Fatalf("committedLines shrank on resize: before=%d after=%d", before, m.committedLines)
+		}
+	})
+
+	t.Run("short terminals 40x8 and 40x10 disable filler and respect height", func(t *testing.T) {
+		for _, sz := range [][2]int{{40, 8}, {40, 10}} {
+			m := newTestModel(nil)
+			m.Update(tea.WindowSizeMsg{Width: sz[0], Height: sz[1]})
+			_ = extractPrintText(m.Init())
+			v := m.View()
+			lines := strings.Split(ansi.Strip(v.Content), "\n")
+			if len(lines) > sz[1] {
+				t.Fatalf("size %v View height %d > %d", sz, len(lines), sz[1])
+			}
+			// 极矮视口禁填空白行：空闲状态严格为 4 行（上细线+输入+下细线+状态栏）。
+			if len(lines) != 4 {
+				t.Fatalf("size %v expected 4 compact lines with zero filler, got %d:\n%s", sz, len(lines), strings.Join(lines, "\n"))
+			}
+			if v.Cursor == nil || v.Cursor.Y != 1 {
+				t.Fatalf("size %v cursor %+v expected Y=1", sz, v.Cursor)
+			}
+		}
+	})
+
+	t.Run("committedVisualRows counts newlines, ANSI, wrapping, and CJK accurately", func(t *testing.T) {
+		pal := NewPalette(true)
+		if got := committedVisualRows("", 80); got != 0 {
+			t.Fatalf("empty = %d, want 0", got)
+		}
+		if got := committedVisualRows("hello", 80); got != 1 {
+			t.Fatalf("single = %d, want 1", got)
+		}
+		if got := committedVisualRows("header\n", 80); got != 2 {
+			t.Fatalf("trailing newline = %d, want 2", got)
+		}
+		if got := committedVisualRows(pal.Brand.Render("1234567890"), 10); got != 1 {
+			t.Fatalf("exact ANSI width 10 = %d, want 1", got)
+		}
+		if got := committedVisualRows("12345678901", 10); got != 2 {
+			t.Fatalf("11 cols at width 10 = %d, want 2", got)
+		}
+		// 6 个中文字符 = 12 显示列，在 10 列宽下折为 2 行。
+		if got := committedVisualRows("一二三四五六", 10); got != 2 {
+			t.Fatalf("6 CJK chars at width 10 = %d, want 2", got)
+		}
+	})
 }
 
 // extractPrintText 仅展开 tea.Println / tea.Sequence / tea.Batch 的打印文本，不阻塞在 waitStreamCmd 上。

@@ -96,7 +96,7 @@ func (m *Model) startTurnWithAttachments(prompt string, attachments []llm.ImageD
 	if promptBlock != "" {
 		m.lastCommitted = commitPrompt
 		// 先把用户提问按序落入原生 scrollback，再开始消费本轮事件流。
-		return tea.Sequence(tea.Println(promptBlock), waitStreamCmd(m.turnID, ch, m.progDone))
+		return tea.Sequence(m.commitPrintln(promptBlock), waitStreamCmd(m.turnID, ch, m.progDone))
 	}
 	return waitStreamCmd(m.turnID, ch, m.progDone)
 }
@@ -125,7 +125,7 @@ func (m *Model) handleStreamBatch(items []streamItem) tea.Cmd {
 			if len(printBlocks) > 0 {
 				remaining := append([]streamItem(nil), items[i:]...)
 				return tea.Sequence(
-					tea.Println(strings.Join(printBlocks, "\n")),
+					m.commitPrintln(strings.Join(printBlocks, "\n")),
 					func() tea.Msg { return streamBatchMsg(remaining) },
 				)
 			}
@@ -154,7 +154,7 @@ func (m *Model) handleStreamBatch(items []streamItem) tea.Cmd {
 		if len(printBlocks) == 0 {
 			return finishCmd
 		}
-		printCmd := tea.Println(strings.Join(printBlocks, "\n"))
+		printCmd := m.commitPrintln(strings.Join(printBlocks, "\n"))
 		if finishCmd != nil {
 			return tea.Sequence(printCmd, finishCmd)
 		}
@@ -163,7 +163,7 @@ func (m *Model) handleStreamBatch(items []streamItem) tea.Cmd {
 	next := waitStreamCmd(m.turnID, m.turnCh, m.progDone)
 	if len(printBlocks) > 0 {
 		// 单次有序提交，再继续监听下一批事件，彻底杜绝并发 Println 乱序。
-		return tea.Sequence(tea.Println(strings.Join(printBlocks, "\n")), next)
+		return tea.Sequence(m.commitPrintln(strings.Join(printBlocks, "\n")), next)
 	}
 	return next
 }
@@ -417,7 +417,7 @@ func (m *Model) finishTurn(res *runner.TurnResult) tea.Cmd {
 	if len(blocks) == 0 {
 		return nextCmd
 	}
-	printCmd := tea.Println(strings.Join(blocks, "\n"))
+	printCmd := m.commitPrintln(strings.Join(blocks, "\n"))
 	if nextCmd != nil {
 		return tea.Sequence(printCmd, nextCmd)
 	}

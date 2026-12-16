@@ -64,6 +64,9 @@ type Model struct {
 	retainedDraft     string
 	queueOverflowWarn bool
 	lastCommitted     commitKind
+	committedLines    int
+	pendingPrintSync  int
+	cursorSyncFlip    bool
 
 	running              bool
 	turnID               int64
@@ -147,10 +150,12 @@ func NewModel(cfg Config, progDone <-chan struct{}) *Model {
 func (m *Model) Init() tea.Cmd {
 	header := RenderHeader(m.cfg.ModelName, string(m.currentMode()), m.cfg.WorkDir, m.width, m.pal)
 	// 启动头后附加 1 行呼吸空行，避免底部输入分隔线直接紧贴启动头。
-	seq := []tea.Cmd{tea.Println(header + "\n")}
+	seq := []tea.Cmd{m.commitPrintln(header + "\n")}
 	if m.cfg.InitialPrompt != "" {
 		prompt := m.cfg.InitialPrompt
 		seq = append(seq, func() tea.Msg { return initialPromptMsg{prompt: prompt} })
+	} else {
+		seq = append(seq, cursorSyncCmd)
 	}
 	cmds := []tea.Cmd{tea.Sequence(seq...), m.spinner.Tick}
 	if m.cfg.QueryTheme {
@@ -178,6 +183,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case initialPromptMsg:
 		return m, m.submitText(msg.prompt)
+
+	case cursorSyncMsg:
+		m.pendingPrintSync = 0
+		m.cursorSyncFlip = !m.cursorSyncFlip
+		return m, nil
+
+	case tea.ColorProfileMsg, tea.EnvMsg:
+		return m, nil
 
 	case streamItem:
 		return m, m.handleStreamItem(msg)
@@ -223,6 +236,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.focus == focusInput {
 		var cmd tea.Cmd
 		m.input, cmd = m.input.Update(msg)
+		if cmd == nil && m.pendingPrintSync > 0 {
+			m.pendingPrintSync--
+			m.cursorSyncFlip = !m.cursorSyncFlip
+		}
 		return m, cmd
 	}
 	return m, nil

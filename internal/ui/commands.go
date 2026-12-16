@@ -202,7 +202,7 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 		if m.running {
 			_ = m.cancelActiveTurn()
 		}
-		return tea.Sequence(tea.Println(m.pal.Muted.Render(m.msg.SlashGoodbye)), tea.Quit)
+		return tea.Sequence(m.commitPrintln(m.pal.Muted.Render(m.msg.SlashGoodbye)), tea.Quit)
 
 	default:
 		return m.printLine(m.pal.Err, "✗ "+fmt.Sprintf(m.msg.SlashUnknownFmt, SanitizeInline(cmd)))
@@ -328,13 +328,13 @@ func (m *Model) printStyled(st anyStyle, text string, singleLine bool) tea.Cmd {
 	clean := SanitizeBlock(text)
 	m.lastCommitted = commitOther
 	if singleLine {
-		return tea.Println(st.Render(FitWidth(SanitizeInline(clean), m.width)))
+		return m.commitPrintln(st.Render(FitWidth(SanitizeInline(clean), m.width)))
 	}
 	lines := WrapLines(clean, max(10, m.width))
 	for i, l := range lines {
 		lines[i] = st.Render(l)
 	}
-	return tea.Println(strings.Join(lines, "\n"))
+	return m.commitPrintln(strings.Join(lines, "\n"))
 }
 
 func modelOrDefault(name string) string {
