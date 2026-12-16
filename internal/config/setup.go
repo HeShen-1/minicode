@@ -105,7 +105,7 @@ func WriteGlobalConfig(path string, in SetupInput) error {
 
 	// 复用 LoadRuntime 的配置层校验，允许用户保存后再导出密钥。
 	// 完整加载还会读取当前工程、信任库和进程环境，不能验证指定的临时文件。
-	var loaded runtimeFile
+	loaded := runtimeFile{WebFetch: defaultWebFetch()}
 	var cfg RuntimeConfig
 	if _, _, err := cfg.readLayer(tmp.Name(), &loaded); err != nil {
 		return fmt.Errorf("validate generated global config: %w", err)
