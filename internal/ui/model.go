@@ -23,10 +23,6 @@ const (
 	focusApproval
 )
 
-// approvalGuardWindow 防止普通终端（无键盘增强协议，OS 按键连发带 IsRepeat=false）
-// 在前一条审批刚落槌并切出下一条审批时，被残留的连发 y/s/a/Enter 误批准。
-const approvalGuardWindow = 150 * time.Millisecond
-
 type activeTool struct {
 	CallID   string
 	Name     string
@@ -66,10 +62,10 @@ type Model struct {
 	activeTools     map[string]*activeTool
 	activeToolOrder []string
 
-	now             func() time.Time
-	approval        *approvalState
-	approvalShownAt time.Time
-	pendingPrompts  []*approvalState
+	now            func() time.Time
+	approval       *approvalState
+	approvalGuard  approvalRepeatGuard
+	pendingPrompts []*approvalState
 }
 
 // NewModel 构造主屏流式 TUI 模型（便于在单元测试与真实终端中复用同一状态机）。
@@ -327,10 +323,8 @@ func (m *Model) handleApprovalKey(k tea.Key) tea.Cmd {
 		ap.move(1)
 		return nil
 	}
-	if decision, ok := ap.decisionForKey(k); ok {
-		// 拒绝操作（Esc/n/d）始终零延迟放行；任何允许操作在审批刚弹出的保护窗口内忽略，
-		// 抵御无键盘增强协议终端的 OS 连发键跨弹窗误批。
-		if decision != permission.OutcomeDeny && !m.approvalShownAt.IsZero() && m.nowTime().Sub(m.approvalShownAt) < approvalGuardWindow {
+	if decision, keyID, bypass, ok := ap.decisionForKey(k); ok {
+		if !m.approvalGuard.allow(keyID, bypass, m.nowTime()) {
 			return nil
 		}
 		m.resolveApproval(ap.Target, decision)
@@ -358,12 +352,12 @@ func (m *Model) resolveApproval(target ApprovalTarget, decision permission.Grant
 		next.FrozenDraft = draft
 		next.rebuildChoices(m.msg)
 		m.approval = next
-		m.approvalShownAt = m.nowTime()
+		m.approvalGuard.markShown(m.nowTime())
 		m.focus = focusApproval
 		return true
 	}
 	m.approval = nil
-	m.approvalShownAt = time.Time{}
+	m.approvalGuard.clearShown()
 	m.focus = focusInput
 	m.input.SetValue(draft)
 	m.input.MoveToEnd()
@@ -389,7 +383,7 @@ func (m *Model) denyAllApprovals() {
 		queued.resolve(queued.Target, permission.OutcomeDeny)
 	}
 	m.pendingPrompts = nil
-	m.approvalShownAt = time.Time{}
+	m.approvalGuard.clearShown()
 	m.focus = focusInput
 	if hasDraft {
 		m.input.SetValue(draft)

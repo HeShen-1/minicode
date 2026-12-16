@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -10,6 +11,33 @@ import (
 	"github.com/HeShen-1/minicode/internal/i18n"
 	"github.com/HeShen-1/minicode/internal/permission"
 )
+
+// approvalGuardWindow 抑制无键盘增强协议终端的 OS 连发键（IsRepeat=false）误批，
+// 与滑动防连发窗口共用 150ms 人类反应下限。
+const approvalGuardWindow = 150 * time.Millisecond
+
+// approvalRepeatGuard 在审批弹窗切换或用户持续按住确认键时抑制普通终端连发事件：
+// Esc/d/n 显式拒绝零延迟放行；y/s/a/Enter 命中新弹窗保护窗或同键滑动间隔 <150ms
+// 时一律忽略并刷新时间戳，直到用户真实松键 >=150ms。
+type approvalRepeatGuard struct {
+	shownAt   time.Time
+	lastKey   string
+	lastKeyAt time.Time
+}
+
+func (g *approvalRepeatGuard) markShown(now time.Time) { g.shownAt = now }
+func (g *approvalRepeatGuard) clearShown()             { g.shownAt = time.Time{} }
+
+func (g *approvalRepeatGuard) allow(keyID string, bypass bool, now time.Time) bool {
+	if bypass {
+		return true
+	}
+	inWindow := !g.shownAt.IsZero() && now.Sub(g.shownAt) < approvalGuardWindow
+	sliding := keyID != "" && keyID == g.lastKey && !g.lastKeyAt.IsZero() && now.Sub(g.lastKeyAt) < approvalGuardWindow
+	g.lastKey = keyID
+	g.lastKeyAt = now
+	return !(inWindow || sliding)
+}
 
 // ApprovalTarget 显式绑定一次权限问询的归属身份（蓝图 §5.1）。
 // 任何迟到或来自旧回合/旧调用/旧权限门的按键都因目标不匹配而被安全丢弃。
@@ -121,48 +149,49 @@ func (a *approvalState) keyHint(msg i18n.Messages) string {
 	}
 }
 
-// decisionForKey 严格检查真实按键字段，防止 KeyExtended 多字符文本（如 Text="enter"）
-// 或长按连发（IsRepeat=true）误触发权限放行。
-func (a *approvalState) decisionForKey(k tea.Key) (permission.GrantDecision, bool) {
+// decisionForKey 严格检查真实按键字段，返回决策、规范键名以及是否绕过防连发保护窗。
+// 拒绝 KeyExtended 多字符文本（如 Text="enter"）与长按连发（IsRepeat=true）；
+// 仅显式拒绝键（Esc/d/n）绕过防连发保护窗，Enter 与 y/s/a 一律受保护窗约束。
+func (a *approvalState) decisionForKey(k tea.Key) (decision permission.GrantDecision, keyID string, bypassGuard bool, ok bool) {
 	if k.IsRepeat {
-		return "", false
+		return "", "", false, false
 	}
-	// 1) 真实控制键：必须无附加 Text 且无意外修饰键。
 	if k.Code == tea.KeyEsc && k.Mod == 0 && k.Text == "" {
-		return permission.OutcomeDeny, true
+		return permission.OutcomeDeny, "esc", true, true
 	}
 	if k.Code == tea.KeyEnter && k.Mod == 0 && k.Text == "" {
 		if a.Selected >= 0 && a.Selected < len(a.Choices) && a.Choices[a.Selected].Enabled {
-			return a.Choices[a.Selected].Decision, true
+			return a.Choices[a.Selected].Decision, "enter", false, true
 		}
-		return permission.OutcomeDeny, true
+		return permission.OutcomeDeny, "enter", false, true
 	}
 
-	// 2) 单字符快捷键：禁止 KeyExtended、禁止多字符 Text、禁止 Ctrl/Alt 等修饰键。
 	if k.Code == tea.KeyExtended || (k.Mod != 0 && k.Mod != tea.ModShift) {
-		return "", false
+		return "", "", false, false
 	}
-	r, ok := singleKeyRune(k)
-	if !ok {
-		return "", false
+	r, valid := singleKeyRune(k)
+	if !valid {
+		return "", "", false, false
 	}
 	switch unicode.ToLower(r) {
-	case 'n', 'd':
-		return permission.OutcomeDeny, true
+	case 'n':
+		return permission.OutcomeDeny, "n", true, true
+	case 'd':
+		return permission.OutcomeDeny, "d", true, true
 	case 'y':
-		return permission.OutcomeAllowOnce, true
+		return permission.OutcomeAllowOnce, "y", false, true
 	case 's':
 		if a.CanSession {
-			return permission.OutcomeAllowSession, true
+			return permission.OutcomeAllowSession, "s", false, true
 		}
-		return "", false
+		return "", "", false, false
 	case 'a':
 		if a.CanAlways {
-			return permission.OutcomeAllowAlways, true
+			return permission.OutcomeAllowAlways, "a", false, true
 		}
-		return "", false
+		return "", "", false, false
 	default:
-		return "", false
+		return "", "", false, false
 	}
 }
 

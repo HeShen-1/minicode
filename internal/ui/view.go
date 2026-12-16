@@ -65,7 +65,7 @@ func (m *Model) handleStreamItem(item streamItem) tea.Cmd {
 			draft := m.input.Value()
 			m.input.Blur()
 			m.approval = newApprovalState(target, item.prompt.req, draft, item.prompt.reply, m.msg)
-			m.approvalShownAt = m.nowTime()
+			m.approvalGuard.markShown(m.nowTime())
 			m.focus = focusApproval
 		} else {
 			// 已有活跃审批时入队串行处理，绝不覆盖前一条问询或造成交叉误批。

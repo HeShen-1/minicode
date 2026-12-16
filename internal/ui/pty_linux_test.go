@@ -102,6 +102,20 @@ func waitForPlain(t *testing.T, out *syncedBuf, needle string, timeout time.Dura
 	t.Fatalf("timed out waiting for %q in PTY output:\n%s", needle, ansi.Strip(out.String()))
 }
 
+func waitForResizeApplied(t *testing.T, pty *linuxPTY, out *syncedBuf, since int, cols, rows uint16, marker string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		raw := out.String()
+		if len(raw) > since && strings.Contains(ansi.Strip(raw[since:]), marker) {
+			return
+		}
+		pty.resize(t, cols, rows)
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %dx%d resize marker %q", cols, rows, marker)
+}
+
 func drainPTYMaster(master *os.File, dst *syncedBuf) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
@@ -123,6 +137,36 @@ func drainPTYMaster(master *os.File, dst *syncedBuf) <-chan struct{} {
 	return done
 }
 
+func startPTYRun(t *testing.T, ctx context.Context, cancel context.CancelFunc, pty *linuxPTY, r runner.Runner, sessionID, initialPrompt string) (<-chan error, func()) {
+	t.Helper()
+	errCh := make(chan error, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		errCh <- Run(ctx, Config{
+			Runner:        r,
+			SessionID:     sessionID,
+			ModelName:     "proto",
+			Mode:          permission.ModeDefault,
+			WorkDir:       "/tmp/work",
+			Lang:          i18n.LangEN,
+			Input:         pty.slave,
+			Output:        pty.slave,
+			InitialPrompt: initialPrompt,
+			IsDark:        true,
+		})
+	}()
+	waitStop := func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+		}
+	}
+	t.Cleanup(waitStop)
+	return errCh, waitStop
+}
+
 func TestPTYScrollbackNumberedLinesMidSessionResizeAndRestore(t *testing.T) {
 	pty := openLinuxPTY(t, 80, 24)
 	origTermios, err := unix.IoctlGetTermios(int(pty.slave.Fd()), unix.TCGETS)
@@ -137,7 +181,11 @@ func TestPTYScrollbackNumberedLinesMidSessionResizeAndRestore(t *testing.T) {
 	startPhase2 := make(chan struct{})
 	phase2Done := make(chan struct{})
 	startPhase3 := make(chan struct{})
-	narrowProbe := "NARROW-CHECK-0123456789-ABCDEFGHIJKLMNO-WRAPTAIL"
+	const (
+		narrowHead  = "NARROWPROBE0123456789ABCDEFGHIJKLMNOPQRS" // 恰好 40 列
+		narrowTail  = "TUVWXYZ01234"                             // 第 41..52 列
+		narrowProbe = narrowHead + narrowTail
+	)
 
 	r := stubRunner{fn: func(ctx context.Context, req runner.TurnRequest, _ runner.PromptFunc, emit runner.EventFunc) runner.TurnResult {
 		for i := 1; i <= 10; i++ {
@@ -170,49 +218,45 @@ func TestPTYScrollbackNumberedLinesMidSessionResizeAndRestore(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	errCh, _ := startPTYRun(t, ctx, cancel, pty, r, "pty-scroll", "numbered")
 
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- Run(ctx, Config{
-			Runner:        r,
-			SessionID:     "pty-scroll",
-			ModelName:     "proto",
-			Mode:          permission.ModeDefault,
-			WorkDir:       "/tmp/work",
-			Lang:          i18n.LangEN,
-			Input:         pty.slave,
-			Output:        pty.slave,
-			InitialPrompt: "numbered",
-			IsDark:        true,
-		})
-	}()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-errCh:
-		case <-time.After(3 * time.Second):
-		}
-	})
-
-	// 阶段 1 结束 -> 切到 40x16 -> 在 40 列窄屏下实际输出并断言已折行 -> 再切回 80x24 完成阶段 3。
+	// 阶段 1 结束 -> 切到 40x16 -> 等可观测的 40 列裁剪提示落屏，再输出阶段 2 并断言真实 40 列折行断点。
 	<-phase1Done
 	waitForPlain(t, out, "SCROLL-010", 5*time.Second)
+	resizeMark := len(out.String())
 	pty.resize(t, 40, 16)
-	time.Sleep(50 * time.Millisecond)
-	close(startPhase2)
+	waitForResizeApplied(t, pty, out, resizeMark, 40, 16, "…")
 
+	narrowStart := len(out.String())
+	close(startPhase2)
 	<-phase2Done
 	waitForPlain(t, out, "SCROLL-020", 5*time.Second)
-	narrowPlain := ansi.Strip(out.String())
-	if strings.Contains(narrowPlain, narrowProbe) {
-		t.Fatalf("40-col resize did not take effect: 48-col probe was not wrapped:\n%s", narrowPlain)
+
+	narrowSlice := strings.ReplaceAll(ansi.Strip(out.String()[narrowStart:]), "\r", "")
+	if strings.Contains(narrowSlice, narrowProbe) {
+		t.Fatalf("40-col resize did not wrap 52-col probe:\n%s", narrowSlice)
 	}
-	if !strings.Contains(narrowPlain, "NARROW-CHECK-0123456789") || !strings.Contains(narrowPlain, "WRAPTAIL") {
-		t.Fatalf("40-col wrapped probe lost prefix or tail:\n%s", narrowPlain)
+	lines := strings.Split(narrowSlice, "\n")
+	foundWrap := false
+	for i := 0; i < len(lines); i++ {
+		if !strings.Contains(lines[i], narrowHead) {
+			continue
+		}
+		if w := ansi.StringWidth(strings.TrimSpace(lines[i])); w > 40 {
+			t.Fatalf("40-col probe head line width %d > 40: %q", w, lines[i])
+		}
+		if i+1 < len(lines) && strings.Contains(lines[i+1], narrowTail) {
+			foundWrap = true
+			break
+		}
+	}
+	if !foundWrap {
+		t.Fatalf("expected 40-col wrap breakpoint (%q followed by %q) in:\n%s", narrowHead, narrowTail, narrowSlice)
 	}
 
+	restoreMark := len(out.String())
 	pty.resize(t, 80, 24)
-	time.Sleep(50 * time.Millisecond)
+	waitForResizeApplied(t, pty, out, restoreMark, 80, 24, "draft next message")
 	close(startPhase3)
 
 	waitForPlain(t, out, "SCROLL-030", 5*time.Second)
@@ -228,7 +272,6 @@ func TestPTYScrollbackNumberedLinesMidSessionResizeAndRestore(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for ui.Run exit")
 	}
-	errCh <- nil
 
 	afterTermios, err := unix.IoctlGetTermios(int(pty.slave.Fd()), unix.TCGETS)
 	if err != nil {
@@ -323,30 +366,7 @@ func TestPTYApprovalDraftSurvivesPasteAndEscCancel(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- Run(ctx, Config{
-			Runner:        r,
-			SessionID:     "pty-interact",
-			ModelName:     "proto",
-			Mode:          permission.ModeDefault,
-			WorkDir:       "/tmp/work",
-			Lang:          i18n.LangEN,
-			Input:         pty.slave,
-			Output:        pty.slave,
-			InitialPrompt: "ask",
-			IsDark:        true,
-		})
-	}()
-	// 确保即使测试提前 Fatalf，也先取消 Run 并等待退出，再关闭 PTY slave，避免读循环竞态。
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-errCh:
-		case <-time.After(3 * time.Second):
-		}
-	})
+	errCh, _ := startPTYRun(t, ctx, cancel, pty, r, "pty-interact", "ask")
 
 	// 等 Edit 落屏后再键入草稿，避免与 insertAbove 并发差分刷新拆分字面串。
 	<-readyForDraft
@@ -427,7 +447,6 @@ func TestPTYApprovalDraftSurvivesPasteAndEscCancel(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for exit")
 	}
-	errCh <- nil
 
 	_ = pty.slave.Close()
 	<-drainDone
@@ -448,21 +467,7 @@ func TestPTYExternalContextCancelPropagatesToRunner(t *testing.T) {
 	}}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- Run(ctx, Config{
-			Runner:        r,
-			SessionID:     "pty-ctx-cancel",
-			ModelName:     "proto",
-			Mode:          permission.ModeDefault,
-			WorkDir:       "/tmp/work",
-			Lang:          i18n.LangEN,
-			Input:         pty.slave,
-			Output:        pty.slave,
-			InitialPrompt: "block",
-			IsDark:        true,
-		})
-	}()
+	errCh, _ := startPTYRun(t, ctx, cancel, pty, r, "pty-ctx-cancel", "block")
 
 	select {
 	case <-runnerStarted:

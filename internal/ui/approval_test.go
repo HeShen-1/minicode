@@ -100,16 +100,19 @@ func TestApprovalRepeatGuardAcrossPromotedPrompts(t *testing.T) {
 	enqueue("p2", r2)
 	enqueue("p3", r3)
 
-	// 刚弹出 p1 后 10ms 的 y（模拟无增强协议的普通终端 OS 连发）必须被忽略。
+	// 1) 刚弹出 p1 后 +10ms 按 Enter（即使默认高亮 Deny）也必须忽略，不得误落槌或提前晋升队列。
 	advance(10 * time.Millisecond)
-	m.Update(keyPress('y', 0, "y"))
+	m.Update(keyPress(tea.KeyEnter, 0, ""))
 	select {
 	case resp := <-r1:
-		t.Fatalf("p1 approved inside guard window: %+v", resp)
+		t.Fatalf("Enter at +10ms must be ignored, got %+v", resp)
 	default:
 	}
+	if m.approval == nil || m.approval.Target.CallID != "p1" {
+		t.Fatalf("p1 must remain active after guarded Enter, got %+v", m.approval)
+	}
 
-	// 超过 150ms 后 y 批准 p1 并立即晋升 p2。
+	// 2) 越过初始保护窗（>=150ms）后，用户按住 y：第 1 次（0ms）批准 p1 并立即晋升 p2。
 	advance(approvalGuardWindow)
 	m.Update(keyPress('y', 0, "y"))
 	if resp := <-r1; resp.Decision != permission.OutcomeAllowOnce {
@@ -119,26 +122,29 @@ func TestApprovalRepeatGuardAcrossPromotedPrompts(t *testing.T) {
 		t.Fatalf("expected p2 promoted, got %+v", m.approval)
 	}
 
-	// p2 刚晋升 +10ms，普通终端连发 y（IsRepeat=false）绝不能误批 p2！
-	advance(10 * time.Millisecond)
-	m.Update(keyPress('y', 0, "y"))
-	select {
-	case resp := <-r2:
-		t.Fatalf("OS auto-repeat y approved promoted p2 at +10ms: %+v", resp)
-	default:
+	// 3) 持续按住 y（普通终端 IsRepeat=false，每 50ms 连发一次直至 250ms，跨过 150ms 仍持续滑动抑制）：
+	//    p2 绝不可被误批准。
+	for _, step := range []time.Duration{50, 50, 50, 50, 50} {
+		advance(step * time.Millisecond)
+		m.Update(keyPress('y', 0, "y"))
+		select {
+		case resp := <-r2:
+			t.Fatalf("continuously held y slipped through sliding guard on p2: %+v", resp)
+		default:
+		}
 	}
 	if m.approval == nil || m.approval.Target.CallID != "p2" {
-		t.Fatal("p2 should remain pending inside guard window")
+		t.Fatal("p2 should remain pending while y is continuously held")
 	}
 
-	// 满 >=150ms 后，真实 y 批准 p2 并晋升 p3。
-	advance(approvalGuardWindow)
+	// 4) 真正松键 >=150ms（+160ms -> 410ms）后再有意按 y，p2 正常批准并晋升 p3。
+	advance(160 * time.Millisecond)
 	m.Update(keyPress('y', 0, "y"))
 	if resp := <-r2; resp.Decision != permission.OutcomeAllowOnce {
-		t.Fatalf("p2 after guard window got %q, want once", resp.Decision)
+		t.Fatalf("p2 after real pause got %q, want once", resp.Decision)
 	}
 
-	// p3 刚晋升 +0ms，d / Esc 拒绝必须零延迟立即生效！
+	// 5) p3 刚晋升 +0ms，显式拒绝键 d 与 Esc 必须零延迟立即生效。
 	if m.approval == nil || m.approval.Target.CallID != "p3" {
 		t.Fatalf("expected p3 promoted, got %+v", m.approval)
 	}
