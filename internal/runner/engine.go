@@ -158,6 +158,12 @@ func (e *Engine) RunTurn(parent context.Context, req TurnRequest, prompt PromptF
 	if spec.MaxTokens > 0 {
 		opts["max_tokens"] = spec.MaxTokens
 	}
+	for k, v := range config.EffortOptsForProtocol(e.cfg.Selection.Protocol, e.Effort()) {
+		if k == "prompt_cache" || k == "max_tokens" {
+			continue
+		}
+		opts[k] = v
+	}
 	ag := agent.Agent{Model: turnModel{t}, System: system, Tools: registry,
 		Out: io.Discard, Events: t, Opts: opts, LoopDetection: spec.LoopDetection, ParallelTools: spec.ParallelTools}
 	if spec.TurnCompaction {

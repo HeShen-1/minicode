@@ -34,7 +34,9 @@ type RuntimeConfig struct {
 	Attachments     attach.Config
 	Agent           AgentSpec
 	Selection       Selection
+	Effort          string
 	ProviderAliases []string
+	ProviderChoices []ProviderChoice
 	MCP             MCPConfig
 	Language        string
 	Sources         []string
@@ -117,8 +119,10 @@ func LoadRuntime(base string, cli RuntimeOverrides) (RuntimeConfig, error) {
 	}
 	presets := providerPresets()
 	globalProviders := effective.Providers
+	configured := make(map[string]bool, len(globalProviders))
 	for _, name := range slices.Sorted(maps.Keys(effective.Providers)) {
 		layerProvider(presets, name, effective.Providers[name])
+		configured[name] = true
 	}
 	if meta != nil {
 		if out.Trusted {
@@ -128,6 +132,7 @@ func LoadRuntime(base string, cli RuntimeOverrides) (RuntimeConfig, error) {
 			}
 			for _, name := range slices.Sorted(maps.Keys(project.Providers)) {
 				layerProvider(presets, name, project.Providers[name])
+				configured[name] = true
 			}
 		} else {
 			out.restrictProject(&effective, project, globalProviders, meta)
@@ -146,6 +151,10 @@ func LoadRuntime(base string, cli RuntimeOverrides) (RuntimeConfig, error) {
 	}
 	out.Language = effective.Language
 	out.Capture = effective.PrivateCapture
+	out.Effort, err = ParseEffort(effective.Effort)
+	if err != nil {
+		return out, err
+	}
 	out.Mode, err = permission.ParseMode(effective.Permissions.Mode)
 	if err != nil {
 		return out, err
@@ -215,6 +224,7 @@ func LoadRuntime(base string, cli RuntimeOverrides) (RuntimeConfig, error) {
 	if !validEndpoint(out.Selection.BaseURL) {
 		return out, fmt.Errorf("[provider.%s] endpoint must be an HTTP(S) URL without credentials, query or fragment", name)
 	}
+	out.ProviderChoices = buildProviderChoices(presets, configured, out.Selection)
 	return out, nil
 }
 
@@ -286,6 +296,11 @@ func (c *RuntimeConfig) readLayerData(path string, data []byte, dst *runtimeFile
 	}
 	if md.IsDefined("language") && dst.Language != "en" && dst.Language != "zh" {
 		return nil, "", fmt.Errorf("%s: language must be en or zh", path)
+	}
+	if md.IsDefined("effort") {
+		if _, err := ParseEffort(dst.Effort); err != nil {
+			return nil, "", fmt.Errorf("%s: %w", path, err)
+		}
 	}
 	if md.IsDefined("permissions", "mode") {
 		if _, err := permission.ParseMode(dst.Permissions.Mode); dst.Permissions.Mode == "" || err != nil {

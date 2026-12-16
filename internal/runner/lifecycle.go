@@ -82,6 +82,21 @@ func (e *Engine) SetModel(cfg config.RuntimeConfig, model llm.LanguageModel) {
 	defer e.stateMu.Unlock()
 	e.cfg.Selection, e.model = cfg.Selection, model
 	e.cfg.ProviderAliases = slices.Clone(cfg.ProviderAliases)
+	e.cfg.ProviderChoices = slices.Clone(cfg.ProviderChoices)
+}
+
+// SetEffort 校验并更新当前会话的思考强度档位，后续回合生效；非法值保持原状态不变。
+func (e *Engine) SetEffort(level string) (string, error) {
+	normalized, err := config.ParseEffort(level)
+	if err != nil {
+		return "", err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.stateMu.Lock()
+	defer e.stateMu.Unlock()
+	e.cfg.Effort = normalized
+	return normalized, nil
 }
 
 func (e *Engine) Compact(ctx context.Context) (*sessions.CompactionAuditEvent, error) {
@@ -128,6 +143,16 @@ func (e *Engine) ModelName() string {
 	return e.cfg.Selection.Model
 }
 
+// Effort 线程安全返回当前会话的思考强度档位，空值回落为 "off"。
+func (e *Engine) Effort() string {
+	e.stateMu.RLock()
+	defer e.stateMu.RUnlock()
+	if e.cfg.Effort == "" {
+		return "off"
+	}
+	return e.cfg.Effort
+}
+
 func (e *Engine) Config() config.RuntimeConfig {
 	e.stateMu.RLock()
 	defer e.stateMu.RUnlock()
@@ -139,6 +164,7 @@ func cloneRuntime(cfg config.RuntimeConfig) config.RuntimeConfig {
 	cfg.Sources = slices.Clone(cfg.Sources)
 	cfg.Warnings = slices.Clone(cfg.Warnings)
 	cfg.ProviderAliases = slices.Clone(cfg.ProviderAliases)
+	cfg.ProviderChoices = slices.Clone(cfg.ProviderChoices)
 	cfg.Rules.AllowCommands = slices.Clone(cfg.Rules.AllowCommands)
 	cfg.Rules.DenyCommands = slices.Clone(cfg.Rules.DenyCommands)
 	cfg.Rules.ProtectPaths = slices.Clone(cfg.Rules.ProtectPaths)

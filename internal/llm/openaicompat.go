@@ -120,11 +120,12 @@ type chatToolSpec struct {
 }
 
 type chatRequest struct {
-	Model     string        `json:"model"`
-	Messages  []chatMessage `json:"messages"`
-	Tools     []chatTool    `json:"tools,omitempty"`      // 无工具不发字段,少给中转一个出错机会
-	MaxTokens int           `json:"max_tokens,omitempty"` // 显式配置才发,兼容不认该字段的端点
-	Stream    bool          `json:"stream,omitempty"`     // GenerateStream 才发(#23);非流式不带字段
+	Model           string        `json:"model"`
+	Messages        []chatMessage `json:"messages"`
+	Tools           []chatTool    `json:"tools,omitempty"`            // 无工具不发字段,少给中转一个出错机会
+	MaxTokens       int           `json:"max_tokens,omitempty"`       // 显式配置才发,兼容不认该字段的端点
+	ReasoningEffort string        `json:"reasoning_effort,omitempty"` // 显式非空才发,兼容不认该字段的旧中转
+	Stream          bool          `json:"stream,omitempty"`           // GenerateStream 才发(#23);非流式不带字段
 }
 
 func (m *OpenAICompatModel) Generate(ctx context.Context, system string, tis []ToolInfo, msgs []Message, opts map[string]any) (Result, error) {
@@ -306,6 +307,9 @@ func (m *OpenAICompatModel) newChatHTTPPost(ctx context.Context, system string, 
 	req := chatRequest{Model: m.model, Messages: toChatMessages(system, msgs), Stream: stream}
 	if v, ok := opts["max_tokens"].(int); ok && v > 0 {
 		req.MaxTokens = v
+	}
+	if v, ok := opts["reasoning_effort"].(string); ok && v != "" {
+		req.ReasoningEffort = v
 	}
 	for _, ti := range tis {
 		schema := map[string]any{"type": "object", "properties": ti.properties()}

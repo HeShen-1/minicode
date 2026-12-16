@@ -67,10 +67,11 @@ func observeRequest(req *http.Request) {
 			Role    string
 			Content json.RawMessage
 		}
-		Tools     json.RawMessage
-		MaxTokens *int `json:"max_tokens"`
-		Stream    bool
-		Thinking  map[string]any
+		Tools           json.RawMessage
+		MaxTokens       *int `json:"max_tokens"`
+		Stream          bool
+		Thinking        map[string]any
+		ReasoningEffort string `json:"reasoning_effort"`
 	}
 	if json.Unmarshal(payload, &wire) != nil {
 		return
@@ -85,6 +86,9 @@ func observeRequest(req *http.Request) {
 	}
 	if wire.Thinking != nil {
 		c.EffectiveOptions["thinking"] = wire.Thinking
+	}
+	if wire.ReasoningEffort != "" {
+		c.EffectiveOptions["reasoning_effort"] = wire.ReasoningEffort
 	}
 	// 按发送顺序拼接原文，不插入额外分隔符，字节数与指纹采用同一口径。
 	system := sha256.New()
