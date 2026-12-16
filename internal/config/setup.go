@@ -63,28 +63,40 @@ func ValidateSetupInput(in SetupInput) error {
 	}
 }
 
-// WriteGlobalConfig validates and atomically replaces the global setup configuration.
+// WriteGlobalConfig validates and atomically updates the global setup configuration,
+// preserving existing unrelated sections and other configured providers when the file decodes cleanly.
 func WriteGlobalConfig(path string, in SetupInput) error {
 	if err := ValidateSetupInput(in); err != nil {
 		return err
 	}
-	type provider struct {
-		Protocol  string `toml:"protocol"`
-		BaseURL   string `toml:"base_url"`
-		APIKeyEnv string `toml:"api_key_env,omitempty"`
-		Model     string `toml:"model"`
+	doc := make(map[string]any)
+	data, err := os.ReadFile(path)
+	if err == nil {
+		var existing map[string]any
+		if _, decErr := toml.Decode(string(data), &existing); decErr == nil && existing != nil {
+			doc = existing
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	doc := struct {
-		Language        string              `toml:"language"`
-		DefaultProvider string              `toml:"default_provider"`
-		Providers       map[string]provider `toml:"provider"`
-	}{
-		Language:        in.Language,
-		DefaultProvider: in.ProviderName,
-		Providers: map[string]provider{
-			in.ProviderName: {in.Protocol, in.BaseURL, in.APIKeyEnv, in.Model},
-		},
+	providers, ok := doc["provider"].(map[string]any)
+	if !ok || providers == nil {
+		providers = make(map[string]any)
 	}
+	entry := map[string]any{
+		"protocol": in.Protocol,
+		"base_url": in.BaseURL,
+		"model":    in.Model,
+	}
+	if in.APIKeyEnv != "" {
+		entry["api_key_env"] = in.APIKeyEnv
+	}
+	providers[in.ProviderName] = entry
+	doc["provider"] = providers
+	doc["language"] = in.Language
+	doc["default_provider"] = in.ProviderName
+	// 清除旧顶层 model 覆盖，避免新保存的默认供应商模型被旧顶层配置静默覆盖。
+	delete(doc, "model")
 
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {

@@ -262,3 +262,196 @@ func TestNeedsFirstRunSetup(t *testing.T) {
 		t.Fatalf("invalid config path: needed = %v, err = %v", needed, err)
 	}
 }
+
+func clearSetupEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range append([]string{"ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL"}, setupKnownEnvVars...) {
+		t.Setenv(k, "")
+	}
+}
+
+func TestDetectExistingSetupGlobalTrustedAndEnv(t *testing.T) {
+	clearSetupEnv(t)
+	base, global, store := runtimeFixture(t)
+	writeConfigFixture(t, global, `
+language = "zh"
+default_provider = "openai"
+
+[provider.openai]
+model = "gpt-5-mini"
+
+[provider.custom-lab]
+protocol = "openai-compat"
+base_url = "http://localhost:8080/v1"
+api_key_env = "LAB_API_KEY"
+model = "lab-v1"
+`)
+	projectCfg := filepath.Join(base, configFileName)
+	writeConfigFixture(t, projectCfg, `
+default_provider = "glm"
+
+[provider.glm]
+model = "glm-5.4"
+`)
+	const secretVal = "super-secret-value-never-leak"
+	t.Setenv("LAB_API_KEY", secretVal)
+	t.Setenv("ANTHROPIC_BASE_URL", "https://proxy.example.com")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", secretVal)
+	t.Setenv("ANTHROPIC_MODEL", "claude-sonnet-4-6[1M]")
+
+	// 未受信任的项目绝不能导入任何供应商或端点。
+	untrusted := DetectExistingSetup(base)
+	if !untrusted.GlobalConfigExists || untrusted.Language != "zh" || untrusted.DefaultProvider != "openai" {
+		t.Fatalf("untrusted detection header = %+v", untrusted)
+	}
+	for _, p := range untrusted.Providers {
+		if p.Name == "glm" || p.Source == "project" {
+			t.Fatalf("untrusted project leaked provider into setup detection: %+v", p)
+		}
+		if strings.Contains(p.Name+p.BaseURL+p.APIKeyEnv+p.Model, secretVal) {
+			t.Fatalf("secret leaked in detected provider: %+v", p)
+		}
+	}
+
+	// 受信任后自动发现项目配置的 glm-5.4，并保留全局和环境变量候选项。
+	if err := store.Set(base, true); err != nil {
+		t.Fatal(err)
+	}
+	got := DetectExistingSetup(base)
+	byName := make(map[string]DetectedProvider, len(got.Providers))
+	for _, p := range got.Providers {
+		byName[p.Name] = p
+		if strings.Contains(p.Name+p.BaseURL+p.APIKeyEnv+p.Model, secretVal) {
+			t.Fatalf("secret leaked in detected provider: %+v", p)
+		}
+	}
+	for _, envVar := range got.EnvVarsSet {
+		if strings.Contains(envVar, secretVal) {
+			t.Fatalf("secret leaked in EnvVarsSet: %q", envVar)
+		}
+	}
+	if got.Providers[0].Name != "openai" {
+		t.Fatalf("expected default_provider openai first, got %+v", got.Providers)
+	}
+	if p := byName["glm"]; p.Source != "project" || p.Model != "glm-5.4" || p.BaseURL != "https://open.bigmodel.cn/api/paas/v4" || p.APIKeyEnv != "GLM_API_KEY" || p.EnvSet {
+		t.Fatalf("unexpected project glm detection: %+v", p)
+	}
+	if p := byName["custom-lab"]; p.Source != "global" || !p.EnvSet || p.APIKeyEnv != "LAB_API_KEY" {
+		t.Fatalf("unexpected global custom-lab detection: %+v", p)
+	}
+	if p := byName["anthropic"]; p.Source != "env" || !p.EnvSet || p.BaseURL != "https://proxy.example.com" || p.APIKeyEnv != "ANTHROPIC_AUTH_TOKEN" || p.Model != "claude-sonnet-4-6" {
+		t.Fatalf("unexpected env anthropic detection: %+v", p)
+	}
+}
+
+func TestDetectExistingSetupEnvFallbackWhenAnthropicExists(t *testing.T) {
+	clearSetupEnv(t)
+	base, global, _ := runtimeFixture(t)
+	writeConfigFixture(t, global, `
+default_provider = "anthropic"
+
+[provider.anthropic]
+protocol = "anthropic"
+base_url = "https://api.anthropic.com"
+api_key_env = "ANTHROPIC_API_KEY"
+model = "claude-sonnet-4-6"
+`)
+	t.Setenv("ANTHROPIC_BASE_URL", "https://gateway.internal")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "token-present")
+	t.Setenv("DEEPSEEK_API_KEY", "ds-present")
+
+	got := DetectExistingSetup(base)
+	byName := make(map[string]DetectedProvider, len(got.Providers))
+	for _, p := range got.Providers {
+		byName[p.Name] = p
+	}
+	if p := byName["env"]; p.Source != "env" || p.BaseURL != "https://gateway.internal" || p.APIKeyEnv != "ANTHROPIC_AUTH_TOKEN" || !p.EnvSet {
+		t.Fatalf("expected env fallback candidate when anthropic differs, got %+v", p)
+	}
+	if p := byName["deepseek"]; p.Source != "env" || !p.EnvSet || p.APIKeyEnv != "DEEPSEEK_API_KEY" {
+		t.Fatalf("expected env-ready deepseek candidate, got %+v", p)
+	}
+}
+
+func TestWriteGlobalConfigMergePreservesOtherSections(t *testing.T) {
+	clearSetupEnv(t)
+	base, global, _ := runtimeFixture(t)
+	writeConfigFixture(t, global, `
+language = "en"
+default_provider = "openai"
+model = "stale-top-level-model"
+private_capture = true
+
+[permissions]
+mode = "work"
+allow_commands = ["go test"]
+deny_commands = ["rm -rf /"]
+protect_paths = [".env"]
+
+[web_fetch]
+enabled = true
+allow_hosts = ["docs.example.com"]
+max_bytes = 65536
+timeout_ms = 12000
+
+[attachments]
+max_edge = 1600
+max_bytes = 1048576
+
+[agent]
+max_turns = 18
+
+[mcp.docs]
+command = "echo"
+args = ["hello"]
+
+[provider.openai]
+protocol = "openai-compat"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+model = "gpt-5"
+
+[provider.glm]
+protocol = "openai-compat"
+base_url_env = "OLD_GLM_URL"
+api_key_env = "GLM_API_KEY"
+model = "glm-4.7"
+`)
+	in := SetupInput{
+		ProviderName: "glm",
+		Protocol:     "openai-compat",
+		BaseURL:      "https://open.bigmodel.cn/api/paas/v4",
+		APIKeyEnv:    "GLM_API_KEY",
+		Model:        "glm-5.4",
+		Language:     "zh",
+	}
+	if err := WriteGlobalConfig(global, in); err != nil {
+		t.Fatalf("merge write failed: %v", err)
+	}
+	t.Setenv("GLM_API_KEY", "test-key")
+	cfg, err := LoadRuntime(base, RuntimeOverrides{})
+	if err != nil {
+		t.Fatalf("LoadRuntime after merge failed: %v", err)
+	}
+	if cfg.Language != "zh" || !cfg.Capture || cfg.Mode != "work" || cfg.Agent.MaxTurns != 18 {
+		t.Fatalf("lost top-level/permissions/agent settings: lang=%q capture=%v mode=%q turns=%d", cfg.Language, cfg.Capture, cfg.Mode, cfg.Agent.MaxTurns)
+	}
+	if !cfg.WebFetch.Enabled || !reflect.DeepEqual(cfg.WebFetch.AllowHosts, []string{"docs.example.com"}) || cfg.WebFetch.MaxBytes != 65536 {
+		t.Fatalf("lost web_fetch settings: %+v", cfg.WebFetch)
+	}
+	if cfg.Attachments.MaxEdge != 1600 || cfg.Attachments.MaxBytes != 1048576 {
+		t.Fatalf("lost attachments settings: %+v", cfg.Attachments)
+	}
+	if _, ok := cfg.MCP.Servers["docs"]; !ok {
+		t.Fatalf("lost mcp settings: %+v", cfg.MCP.Servers)
+	}
+	if cfg.Selection.Name != "glm" || cfg.Selection.Model != "glm-5.4" || cfg.Selection.BaseURL != "https://open.bigmodel.cn/api/paas/v4" {
+		t.Fatalf("updated provider selection = %+v", cfg.Selection)
+	}
+	// 确认原有其他供应商 openai 仍在配置中且可切换使用。
+	t.Setenv("OPENAI_API_KEY", "test-openai")
+	other, err := LoadRuntime(base, RuntimeOverrides{Model: "openai"})
+	if err != nil || other.Selection.Name != "openai" || other.Selection.Model != "gpt-5" {
+		t.Fatalf("lost other provider openai: selection = %+v, err = %v", other.Selection, err)
+	}
+}

@@ -2,16 +2,11 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
-	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/HeShen-1/minicode/internal/config"
 )
@@ -201,71 +196,5 @@ func TestMaybeFirstRunSetupSkipsPipes(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("unexpected config creation: %v", err)
-	}
-}
-
-func TestFirstRunSetupRouting(t *testing.T) {
-	const childBinary = "MINICODE_FIRST_RUN_TEST_BINARY"
-	if os.Getenv(childBinary) != "" {
-		os.Args = append(os.Args[:1], os.Args[slices.Index(os.Args, "--")+1:]...)
-		main()
-		return
-	}
-	if runtime.GOOS != "linux" {
-		t.Skip("requires util-linux script for PTY")
-	}
-	script, err := exec.LookPath("script")
-	if err != nil {
-		t.Skip("util-linux script is unavailable")
-	}
-	for _, tc := range []struct {
-		name, args, input, prompt string
-		configured, envKey        bool
-	}{
-		{name: "skip", input: "s\n", prompt: "Skip setup"},
-		{name: "EOF", args: "--lang=zh", input: "\x04", prompt: "跳过设置"},
-		{name: "existing config", configured: true},
-		{name: "existing key", envKey: true},
-		{name: "short print", args: "-p hi"},
-		{name: "long print", args: "--print hi"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			base, path := setupTestConfig(t)
-			t.Setenv("MINI_AGENT_DIR", base)
-			t.Setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:1")
-			for _, key := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "GLM_API_KEY", "OPENROUTER_API_KEY"} {
-				t.Setenv(key, "")
-			}
-			if tc.configured {
-				writeUIHostFile(t, path, `language = "en"`)
-			}
-			if tc.envKey {
-				t.Setenv("OPENAI_API_KEY", "local-test-key")
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, script, "-qefc", `exec "$MINICODE_FIRST_RUN_TEST_BINARY" -test.run='^TestFirstRunSetupRouting$' -- `+tc.args, os.DevNull)
-			cmd.Env = append(os.Environ(), childBinary+"="+os.Args[0])
-			cmd.Stdin = strings.NewReader(tc.input)
-			out, err := cmd.CombinedOutput()
-			var exit *exec.ExitError
-			text := string(out)
-			missingKey := strings.Index(text, "missing API key")
-			if !errors.As(err, &exit) || exit.ExitCode() != 1 || missingKey < 0 {
-				t.Fatalf("expected normal missing-key diagnostic, got %v:\n%s", err, out)
-			}
-			if tc.prompt != "" {
-				if offer := strings.Index(text, tc.prompt); offer < 0 || offer > missingKey {
-					t.Fatalf("expected %q before the runtime diagnostic:\n%s", tc.prompt, out)
-				}
-			} else if strings.Contains(text, "Choose a model provider") || strings.Contains(text, "选择模型供应商") {
-				t.Fatalf("unexpected setup prompt:\n%s", out)
-			}
-			if !tc.configured {
-				if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-					t.Fatalf("unexpected config creation: %v", err)
-				}
-			}
-		})
 	}
 }

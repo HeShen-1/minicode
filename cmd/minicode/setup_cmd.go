@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/HeShen-1/minicode/internal/config"
+	"github.com/HeShen-1/minicode/internal/i18n"
+	"github.com/HeShen-1/minicode/internal/ui"
 	"github.com/charmbracelet/x/term"
 	"github.com/muesli/cancelreader"
 	"github.com/spf13/cobra"
@@ -35,8 +37,17 @@ func newSetupCommand() *cobra.Command {
 			}
 			in, out := cmd.InOrStdin(), cmd.OutOrStdout()
 			nonInteractive, _ := cmd.Flags().GetBool("non-interactive")
-			if !nonInteractive && !(setupTTY(in) && setupTTY(out)) {
+			isInteractive := !nonInteractive && setupTTY(in) && setupTTY(out)
+			if !nonInteractive && !isInteractive {
 				return usageError("minicode setup requires a TTY; use --non-interactive to supply answers on stdin")
+			}
+			if isInteractive {
+				explicitLang := ""
+				if cmd.Flags().Changed("lang") {
+					explicitLang = lang
+				}
+				_, err := runInteractiveSetup(cmd.Context(), in, out, explicitLang, false)
+				return err
 			}
 			_, err := runSetupWizard(in, out, cmd.ErrOrStderr(), lang, false)
 			return err
@@ -53,15 +64,55 @@ func setupTTY(stream any) bool {
 	return ok && term.IsTerminal(f.Fd())
 }
 
-// maybeFirstRunSetup 仅在实际终端中启动可跳过的向导。
-func maybeFirstRunSetup(in io.Reader, out, errOut io.Writer, lang string) error {
+// maybeFirstRunSetup 仅在实际终端中启动可跳过的交互式配置向导。
+func maybeFirstRunSetup(in io.Reader, out, _ io.Writer, lang string) error {
 	if !(setupTTY(in) && setupTTY(out)) {
 		return nil
 	}
-	_, err := runSetupWizard(in, out, errOut, lang, true)
+	_, err := runInteractiveSetup(context.Background(), in, out, lang, true)
 	return err
 }
 
+func runInteractiveSetup(parentCtx context.Context, in io.Reader, out io.Writer, lang string, allowSkip bool) (bool, error) {
+	if parentCtx == nil {
+		parentCtx = context.Background()
+	}
+	path, err := config.GlobalConfigPath()
+	if err != nil {
+		return false, err
+	}
+	detected := config.DetectExistingSetup(config.BaseDir())
+	if lang == "" {
+		lang = detected.Language
+	}
+	if lang == "" {
+		lang = "en"
+	}
+	if lang != "en" && lang != "zh" {
+		return false, usageError("--lang must be en or zh")
+	}
+
+	ctx, stop := signal.NotifyContext(parentCtx, os.Interrupt)
+	defer stop()
+
+	input, ok, err := ui.RunSetup(ctx, in, out, ui.SetupOptions{
+		Lang:       i18n.Lang(lang),
+		AllowSkip:  allowSkip,
+		Detected:   detected,
+		ConfigPath: path,
+		QueryTheme: true,
+	})
+	if err != nil || !ok {
+		return false, err
+	}
+	if err := config.WriteGlobalConfig(path, input); err != nil {
+		return false, err
+	}
+	printSetupSavedSummary(out, path, input)
+	return true, nil
+}
+
+// runSetupWizard 保留 --non-interactive 逐行 stdin 路径供脚本与非 TTY 自动化使用。
 func runSetupWizard(in io.Reader, out, errOut io.Writer, lang string, allowSkip bool) (written bool, err error) {
 	if lang == "" {
 		lang = "en"
@@ -78,9 +129,7 @@ func runSetupWizard(in io.Reader, out, errOut io.Writer, lang string, allowSkip 
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	terminal, _ := in.(interface{ Fd() uintptr })
 	isTTY := setupTTY(in)
-	// 终端和管道可能正在等待一整行。取消读取，但保留原始输入供宿主继续使用。
 	if input, ok := in.(*os.File); ok {
 		if info, err := input.Stat(); err == nil && (isTTY || info.Mode()&os.ModeNamedPipe != 0) {
 			reader, err := cancelreader.NewReader(input)
@@ -109,12 +158,9 @@ func runSetupWizard(in io.Reader, out, errOut io.Writer, lang string, allowSkip 
 	}()
 
 	lines := bufio.NewReader(in)
-	read := func(prompt string, hideInput bool) (string, error) {
+	read := func(prompt string) (string, error) {
 		if err := ctx.Err(); err != nil {
 			return "", err
-		}
-		if hideInput && isTTY {
-			return readSetupKeyName(lines, out, terminal.Fd(), prompt)
 		}
 		if _, err := fmt.Fprint(out, prompt); err != nil {
 			return "", err
@@ -125,6 +171,7 @@ func runSetupWizard(in io.Reader, out, errOut io.Writer, lang string, allowSkip 
 		}
 		return strings.TrimSpace(line), err
 	}
+
 	presets := config.BuiltinPresets()
 	var menu strings.Builder
 	fmt.Fprintln(&menu, tr("Choose a model provider", "选择模型供应商"))
@@ -147,7 +194,7 @@ func runSetupWizard(in io.Reader, out, errOut io.Writer, lang string, allowSkip 
 
 	var p config.PresetInfo
 	for {
-		choice, err := read(tr("Provider: ", "供应商："), false)
+		choice, err := read(tr("Provider: ", "供应商："))
 		if err != nil {
 			return false, err
 		}
@@ -187,12 +234,8 @@ func runSetupWizard(in io.Reader, out, errOut io.Writer, lang string, allowSkip 
 		if fallback != "" {
 			prompt += " [" + fallback + "]"
 		}
-		hideInput := field.name == "api_key_env"
-		if hideInput && isTTY {
-			prompt += tr(" (input hidden)", "（输入不回显）")
-		}
 		for {
-			value, err := read(prompt+tr(": ", "："), hideInput)
+			value, err := read(prompt + tr(": ", "："))
 			if err != nil {
 				return false, err
 			}
@@ -200,7 +243,6 @@ func runSetupWizard(in io.Reader, out, errOut io.Writer, lang string, allowSkip 
 				value = fallback
 			}
 			*field.value = value
-			// 未填写的后续字段由它们各自的提示处理。
 			var invalid *config.SetupInputError
 			if !errors.As(config.ValidateSetupInput(input), &invalid) || invalid.Field != field.name {
 				break
@@ -218,7 +260,7 @@ func runSetupWizard(in io.Reader, out, errOut io.Writer, lang string, allowSkip 
 			return false, nil
 		}
 		prompt := tr("Replace existing config at %q? [y/N]: ", "替换已有配置 %q？[y/N]：")
-		confirm, err := read(fmt.Sprintf(prompt, path), false)
+		confirm, err := read(fmt.Sprintf(prompt, path))
 		if err != nil || !strings.EqualFold(confirm, "y") {
 			return false, err
 		}
@@ -231,7 +273,19 @@ func runSetupWizard(in io.Reader, out, errOut io.Writer, lang string, allowSkip 
 	if err := config.WriteGlobalConfig(path, input); err != nil {
 		return false, err
 	}
-	fmt.Fprintf(out, tr("Saved configuration to %q.\n", "配置已保存到 %q。\n"), path)
+	printSetupSavedSummary(out, path, input)
+	return true, nil
+}
+
+func printSetupSavedSummary(out io.Writer, path string, input config.SetupInput) {
+	tr := func(en, zh string) string {
+		if input.Language == "zh" {
+			return zh
+		}
+		return en
+	}
+	fmt.Fprintf(out, tr("Saved configuration to %q (%s / %s).\n", "配置已保存到 %q（%s / %s）。\n"),
+		path, input.ProviderName, input.Model)
 	keyEnv := input.APIKeyEnv
 	if keyEnv == "" {
 		preset, _ := config.FindPreset(input.ProviderName)
@@ -242,42 +296,5 @@ func runSetupWizard(in io.Reader, out, errOut io.Writer, lang string, allowSkip 
 		fmt.Fprintf(out, "  export %s=\"...\"\n", keyEnv)
 	} else {
 		fmt.Fprintln(out, tr("Run: minicode", "运行：minicode"))
-	}
-	return true, nil
-}
-
-// 保留待取消的读取路径，并在密钥变量名阶段关闭终端回显，避免误粘贴的密钥进入终端记录。
-func readSetupKeyName(in *bufio.Reader, out io.Writer, fd uintptr, prompt string) (_ string, err error) {
-	state, err := term.MakeRaw(fd)
-	if err != nil {
-		return "", err
-	}
-	defer func() {
-		err = errors.Join(err, term.Restore(fd, state))
-		_, _ = fmt.Fprintln(out)
-	}()
-	if _, err := io.WriteString(out, prompt); err != nil {
-		return "", err
-	}
-	var name []byte
-	for {
-		b, err := in.ReadByte()
-		if err != nil {
-			return "", err
-		}
-		switch b {
-		case '\r', '\n':
-			return strings.TrimSpace(string(name)), nil
-		case 3:
-			return "", context.Canceled
-		case 4:
-			return "", io.EOF
-		case 8, 127:
-			if len(name) > 0 {
-				name = name[:len(name)-1]
-			}
-		default:
-			name = append(name, b)
-		}
 	}
 }
