@@ -18,6 +18,10 @@ func sessionPaths(root, cwd string) ([]string, error) {
 	if physical, err := filepath.EvalSymlinks(cwd); err == nil {
 		canonical = physical
 	}
+	return projectSessionPaths(root, cwd, canonical)
+}
+
+func projectSessionPaths(root, cwd, canonical string) ([]string, error) {
 	dirs := []string{auditProjectDir(canonical), ProjectSlug(cwd)}
 	if legacy := ProjectSlug(canonical); legacy != dirs[1] {
 		dirs = append(dirs, legacy)

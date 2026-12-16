@@ -98,7 +98,7 @@ func (t *turn) ToolEvent(ev agent.ToolEvent) {
 		status = sessions.ToolInterrupted
 	case a.Decision == permission.Deny:
 		status = sessions.ToolDenied
-		if t.denied == "" {
+		if t.prompt == nil && t.denied == "" {
 			t.denied = fmt.Sprintf("permission denied for %s (%s)", ev.ToolName, ev.CallID)
 		}
 	case ev.IsError:

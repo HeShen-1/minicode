@@ -174,7 +174,8 @@ api_retries = 0
 	}
 	redacted, err := os.ReadFile(export)
 	if err != nil || strings.Contains(string(redacted), home) || strings.Contains(string(redacted), "private_capture_ref") ||
-		strings.Contains(string(redacted), "worktree test content") || strings.Contains(string(redacted), "private-path") {
+		strings.Contains(string(redacted), r.PrivateCaptureRef) || strings.Contains(string(redacted), "worktree test content") ||
+		strings.Contains(string(redacted), "private-path") {
 		t.Fatalf("export leaked metadata or content: %s, %v", redacted, err)
 	}
 	for _, path := range []string{export, files[0]} {
@@ -185,7 +186,8 @@ api_retries = 0
 	}
 	human, stderr, code := run("", "inspect", report.SessionID)
 	if code != 0 || stderr != "" || !strings.Contains(human, "2 requests · 0 compactions · 2 tools") ||
-		!strings.Contains(human, "Input includes cache") || !strings.Contains(human, "cost=unknown") {
+		!strings.Contains(human, "Input includes cache") || !strings.Contains(human, "cost=unknown") ||
+		!strings.Contains(human, r.PrivateCaptureRef) || strings.Contains(human, "worktree test content") {
 		t.Fatalf("human inspect: %d %q %q", code, human, stderr)
 	}
 

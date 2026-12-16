@@ -31,6 +31,27 @@ func writeConfigFixture(t *testing.T, path, content string) {
 	}
 }
 
+func TestUntrustedProjectModelAliasDiagnostic(t *testing.T) {
+	base, global, _ := runtimeFixture(t)
+	writeConfigFixture(t, global, `[provider.team]
+protocol = "anthropic"
+model = "team-model"
+`)
+	writeConfigFixture(t, filepath.Join(base, ".minicode.toml"), `model = "openai"`)
+	cfg, err := LoadRuntime(base, RuntimeOverrides{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Selection.Name != "team" || cfg.Selection.Model != "team-model" {
+		t.Fatalf("untrusted preset changed global selection: %+v", cfg.Selection)
+	}
+	warnings := strings.Join(cfg.Warnings, "\n")
+	if !strings.Contains(warnings, "ignored model selection") || !strings.Contains(warnings, "configured in the global config") ||
+		strings.Contains(warnings, "built-in") {
+		t.Fatalf("diagnostic must point to globally configured aliases: %q", warnings)
+	}
+}
+
 func TestRuntimeTrustAndPrecedence(t *testing.T) {
 	base, global, store := runtimeFixture(t)
 	writeConfigFixture(t, global, `language = "zh"

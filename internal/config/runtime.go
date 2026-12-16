@@ -280,7 +280,7 @@ func (c *RuntimeConfig) readLayer(path string, dst *runtimeFile) (*toml.MetaData
 	return &md, string(data), nil
 }
 
-func (c *RuntimeConfig) restrictProject(dst *runtimeFile, p runtimeFile, presets map[string]runtimeProvider, md *toml.MetaData) {
+func (c *RuntimeConfig) restrictProject(dst *runtimeFile, p runtimeFile, globalProviders map[string]runtimeProvider, md *toml.MetaData) {
 	for _, key := range []string{"provider", "language", "effort", "agent", "attachments", "mcp", "private_capture"} {
 		if md.IsDefined(key) {
 			c.Warnings = append(c.Warnings, "untrusted project: ignored "+key)
@@ -307,10 +307,10 @@ func (c *RuntimeConfig) restrictProject(dst *runtimeFile, p runtimeFile, presets
 		alias = p.Model
 	}
 	if alias != "" {
-		if _, ok := presets[alias]; ok || (alias == defaultProviderName && dst.DefaultProvider == "" && len(presets) == 0) {
+		if _, ok := globalProviders[alias]; ok || (alias == defaultProviderName && dst.DefaultProvider == "" && len(globalProviders) == 0) {
 			dst.DefaultProvider, dst.Model = alias, ""
 		} else {
-			c.Warnings = append(c.Warnings, "untrusted project: ignored model selection; choose a built-in or global alias")
+			c.Warnings = append(c.Warnings, "untrusted project: ignored model selection; use a provider alias configured in the global config")
 		}
 	}
 }

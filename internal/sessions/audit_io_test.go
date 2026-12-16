@@ -66,8 +66,40 @@ func TestInspectRejectsCollidingLegacyDirectory(t *testing.T) {
 	if ProjectSlug(cwd) != ProjectSlug(other) {
 		t.Fatal("test requires colliding legacy slugs")
 	}
+	if err := os.Mkdir(cwd, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(other, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	id := writeSession(t, root, other, "another project")
 	if _, err := FindAuditSession(root, cwd, id); err == nil {
 		t.Fatal("inspect exposed a colliding project's session")
+	}
+}
+
+func TestFindAuditSessionFromSymlinkedWorkspace(t *testing.T) {
+	root := t.TempDir()
+	physical, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "workspace-link")
+	if err := os.Symlink(physical, alias); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	legacy := writeSession(t, root, alias, "legacy via symlink")
+	rec := New(root)
+	rec.OpenAudited(Meta{Cwd: physical, StartedAt: ts.AddDate(0, 0, 1), Model: "test"})
+	rec.Close()
+	for _, tc := range []struct{ id, want string }{
+		{"", rec.Path()},
+		{auditID(rec.Path()), rec.Path()},
+		{legacy, filepath.Join(root, ProjectSlug(alias), legacy+".jsonl")},
+	} {
+		path, err := FindAuditSession(root, alias, tc.id)
+		if err != nil || path != tc.want {
+			t.Errorf("FindAuditSession(%q, %q) = %q, %v; want %q", alias, tc.id, path, err, tc.want)
+		}
 	}
 }

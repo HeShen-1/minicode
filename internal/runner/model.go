@@ -58,10 +58,10 @@ func (m turnModel) begin(ctx context.Context, system string, schemas []llm.ToolI
 			}
 		}
 	}
-	var captured *llm.RequestCapture
+	var captured atomic.Pointer[llm.RequestCapture]
 	var sent atomic.Bool
 	if t.engine.rec.Path() != "" {
-		ctx = llm.WithRequestObserver(ctx, func(c llm.RequestCapture) { captured = &c })
+		ctx = llm.WithRequestObserver(ctx, func(c llm.RequestCapture) { captured.Store(&c) })
 		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 			WroteRequest: func(info httptrace.WroteRequestInfo) { sent.Store(info.Err == nil) },
 		})
@@ -69,15 +69,15 @@ func (m turnModel) begin(ctx context.Context, system string, schemas []llm.ToolI
 	ctx = llm.WithRetryNotify(ctx, func(n llm.RetryNotice) {
 		t.position.Attempt++
 		preview.Attempt = t.position.Attempt
-		captured = nil
+		captured.Store(nil)
 		sent.Store(false)
 		t.publish(Event{Kind: EventStatus, Status: n.String()})
 	})
 	ctx = llm.WithUsageObserver(ctx, func(record llm.UsageRecord) {
 		row := preview
 		row.EffectiveOptions = maps.Clone(preview.EffectiveOptions)
-		if captured != nil {
-			t.recordWireRequest(&row, *captured, sent.Load())
+		if capture := captured.Load(); capture != nil {
+			t.recordWireRequest(&row, *capture, sent.Load())
 		} else {
 			maps.Copy(row.EffectiveOptions, opts)
 		}

@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/HeShen-1/minicode/internal/config"
 )
 
 const auditVersion = 1
@@ -148,10 +150,14 @@ func FindAuditSession(root, cwd, id string) (string, error) {
 	if root == "" || strings.ContainsAny(id, `/\`) || strings.Contains(id, "..") {
 		return "", fmt.Errorf("invalid session ID or session directory")
 	}
+	canonical, err := config.CanonicalProject(cwd)
+	if err != nil {
+		return "", err
+	}
 	var matches []string
 	var latest string
 	var latestAt time.Time
-	paths, err := sessionPaths(root, cwd)
+	paths, err := projectSessionPaths(root, cwd, canonical)
 	if err != nil {
 		return "", err
 	}
@@ -161,7 +167,7 @@ func FindAuditSession(root, cwd, id string) (string, error) {
 			continue
 		}
 		meta, ok := auditMeta(path)
-		if !ok || !sessionMatches(meta, cwd) {
+		if !ok || !sessionMatches(meta, canonical) {
 			continue
 		}
 		if id != "" && stem == id {

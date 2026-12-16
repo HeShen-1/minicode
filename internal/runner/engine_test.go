@@ -35,6 +35,70 @@ func (m runnerModel) GenerateStream(ctx context.Context, _ string, _ []llm.ToolI
 	}, nil
 }
 
+func TestRunnerPermissionDenial(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		interactive bool
+		outcome     TurnOutcome
+		modelCalls  int
+	}{
+		{"print stops", false, TurnPermissionDenied, 1},
+		{"interactive continues", true, TurnOK, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const callID = "denied-command"
+			const answer = "I can continue without running the command."
+			base := t.TempDir()
+			modelCalls, prompts := 0, 0
+			model := runnerModel{stream: func(_ context.Context, msgs []llm.Message) []llm.StreamEvent {
+				modelCalls++
+				if modelCalls == 1 {
+					return []llm.StreamEvent{
+						{Kind: llm.EventToolCall, Call: llm.ToolCall{ID: callID, Name: "run_command", Input: map[string]any{"command": "touch unwanted"}}},
+						{Kind: llm.EventDone, StopReason: "tool_calls"},
+					}
+				}
+				last := msgs[len(msgs)-1]
+				if last.Role != "user" || len(last.Blocks) != 1 || last.Blocks[0].Type != llm.BlockToolResult ||
+					last.Blocks[0].ID != callID || !strings.Contains(last.Blocks[0].Text, "拒绝") {
+					t.Fatalf("model did not receive the denial for %s: %+v", callID, last)
+				}
+				return []llm.StreamEvent{{Kind: llm.EventTextDelta, Text: answer}, {Kind: llm.EventDone, StopReason: "stop"}}
+			}}
+			var prompt PromptFunc
+			if tc.interactive {
+				prompt = func(_ context.Context, req permission.PromptRequest) (permission.AskResponse, error) {
+					prompts++
+					if req.CallID != callID {
+						t.Errorf("prompt call ID = %q, want %q", req.CallID, callID)
+					}
+					return permission.AskResponse{Decision: permission.OutcomeDeny}, nil
+				}
+			}
+			engine := New(config.RuntimeConfig{Base: base, Mode: permission.ModeDefault}, model, nil)
+			var deniedCall string
+			result := engine.RunTurn(context.Background(), TurnRequest{Prompt: "try the command"}, prompt, func(e Event) {
+				if e.Kind == EventToolFinish && e.Tool.Status == sessions.ToolDenied {
+					deniedCall = e.Tool.CallID
+				}
+			})
+			if result.Outcome != tc.outcome || modelCalls != tc.modelCalls || deniedCall != callID {
+				t.Fatalf("result=%+v model calls=%d denied call=%q", result, modelCalls, deniedCall)
+			}
+			if tc.interactive {
+				if prompts != 1 || result.Err != nil || result.Answer != answer {
+					t.Fatalf("interactive turn did not complete normally: prompts=%d result=%+v", prompts, result)
+				}
+			} else if result.Err == nil || result.Answer != "" {
+				t.Fatalf("print did not report permission denial: %+v", result)
+			}
+			if _, err := os.Stat(filepath.Join(base, "unwanted")); !os.IsNotExist(err) {
+				t.Fatalf("denied tool changed the workspace: %v", err)
+			}
+		})
+	}
+}
+
 func TestRunnerSynchronousPromptAndCancellation(t *testing.T) {
 	base := t.TempDir()
 	model := runnerModel{stream: func(_ context.Context, _ []llm.Message) []llm.StreamEvent {

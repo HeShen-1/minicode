@@ -38,11 +38,7 @@ func newInspectCommand() *cobra.Command {
 					return usageError("invalid session ID")
 				}
 			}
-			cwd, err := config.CanonicalProject(config.BaseDir())
-			if err != nil {
-				return err
-			}
-			path, err := sessions.FindAuditSession(sessions.Dir(), cwd, id)
+			path, err := sessions.FindAuditSession(sessions.Dir(), config.BaseDir(), id)
 			if err != nil {
 				return err
 			}
@@ -95,6 +91,9 @@ func writeInspection(w io.Writer, report sessions.AuditReport) error {
 	fmt.Fprintf(&b, "\n%d requests · %d compactions · %d tools · %d usage records\n", len(report.Requests), len(report.Compactions), len(report.Tools), len(report.Usage))
 	for _, r := range report.Requests {
 		fmt.Fprintf(&b, "\nRequest %s  model=%q endpoint=%q capture=%s\n", auditPosition(r.AuditPosition), r.Model, r.RedactedEndpoint, r.CaptureMode)
+		if r.PrivateCaptureRef != "" {
+			fmt.Fprintf(&b, "  Private capture %q\n", r.PrivateCaptureRef)
+		}
 		fmt.Fprintf(&b, "  Config %q · instructions %q\n", r.ConfigSources, r.InstructionSources)
 		fmt.Fprintf(&b, "  System prompt %d bytes SHA-256 %s\n  Tools %q SHA-256 %s\n", r.SystemPromptBytes, r.SystemPromptDigest, r.ToolSchemaNames, r.ToolSchemaDigest)
 		fmt.Fprintf(&b, "  Messages %q · attachment sizes %v bytes\n", r.MessageOrder, r.AttachmentBytes)
