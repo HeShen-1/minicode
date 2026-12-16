@@ -9,6 +9,7 @@ import (
 
 	"github.com/HeShen-1/minicode/internal/diff"
 	"github.com/HeShen-1/minicode/internal/i18n"
+	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/runner"
 	"github.com/HeShen-1/minicode/internal/sessions"
@@ -273,5 +274,126 @@ func TestCanRememberRequest(t *testing.T) {
 				t.Fatalf("CanRememberRequest = (%v, %v), want (%v, %v)", gotS, gotA, tc.wantSession, tc.wantAlways)
 			}
 		})
+	}
+}
+
+func TestMarkdownHeadingsInlineCodeAndCompactTables(t *testing.T) {
+	for _, isDark := range []bool{false, true} {
+		pal := NewPalette(isDark)
+
+		h1 := RenderMarkdown("# Primary Heading", 80, pal)
+		h2 := RenderMarkdown("## Secondary Heading", 80, pal)
+		h3 := RenderMarkdown("### Tertiary Heading", 80, pal)
+		if strings.Contains(ansi.Strip(h1), "#") || strings.Contains(ansi.Strip(h2), "#") || strings.Contains(ansi.Strip(h3), "#") {
+			t.Fatalf("dark=%v headings must strip raw # markers: %q / %q / %q", isDark, ansi.Strip(h1), ansi.Strip(h2), ansi.Strip(h3))
+		}
+		if h1 == h2 && pal.Brand.String() != pal.Heading.String() {
+			t.Fatalf("dark=%v expected H1/H2 distinct styling: h1=%q h2=%q", isDark, h1, h2)
+		}
+
+		// 行内代码剥离反引号，围栏代码块保留字面反引号，未闭合单反引号原样保留。
+		inlineMD := strings.Join([]string{
+			"Call `tea.Println` and keep unmatched ` backtick.",
+			"",
+			"```go",
+			"// literal `backticks` inside fence",
+			"```",
+		}, "\n")
+		out := RenderMarkdown(inlineMD, 80, pal)
+		lines := strings.Split(out, "\n")
+		if strings.Contains(ansi.Strip(lines[0]), "`tea.Println`") {
+			t.Fatalf("dark=%v inline code should strip backticks: %q", isDark, ansi.Strip(lines[0]))
+		}
+		if !strings.Contains(ansi.Strip(lines[0]), "tea.Println") || !strings.Contains(ansi.Strip(lines[0]), "unmatched ` backtick") {
+			t.Fatalf("dark=%v inline code or unmatched backtick corrupted: %q", isDark, ansi.Strip(lines[0]))
+		}
+		if !strings.Contains(ansi.Strip(out), "literal `backticks` inside fence") {
+			t.Fatalf("dark=%v fenced code block lost literal backticks:\n%s", isDark, ansi.Strip(out))
+		}
+
+		// 表格分隔线后必须紧邻首行数据，不能有多余空行。
+		tableMD := "| ColA | ColB |\n| --- | --- |\n| r1a | r1b |\n| r2a | r2b |"
+		tablePlain := ansi.Strip(RenderMarkdown(tableMD, 80, pal))
+		tLines := strings.Split(tablePlain, "\n")
+		divIdx := -1
+		for i, l := range tLines {
+			if strings.Contains(l, "─┼─") {
+				divIdx = i
+				break
+			}
+		}
+		if divIdx < 0 || divIdx+1 >= len(tLines) {
+			t.Fatalf("expected table divider and row, got:\n%s", tablePlain)
+		}
+		if !strings.Contains(tLines[divIdx+1], "r1a") {
+			t.Fatalf("stray blank/unexpected line between divider and first data row:\n%s", tablePlain)
+		}
+	}
+}
+
+func TestDiffUnifiedOrderDeletionsBeforeAdditions(t *testing.T) {
+	pal := NewPalette(true)
+	msg := i18n.For(i18n.LangEN)
+
+	// diff.ParseWithStats 输出同 hunk 变更，以及显式构造 + 在 - 之前的行都应按 - 先于 + 渲染。
+	oldS := "keep\noldOne\noldTwo\ntail\n"
+	newS := "keep\nnewOne\nnewTwo\ntail\n"
+	lines, stats := diff.ParseWithStats(oldS, newS)
+	rendered := RenderToolCommit(runner.ToolEvent{
+		CallID: "e1",
+		Name:   "edit_file",
+		Status: sessions.ToolOK,
+		Diff:   &runner.SemanticDiff{Path: "a.go", Lines: lines, Stats: stats},
+	}, 80, pal, msg)
+	plain := ansi.Strip(rendered)
+	delIdx := strings.Index(plain, "- oldOne")
+	addIdx := strings.Index(plain, "+ newOne")
+	if delIdx < 0 || addIdx < 0 || delIdx >= addIdx {
+		t.Fatalf("expected deletions before additions in unified diff:\n%s", plain)
+	}
+
+	mixed := []diff.Line{
+		{Kind: '@', Text: "@@ -1,2 +1,2 @@"},
+		{Kind: '+', NewNo: 1, Text: "added_first_in_slice"},
+		{Kind: '-', OldNo: 1, Text: "removed_second_in_slice"},
+	}
+	outLines := renderDiffLines(mixed, 10, 60, pal, msg)
+	joined := ansi.Strip(strings.Join(outLines, "\n"))
+	if strings.Index(joined, "- removed_second_in_slice") >= strings.Index(joined, "+ added_first_in_slice") {
+		t.Fatalf("expected normalized - before +:\n%s", joined)
+	}
+}
+
+func TestRenderUserPromptBreathingRoomAndTurnFooter(t *testing.T) {
+	pal := NewPalette(true)
+	msg := i18n.For(i18n.LangEN)
+
+	prompt := RenderUserPrompt("hello world", 60, pal)
+	if !strings.HasPrefix(prompt, "\n") {
+		t.Fatalf("expected leading blank line before user prompt, got %q", prompt)
+	}
+	if !strings.Contains(ansi.Strip(prompt), "› hello world") {
+		t.Fatalf("missing prompt content: %q", ansi.Strip(prompt))
+	}
+
+	// TurnOK 不得重复打印 token 汇总（已由底部状态栏承载）。
+	okFooter := RenderTurnFooter(&runner.TurnResult{
+		Outcome: runner.TurnOK,
+		Usage:   llm.Usage{Input: 1240, Output: 380},
+	}, 80, pal, msg)
+	if okFooter != "" {
+		t.Fatalf("TurnOK footer must be empty to avoid duplicate token line, got %q", ansi.Strip(okFooter))
+	}
+
+	for _, outcome := range []runner.TurnOutcome{
+		runner.TurnInterrupted,
+		runner.TurnPermissionDenied,
+		runner.TurnBudgetExceeded,
+		runner.TurnFailed,
+	} {
+		got := RenderTurnFooter(&runner.TurnResult{Outcome: outcome}, 80, pal, msg)
+		if strings.TrimSpace(ansi.Strip(got)) == "" {
+			t.Fatalf("non-OK outcome %q must still render explicit footer", outcome)
+		}
 	}
 }

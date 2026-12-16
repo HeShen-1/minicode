@@ -256,7 +256,7 @@ func TestPTYScrollbackNumberedLinesMidSessionResizeAndRestore(t *testing.T) {
 
 	restoreMark := len(out.String())
 	pty.resize(t, 80, 24)
-	waitForResizeApplied(t, pty, out, restoreMark, 80, 24, "draft next message")
+	waitForResizeApplied(t, pty, out, restoreMark, 80, 24, "Ctrl+C cancel")
 	close(startPhase3)
 
 	waitForPlain(t, out, "SCROLL-030", 5*time.Second)

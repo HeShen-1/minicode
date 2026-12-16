@@ -7,234 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/HeShen-1/minicode/internal/permission"
-	"github.com/HeShen-1/minicode/internal/runner"
 )
-
-const defaultBlockID = "_default"
-
-func (m *Model) startTurn(prompt string) tea.Cmd {
-	m.turnID++
-	m.running = true
-	m.turnEnded = false
-	m.turnCanceled = false
-	m.statusKey = "thinking"
-	clear(m.streamBlocks)
-	m.streamOrder = m.streamOrder[:0]
-	clear(m.activeTools)
-	m.activeToolOrder = m.activeToolOrder[:0]
-
-	req := runner.TurnRequest{
-		SessionID: m.cfg.SessionID,
-		Prompt:    prompt,
-	}
-	ch, cancel := startTurnStream(m.parentCtx, m.progDone, m.cfg.Runner, m.turnID, req)
-	m.turnCh = ch
-	m.turnCancel = cancel
-
-	promptBlock := RenderUserPrompt(prompt, m.width, m.pal)
-	if promptBlock != "" {
-		// 先把用户提问按序落入原生 scrollback，再开始消费本轮事件流。
-		return tea.Sequence(tea.Println(promptBlock), waitStreamCmd(m.turnID, ch, m.progDone))
-	}
-	return waitStreamCmd(m.turnID, ch, m.progDone)
-}
-
-func (m *Model) handleStreamItem(item streamItem) tea.Cmd {
-	if item.turnID != m.turnID || !m.running {
-		return nil
-	}
-
-	if item.prompt != nil {
-		// 取消后的同回合缓冲问询立即拒绝，绝不重新弹出审批条。
-		if m.turnCanceled {
-			if item.prompt.reply != nil {
-				select {
-				case item.prompt.reply <- permission.AskResponse{Decision: permission.OutcomeDeny}:
-				default:
-				}
-			}
-			return waitStreamCmd(m.turnID, m.turnCh, m.progDone)
-		}
-		target := ApprovalTarget{
-			TurnID:    m.turnID,
-			SessionID: item.prompt.req.SessionID,
-			CallID:    item.prompt.req.CallID,
-			GateID:    gateIdentity(m.cfg.GateID, m.cfg.Gate),
-		}
-		if m.approval == nil {
-			draft := m.input.Value()
-			m.input.Blur()
-			m.approval = newApprovalState(target, item.prompt.req, draft, item.prompt.reply, m.msg)
-			m.approvalGuard.markShown(m.nowTime())
-			m.focus = focusApproval
-		} else {
-			// 已有活跃审批时入队串行处理，绝不覆盖前一条问询或造成交叉误批。
-			queued := newApprovalState(target, item.prompt.req, "", item.prompt.reply, m.msg)
-			m.pendingPrompts = append(m.pendingPrompts, queued)
-		}
-		return waitStreamCmd(m.turnID, m.turnCh, m.progDone)
-	}
-
-	if item.done != nil {
-		return m.finishTurn(item.done)
-	}
-
-	if item.event == nil {
-		return waitStreamCmd(m.turnID, m.turnCh, m.progDone)
-	}
-
-	ev := *item.event
-	var printBlocks []string
-	switch ev.Kind {
-	case runner.EventTextDelta:
-		m.appendStreamDelta(ev.BlockID, ev.Text)
-
-	case runner.EventTextFinalized:
-		// 仅移除并提交对应 BlockID，绝不抹掉交错进行中的其他流式块。
-		m.deleteStreamBlock(ev.BlockID)
-		if rendered := RenderMarkdown(ev.Text, m.width, m.pal); rendered != "" {
-			printBlocks = append(printBlocks, rendered)
-		}
-
-	case runner.EventToolStart:
-		if ev.Tool != nil {
-			m.upsertActiveTool(ev.Tool.CallID, ev.Tool.Name, ev.Tool.Text)
-			m.statusKey = "running"
-		}
-
-	case runner.EventToolProgress:
-		if ev.Tool != nil {
-			m.upsertActiveTool(ev.Tool.CallID, ev.Tool.Name, ev.Tool.Text)
-		}
-
-	case runner.EventToolFinish:
-		if ev.Tool != nil {
-			m.removeActiveTool(ev.Tool.CallID)
-			if rendered := RenderToolCommit(*ev.Tool, m.width, m.pal, m.msg); rendered != "" {
-				printBlocks = append(printBlocks, rendered)
-			}
-		}
-
-	case runner.EventCompaction:
-		if rendered := RenderCompaction(ev.Compaction, m.width, m.pal, m.msg); rendered != "" {
-			printBlocks = append(printBlocks, rendered)
-		}
-
-	case runner.EventUsage:
-		m.turnUsage = ev.Usage
-
-	case runner.EventStatus:
-		m.statusKey = strings.ToLower(strings.TrimSpace(ev.Status))
-
-	case runner.EventTurnFinished, runner.EventTurnFailed, runner.EventTurnInterrupted:
-		return m.finishTurn(ev.Result)
-	}
-
-	next := waitStreamCmd(m.turnID, m.turnCh, m.progDone)
-	if len(printBlocks) > 0 {
-		// 单次有序提交，再继续监听下一条事件，彻底杜绝并发 Println 乱序。
-		return tea.Sequence(tea.Println(strings.Join(printBlocks, "\n")), next)
-	}
-	return next
-}
-
-func (m *Model) appendStreamDelta(blockID, delta string) {
-	if blockID == "" {
-		blockID = defaultBlockID
-	}
-	sb, exists := m.streamBlocks[blockID]
-	if !exists {
-		sb = &strings.Builder{}
-		m.streamBlocks[blockID] = sb
-		m.streamOrder = append(m.streamOrder, blockID)
-	}
-	sb.WriteString(delta)
-}
-
-func (m *Model) deleteStreamBlock(blockID string) {
-	if blockID == "" {
-		blockID = defaultBlockID
-	}
-	delete(m.streamBlocks, blockID)
-	for i, id := range m.streamOrder {
-		if id == blockID {
-			m.streamOrder = append(m.streamOrder[:i], m.streamOrder[i+1:]...)
-			return
-		}
-	}
-}
-
-func (m *Model) finishTurn(res *runner.TurnResult) tea.Cmd {
-	if m.turnEnded {
-		return nil
-	}
-	m.turnEnded = true
-	m.running = false
-	if m.turnCancel != nil {
-		m.turnCancel()
-		m.turnCancel = nil
-	}
-	m.denyAllApprovals()
-	clear(m.activeTools)
-	m.activeToolOrder = m.activeToolOrder[:0]
-	m.statusKey = ""
-
-	var blocks []string
-	// 仅在回合正常结束（TurnOK）时冲刷尾部未定稿流式块；中断/失败/拒绝绝不把半成品提交进 scrollback。
-	if res != nil && res.Outcome == runner.TurnOK {
-		for _, id := range m.streamOrder {
-			if sb := m.streamBlocks[id]; sb != nil && sb.Len() > 0 {
-				if rendered := RenderMarkdown(sb.String(), m.width, m.pal); rendered != "" {
-					blocks = append(blocks, rendered)
-				}
-			}
-		}
-	}
-	clear(m.streamBlocks)
-	m.streamOrder = m.streamOrder[:0]
-
-	if res != nil {
-		if res.Usage.Input > 0 || res.Usage.Output > 0 {
-			m.turnUsage = res.Usage
-		}
-		if footer := RenderTurnFooter(res, m.width, m.pal, m.msg); footer != "" {
-			blocks = append(blocks, footer)
-		}
-	}
-	if len(blocks) == 0 {
-		return nil
-	}
-	return tea.Println(strings.Join(blocks, "\n"))
-}
-
-func (m *Model) upsertActiveTool(callID, name, progress string) {
-	if callID == "" {
-		callID = name
-	}
-	t, exists := m.activeTools[callID]
-	if !exists {
-		t = &activeTool{CallID: callID, Name: name}
-		m.activeTools[callID] = t
-		m.activeToolOrder = append(m.activeToolOrder, callID)
-	}
-	if name != "" {
-		t.Name = name
-	}
-	if progress != "" {
-		lines := strings.Split(strings.TrimSpace(SanitizeBlock(progress)), "\n")
-		t.Progress = strings.TrimSpace(lines[len(lines)-1])
-	}
-}
-
-func (m *Model) removeActiveTool(callID string) {
-	delete(m.activeTools, callID)
-	for i, id := range m.activeToolOrder {
-		if id == callID {
-			m.activeToolOrder = append(m.activeToolOrder[:i], m.activeToolOrder[i+1:]...)
-			return
-		}
-	}
-}
 
 func (m *Model) currentMode() permission.Mode {
 	if m.cfg.Gate != nil {
@@ -251,16 +24,18 @@ func (m *Model) slashSuggestionsVisible() bool {
 }
 
 // View 渲染底部受控区，严格按实际行数对 m.height 做硬预算，严禁启用 AltScreen 或鼠标接管。
-// 紧凑空间下的垂直保留优先级：审批目标+选项 > 状态栏/输入框 > 运行中工具 > 流式尾部。
+// 紧凑空间下的垂直保留优先级：审批目标+选项 > 底部状态与快捷键栏 > 输入框/排队条 > 细分隔线 > 补全候选 > 运行中工具 > 流式尾部。
 func (m *Model) View() tea.View {
 	budget := max(1, m.height)
 	used := 0
 
 	var (
 		focusBlock   string
+		dividerLine  string
+		queuedLine   string
+		pickerBlock  string
 		slashLine    string
-		hintLine     string
-		statusLine   string
+		bottomBar    string
 		toolBlock    string
 		streamBlock  string
 		cursorOffset int
@@ -269,9 +44,14 @@ func (m *Model) View() tea.View {
 
 	// 1) 最高优先级：单焦点交互区（审批条或输入框）
 	if m.focus == focusApproval && m.approval != nil {
-		// 为状态栏保留 1 行（前提是剩余高度仍够放下审批目标与选项）。
-		approvalBudget := max(1, budget-1)
-		focusBlock = RenderApprovalBar(m.approval, m.width, approvalBudget, m.pal, m.msg)
+		reserve := 0
+		if budget >= 2 {
+			reserve = 1
+		}
+		if budget >= 6 {
+			reserve = 2
+		}
+		focusBlock = RenderApprovalBar(m.approval, m.width, max(1, budget-reserve), m.pal, m.msg)
 		used += lineCount(focusBlock)
 	} else {
 		hasInput = true
@@ -282,32 +62,40 @@ func (m *Model) View() tea.View {
 		used += lineCount(focusBlock)
 	}
 
-	// 2) 次优先级：单行状态栏
+	// 2) 次优先级：合并后的单行底部状态 + 快捷键栏
 	if used < budget {
-		statusLine = m.renderStatusLine()
+		bottomBar = m.renderBottomBar()
 		used++
 	}
 
-	// 3) 斜杠命令提示与按键提示（仅在剩余预算充足时展示）
-	if hasInput && m.slashSuggestionsVisible() && used < budget {
-		matches := matchingSlashCommands(m.input.Value())
-		slashLine = m.pal.Muted.Render(FitWidth("  "+strings.Join(matches, "  "), m.width))
+	// 3) 排队中的后续提问指示（单行）
+	if hasInput && strings.TrimSpace(m.queuedPrompt) != "" && used < budget {
+		summary := SanitizeInline(m.queuedPrompt)
+		queuedLine = m.pal.Muted.Render(FitWidth("▸ "+fmt.Sprintf(m.msg.QueuedPrefixFmt, summary), m.width))
 		used++
 	}
-	if m.height >= 10 && used < budget {
-		var hint string
-		if m.focus == focusApproval && m.approval != nil {
-			hint = m.approval.keyHint(m.msg)
-		} else if m.running {
-			hint = m.msg.KeyHintBusy
-		} else {
-			hint = m.msg.KeyHintIdle
+
+	// 4) 细水平分隔线：将原生 scrollback 对话流与底部受控交互区清晰隔开
+	if used < budget {
+		dividerLine = m.pal.Gutter.Render(strings.Repeat("─", max(1, m.width)))
+		used++
+	}
+
+	// 5) @file 模糊补全或斜杠命令提示（仅在剩余预算内展示，绝不抢占审批焦点）
+	if hasInput && used < budget {
+		if m.atPickerVisible() {
+			pickerBlock = m.atPicker.render(m.width, budget-used, m.pal)
+			if pickerBlock != "" {
+				used += lineCount(pickerBlock)
+			}
+		} else if m.slashSuggestionsVisible() {
+			matches := matchingSlashCommands(m.input.Value())
+			slashLine = m.pal.Muted.Render(FitWidth("  "+strings.Join(matches, "  "), m.width))
+			used++
 		}
-		hintLine = m.pal.Muted.Render(FitWidth(hint, m.width))
-		used++
 	}
 
-	// 4) 运行中工具行（受剩余垂直预算硬截断）
+	// 6) 运行中工具行（受剩余垂直预算硬截断）
 	if len(m.activeToolOrder) > 0 && used < budget {
 		toolBudget := min(budget-used, maxActiveToolsVisible+1)
 		toolBlock = m.renderActiveTools(toolBudget)
@@ -316,7 +104,7 @@ func (m *Model) View() tea.View {
 		}
 	}
 
-	// 5) 最低优先级：活跃流式正文尾部（严格限行 <= min(8, budget-used)）
+	// 7) 最低优先级：活跃流式正文尾部（严格限行 <= min(8, budget-used)）
 	if m.running && len(m.streamOrder) > 0 && used < budget {
 		streamLimit := min(8, budget-used)
 		streamBlock = m.renderStreamTail(streamLimit)
@@ -329,18 +117,24 @@ func (m *Model) View() tea.View {
 	if toolBlock != "" {
 		sections = append(sections, toolBlock)
 	}
-	if statusLine != "" {
-		sections = append(sections, statusLine)
-	}
-	if slashLine != "" {
-		sections = append(sections, slashLine)
+	if dividerLine != "" {
+		sections = append(sections, dividerLine)
 	}
 	cursorOffset = countViewLines(sections)
 	if focusBlock != "" {
 		sections = append(sections, focusBlock)
 	}
-	if hintLine != "" {
-		sections = append(sections, hintLine)
+	if queuedLine != "" {
+		sections = append(sections, queuedLine)
+	}
+	if pickerBlock != "" {
+		sections = append(sections, pickerBlock)
+	}
+	if slashLine != "" {
+		sections = append(sections, slashLine)
+	}
+	if bottomBar != "" {
+		sections = append(sections, bottomBar)
 	}
 
 	var cursor *tea.Cursor
@@ -413,30 +207,45 @@ func (m *Model) renderStreamTail(maxLines int) string {
 	return strings.Join(wrapped, "\n")
 }
 
-func (m *Model) renderStatusLine() string {
+func (m *Model) renderBottomBar() string {
 	var badge string
 	var label string
+	var hint string
 	switch {
-	case m.focus == focusApproval:
+	case m.focus == focusApproval && m.approval != nil:
 		badge = m.pal.Warn.Render("▸")
 		label = m.msg.StatusWaitingPerm
 		if len(m.pendingPrompts) > 0 {
 			label = fmt.Sprintf("%s (+%d)", label, len(m.pendingPrompts))
 		}
+		hint = m.approval.keyHint(m.msg)
 	case m.running:
 		badge = m.pal.Warn.Render(m.spinner.View())
 		label = m.statusText()
+		if m.atPickerVisible() {
+			hint = m.msg.KeyHintAtPicker
+		} else {
+			hint = m.msg.KeyHintBusy
+		}
 	default:
 		badge = m.pal.OK.Render("●")
 		label = m.msg.StatusReady
+		if m.atPickerVisible() {
+			hint = m.msg.KeyHintAtPicker
+		} else {
+			hint = m.msg.KeyHintIdle
+		}
 	}
-	parts := []string{
-		badge + " " + label,
-		string(m.currentMode()),
-		string(m.lang),
+	parts := []string{badge + " " + label}
+	if model := strings.TrimSpace(SanitizeInline(m.cfg.ModelName)); model != "" {
+		parts = append(parts, FitWidth(model, 20))
 	}
+	parts = append(parts, string(m.currentMode()), string(m.lang))
 	if m.turnUsage.Input > 0 || m.turnUsage.Output > 0 {
 		parts = append(parts, fmt.Sprintf("%d/%d tok", m.turnUsage.Input, m.turnUsage.Output))
+	}
+	if hint != "" {
+		parts = append(parts, hint)
 	}
 	return m.pal.Muted.Render(FitWidth(strings.Join(parts, " · "), m.width))
 }

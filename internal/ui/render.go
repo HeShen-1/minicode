@@ -46,7 +46,7 @@ func RenderHeader(modelName, mode, cwd string, width int, pal Palette) string {
 	return left + sep + pal.Muted.Render(FitPathLeft(cwd, remain))
 }
 
-// RenderUserPrompt 渲染已提交的用户提问，一次性落入原生 scrollback。
+// RenderUserPrompt 渲染已提交的用户提问，前导保留 1 个空行与启动头或上轮输出呼吸留白。
 func RenderUserPrompt(prompt string, width int, pal Palette) string {
 	clean := SanitizeBlock(strings.TrimSpace(prompt))
 	if clean == "" {
@@ -54,7 +54,8 @@ func RenderUserPrompt(prompt string, width int, pal Palette) string {
 	}
 	bodyW := max(4, width-2)
 	lines := WrapLines(clean, bodyW)
-	out := make([]string, 0, len(lines))
+	out := make([]string, 0, len(lines)+1)
+	out = append(out, "")
 	for i, l := range lines {
 		if i == 0 {
 			out = append(out, pal.Prompt.Render("› ")+l)
@@ -151,11 +152,12 @@ type anyStyle interface {
 }
 
 func renderDiffLines(lines []diff.Line, maxLines, width int, pal Palette, msg i18n.Messages) []string {
-	shown := min(len(lines), maxLines)
+	ordered := normalizeDiffOrder(lines)
+	shown := min(len(ordered), maxLines)
 	out := make([]string, 0, shown+1)
 	lineW := max(6, width-2)
 	for i := 0; i < shown; i++ {
-		l := lines[i]
+		l := ordered[i]
 		text := SanitizeInline(l.Text)
 		switch l.Kind {
 		case '+':
@@ -177,8 +179,39 @@ func renderDiffLines(lines []diff.Line, maxLines, width int, pal Palette, msg i1
 			out = append(out, pal.Muted.Render(row))
 		}
 	}
-	if hidden := len(lines) - shown; hidden > 0 {
+	if hidden := len(ordered) - shown; hidden > 0 {
 		out = append(out, "  "+pal.Muted.Render(FitWidth(fmt.Sprintf(msg.HiddenLinesFmt, hidden), lineW)))
+	}
+	return out
+}
+
+// normalizeDiffOrder 保证每个连续变更块内删除行 (-) 先于新增行 (+) 显示，符合标准 unified diff 阅读习惯。
+func normalizeDiffOrder(lines []diff.Line) []diff.Line {
+	if len(lines) == 0 {
+		return nil
+	}
+	out := make([]diff.Line, 0, len(lines))
+	for i := 0; i < len(lines); {
+		if lines[i].Kind != '+' && lines[i].Kind != '-' {
+			out = append(out, lines[i])
+			i++
+			continue
+		}
+		j := i
+		for j < len(lines) && (lines[j].Kind == '+' || lines[j].Kind == '-') {
+			j++
+		}
+		for k := i; k < j; k++ {
+			if lines[k].Kind == '-' {
+				out = append(out, lines[k])
+			}
+		}
+		for k := i; k < j; k++ {
+			if lines[k].Kind == '+' {
+				out = append(out, lines[k])
+			}
+		}
+		i = j
 	}
 	return out
 }
@@ -206,7 +239,8 @@ func RenderCompaction(ev *sessions.CompactionAuditEvent, width int, pal Palette,
 	return pal.Muted.Render(FitWidth(line, width))
 }
 
-// RenderTurnFooter 渲染回合结束时的紧凑终态摘要（仅对非正常终态或有用量时显示）。
+// RenderTurnFooter 仅在非正常终态（中断/失败/拒绝/超预算）时渲染紧凑终态行；
+// 正常 TurnOK 的用量已并入底部单行状态栏，避免相邻行重复显示同一 token 统计。
 func RenderTurnFooter(res *runner.TurnResult, width int, pal Palette, msg i18n.Messages) string {
 	if res == nil {
 		return ""
@@ -225,10 +259,6 @@ func RenderTurnFooter(res *runner.TurnResult, width int, pal Palette, msg i18n.M
 		}
 		return pal.Err.Render(FitWidth("✗ "+fmt.Sprintf(msg.TurnFailedFmt, errText), width))
 	default:
-		if res.Usage.Input > 0 || res.Usage.Output > 0 {
-			summary := fmt.Sprintf("✓ in %d · out %d", res.Usage.Input, res.Usage.Output)
-			return pal.Muted.Render(FitWidth(summary, width))
-		}
 		return ""
 	}
 }

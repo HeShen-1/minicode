@@ -61,10 +61,9 @@ func RenderMarkdown(raw string, width int, pal Palette) string {
 			continue
 		}
 
-		// 4) 标题 (# / ## / ###)
+		// 4) 标题 (# / ## / ###)：剥离原始 # 标记，按层级施加克制粗体+强调色阶
 		if level, heading, ok := parseHeading(trimmed); ok {
-			prefix := strings.Repeat("#", level) + " "
-			rendered := pal.Heading.Render(prefix + renderInline(heading, pal))
+			rendered := renderInlineStyled(heading, pal, headingStyle(level, pal))
 			out = append(out, WrapLines(rendered, width)...)
 			i++
 			continue
@@ -304,8 +303,8 @@ func renderTable(rawRows []string, width int, pal Palette) []string {
 		totalW += w
 	}
 
-	// 窄屏或超宽表格降级为干净纯文本，杜绝错乱断行。
-	if width < 30 || totalW > width {
+	// 窄屏或超宽表格降级为干净纯文本，杜绝错乱断行与末列自动折行产生的空行。
+	if width < 30 || totalW >= width {
 		return renderPlainFallback(rawRows, width)
 	}
 
@@ -344,36 +343,68 @@ func renderPlainFallback(rawRows []string, width int) []string {
 	return out
 }
 
+func headingStyle(level int, pal Palette) anyStyle {
+	switch level {
+	case 1:
+		return pal.Brand
+	case 2:
+		return pal.Heading
+	default:
+		return pal.HeadingSub
+	}
+}
+
 // renderInline 渲染行内 `code`、**bold**、*italic*；未闭合标记按字面保留。
 func renderInline(s string, pal Palette) string {
+	return renderInlineStyled(s, pal, nil)
+}
+
+func renderInlineStyled(s string, pal Palette, base anyStyle) string {
 	var b strings.Builder
+	writePlain := func(chunk string) {
+		if chunk == "" {
+			return
+		}
+		if base != nil {
+			b.WriteString(base.Render(chunk))
+		} else {
+			b.WriteString(chunk)
+		}
+	}
+	plainStart := 0
 	for i := 0; i < len(s); {
 		switch {
 		case s[i] == '`':
 			end := strings.IndexByte(s[i+1:], '`')
 			if end > 0 {
+				writePlain(s[plainStart:i])
 				code := s[i+1 : i+1+end]
-				b.WriteString(pal.Code.Render("`" + code + "`"))
+				b.WriteString(pal.InlineCode.Render(code))
 				i += end + 2
+				plainStart = i
 				continue
 			}
 		case strings.HasPrefix(s[i:], "**"):
 			end := strings.Index(s[i+2:], "**")
 			if end > 0 {
+				writePlain(s[plainStart:i])
 				b.WriteString(pal.Bold.Render(s[i+2 : i+2+end]))
 				i += end + 4
+				plainStart = i
 				continue
 			}
 		case s[i] == '*':
 			end := strings.IndexByte(s[i+1:], '*')
 			if end > 0 {
+				writePlain(s[plainStart:i])
 				b.WriteString(pal.Italic.Render(s[i+1 : i+1+end]))
 				i += end + 2
+				plainStart = i
 				continue
 			}
 		}
-		b.WriteByte(s[i])
 		i++
 	}
+	writePlain(s[plainStart:])
 	return b.String()
 }
