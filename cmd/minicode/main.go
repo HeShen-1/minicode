@@ -67,6 +67,7 @@ func newRoot() *cobra.Command {
 	statsCmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return cliError{2, err} })
 	root.AddCommand(statsCmd)
 	root.AddCommand(newInspectCommand())
+	root.AddCommand(newSetupCommand())
 	root.AddCommand(newTrustCommand())
 	root.AddCommand(newUntrustCommand())
 	return root
