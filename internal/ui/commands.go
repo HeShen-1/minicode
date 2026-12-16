@@ -197,11 +197,12 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 
 	case "/exit", "/quit":
 		m.denyAllApprovals()
-		if m.hookBusy {
-			m.cancelHookSilently()
+		if m.hookBusy && m.hookCancel != nil {
+			m.hookCanceled = true
+			m.hookCancel()
 		}
 		if m.running {
-			m.cancelActiveTurn()
+			_ = m.cancelActiveTurn()
 		}
 		return tea.Sequence(tea.Println(m.pal.Muted.Render(m.msg.SlashGoodbye)), tea.Quit)
 
@@ -214,6 +215,7 @@ func (m *Model) startHookCmd(_ string, statusKey string, fn func(context.Context
 	m.hookID++
 	id := m.hookID
 	m.hookBusy = true
+	m.hookCanceled = false
 	m.statusKey = statusKey
 	hCtx, cancel := context.WithCancel(m.hookCtx())
 	m.hookCancel = cancel
@@ -229,16 +231,23 @@ func (m *Model) handleHookResult(msg hookResultMsg) tea.Cmd {
 	if msg.hookID != m.hookID || !m.hookBusy {
 		return nil
 	}
+	wasCanceled := m.hookCanceled
 	m.hookBusy = false
+	m.hookCanceled = false
 	if m.hookCancel != nil {
 		m.hookCancel()
 		m.hookCancel = nil
 	}
 	m.statusKey = ""
 
+	if wasCanceled {
+		return m.printLine(m.pal.Warn, "▸ "+m.msg.TurnInterrupted)
+	}
+
 	if msg.err != nil {
-		m.restoreQueuedPrompt()
-		return m.printLine(m.pal.Err, "✗ "+SanitizeInline(msg.err.Error()))
+		restoreCmd := m.restoreQueuedPrompt()
+		errCmd := m.printLine(m.pal.Err, "✗ "+SanitizeInline(msg.err.Error()))
+		return tea.Batch(errCmd, restoreCmd)
 	}
 
 	if msg.clearUsage {
@@ -254,47 +263,29 @@ func (m *Model) handleHookResult(msg hookResultMsg) tea.Cmd {
 		m.applyModeLabel(msg.newMode)
 	}
 
-	var outCmd tea.Cmd
 	if msg.cmd == "/inspect" {
 		if clean := strings.TrimSpace(SanitizeBlock(msg.out)); clean != "" {
-			outCmd = m.printStyled(m.pal.Muted, clean, false)
-		} else {
-			outCmd = m.printLine(m.pal.Muted, m.msg.SlashInspectEmpty)
+			return m.printStyled(m.pal.Muted, clean, false)
 		}
-	} else {
-		fb := msg.fallback
-		switch msg.cmd {
-		case "/model":
-			fb = fmt.Sprintf(m.msg.SlashModelChangedFmt, modelOrDefault(m.cfg.ModelName))
-		case "/mode":
-			fb = fmt.Sprintf(m.msg.SlashModeChangedFmt, m.currentMode())
-		}
-		outCmd = m.printOK(msg.out, fb)
+		return m.printLine(m.pal.Muted, m.msg.SlashInspectEmpty)
 	}
-
-	if !m.running && strings.TrimSpace(m.queuedPrompt) != "" {
-		nextPrompt := strings.TrimSpace(m.queuedPrompt)
-		m.queuedPrompt = ""
-		m.queueOverflowWarn = false
-		return tea.Sequence(outCmd, m.startTurn(nextPrompt))
+	fb := msg.fallback
+	switch msg.cmd {
+	case "/model":
+		fb = fmt.Sprintf(m.msg.SlashModelChangedFmt, modelOrDefault(m.cfg.ModelName))
+	case "/mode":
+		fb = fmt.Sprintf(m.msg.SlashModeChangedFmt, m.currentMode())
 	}
-	return outCmd
-}
-
-func (m *Model) cancelHookSilently() {
-	m.hookID++
-	m.hookBusy = false
-	m.statusKey = ""
-	if m.hookCancel != nil {
-		m.hookCancel()
-		m.hookCancel = nil
-	}
+	return m.printOK(msg.out, fb)
 }
 
 func (m *Model) cancelActiveHook() tea.Cmd {
-	m.cancelHookSilently()
-	m.restoreQueuedPrompt()
-	return m.printLine(m.pal.Warn, "▸ "+m.msg.TurnInterrupted)
+	m.hookCanceled = true
+	m.statusKey = "interrupted"
+	if m.hookCancel != nil {
+		m.hookCancel()
+	}
+	return m.restoreQueuedPrompt()
 }
 
 func (m *Model) printOK(out, fallback string) tea.Cmd {

@@ -68,15 +68,16 @@ func (m *Model) View() tea.View {
 		used++
 	}
 
-	// 3) 排队中的后续提问指示（单行）
-	if hasInput && strings.TrimSpace(m.queuedPrompt) != "" && used < budget {
-		summary := SanitizeInline(m.queuedPrompt)
-		text := "▸ " + fmt.Sprintf(m.msg.QueuedPrefixFmt, summary)
-		if m.queueOverflowWarn {
-			text = "▸ " + m.msg.QueueRestoreOverflow + " (" + summary + ")"
+	// 3) 排队中或溢出的后续提问指示（单行）
+	if hasInput && used < budget {
+		if summary := strings.TrimSpace(SanitizeInline(m.queuedPrompt)); summary != "" {
+			queuedLine = m.pal.Muted.Render(FitWidth("▸ "+fmt.Sprintf(m.msg.QueuedPrefixFmt, summary), m.width))
+			used++
+		} else if summary := strings.TrimSpace(SanitizeInline(m.retainedDraft)); summary != "" {
+			text := "▸ " + m.msg.QueueRestoreOverflow + " (" + summary + ")"
+			queuedLine = m.pal.Muted.Render(FitWidth(text, m.width))
+			used++
 		}
-		queuedLine = m.pal.Muted.Render(FitWidth(text, m.width))
-		used++
 	}
 
 	// 4) 细水平分隔线：将原生 scrollback 对话流与底部受控交互区清晰隔开

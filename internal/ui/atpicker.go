@@ -382,7 +382,7 @@ func (m *Model) atPickerPageBudget() int {
 	if used < budget {
 		used++
 	}
-	if strings.TrimSpace(m.queuedPrompt) != "" && used < budget {
+	if (strings.TrimSpace(m.queuedPrompt) != "" || strings.TrimSpace(m.retainedDraft) != "") && used < budget {
 		used++
 	}
 	if used < budget {

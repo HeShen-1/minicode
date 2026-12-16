@@ -61,6 +61,7 @@ type Model struct {
 	slashDismissed    bool
 	atPicker          atPickerState
 	queuedPrompt      string
+	retainedDraft     string
 	queueOverflowWarn bool
 	lastCommitted     commitKind
 
@@ -72,6 +73,7 @@ type Model struct {
 	turnCh            <-chan streamItem
 	pendingTurnResult *runner.TurnResult
 	hookBusy          bool
+	hookCanceled      bool
 	hookID            int64
 	hookCancel        context.CancelFunc
 	statusKey         string
@@ -287,8 +289,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			return m.cancelActiveHook()
 		}
 		if m.running {
-			m.cancelActiveTurn()
-			return nil
+			return m.cancelActiveTurn()
 		}
 		return tea.Quit
 	}
@@ -331,7 +332,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			return m.cancelActiveHook()
 		}
 		if m.running {
-			m.cancelActiveTurn()
+			return m.cancelActiveTurn()
 		}
 		return nil
 	}
@@ -389,18 +390,18 @@ func (m *Model) nowTime() time.Time {
 	return time.Now()
 }
 
-func (m *Model) cancelActiveTurn() {
+func (m *Model) cancelActiveTurn() tea.Cmd {
 	m.turnCanceled = true
 	if m.turnCancel != nil {
 		m.turnCancel()
 	}
 	m.statusKey = "interrupted"
-	m.restoreQueuedPrompt()
+	return m.restoreQueuedPrompt()
 }
 
-func (m *Model) restoreQueuedPrompt() {
+func (m *Model) restoreQueuedPrompt() tea.Cmd {
 	if m.queuedPrompt == "" {
-		return
+		return nil
 	}
 	restored := m.queuedPrompt
 	cur := m.input.Value()
@@ -410,17 +411,24 @@ func (m *Model) restoreQueuedPrompt() {
 	}
 	m.input.SetValue(combined)
 	if m.input.Value() != combined {
-		// 当合并内容超出 textarea 行数容量（如 >10,000 行）时，绝不静默丢弃任意一侧草稿。
+		// 当合并内容超出 textarea 行数容量（如 >10,000 行）时，绝不静默丢弃任意一侧草稿，
+		// 改存到不可自动派发的 retainedDraft 中并清空 queuedPrompt，防止切会话或后续回合误自动提交。
 		m.input.SetValue(cur)
 		m.input.MoveToEnd()
+		if m.retainedDraft != "" {
+			m.retainedDraft = restored + "\n" + m.retainedDraft
+		} else {
+			m.retainedDraft = restored
+		}
+		m.queuedPrompt = ""
 		m.queueOverflowWarn = true
-		return
+		return nil
 	}
 	m.queuedPrompt = ""
 	m.queueOverflowWarn = false
 	m.input.MoveToEnd()
 	m.slashDismissed = false
-	m.syncAtPicker()
+	return m.syncAtPicker()
 }
 
 func (m *Model) submitText(text string) tea.Cmd {

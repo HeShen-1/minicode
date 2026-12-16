@@ -233,7 +233,7 @@ func (m *Model) finishTurn(res *runner.TurnResult) tea.Cmd {
 		m.queuedPrompt = ""
 		nextCmd = m.startTurn(nextPrompt)
 	} else if res == nil || res.Outcome != runner.TurnOK || m.turnCanceled {
-		m.restoreQueuedPrompt()
+		nextCmd = m.restoreQueuedPrompt()
 	}
 
 	if len(blocks) == 0 {

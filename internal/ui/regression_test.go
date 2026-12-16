@@ -190,8 +190,8 @@ func TestP1RestoreQueuedPromptNeverDropsLargeDraft(t *testing.T) {
 	if m.input.Value() != huge {
 		t.Fatalf("large draft mutated/truncated on overflow restore: len=%d want=%d", len(m.input.Value()), len(huge))
 	}
-	if m.queuedPrompt != queued {
-		t.Fatalf("queuedPrompt lost on overflow restore: got %q, want %q", m.queuedPrompt, queued)
+	if m.retainedDraft != queued || m.queuedPrompt != "" {
+		t.Fatalf("overflow restore should move draft to non-auto-dispatch retainedDraft: retained=%q queued=%q", m.retainedDraft, m.queuedPrompt)
 	}
 	if !m.queueOverflowWarn {
 		t.Fatal("expected queueOverflowWarn set when combined draft exceeds textarea line cap")
@@ -254,9 +254,9 @@ func TestP1AsyncHostHooksAndListFilesNonBlockingWithEscCancel(t *testing.T) {
 	hookDone := make(chan tea.Msg, 1)
 	go func() { hookDone <- cmd() }()
 	<-hookStarted
-	_, escCmd := m.Update(keyPress(tea.KeyEsc, 0, ""))
-	if m.hookBusy || escCmd == nil {
-		t.Fatalf("Esc must cancel active hook immediately: hookBusy=%v", m.hookBusy)
+	_, _ = m.Update(keyPress(tea.KeyEsc, 0, ""))
+	if !m.hookBusy || !m.hookCanceled {
+		t.Fatalf("hookBusy must stay true until canceled hook returns: hookBusy=%v hookCanceled=%v", m.hookBusy, m.hookCanceled)
 	}
 	select {
 	case err := <-hookCanceled:
@@ -266,9 +266,11 @@ func TestP1AsyncHostHooksAndListFilesNonBlockingWithEscCancel(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("Esc did not cancel async HostHook ctx")
 	}
-	// 迟到的 hookResultMsg 不得覆盖状态。
 	if msg := <-hookDone; msg != nil {
 		m.Update(msg)
+	}
+	if m.hookBusy || m.hookCanceled {
+		t.Fatalf("hookBusy/hookCanceled must clear after hookResultMsg arrives: busy=%v canceled=%v", m.hookBusy, m.hookCanceled)
 	}
 
 	// 2) 输入 @ 触发异步 ListFiles，Update 立即返回，按 Esc 立刻取消 ListFiles ctx。
@@ -329,5 +331,144 @@ func TestP2NewErrorPreservesUsageAndNarrow40ColBottomBar(t *testing.T) {
 	}
 	if cw := ansi.StringWidth(last); cw > 40 {
 		t.Fatalf("40-col bottom bar exceeded width (%d): %q", cw, last)
+	}
+}
+
+// TestRound2CancelActiveHookWaitsForHookReturn 验证按 Esc 取消异步钩子后，
+// 在钩子 goroutine 实际退出并返回前，/new 与新提问均被拦截，且迟到返回值不会产生副作用。
+func TestRound2CancelActiveHookWaitsForHookReturn(t *testing.T) {
+	hookStarted := make(chan struct{}, 1)
+	allowHookReturn := make(chan struct{})
+	newCalled := false
+	runnerCalled := 0
+
+	m := newInteractTestModel(nil, HostHooks{
+		OnModel: func(ctx context.Context, _ string) (string, string, error) {
+			hookStarted <- struct{}{}
+			<-ctx.Done()
+			<-allowHookReturn
+			return "stale-model", "should-be-ignored", nil
+		},
+		OnNew: func(context.Context) (string, error) {
+			newCalled = true
+			return "new ok", nil
+		},
+	}, stubRunner{fn: func(_ context.Context, req runner.TurnRequest, _ runner.PromptFunc, emit runner.EventFunc) runner.TurnResult {
+		runnerCalled++
+		res := runner.TurnResult{SessionID: req.SessionID, Outcome: runner.TurnOK}
+		emit(runner.Event{Kind: runner.EventTurnFinished, Result: &res})
+		return res
+	}})
+
+	_, cmd := m.Update(keyPress(tea.KeyEnter, 0, "")) // empty no-op check
+	_ = cmd
+	m.input.SetValue("/model slow-model")
+	m.input.MoveToEnd()
+	_, hookCmd := m.Update(keyPress(tea.KeyEnter, 0, ""))
+	if hookCmd == nil {
+		t.Fatal("expected async hook cmd")
+	}
+	hookResCh := make(chan tea.Msg, 1)
+	go func() { hookResCh <- hookCmd() }()
+	<-hookStarted
+
+	// 按 Esc 取消，但钩子尚未退出返回。
+	m.Update(keyPress(tea.KeyEsc, 0, ""))
+	if !m.hookBusy {
+		t.Fatal("m.hookBusy must stay true while canceled hook is still returning")
+	}
+	blocked := pumpTestCmd(t, m, m.handleSlash("/new"))
+	if newCalled || !strings.Contains(blocked, m.msg.SlashBusyBlocked) {
+		t.Fatalf("/new must be blocked while canceled hook is exiting: newCalled=%v out=%q", newCalled, blocked)
+	}
+	m.input.SetValue("prompt while hook exiting")
+	m.input.MoveToEnd()
+	m.Update(keyPress(tea.KeyEnter, 0, ""))
+	if runnerCalled != 0 {
+		t.Fatalf("new turn must not start while canceled hook is exiting, got %d", runnerCalled)
+	}
+
+	// 放行钩子返回 -> 清理 hookBusy 且忽略迟到的 stale-model，随后 /new 恢复可用。
+	close(allowHookReturn)
+	m.Update(<-hookResCh)
+	if m.hookBusy || m.cfg.ModelName == "stale-model" {
+		t.Fatalf("canceled hook cleanup failed: busy=%v model=%q", m.hookBusy, m.cfg.ModelName)
+	}
+	pumpTestCmd(t, m, m.handleSlash("/new"))
+	if !newCalled {
+		t.Fatal("/new should succeed once canceled hook has returned")
+	}
+}
+
+// TestRound2RestoreQueuedPromptPropagatesColdAtPickerCmd 验证冷缓存下恢复含 @query 的
+// 排队提问时，restoreQueuedPrompt 返回并传播异步加载文件列表的 tea.Cmd，不会卡死补全。
+func TestRound2RestoreQueuedPromptPropagatesColdAtPickerCmd(t *testing.T) {
+	listCalls := 0
+	m := NewModel(Options{
+		Runner: stubRunner{fn: func(_ context.Context, req runner.TurnRequest, _ runner.PromptFunc, emit runner.EventFunc) runner.TurnResult {
+			res := runner.TurnResult{SessionID: req.SessionID, Outcome: runner.TurnOK}
+			emit(runner.Event{Kind: runner.EventTurnFinished, Result: &res})
+			return res
+		}},
+		ModelName:     "test-model",
+		InitialWidth:  80,
+		InitialHeight: 24,
+		ListFiles: func(context.Context) ([]string, error) {
+			listCalls++
+			return []string{"internal/foo/bar.go", "README.md"}, nil
+		},
+	}, make(chan struct{}))
+
+	_, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m.running = true
+	m.turnID = 1
+	m.turnCancel = cancel
+	m.queuedPrompt = "check @foo"
+
+	// Esc 取消并恢复排队提问，必须返回非空 tea.Cmd 来异步加载冷缓存。
+	_, escCmd := m.Update(keyPress(tea.KeyEsc, 0, ""))
+	if escCmd == nil {
+		t.Fatal("Esc restoring @foo queued prompt with cold cache must return non-nil ListFiles cmd")
+	}
+	pumpTestCmd(t, m, escCmd)
+	if listCalls != 1 || !m.atPickerVisible() || m.atPicker.matches[0] != "internal/foo/bar.go" {
+		t.Fatalf("cold @picker did not load cleanly on restore: calls=%d visible=%v matches=%v", listCalls, m.atPickerVisible(), m.atPicker.matches)
+	}
+}
+
+// TestRound2OverflowDraftNeverAutoDispatchedOnNewOrHooks 验证中断回合产生的溢出草稿
+// 在运行 /new 或其他宿主钩子后绝不会被自动提交到新会话或当前会话。
+func TestRound2OverflowDraftNeverAutoDispatchedOnNewOrHooks(t *testing.T) {
+	runnerCalls := 0
+	m := newInteractTestModel(nil, HostHooks{
+		OnNew: func(context.Context) (string, error) {
+			return "fresh session", nil
+		},
+		OnCompact: func(context.Context) (string, error) {
+			return "compacted", nil
+		},
+	}, stubRunner{fn: func(_ context.Context, req runner.TurnRequest, _ runner.PromptFunc, emit runner.EventFunc) runner.TurnResult {
+		runnerCalls++
+		res := runner.TurnResult{SessionID: req.SessionID, Outcome: runner.TurnOK}
+		emit(runner.Event{Kind: runner.EventTurnFinished, Result: &res})
+		return res
+	}})
+
+	huge := strings.Repeat("line\n", 9999) + "tail"
+	m.input.SetValue(huge)
+	m.running = true
+	m.turnID = 1
+	m.queuedPrompt = "old session interrupted follow-up"
+
+	// 回合被中断且溢出保留到 retainedDraft；随后执行 /new 与 /compact 均绝不可自动发送旧草稿。
+	m.finishTurn(&runner.TurnResult{Outcome: runner.TurnInterrupted})
+	if m.queuedPrompt != "" || m.retainedDraft != "old session interrupted follow-up" {
+		t.Fatalf("expected overflow draft moved out of queuedPrompt: queued=%q retained=%q", m.queuedPrompt, m.retainedDraft)
+	}
+	pumpTestCmd(t, m, m.handleSlash("/new"))
+	pumpTestCmd(t, m, m.handleSlash("/compact"))
+	if runnerCalls != 0 {
+		t.Fatalf("overflow draft or hookResultMsg auto-dispatched %d turns unexpectedly", runnerCalls)
 	}
 }
