@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -252,58 +251,66 @@ func isQuitCmd(m *Model, cmd tea.Cmd) bool {
 }
 
 // TestShortScreen40x8And40x10PickerStability 回归 P1-2：
-// 40×8 与 40×10 短屏在空闲 -> 打开 /effort -> 过滤无匹配 -> 关闭 四态下，
-// View() 高度恒为 m.height-1、输入行与顶部分隔线行号零跳动、宽不超 40。
+// 40×8 与 40×10 短屏（含带 Init 启动头和空历史两种场景）在空闲 -> 打开 /effort -> 过滤无匹配 -> 关闭 四态下，
+// View() 高度严格恒定、输入行与顶部分隔线行号零跳动、零额外卷屏、宽不超 40。
 func TestShortScreen40x8And40x10PickerStability(t *testing.T) {
 	divider := strings.Repeat("─", 20)
 	for _, h := range []int{8, 10} {
-		t.Run(fmt.Sprintf("40x%d", h), func(t *testing.T) {
-			m := newInteractTestModel(nil, HostHooks{}, nil)
-			m.Update(tea.WindowSizeMsg{Width: 40, Height: h})
-
-			wantHeight := h - 1
-			checkState := func(label string, expectCursor bool) (int, int) {
-				t.Helper()
-				v := m.View()
-				lines := strings.Split(ansi.Strip(v.Content), "\n")
-				if len(lines) != wantHeight {
-					t.Fatalf("%s: View height = %d, want %d:\n%s", label, len(lines), wantHeight, ansi.Strip(v.Content))
+		for _, withInit := range []bool{false, true} {
+			t.Run(fmt.Sprintf("40x%d_init=%v", h, withInit), func(t *testing.T) {
+				m := newInteractTestModel(nil, HostHooks{}, nil)
+				m.Update(tea.WindowSizeMsg{Width: 40, Height: h})
+				if withInit {
+					_ = extractPrintText(m.Init())
 				}
-				for i, l := range lines {
-					if cw := ansi.StringWidth(l); cw > 40 {
-						t.Errorf("%s line %d width %d > 40: %q", label, i, cw, l)
+
+				wantHeight := h - m.committedLines
+				checkState := func(label string, expectCursor bool) (int, int) {
+					t.Helper()
+					v := m.View()
+					lines := strings.Split(ansi.Strip(v.Content), "\n")
+					if len(lines) != wantHeight {
+						t.Fatalf("%s: View height = %d, want %d (committed=%d):\n%s", label, len(lines), wantHeight, m.committedLines, ansi.Strip(v.Content))
 					}
+					if m.viewScrolledAbove != 0 {
+						t.Fatalf("%s: unexpected scroll overflow viewScrolledAbove=%d", label, m.viewScrolledAbove)
+					}
+					for i, l := range lines {
+						if cw := ansi.StringWidth(l); cw > 40 {
+							t.Errorf("%s line %d width %d > 40: %q", label, i, cw, l)
+						}
+					}
+					topDiv := findLineIndex(lines, divider)
+					inputIdx := findLineIndex(lines, "› ")
+					if expectCursor && (v.Cursor == nil || v.Cursor.Y != inputIdx) {
+						t.Fatalf("%s: cursor=%+v, want Y=%d", label, v.Cursor, inputIdx)
+					}
+					return topDiv, inputIdx
 				}
-				topDiv := findLineIndex(lines, divider)
-				inputIdx := findLineIndex(lines, "› ")
-				if expectCursor && (v.Cursor == nil || v.Cursor.Y != inputIdx) {
-					t.Fatalf("%s: cursor=%+v, want Y=%d", label, v.Cursor, inputIdx)
+
+				baseDiv, baseIn := checkState("idle", true)
+
+				_ = m.handleSlash("/effort")
+				openDiv, openIn := checkState("open /effort", false)
+				if openDiv != baseDiv || openIn != baseIn {
+					t.Fatalf("open /effort jumped composer: div %d->%d, input %d->%d", baseDiv, openDiv, baseIn, openIn)
 				}
-				return topDiv, inputIdx
-			}
 
-			baseDiv, baseIn := checkState("idle", true)
+				for _, r := range "zzz" {
+					m.Update(keyPress(r, 0, string(r)))
+				}
+				zeroDiv, zeroIn := checkState("filter 0 match", false)
+				if zeroDiv != baseDiv || zeroIn != baseIn {
+					t.Fatalf("0-match filter jumped composer: div %d->%d, input %d->%d", baseDiv, zeroDiv, baseIn, zeroIn)
+				}
 
-			_ = m.handleSlash("/effort")
-			openDiv, openIn := checkState("open /effort", false)
-			if openDiv != baseDiv || openIn != baseIn {
-				t.Fatalf("open /effort jumped composer: div %d->%d, input %d->%d", baseDiv, openDiv, baseIn, openIn)
-			}
-
-			for _, r := range "zzz" {
-				m.Update(keyPress(r, 0, string(r)))
-			}
-			zeroDiv, zeroIn := checkState("filter 0 match", false)
-			if zeroDiv != baseDiv || zeroIn != baseIn {
-				t.Fatalf("0-match filter jumped composer: div %d->%d, input %d->%d", baseDiv, zeroDiv, baseIn, zeroIn)
-			}
-
-			m.Update(keyPress(tea.KeyEsc, 0, ""))
-			closeDiv, closeIn := checkState("closed", true)
-			if closeDiv != baseDiv || closeIn != baseIn {
-				t.Fatalf("closing picker jumped composer: div %d->%d, input %d->%d", baseDiv, closeDiv, baseIn, closeIn)
-			}
-		})
+				m.Update(keyPress(tea.KeyEsc, 0, ""))
+				closeDiv, closeIn := checkState("closed", true)
+				if closeDiv != baseDiv || closeIn != baseIn {
+					t.Fatalf("closing picker jumped composer: div %d->%d, input %d->%d", baseDiv, closeDiv, baseIn, closeIn)
+				}
+			})
+		}
 	}
 }
 
@@ -338,7 +345,6 @@ func TestExternalCtxCancelCleanExitInIdleRunningAndApproval(t *testing.T) {
 
 			inR, inW := io.Pipe()
 			defer inW.Close()
-			var out bytes.Buffer
 			opts := Options{
 				Runner:        r,
 				ModelName:     "test-model",
@@ -346,7 +352,7 @@ func TestExternalCtxCancelCleanExitInIdleRunningAndApproval(t *testing.T) {
 				WorkDir:       "/tmp/work",
 				Lang:          i18n.LangEN,
 				Input:         inR,
-				Output:        &out,
+				Output:        io.Discard,
 				InitialWidth:  80,
 				InitialHeight: 24,
 			}

@@ -384,14 +384,14 @@ func TestBottomDockedPrimaryScreenLayout(t *testing.T) {
 		}
 	})
 
-	t.Run("short terminals 40x8 and 40x10 dock within height-1 budget", func(t *testing.T) {
+	t.Run("short terminals 40x8 and 40x10 dock within height budget", func(t *testing.T) {
 		for _, sz := range [][2]int{{40, 8}, {40, 10}} {
 			m := newTestModel(nil)
 			m.Update(tea.WindowSizeMsg{Width: sz[0], Height: sz[1]})
 			_ = extractPrintText(m.Init())
 			v := m.View()
 			lines := strings.Split(ansi.Strip(v.Content), "\n")
-			wantViewLines := (sz[1] - 1) - m.committedLines
+			wantViewLines := sz[1] - m.committedLines
 			if len(lines) != wantViewLines {
 				t.Fatalf("size %v View height = %d, want %d (committed=%d):\n%s", sz, len(lines), wantViewLines, m.committedLines, strings.Join(lines, "\n"))
 			}

@@ -84,26 +84,43 @@ func (h uiHost) listModels(ctx context.Context) ([]ui.OptionItem, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	cfg, err := loadCLIRuntime(io.Discard, h.base, h.overrides)
+	curCfg := h.engine.Config()
+	curSel := curCfg.Selection
+	curModel := strings.TrimSpace(h.engine.ModelName())
+
+	// 清空 CLI --model 覆盖，使 ProviderChoices 展示各 provider 真实的默认模型，
+	// 避免 --model <custom> 启动时把当前自定义模型误当成 provider 默认模型（P1-4）。
+	overrides := h.overrides
+	overrides.Model = ""
+	cfg, err := loadCLIRuntime(io.Discard, h.base, overrides)
+	if err != nil && curSel.Name != "" &&
+		(strings.Contains(err.Error(), "default_provider is required") || strings.Contains(err.Error(), "missing API key for provider ")) {
+		overrides.Model = curSel.Name
+		cfg, err = loadCLIRuntime(io.Discard, h.base, overrides)
+	}
 	if err != nil {
 		return nil, sanitizeConfigLoadErr(err)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	curCfg := h.engine.Config()
-	curSel := curCfg.Selection
-	curModel := strings.TrimSpace(h.engine.ModelName())
 	return buildModelOptionItems(cfg.ProviderChoices, curSel, curModel, h.currentLang()), nil
 }
 
-// sanitizeConfigLoadErr 清洗配置重载失败时的报错，防止 BurntSushi/toml 将未加引号的
-// 明文假密钥或原始配置行内容回显到终端与 scrollback（P0-1）。
+// sanitizeConfigLoadErr 对 /model 重载路径的所有配置解析与校验错误执行默认拒绝脱敏（P0-1）：
+// 仅放行已知不含原始配置值的安全错误，阻断 TOML 语法、effort、mcp、permissions 等报错把
+// 配置文件中的明文假密钥或原始值回显到终端与 scrollback。
 func sanitizeConfigLoadErr(err error) error {
 	if err == nil {
 		return nil
 	}
-	const syntaxHint = "invalid TOML syntax; check syntax and ensure no plaintext secrets are stored"
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	const (
+		syntaxHint = "invalid TOML syntax; check ~/.config/minicode/config.toml and .minicode.toml"
+		valueHint  = "failed to reload config: invalid configuration value; run minicode --help or check ~/.config/minicode/config.toml and .minicode.toml"
+	)
 	var (
 		pe      toml.ParseError
 		pep     *toml.ParseError
@@ -126,25 +143,35 @@ func sanitizeConfigLoadErr(err error) error {
 	}
 	raw := err.Error()
 	if isParse || strings.Contains(raw, "toml: line ") || strings.Contains(raw, "toml: error:") {
-		pathClean := ""
-		if prefix, _, ok := strings.Cut(raw, ": "); ok {
-			cand := strings.TrimSpace(ui.SanitizeInline(prefix))
-			if cand != "" && !strings.HasPrefix(cand, "toml:") {
-				pathClean = cand
-			}
+		if line > 0 {
+			return fmt.Errorf("failed to reload config (line %d): %s", line, syntaxHint)
 		}
-		switch {
-		case pathClean != "" && line > 0:
-			return fmt.Errorf("%s (line %d): %s", pathClean, line, syntaxHint)
-		case line > 0:
-			return fmt.Errorf("failed to parse config file (line %d): %s", line, syntaxHint)
-		case pathClean != "":
-			return fmt.Errorf("%s: %s", pathClean, syntaxHint)
-		default:
-			return fmt.Errorf("failed to parse config file: %s", syntaxHint)
-		}
+		return fmt.Errorf("failed to reload config: %s", syntaxHint)
 	}
-	return errors.New(ui.SanitizeInline(raw))
+	clean := ui.SanitizeInline(raw)
+	if isSafeConfigReloadError(clean) {
+		return errors.New(clean)
+	}
+	return errors.New(valueHint)
+}
+
+func isSafeConfigReloadError(msg string) bool {
+	switch {
+	case strings.HasPrefix(msg, "missing API key for provider "):
+		return true
+	case strings.HasPrefix(msg, "unknown provider alias "):
+		return true
+	case strings.Contains(msg, "default_provider is required"):
+		return true
+	case strings.Contains(msg, "missing protocol field"):
+		return true
+	case strings.Contains(msg, "endpoint must be an HTTP(S) URL"):
+		return true
+	case strings.Contains(msg, "base_url_env=") && strings.Contains(msg, "is empty; set "):
+		return true
+	default:
+		return false
+	}
 }
 
 func buildModelOptionItems(choices []config.ProviderChoice, curSel config.Selection, curModel string, lang i18n.Lang) []ui.OptionItem {

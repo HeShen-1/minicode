@@ -191,37 +191,157 @@ func TestUIHostConfigReloadDoesNotLeakRawTOMLSecret(t *testing.T) {
 	}
 	defer engine.Close()
 
-	// 运行期间用户在配置文件误写未加引号的假明文密钥导致 TOML 语法错（P0-1）。
-	const fakeSecret = "fakeplaintextsecretvalue999"
-	writeUIHostFile(t, cfgPath, strings.Join([]string{
-		`default_provider = "start"`,
-		`[provider.start]`,
-		`protocol = "openai-compat"`,
-		`api_key = ` + fakeSecret,
-	}, "\n")+"\n")
-
-	if _, err := opts.Hooks.ListModels(context.Background()); err == nil {
-		t.Fatal("ListModels must fail on invalid TOML")
-	} else {
-		msg := err.Error()
-		if strings.Contains(msg, fakeSecret) {
-			t.Fatalf("ListModels error leaked raw TOML secret: %q", msg)
-		}
-		if !strings.Contains(msg, "line 4") || !strings.Contains(msg, "invalid TOML syntax") {
-			t.Fatalf("ListModels error missing line/syntax hint: %q", msg)
-		}
+	// 1) 未加引号的假明文密钥触发 TOML 语法错；
+	// 2) effort 非法值校验错；
+	// 3) [mcp] allow 非字符串数组元素校验错（P0-1 全路径阻断回显原始配置值）。
+	cases := []struct {
+		name     string
+		body     string
+		secret   string
+		wantHint string
+	}{
+		{
+			name:     "unquoted_toml_secret",
+			secret:   "fakeplaintextsecretvalue999",
+			wantHint: "line 4",
+			body: strings.Join([]string{
+				`default_provider = "start"`,
+				`[provider.start]`,
+				`protocol = "openai-compat"`,
+				`api_key = fakeplaintextsecretvalue999`,
+			}, "\n") + "\n",
+		},
+		{
+			name:     "invalid_effort_value",
+			secret:   "fakeSecretEffort998",
+			wantHint: "invalid configuration value",
+			body: strings.Join([]string{
+				`default_provider = "start"`,
+				`effort = "fakeSecretEffort998"`,
+				`[provider.start]`,
+				`protocol = "openai-compat"`,
+				`base_url = "https://example.invalid/v1"`,
+				`api_key_env = "MOCK_API_KEY"`,
+				`model = "mock-start"`,
+			}, "\n") + "\n",
+		},
+		{
+			name:     "invalid_mcp_allow_value",
+			secret:   "fakeSecretMcp998",
+			wantHint: "invalid configuration value",
+			body: strings.Join([]string{
+				`default_provider = "start"`,
+				`[provider.start]`,
+				`protocol = "openai-compat"`,
+				`base_url = "https://example.invalid/v1"`,
+				`api_key_env = "MOCK_API_KEY"`,
+				`model = "mock-start"`,
+				`[mcp]`,
+				`allow = [["fakeSecretMcp998"]]`,
+			}, "\n") + "\n",
+		},
 	}
 
-	if _, _, err := opts.Hooks.OnModel(context.Background(), "start"); err == nil {
-		t.Fatal("OnModel must fail on invalid TOML")
-	} else {
-		msg := err.Error()
-		if strings.Contains(msg, fakeSecret) {
-			t.Fatalf("OnModel error leaked raw TOML secret: %q", msg)
-		}
-		if !strings.Contains(msg, "line 4") || !strings.Contains(msg, "invalid TOML syntax") {
-			t.Fatalf("OnModel error missing line/syntax hint: %q", msg)
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			writeUIHostFile(t, cfgPath, tc.body)
+
+			if _, err := opts.Hooks.ListModels(context.Background()); err == nil {
+				t.Fatal("ListModels must fail")
+			} else {
+				msg := err.Error()
+				if strings.Contains(msg, tc.secret) {
+					t.Fatalf("ListModels leaked raw config value %q: %q", tc.secret, msg)
+				}
+				if !strings.Contains(msg, tc.wantHint) {
+					t.Fatalf("ListModels error missing %q: %q", tc.wantHint, msg)
+				}
+			}
+
+			if _, _, err := opts.Hooks.OnModel(context.Background(), "start"); err == nil {
+				t.Fatal("OnModel must fail")
+			} else {
+				msg := err.Error()
+				if strings.Contains(msg, tc.secret) {
+					t.Fatalf("OnModel leaked raw config value %q: %q", tc.secret, msg)
+				}
+				if !strings.Contains(msg, tc.wantHint) {
+					t.Fatalf("OnModel error missing %q: %q", tc.wantHint, msg)
+				}
+			}
+		})
+	}
+}
+
+func TestUIHostCLICustomModelFlagPreservedInListModels(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		hasDefaultProvider bool
+	}{
+		{name: "with_default_provider", hasDefaultProvider: true},
+		{name: "multi_provider_no_default_provider", hasDefaultProvider: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			base := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+			t.Setenv("MINICODE_TRUST_STORE", filepath.Join(home, "trust.json"))
+			t.Setenv("MINICODE_CONFIG", filepath.Join(home, "config.toml"))
+			t.Setenv("MINI_AGENT_DIR", base)
+			t.Setenv("MOCK_API_KEY", "dummy-valid-token")
+			t.Setenv("ANTHROPIC_API_KEY", "dummy-anthropic-token")
+
+			var lines []string
+			if tc.hasDefaultProvider {
+				lines = append(lines, `default_provider = "start"`)
+			}
+			lines = append(lines,
+				`[provider.start]`,
+				`protocol = "openai-compat"`,
+				`base_url = "https://example.invalid/v1"`,
+				`api_key_env = "MOCK_API_KEY"`,
+				`model = "mock-start"`,
+				`[provider.other]`,
+				`protocol = "openai-compat"`,
+				`base_url = "https://other.invalid/v1"`,
+				`api_key_env = "MOCK_API_KEY"`,
+				`model = "mock-other"`,
+			)
+			writeUIHostFile(t, filepath.Join(home, "config.toml"), strings.Join(lines, "\n")+"\n")
+
+			engine, _, opts, err := buildUIHost(uiHostCommand(t, io.Discard, []string{"--model", "fixture-custom"}), nil)
+			if err != nil {
+				t.Fatalf("buildUIHost(--model fixture-custom): %v", err)
+			}
+			defer engine.Close()
+
+			items, err := opts.Hooks.ListModels(context.Background())
+			if err != nil {
+				t.Fatalf("ListModels: %v", err)
+			}
+			if len(items) < 2 || !items[0].Active || items[0].Value != "fixture-custom" || !strings.Contains(items[0].Label, "fixture-custom") {
+				t.Fatalf("first item must be active custom model fixture-custom, got %+v", items)
+			}
+			foundStart := false
+			for _, it := range items[1:] {
+				if it.Value == "start" && !it.Active && strings.Contains(it.Label, "mock-start") {
+					foundStart = true
+					break
+				}
+			}
+			if !foundStart {
+				t.Fatalf("missing default provider item 'start · mock-start': %+v", items)
+			}
+
+			// 确认首位自定义项保持 fixture-custom；确认 start 切回 mock-start。
+			if got, _, err := opts.Hooks.OnModel(context.Background(), items[0].Value); err != nil || got != "fixture-custom" || engine.ModelName() != "fixture-custom" {
+				t.Fatalf("confirming custom item = (%q, %v) engine=%q, want fixture-custom", got, err, engine.ModelName())
+			}
+			if got, _, err := opts.Hooks.OnModel(context.Background(), "start"); err != nil || got != "mock-start" || engine.ModelName() != "mock-start" {
+				t.Fatalf("switching to start alias = (%q, %v) engine=%q, want mock-start", got, err, engine.ModelName())
+			}
+		})
 	}
 }
 

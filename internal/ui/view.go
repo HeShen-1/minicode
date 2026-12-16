@@ -101,12 +101,9 @@ func (m *Model) View() tea.View {
 	}
 
 	// 5) 交互选项选择器、@file 补全或斜杠命令菜单（渲染在顶部分隔线上方，绝不抢占审批焦点）
-	// 非审批模式下为 picker 预留与贴底布局一致的 m.height-1 安全预算（height >= 6），
-	// 确保 40×8 / 40×10 短屏在空闲、打开选择器、0 匹配、关闭四态下总高恒为 m.height-1，输入行零跳动（P1-2）。
-	pickerBudget := budget - used
-	if budget >= 6 {
-		pickerBudget = max(0, (budget-1)-used)
-	}
+	// 非审批模式下按与贴底布局一致的可用高度预算裁剪 picker，确保 40×8 / 40×10 短屏在
+	// 空闲、打开选择器、0 匹配、关闭四态下 View 总高严格恒定、输入行零跳动（P1-2）。
+	pickerBudget := m.pickerAvailableBudget(used)
 	if hasInput && pickerBudget > 0 {
 		switch {
 		case m.optionPickerVisible():
@@ -192,10 +189,10 @@ func (m *Model) View() tea.View {
 	// 活跃回合运行期（m.running）暂停填充，确保流式输出紧跟 prompt 且缩窗时绝不把实时尾部重复刷进 scrollback。
 	realUsed := countViewLines(aboveSections) + lineCount(pickerBlock) + countViewLines(composerSections)
 	filler := 0
-	if !m.running && !m.committedSaturated && m.height >= 6 && realUsed < budget {
-		// 预留 1 行安全余量（m.height - 1），避免首次启动或后续提交将顶部启动头顶出主屏视口；
-		// 若短屏下打开选择器已将顶部启动头顶入 scrollback，扣减已滚出部分使收起/过滤后输入行仍纹丝不动（P1-2）。
-		targetTotal := m.height - 1
+	if !m.running && !m.committedSaturated && m.height >= 6 && realUsed <= m.dockTargetTotal() {
+		// 大屏（>=12 行）预留 1 行余量保护顶部启动头；短屏（6–11 行）对齐 m.height 底部，
+		// 配合 pickerAvailableBudget 让空闲/开选择器/0 匹配/关闭四态输入行严格恒定（P1-2）。
+		targetTotal := m.dockTargetTotal()
 		onScreenCommitted := max(0, m.committedLines-m.viewScrolledAbove)
 		if overflow := onScreenCommitted + realUsed - targetTotal; overflow > 0 {
 			m.viewScrolledAbove += min(onScreenCommitted, overflow)
@@ -430,6 +427,36 @@ func tailLines(s string, maxLines int) string {
 		return s
 	}
 	return strings.Join(lines[len(lines)-maxLines:], "\n")
+}
+
+func (m *Model) dockTargetTotal() int {
+	if m.height >= 6 && m.height < 12 {
+		return m.height
+	}
+	return max(1, m.height-1)
+}
+
+func (m *Model) pickerAvailableBudget(used int) int {
+	budget := max(1, m.height)
+	maxAvail := max(0, budget-used)
+	if maxAvail == 0 {
+		return 0
+	}
+	if m.height >= 6 && m.height < 12 {
+		if m.committedSaturated {
+			return maxAvail
+		}
+		onScreen := max(0, m.committedLines-m.viewScrolledAbove)
+		avail := m.dockTargetTotal() - onScreen - used
+		if avail < 2 {
+			avail = 2
+		}
+		return min(maxAvail, avail)
+	}
+	if budget >= 12 {
+		return max(0, (budget-1)-used)
+	}
+	return maxAvail
 }
 
 func countViewLines(sections []string) int {
