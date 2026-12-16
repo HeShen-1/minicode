@@ -19,6 +19,9 @@ const (
 
 // GrantScopeOf 是旧问询端 a 的真实范围。V2 由 PromptRequest.CanRemember 指示。
 func GrantScopeOf(mode Mode, req Request) GrantScope {
+	if req.Action == ActionNetwork {
+		return GrantOnce
+	}
 	if req.Action != ActionExecute {
 		return GrantSession
 	}

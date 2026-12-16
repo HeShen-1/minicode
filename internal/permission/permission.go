@@ -59,6 +59,7 @@ const (
 	ActionRead    Action = "read"
 	ActionWrite   Action = "write"
 	ActionExecute Action = "execute"
+	ActionNetwork Action = "network"
 )
 
 // Decision 三值决策:allow(自动放行)/ ask(问人)/ deny(直接拒)。
@@ -79,8 +80,9 @@ type Request struct {
 	AbsPath string
 	RelPath string
 	Command string
-	MCP     bool // MCP 不继承 shell 授权。
-	Trusted bool // 仅对 MCP 整个服务器的显式信任生效。
+	Host    string // 网络规则仅匹配主机名，展示用脱敏 URL 放在 RelPath。
+	MCP     bool   // MCP 不继承 shell 授权。
+	Trusted bool   // 仅对 MCP 整个服务器的显式信任生效。
 	// Diff 是展示用的变更预览(v3 权限模态):write/edit 在问询前算好,
 	// 上层只负责渲染,不再自己读文件。空 = 没有 diff 可展示。
 	Diff string
@@ -95,6 +97,8 @@ type Request struct {
 // 命令规则为前缀匹配(词边界:规则 "ls" 命中 "ls -la",不命中 "lsblk");
 // ProtectPaths 为禁写 glob(命中即拒写,任何档位含 yolo);读不受规则限制。
 type Rules struct {
+	AllowHosts    []string
+	DenyHosts     []string
 	AllowCommands []string
 	DenyCommands  []string
 	ProtectPaths  []string
@@ -113,6 +117,8 @@ func Decide(mode Mode, rules Rules, req Request) Decision {
 // DecideDetail 在决策外附上人话原因(REPL 确认行与工具报错都拿它当文案)。
 func DecideDetail(mode Mode, rules Rules, req Request) (Decision, string) {
 	switch req.Action {
+	case ActionNetwork:
+		return decideNetwork(rules, req.Host)
 	case ActionRead:
 		// 读默认全开(#14):圈死工作目录由工具层负责,这里不再设门。
 		return Allow, "读操作默认放行"

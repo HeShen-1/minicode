@@ -29,6 +29,7 @@ type RuntimeConfig struct {
 	Mode            permission.Mode
 	CommandCeiling  permission.Mode
 	Rules           permission.Rules
+	WebFetch        WebFetchConfig
 	Agent           AgentSpec
 	Selection       Selection
 	ProviderAliases []string
@@ -40,6 +41,7 @@ type RuntimeConfig struct {
 }
 
 type runtimeFile struct {
+	WebFetch        WebFetchConfig             `toml:"web_fetch"`
 	Language        string                     `toml:"language"`
 	DefaultProvider string                     `toml:"default_provider"`
 	Providers       map[string]runtimeProvider `toml:"provider"`
@@ -90,13 +92,13 @@ func LoadRuntime(base string, cli RuntimeOverrides) (RuntimeConfig, error) {
 		}
 		globalPath = filepath.Join(dir, "config.toml")
 	}
-	effective := runtimeFile{Language: "en"}
+	effective := runtimeFile{Language: "en", WebFetch: defaultWebFetch()}
 	_, _, err = out.readLayer(globalPath, &effective)
 	if err != nil {
 		return out, err
 	}
 	projectPath := filepath.Join(base, configFileName)
-	var project runtimeFile
+	project := runtimeFile{WebFetch: defaultWebFetch()}
 	meta, projectData, err := out.readLayer(projectPath, &project)
 	if err != nil {
 		return out, err
@@ -150,6 +152,9 @@ func LoadRuntime(base string, cli RuntimeOverrides) (RuntimeConfig, error) {
 	if err != nil {
 		return out, err
 	}
+	out.WebFetch = effective.WebFetch.Bounded()
+	out.Rules.AllowHosts = slices.Clone(out.WebFetch.AllowHosts)
+	out.Rules.DenyHosts = slices.Clone(out.WebFetch.DenyHosts)
 	out.Agent, err = effective.Agent.resolve()
 	if err != nil {
 		return out, err
@@ -276,6 +281,9 @@ func (c *RuntimeConfig) readLayer(path string, dst *runtimeFile) (*toml.MetaData
 			return nil, "", fmt.Errorf("%s: permissions.mode must be default, work, plan or yolo", path)
 		}
 	}
+	if err := dst.WebFetch.validate(&md); err != nil {
+		return nil, "", fmt.Errorf("%s: %w", path, err)
+	}
 	if _, err := dst.Permissions.validated(); err != nil {
 		return nil, "", fmt.Errorf("%s: %w", path, err)
 	}
@@ -321,6 +329,7 @@ func (c *RuntimeConfig) restrictProject(dst *runtimeFile, p runtimeFile, globalP
 			c.Warnings = append(c.Warnings, "untrusted project: ignored permissions."+key)
 		}
 	}
+	c.restrictWebFetch(&dst.WebFetch, p.WebFetch, md)
 	dst.Permissions.DenyCommands = append(dst.Permissions.DenyCommands, p.Permissions.DenyCommands...)
 	dst.Permissions.ProtectPaths = append(dst.Permissions.ProtectPaths, p.Permissions.ProtectPaths...)
 	switch p.Permissions.Mode {
