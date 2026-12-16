@@ -400,7 +400,7 @@ func (m *Model) syncAtPickerIfNeeded() tea.Cmd {
 }
 
 func (m *Model) atPickerVisible() bool {
-	if m.focus != focusInput || m.cfg.ListFiles == nil {
+	if m.focus != focusInput || m.quitting || m.optionPicker.active || m.optionPicker.loading || m.cfg.ListFiles == nil {
 		return false
 	}
 	return m.atPicker.active && len(m.atPicker.matches) > 0 && m.atPickerPageBudget() > 0

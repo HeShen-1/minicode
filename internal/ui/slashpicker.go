@@ -15,24 +15,26 @@ const (
 )
 
 type slashCommandSpec struct {
-	name     string
-	takesArg bool
-	isAlias  bool
-	desc     func(i18n.Messages) string
+	name      string
+	takesArg  bool
+	hasPicker bool
+	isAlias   bool
+	desc      func(i18n.Messages) string
 }
 
 var slashCatalog = []slashCommandSpec{
 	{name: "/help", desc: func(m i18n.Messages) string { return m.SlashDescHelp }},
 	{name: "/new", desc: func(m i18n.Messages) string { return m.SlashDescNew }},
 	{name: "/clear", isAlias: true, desc: func(m i18n.Messages) string { return m.SlashDescNew }},
-	{name: "/resume", takesArg: true, desc: func(m i18n.Messages) string { return m.SlashDescResume }},
-	{name: "/model", takesArg: true, desc: func(m i18n.Messages) string { return m.SlashDescModel }},
+	{name: "/resume", takesArg: true, hasPicker: true, desc: func(m i18n.Messages) string { return m.SlashDescResume }},
+	{name: "/model", takesArg: true, hasPicker: true, desc: func(m i18n.Messages) string { return m.SlashDescModel }},
+	{name: "/effort", takesArg: true, hasPicker: true, desc: func(m i18n.Messages) string { return m.SlashDescEffort }},
 	{name: "/compact", desc: func(m i18n.Messages) string { return m.SlashDescCompact }},
-	{name: "/mode", takesArg: true, desc: func(m i18n.Messages) string { return m.SlashDescMode }},
+	{name: "/mode", takesArg: true, hasPicker: true, desc: func(m i18n.Messages) string { return m.SlashDescMode }},
 	{name: "/mcp", desc: func(m i18n.Messages) string { return m.SlashDescMCP }},
-	{name: "/lang", takesArg: true, desc: func(m i18n.Messages) string { return m.SlashDescLang }},
-	{name: "/language", takesArg: true, isAlias: true, desc: func(m i18n.Messages) string { return m.SlashDescLang }},
-	{name: "/thinking", takesArg: true, desc: func(m i18n.Messages) string { return m.SlashDescThinking }},
+	{name: "/lang", takesArg: true, hasPicker: true, desc: func(m i18n.Messages) string { return m.SlashDescLang }},
+	{name: "/language", takesArg: true, hasPicker: true, isAlias: true, desc: func(m i18n.Messages) string { return m.SlashDescLang }},
+	{name: "/thinking", takesArg: true, hasPicker: true, desc: func(m i18n.Messages) string { return m.SlashDescThinking }},
 	{name: "/inspect", takesArg: true, desc: func(m i18n.Messages) string { return m.SlashDescInspect }},
 	{name: "/attach", takesArg: true, desc: func(m i18n.Messages) string { return m.SlashDescAttach }},
 	{name: "/paste", desc: func(m i18n.Messages) string { return m.SlashDescPaste }},
@@ -225,7 +227,7 @@ func (m *Model) slashPickerPageBudget() int {
 }
 
 func (m *Model) slashSuggestionsVisible() bool {
-	if m.focus != focusInput || m.running || m.hookBusy || m.slashPicker.dismissed {
+	if m.focus != focusInput || m.running || m.hookBusy || m.quitting || m.optionPicker.active || m.optionPicker.loading || m.slashPicker.dismissed {
 		return false
 	}
 	return len(matchingSlashItems(m.input.Value())) > 0 && m.slashPickerPageBudget() > 0
@@ -269,7 +271,7 @@ func (m *Model) handleSlashPickerKey(k tea.Key) (tea.Cmd, bool) {
 			return nil, false
 		}
 		trimmed := strings.TrimSpace(m.input.Value())
-		if !item.takesArg || strings.EqualFold(trimmed, item.name) {
+		if !item.takesArg || item.hasPicker || strings.EqualFold(trimmed, item.name) {
 			if !m.canSubmitWhileBusy(item.name) {
 				return m.printLine(m.pal.Warn, "▸ "+m.msg.SlashBusyBlocked), true
 			}

@@ -59,7 +59,10 @@ type Model struct {
 
 	slashPicker        slashPickerState
 	atPicker           atPickerState
+	optionPicker       optionPickerState
 	attach             attachmentState
+	effort             string
+	quitting           bool
 	queuedPrompt       string
 	retainedDraft      string
 	queueOverflowWarn  bool
@@ -145,6 +148,7 @@ func NewModel(cfg Config, progDone <-chan struct{}) *Model {
 		input:        ta,
 		spinner:      sp,
 		focus:        focusInput,
+		effort:       normalizeEffortOrDefault(cfg.Effort),
 		streamBlocks: make(map[string]*streamBlock),
 		activeTools:  make(map[string]*activeTool),
 	}
@@ -211,10 +215,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case atFilesLoadedMsg:
-		if m.focus == focusInput {
+		if m.focus == focusInput && !m.optionPicker.active {
 			m.atPicker.onLoaded(msg, m.input, m.nowTime(), m.atPickerPageBudget())
 		}
 		return m, nil
+
+	case optionPickerLoadedMsg:
+		return m, m.handleOptionPickerLoaded(msg)
 
 	case hookResultMsg:
 		return m, m.handleHookResult(msg)
@@ -225,6 +232,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.PasteMsg:
 		// 审批激活期间坚决吞掉粘贴，绝不允许粘贴正文里的 y/s/a/Enter 误批（蓝图 §5.1）。
 		if m.focus == focusApproval {
+			return m, nil
+		}
+		if m.optionPicker.active || m.optionPicker.loading {
+			if !m.optionPicker.loading {
+				if clean := SanitizeInline(msg.Content); clean != "" {
+					m.optionPicker.setFilter(m.optionPicker.filter+clean, m.optionPickerVisibleBudget())
+				}
+			}
 			return m, nil
 		}
 		cleaned := SanitizeBlock(msg.Content)
@@ -267,6 +282,10 @@ func (m *Model) resize(w, h int) {
 	if m.input.Height() > m.input.MaxHeight {
 		m.input.SetHeight(m.input.MaxHeight)
 	}
+	if m.optionPicker.active {
+		m.optionPicker.pageSize = m.optionPickerVisibleBudget()
+		m.optionPicker.clampSelection()
+	}
 	if m.atPicker.active {
 		m.atPicker.pageSize = m.atPickerPageBudget()
 		m.atPicker.clampSelection()
@@ -280,19 +299,19 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	k := msg.Key()
 
 	if isCtrlC(k) {
-		m.denyAllApprovals()
-		m.attach.cancelLoad()
-		if m.hookBusy {
-			return m.cancelActiveHook()
-		}
-		if m.running {
-			return m.cancelActiveTurn()
-		}
-		return tea.Quit
+		return m.handleCtrlC()
 	}
 
 	if m.focus == focusApproval && m.approval != nil {
 		return m.handleApprovalKey(k)
+	}
+
+	if cmd, handled := m.handleOptionPickerKey(k); handled {
+		return cmd
+	}
+
+	if isCtrlD(k) && !m.running && !m.hookBusy && m.input.Value() == "" {
+		return m.beginQuit()
 	}
 
 	if isCtrlO(k) {
@@ -417,48 +436,6 @@ func (m *Model) nowTime() time.Time {
 	return time.Now()
 }
 
-func (m *Model) cancelActiveTurn() tea.Cmd {
-	m.turnCanceled = true
-	m.resetThinking()
-	if m.turnCancel != nil {
-		m.turnCancel()
-	}
-	m.statusKey = "interrupted"
-	return m.restoreQueuedPrompt()
-}
-
-func (m *Model) restoreQueuedPrompt() tea.Cmd {
-	if m.queuedPrompt == "" {
-		return nil
-	}
-	restored := m.queuedPrompt
-	cur := m.input.Value()
-	combined := restored
-	if cur != "" {
-		combined = restored + "\n" + cur
-	}
-	m.input.SetValue(combined)
-	if m.input.Value() != combined {
-		// 当合并内容超出 textarea 行数容量（如 >10,000 行）时，绝不静默丢弃任意一侧草稿，
-		// 改存到不可自动派发的 retainedDraft 中并清空 queuedPrompt，防止切会话或后续回合误自动提交。
-		m.input.SetValue(cur)
-		m.input.MoveToEnd()
-		if m.retainedDraft != "" {
-			m.retainedDraft = restored + "\n" + m.retainedDraft
-		} else {
-			m.retainedDraft = restored
-		}
-		m.queuedPrompt = ""
-		m.queueOverflowWarn = true
-		return nil
-	}
-	m.queuedPrompt = ""
-	m.queueOverflowWarn = false
-	m.input.MoveToEnd()
-	m.slashPicker.onInputEdited(m.input.Value())
-	return m.syncAtPicker()
-}
-
 func (m *Model) submitText(text string) tea.Cmd {
 	if strings.HasPrefix(text, "/") {
 		return m.handleSlash(text)
@@ -489,5 +466,8 @@ func (m *Model) setLang(lang i18n.Lang) {
 	}
 	for _, queued := range m.pendingPrompts {
 		queued.rebuildChoices(m.msg)
+	}
+	if m.cfg.Hooks.OnLangChange != nil {
+		m.cfg.Hooks.OnLangChange(lang)
 	}
 }

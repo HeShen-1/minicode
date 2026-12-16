@@ -65,7 +65,7 @@ func pumpTestCmd(t *testing.T, m *Model, cmd tea.Cmd) string {
 			for _, sub := range v {
 				walk(sub)
 			}
-		case atFilesLoadedMsg, hookResultMsg, initialPromptMsg, attachLoadedMsg, streamItem, streamBatchMsg, streamClosedMsg:
+		case atFilesLoadedMsg, optionPickerLoadedMsg, hookResultMsg, initialPromptMsg, attachLoadedMsg, streamItem, streamBatchMsg, streamClosedMsg:
 			_, follow := m.Update(msg)
 			walk(follow)
 		default:
@@ -382,10 +382,11 @@ func TestSlashLanguageAlias(t *testing.T) {
 		t.Fatalf("/language en while running failed: lang=%q out=%q", m.lang, out)
 	}
 
-	query := pumpTestCmd(t, m, m.handleSlash("/language"))
-	if !strings.Contains(query, "lang=en") {
-		t.Fatalf("/language query = %q, want lang=en", query)
+	_ = m.handleSlash("/language")
+	if !m.optionPickerVisible() || m.optionPicker.kind != pickerLang {
+		t.Fatalf("/language expected lang picker, got visible=%v kind=%v", m.optionPickerVisible(), m.optionPicker.kind)
 	}
+	m.Update(keyPress(tea.KeyEsc, 0, ""))
 }
 
 func (m *Model) UpdateAndRunEnterForTest(t *testing.T) tea.Cmd {

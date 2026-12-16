@@ -13,7 +13,7 @@ import (
 )
 
 func TestSlashPickerPrimaryListAndStrictColumnAlignment(t *testing.T) {
-	primary := []string{"/help", "/new", "/resume", "/model", "/compact", "/mode", "/mcp", "/lang", "/thinking", "/inspect", "/attach", "/paste", "/exit"}
+	primary := []string{"/help", "/new", "/resume", "/model", "/effort", "/compact", "/mode", "/mcp", "/lang", "/thinking", "/inspect", "/attach", "/paste", "/exit"}
 	if got := matchingSlashCommands("/"); strings.Join(got, ",") != strings.Join(primary, ",") {
 		t.Fatalf("matchingSlashCommands(\"/\") = %v, want %v (no duplicate aliases)", got, primary)
 	}
@@ -29,10 +29,10 @@ func TestSlashPickerPrimaryListAndStrictColumnAlignment(t *testing.T) {
 			t.Fatalf("lang=%s expected slash picker visible on '/'", lang)
 		}
 
-		// 验证所有 10 个主命令的说明列均从完全一致的左对齐列开始，且命令与说明之间至少保留 4 个空格。
+		// 验证所有主命令的说明列均从完全一致的左对齐列开始，且命令与说明之间至少保留 4 个空格。
 		msg := i18n.For(lang)
 		descs := []string{
-			msg.SlashDescHelp, msg.SlashDescNew, msg.SlashDescResume, msg.SlashDescModel, msg.SlashDescCompact,
+			msg.SlashDescHelp, msg.SlashDescNew, msg.SlashDescResume, msg.SlashDescModel, msg.SlashDescEffort, msg.SlashDescCompact,
 			msg.SlashDescMode, msg.SlashDescMCP, msg.SlashDescLang, msg.SlashDescThinking, msg.SlashDescInspect,
 			msg.SlashDescAttach, msg.SlashDescPaste, msg.SlashDescExit,
 		}
@@ -89,8 +89,8 @@ func TestSlashPickerPrimaryListAndStrictColumnAlignment(t *testing.T) {
 		// /help 输出采用同样的整齐双列对齐格式。
 		helpOut := pumpTestCmd(t, m, m.handleSlash("/help"))
 		helpLines := strings.Split(strings.TrimSpace(helpOut), "\n")
-		if len(helpLines) != 14 {
-			t.Fatalf("lang=%s /help lines = %d, want 14:\n%s", lang, len(helpLines), helpOut)
+		if len(helpLines) != 15 {
+			t.Fatalf("lang=%s /help lines = %d, want 15:\n%s", lang, len(helpLines), helpOut)
 		}
 		for i, desc := range descs {
 			byteCol := strings.Index(helpLines[i+1], desc)
@@ -188,25 +188,26 @@ func TestSlashPickerTabEnterExecutionAndAliases(t *testing.T) {
 		t.Fatalf("Tab on /he = (%q, visible=%v), want ('/help', false)", m.input.Value(), m.slashSuggestionsVisible())
 	}
 
-	// 2) 部分前缀 + 带参命令按 Enter 补全空格而非误执行；完整命令按 Enter 直接执行查询。
-	m.input.SetValue("/mo")
+	// 2) 非交互选择器的带参命令（如 /inspect）部分前缀按 Enter 补全空格；
+	// 支持交互选择器的命令（如 /model）按 Enter 直接提交无参命令（唤起选择器或查询钩子），按 Tab 才补全空格手输参数。
+	m.input.SetValue("/ins")
 	m.input.MoveToEnd()
 	m.slashPicker.onInputEdited(m.input.Value())
 	m.Update(keyPress(tea.KeyEnter, 0, ""))
-	if m.input.Value() != "/model " || len(calls) != 0 {
-		t.Fatalf("Enter on partial /mo = (%q, calls=%v), want ('/model ', nil)", m.input.Value(), calls)
+	if m.input.Value() != "/inspect " || len(calls) != 0 {
+		t.Fatalf("Enter on partial /ins = (%q, calls=%v), want ('/inspect ', nil)", m.input.Value(), calls)
 	}
 
-	m.input.SetValue("/model")
+	m.input.SetValue("/mo")
 	m.input.MoveToEnd()
 	m.slashPicker.onInputEdited(m.input.Value())
 	pumpTestCmd(t, m, m.UpdateAndRunEnterForTest(t))
 	if m.input.Value() != "" || len(calls) != 1 || calls[0] != "model:" {
-		t.Fatalf("Enter on exact /model = (input=%q, calls=%v), want ('', [model:])", m.input.Value(), calls)
+		t.Fatalf("Enter on partial picker command /mo = (input=%q, calls=%v), want ('', [model:])", m.input.Value(), calls)
 	}
 
 	// 3) 无参命令在部分前缀下按 Enter 立即执行（如 /comp -> /compact）；
-	// 从 '/' 向下选中带参命令 /resume 按 Enter 则补全 '/resume ' 而非误调用钩子。
+	// 从 '/' 向下选中带交互选择器的 /effort 按 Enter 直接打开思考强度选择器。
 	m.input.SetValue("/comp")
 	m.input.MoveToEnd()
 	m.slashPicker.onInputEdited(m.input.Value())
@@ -220,10 +221,13 @@ func TestSlashPickerTabEnterExecutionAndAliases(t *testing.T) {
 	m.slashPicker.onInputEdited(m.input.Value())
 	m.Update(keyPress(tea.KeyDown, 0, "")) // /new
 	m.Update(keyPress(tea.KeyDown, 0, "")) // /resume
+	m.Update(keyPress(tea.KeyDown, 0, "")) // /model
+	m.Update(keyPress(tea.KeyDown, 0, "")) // /effort
 	m.Update(keyPress(tea.KeyEnter, 0, ""))
-	if m.input.Value() != "/resume " || len(calls) != 2 {
-		t.Fatalf("Enter on /resume from '/' = (input=%q, calls=%v), want ('/resume ', [model: compact])", m.input.Value(), calls)
+	if m.input.Value() != "" || !m.optionPickerVisible() || m.optionPicker.kind != pickerEffort {
+		t.Fatalf("Enter on /effort from '/' = (input=%q, visible=%v, kind=%v), want ('', true, pickerEffort)", m.input.Value(), m.optionPickerVisible(), m.optionPicker.kind)
 	}
+	m.Update(keyPress(tea.KeyEsc, 0, ""))
 
 	// 4) 别名匹配：/cl -> /clear，/langu -> /language，/qu -> /quit。
 	for _, tc := range []struct {
@@ -325,8 +329,8 @@ func TestSlashHelpNarrow40ColHangingIndentAlignment(t *testing.T) {
 		trimmed = strings.TrimPrefix(trimmed, "{")
 		trimmed = strings.TrimSuffix(trimmed, "}")
 		lines := strings.Split(trimmed, "\n")
-		if len(lines) <= 14 {
-			t.Fatalf("lang=%s expected wrapped /help at width=40 (>14 lines), got %d:\n%s", lang, len(lines), trimmed)
+		if len(lines) <= 15 {
+			t.Fatalf("lang=%s expected wrapped /help at width=40 (>15 lines), got %d:\n%s", lang, len(lines), trimmed)
 		}
 
 		wrappedContinuations := 0

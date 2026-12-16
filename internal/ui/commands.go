@@ -15,13 +15,46 @@ import (
 // HostHooks 由真实会话宿主注入，驱动极简斜杠命令的状态变更与核查动作（蓝图 §8）。
 // 所有钩子均通过 tea.Cmd 在独立协程内异步执行，支持 Esc/Ctrl+C 取消而不阻塞界面渲染。
 type HostHooks struct {
-	OnNew     func(ctx context.Context) (string, error)
-	OnResume  func(ctx context.Context, target string) (string, error)
-	OnModel   func(ctx context.Context, name string) (newModel string, msg string, err error)
-	OnCompact func(ctx context.Context) (string, error)
-	OnMode    func(ctx context.Context, mode string) (newMode string, msg string, err error)
-	OnMCP     func(ctx context.Context) (string, error)
-	OnInspect func(ctx context.Context, args string) (string, error)
+	OnNew        func(ctx context.Context) (string, error)
+	OnResume     func(ctx context.Context, target string) (string, error)
+	OnModel      func(ctx context.Context, name string) (newModel string, msg string, err error)
+	OnEffort     func(ctx context.Context, level string) (newEffort string, msg string, err error)
+	OnCompact    func(ctx context.Context) (string, error)
+	OnMode       func(ctx context.Context, mode string) (newMode string, msg string, err error)
+	OnMCP        func(ctx context.Context) (string, error)
+	OnInspect    func(ctx context.Context, args string) (string, error)
+	ListModels   func(ctx context.Context) ([]OptionItem, error)
+	ListSessions func(ctx context.Context) ([]OptionItem, error)
+	OnLangChange func(lang i18n.Lang)
+}
+
+var validEffortLevels = []string{"off", "low", "medium", "high", "xhigh", "max"}
+
+func parseEffortLevel(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "off", true
+	}
+	for _, v := range validEffortLevels {
+		if strings.EqualFold(v, trimmed) {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+func normalizeEffortOrDefault(raw string) string {
+	if lvl, ok := parseEffortLevel(raw); ok {
+		return lvl
+	}
+	return "off"
+}
+
+func (m *Model) currentEffort() string {
+	if m.effort == "" {
+		return "off"
+	}
+	return m.effort
 }
 
 type hookResultMsg struct {
@@ -29,6 +62,7 @@ type hookResultMsg struct {
 	cmd             string
 	out             string
 	newModel        string
+	newEffort       string
 	newMode         string
 	clearUsage      bool
 	invalidateFiles bool
@@ -77,7 +111,7 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 
 	case "/lang", "/language":
 		if len(fields) == 1 {
-			return m.printLine(m.pal.Muted, fmt.Sprintf("lang=%s · %s", m.lang, m.msg.SlashLangUsage))
+			return m.openLangPicker()
 		}
 		lang, err := i18n.ParseLang(fields[1])
 		if err != nil {
@@ -112,28 +146,42 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 		return m.printLine(m.pal.Muted, "✓ "+m.msg.SlashCleared)
 
 	case "/resume":
-		if m.cfg.Hooks.OnResume == nil {
-			return m.printLine(m.pal.Warn, "▸ "+fmt.Sprintf(m.msg.SlashHookUnavailableFmt, cmd))
+		if arg == "" {
+			if m.cfg.Hooks.ListSessions != nil {
+				return m.startOptionPickerLoad(pickerResume, m.msg.PickerTitleResume, m.msg.PickerEmptyResume, m.cfg.Hooks.ListSessions)
+			}
+			if m.cfg.Hooks.OnResume == nil {
+				return m.printLine(m.pal.Warn, "▸ "+fmt.Sprintf(m.msg.SlashHookUnavailableFmt, cmd))
+			}
+			fn, fb := m.cfg.Hooks.OnResume, m.msg.SlashResumed
+			return m.startHookCmd(cmd, "running", func(ctx context.Context) hookResultMsg {
+				out, err := fn(ctx, "")
+				return hookResultMsg{cmd: cmd, out: out, fallback: fb, err: err}
+			})
 		}
-		fn, fb := m.cfg.Hooks.OnResume, m.msg.SlashResumed
-		hasTarget := strings.TrimSpace(arg) != ""
-		return m.startHookCmd(cmd, "running", func(ctx context.Context) hookResultMsg {
-			out, err := fn(ctx, arg)
-			return hookResultMsg{cmd: cmd, out: out, clearUsage: hasTarget, invalidateFiles: hasTarget, fallback: fb, err: err}
-		})
+		return m.runResumeTarget(arg)
 
 	case "/model":
-		if m.cfg.Hooks.OnModel == nil {
-			if arg == "" {
-				return m.printLine(m.pal.Muted, fmt.Sprintf(m.msg.SlashModelFmt, modelOrDefault(m.cfg.ModelName)))
+		if arg == "" {
+			if m.cfg.Hooks.ListModels != nil {
+				return m.startOptionPickerLoad(pickerModel, m.msg.PickerTitleModel, m.msg.PickerEmptyModel, m.cfg.Hooks.ListModels)
 			}
-			return m.printLine(m.pal.Warn, "▸ "+fmt.Sprintf(m.msg.SlashHookUnavailableFmt, cmd))
+			if m.cfg.Hooks.OnModel != nil {
+				fn := m.cfg.Hooks.OnModel
+				return m.startHookCmd(cmd, "running", func(ctx context.Context) hookResultMsg {
+					newModel, out, err := fn(ctx, "")
+					return hookResultMsg{cmd: cmd, out: out, newModel: newModel, err: err}
+				})
+			}
+			return m.printLine(m.pal.Muted, fmt.Sprintf(m.msg.SlashModelFmt, modelOrDefault(m.cfg.ModelName)))
 		}
-		fn := m.cfg.Hooks.OnModel
-		return m.startHookCmd(cmd, "running", func(ctx context.Context) hookResultMsg {
-			newModel, out, err := fn(ctx, arg)
-			return hookResultMsg{cmd: cmd, out: out, newModel: newModel, err: err}
-		})
+		return m.runModelSwitch(arg)
+
+	case "/effort":
+		if arg == "" {
+			return m.openEffortPicker()
+		}
+		return m.runEffortSwitch(arg)
 
 	case "/compact":
 		if m.cfg.Hooks.OnCompact == nil {
@@ -146,22 +194,10 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 		})
 
 	case "/mode":
-		if m.cfg.Hooks.OnMode != nil {
-			fn := m.cfg.Hooks.OnMode
-			return m.startHookCmd(cmd, "running", func(ctx context.Context) hookResultMsg {
-				newMode, out, err := fn(ctx, arg)
-				return hookResultMsg{cmd: cmd, out: out, newMode: newMode, err: err}
-			})
-		}
 		if arg == "" {
-			return m.printLine(m.pal.Muted, fmt.Sprintf("mode=%s · %s", m.currentMode(), m.msg.SlashModeUsage))
+			return m.openModePicker()
 		}
-		parsed, err := permission.ParseMode(arg)
-		if err != nil {
-			return m.printLine(m.pal.Err, fmt.Sprintf("✗ %s · %s", SanitizeInline(err.Error()), m.msg.SlashModeUsage))
-		}
-		m.applyModeLabel(string(parsed))
-		return m.printLine(m.pal.OK, "✓ "+fmt.Sprintf(m.msg.SlashModeChangedFmt, parsed))
+		return m.runModeSwitch(arg)
 
 	case "/mcp":
 		if m.cfg.Hooks.OnMCP == nil {
@@ -193,20 +229,65 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 		return m.handlePasteSlash(arg)
 
 	case "/exit", "/quit":
-		m.denyAllApprovals()
-		m.attach.cancelLoad()
-		if m.hookBusy && m.hookCancel != nil {
-			m.hookCanceled = true
-			m.hookCancel()
-		}
-		if m.running {
-			_ = m.cancelActiveTurn()
-		}
-		return tea.Sequence(m.commitPrintln(m.pal.Muted.Render(m.msg.SlashGoodbye)), tea.Quit)
+		return m.beginQuit()
 
 	default:
 		return m.printLine(m.pal.Err, "✗ "+fmt.Sprintf(m.msg.SlashUnknownFmt, SanitizeInline(cmd)))
 	}
+}
+
+func (m *Model) runResumeTarget(target string) tea.Cmd {
+	if m.cfg.Hooks.OnResume == nil {
+		return m.printLine(m.pal.Warn, "▸ "+fmt.Sprintf(m.msg.SlashHookUnavailableFmt, "/resume"))
+	}
+	fn, fb := m.cfg.Hooks.OnResume, m.msg.SlashResumed
+	return m.startHookCmd("/resume", "running", func(ctx context.Context) hookResultMsg {
+		out, err := fn(ctx, target)
+		return hookResultMsg{cmd: "/resume", out: out, clearUsage: true, invalidateFiles: true, fallback: fb, err: err}
+	})
+}
+
+func (m *Model) runModelSwitch(name string) tea.Cmd {
+	if m.cfg.Hooks.OnModel == nil {
+		return m.printLine(m.pal.Warn, "▸ "+fmt.Sprintf(m.msg.SlashHookUnavailableFmt, "/model"))
+	}
+	fn := m.cfg.Hooks.OnModel
+	return m.startHookCmd("/model", "running", func(ctx context.Context) hookResultMsg {
+		newModel, out, err := fn(ctx, name)
+		return hookResultMsg{cmd: "/model", out: out, newModel: newModel, err: err}
+	})
+}
+
+func (m *Model) runEffortSwitch(level string) tea.Cmd {
+	if m.cfg.Hooks.OnEffort != nil {
+		fn := m.cfg.Hooks.OnEffort
+		return m.startHookCmd("/effort", "running", func(ctx context.Context) hookResultMsg {
+			newEffort, out, err := fn(ctx, level)
+			return hookResultMsg{cmd: "/effort", out: out, newEffort: newEffort, err: err}
+		})
+	}
+	parsed, ok := parseEffortLevel(level)
+	if !ok {
+		return m.printLine(m.pal.Err, fmt.Sprintf("✗ %s", m.msg.SlashEffortUsage))
+	}
+	m.effort = parsed
+	return m.printLine(m.pal.OK, "✓ "+fmt.Sprintf(m.msg.SlashEffortChangedFmt, parsed))
+}
+
+func (m *Model) runModeSwitch(mode string) tea.Cmd {
+	if m.cfg.Hooks.OnMode != nil {
+		fn := m.cfg.Hooks.OnMode
+		return m.startHookCmd("/mode", "running", func(ctx context.Context) hookResultMsg {
+			newMode, out, err := fn(ctx, mode)
+			return hookResultMsg{cmd: "/mode", out: out, newMode: newMode, err: err}
+		})
+	}
+	parsed, err := permission.ParseMode(mode)
+	if err != nil {
+		return m.printLine(m.pal.Err, fmt.Sprintf("✗ %s · %s", SanitizeInline(err.Error()), m.msg.SlashModeUsage))
+	}
+	m.applyModeLabel(string(parsed))
+	return m.printLine(m.pal.OK, "✓ "+fmt.Sprintf(m.msg.SlashModeChangedFmt, parsed))
 }
 
 func (m *Model) startHookCmd(_ string, statusKey string, fn func(context.Context) hookResultMsg) tea.Cmd {
@@ -267,6 +348,9 @@ func (m *Model) handleHookResult(msg hookResultMsg) tea.Cmd {
 	if clean := strings.TrimSpace(SanitizeInline(msg.newModel)); clean != "" {
 		m.cfg.ModelName = clean
 	}
+	if clean := strings.TrimSpace(SanitizeInline(msg.newEffort)); clean != "" {
+		m.effort = clean
+	}
 	if msg.newMode != "" {
 		m.applyModeLabel(msg.newMode)
 	}
@@ -281,6 +365,8 @@ func (m *Model) handleHookResult(msg hookResultMsg) tea.Cmd {
 	switch msg.cmd {
 	case "/model":
 		fb = fmt.Sprintf(m.msg.SlashModelChangedFmt, modelOrDefault(m.cfg.ModelName))
+	case "/effort":
+		fb = fmt.Sprintf(m.msg.SlashEffortChangedFmt, m.currentEffort())
 	case "/mode":
 		fb = fmt.Sprintf(m.msg.SlashModeChangedFmt, m.currentMode())
 	}

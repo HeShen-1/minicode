@@ -32,7 +32,7 @@ func runNewUI(cmd *cobra.Command) error {
 	}
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	engine, opts, err := newUIHost(cmd, func(lang i18n.Lang) error {
+	engine, host, opts, err := buildUIHost(cmd, func(lang i18n.Lang) error {
 		if needs, err := config.NeedsFirstRunSetup(); err == nil && needs {
 			return maybeFirstRunSetup(os.Stdin, os.Stdout, os.Stderr, string(lang))
 		}
@@ -48,35 +48,46 @@ func runNewUI(cmd *cobra.Command) error {
 	} else {
 		opts.InitialWidth, opts.InitialHeight = 80, 24
 	}
-	return printContextError(ctx, ui.Run(ctx, opts))
+	if err := ui.Run(ctx, opts); err != nil {
+		return printContextError(ctx, err)
+	}
+	if summary := formatExitSummary(engine.SessionID(), engine.Usage(), host.currentLang()); summary != "" {
+		_, _ = fmt.Fprint(os.Stdout, summary)
+	}
+	return nil
 }
 
 func newUIHost(cmd *cobra.Command, setup func(i18n.Lang) error) (*runner.Engine, ui.Options, error) {
+	engine, _, opts, err := buildUIHost(cmd, setup)
+	return engine, opts, err
+}
+
+func buildUIHost(cmd *cobra.Command, setup func(i18n.Lang) error) (*runner.Engine, uiHost, ui.Options, error) {
 	resumeID, latest, disabled, err := sessionFlags(cmd)
 	if err != nil {
-		return nil, ui.Options{}, err
+		return nil, uiHost{}, ui.Options{}, err
 	}
 	overrides, err := runtimeOverrides(cmd)
 	if err != nil {
-		return nil, ui.Options{}, err
+		return nil, uiHost{}, ui.Options{}, err
 	}
 	langFlag, _ := cmd.Flags().GetString("lang")
 	var lang i18n.Lang
 	if cmd.Flags().Changed("lang") {
 		lang, err = i18n.ParseLang(langFlag)
 		if err != nil {
-			return nil, ui.Options{}, cliError{2, err}
+			return nil, uiHost{}, ui.Options{}, cliError{2, err}
 		}
 	}
 	if setup != nil {
 		if err := setup(lang); err != nil {
-			return nil, ui.Options{}, err
+			return nil, uiHost{}, ui.Options{}, err
 		}
 	}
 	stderr := cmd.ErrOrStderr()
 	cfg, err := loadCLIRuntime(stderr, config.BaseDir(), overrides)
 	if err != nil {
-		return nil, ui.Options{}, err
+		return nil, uiHost{}, ui.Options{}, err
 	}
 	if lang == "" {
 		lang = i18n.Lang(cfg.Language)
@@ -86,7 +97,7 @@ func newUIHost(cmd *cobra.Command, setup func(i18n.Lang) error) (*runner.Engine,
 	}
 	model, err := runtimeModel(cfg)
 	if err != nil {
-		return nil, ui.Options{}, err
+		return nil, uiHost{}, ui.Options{}, err
 	}
 	var root string
 	if !disabled {
@@ -98,19 +109,28 @@ func newUIHost(cmd *cobra.Command, setup func(i18n.Lang) error) (*runner.Engine,
 	engine := runner.New(cfg, model, sessions.New(root))
 	if err := restoreUISession(engine, stderr, resumeID, latest); err != nil {
 		engine.Close()
-		return nil, ui.Options{}, cliError{2, err}
+		return nil, uiHost{}, ui.Options{}, cliError{2, err}
 	}
 	if cfg.CommandCeiling != "" {
 		fmt.Fprintln(stderr, uiModeSummary(cfg))
 	}
 	history.SetLimits(cfg.Agent.ToolOutputMaxLines, cfg.Agent.ToolOutputMaxChars)
-	host := uiHost{engine: engine, base: cfg.Base, sessionRoot: root, overrides: overrides, lang: lang, attachCfg: cfg.Attachments}
-	return engine, ui.Options{
-		Runner: engine, WorkDir: cfg.Base, ModelName: engine.ModelName(), Mode: engine.Mode(), Lang: lang,
+	host := uiHost{
+		engine:      engine,
+		base:        cfg.Base,
+		sessionRoot: root,
+		overrides:   overrides,
+		lang:        lang,
+		langState:   newUIHostLang(lang),
+		attachCfg:   cfg.Attachments,
+	}
+	return engine, host, ui.Options{
+		Runner: engine, WorkDir: cfg.Base, ModelName: engine.ModelName(), Effort: engine.Effort(), Mode: engine.Mode(), Lang: lang,
 		ListFiles: host.listFiles, PasteImage: host.pasteImage, AttachFile: host.attachFile, QueryTheme: true,
 		Hooks: ui.HostHooks{
-			OnNew: host.reset, OnResume: host.resume, OnModel: host.model, OnCompact: host.compact,
-			OnMode: host.mode, OnMCP: host.mcp, OnInspect: host.inspect,
+			OnNew: host.reset, OnResume: host.resume, OnModel: host.model, OnEffort: host.effort,
+			OnCompact: host.compact, OnMode: host.mode, OnMCP: host.mcp, OnInspect: host.inspect,
+			ListModels: host.listModels, ListSessions: host.listSessions, OnLangChange: host.setLang,
 		},
 	}, nil
 }
@@ -143,6 +163,7 @@ type uiHost struct {
 	sessionRoot string
 	overrides   config.RuntimeOverrides
 	lang        i18n.Lang
+	langState   *uiHostLang
 	attachCfg   attach.Config
 }
 
@@ -276,7 +297,7 @@ func (h uiHost) inspect(ctx context.Context, args string) (string, error) {
 	}
 	id := h.engine.SessionID()
 	if id == "" {
-		return i18n.For(h.lang).SlashInspectEmpty, nil
+		return i18n.For(h.currentLang()).SlashInspectEmpty, nil
 	}
 	report, err := readInspection(h.sessionRoot, h.base, id, turn)
 	if err != nil {
@@ -286,7 +307,7 @@ func (h uiHost) inspect(ctx context.Context, args string) (string, error) {
 		if turn > 0 {
 			return fmt.Sprintf("No inspect records for turn %d.", turn), nil
 		}
-		return i18n.For(h.lang).SlashInspectEmpty, nil
+		return i18n.For(h.currentLang()).SlashInspectEmpty, nil
 	}
 	var out strings.Builder
 	if err := writeInspection(&out, report); err != nil {

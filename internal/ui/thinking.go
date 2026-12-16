@@ -62,14 +62,7 @@ func (m *Model) handleThinkingSlash(arg string) tea.Cmd {
 	trimmed := strings.ToLower(strings.TrimSpace(arg))
 	switch trimmed {
 	case "":
-		if strings.TrimSpace(m.lastThinkingText) != "" {
-			return m.expandLastThinking()
-		}
-		mode := "off"
-		if m.expandThinking {
-			mode = "on"
-		}
-		return m.printLine(m.pal.Muted, fmt.Sprintf("thinking=%s · %s", mode, m.msg.SlashThinkingUsage))
+		return m.openThinkingPicker()
 	case "on":
 		m.expandThinking = true
 		return m.printLine(m.pal.OK, "✓ "+m.msg.SlashThinkingOn)

@@ -20,6 +20,12 @@ func (m *Model) currentMode() permission.Mode {
 // View 渲染底部受控区，严格按实际行数对 m.height 做硬预算，严禁启用 AltScreen 或鼠标接管。
 // 紧凑空间下的垂直保留优先级：审批目标+选项 > 底部状态与快捷键栏 > 输入框/排队条 > 细分隔线 > 补全候选 > 运行中工具 > 流式尾部。
 func (m *Model) View() tea.View {
+	if m.quitting {
+		v := tea.NewView("")
+		v.AltScreen = false
+		v.MouseMode = tea.MouseModeNone
+		return v
+	}
 	budget := max(1, m.height)
 	used := 0
 
@@ -94,18 +100,18 @@ func (m *Model) View() tea.View {
 		used++
 	}
 
-	// 5) @file 模糊补全或斜杠命令提示（仅在剩余预算内展示，绝不抢占审批焦点）
+	// 5) 交互选项选择器、@file 补全或斜杠命令菜单（渲染在顶部分隔线上方，绝不抢占审批焦点）
 	if hasInput && used < budget {
-		if m.atPickerVisible() {
+		switch {
+		case m.optionPickerVisible():
+			pickerBlock = m.optionPicker.render(m.width, budget-used, m.pal, m.msg)
+		case m.atPickerVisible():
 			pickerBlock = m.atPicker.render(m.width, budget-used, m.pal)
-			if pickerBlock != "" {
-				used += lineCount(pickerBlock)
-			}
-		} else if m.slashSuggestionsVisible() {
+		case m.slashSuggestionsVisible():
 			pickerBlock = m.slashPicker.render(m.input.Value(), m.width, budget-used, m.pal, m.msg)
-			if pickerBlock != "" {
-				used += lineCount(pickerBlock)
-			}
+		}
+		if pickerBlock != "" {
+			used += lineCount(pickerBlock)
 		}
 	}
 
@@ -172,16 +178,13 @@ func (m *Model) View() tea.View {
 	if bottomDividerLine != "" {
 		composerSections = append(composerSections, bottomDividerLine)
 	}
-	if pickerBlock != "" {
-		composerSections = append(composerSections, pickerBlock)
-	}
 	if bottomBar != "" {
 		composerSections = append(composerSections, bottomBar)
 	}
 
-	// 主屏底部贴底布局：空闲/启动且未满屏时在底部输入区上方填充动态空白，使输入区稳固停靠在终端底部；
+	// 主屏底部贴底布局：空闲/启动且未满屏时在 picker/输入区上方填充动态空白，使输入区与状态栏稳固贴底不动；
 	// 活跃回合运行期（m.running）暂停填充，确保流式输出紧跟 prompt 且缩窗时绝不把实时尾部重复刷进 scrollback。
-	realUsed := countViewLines(aboveSections) + countViewLines(composerSections)
+	realUsed := countViewLines(aboveSections) + lineCount(pickerBlock) + countViewLines(composerSections)
 	filler := 0
 	if !m.running && !m.committedSaturated && m.height >= 12 && realUsed < budget {
 		// 预留 1 行安全余量（m.height - 1），避免首次启动或后续提交将顶部启动头顶出主屏视口。
@@ -215,16 +218,19 @@ func (m *Model) View() tea.View {
 		}
 	}
 
-	sections := make([]string, 0, len(aboveSections)+1+len(composerSections))
+	sections := make([]string, 0, len(aboveSections)+2+len(composerSections))
 	sections = append(sections, aboveSections...)
 	if filler > 0 {
 		sections = append(sections, fillerSection)
+	}
+	if pickerBlock != "" {
+		sections = append(sections, pickerBlock)
 	}
 	cursorOffset = countViewLines(sections) + composerCursorOffset
 	sections = append(sections, composerSections...)
 
 	var cursor *tea.Cursor
-	if hasInput {
+	if hasInput && !m.optionPickerVisible() {
 		if c := m.input.Cursor(); c != nil {
 			c.Y += cursorOffset
 			cursor = c
@@ -342,17 +348,23 @@ func (m *Model) renderBottomBar() string {
 	case m.running || m.hookBusy:
 		badge = m.pal.Warn.Render(m.spinner.View())
 		label = m.statusText()
-		if m.atPickerVisible() {
+		switch {
+		case m.optionPickerVisible():
+			hint = m.msg.KeyHintOptionPicker
+		case m.atPickerVisible():
 			hint = m.msg.KeyHintAtPicker
-		} else {
+		default:
 			hint = m.msg.KeyHintBusy
 		}
 	default:
 		badge = m.pal.OK.Render("●")
 		label = m.msg.StatusReady
-		if m.atPickerVisible() || m.slashSuggestionsVisible() {
+		switch {
+		case m.optionPickerVisible():
+			hint = m.msg.KeyHintOptionPicker
+		case m.atPickerVisible() || m.slashSuggestionsVisible():
 			hint = m.msg.KeyHintAtPicker
-		} else {
+		default:
 			hint = m.msg.KeyHintIdle
 		}
 	}
@@ -360,6 +372,9 @@ func (m *Model) renderBottomBar() string {
 	if m.width >= 60 {
 		if model := strings.TrimSpace(SanitizeInline(m.cfg.ModelName)); model != "" {
 			parts = append(parts, FitWidth(model, 20))
+		}
+		if eff := m.currentEffort(); eff != "" && eff != "off" {
+			parts = append(parts, "effort:"+eff)
 		}
 	}
 	parts = append(parts, string(m.currentMode()), string(m.lang))

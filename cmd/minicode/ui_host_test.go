@@ -199,8 +199,10 @@ func TestUIHostInteractive(t *testing.T) {
 		t.Fatal("interactive turn did not record a session")
 	}
 	slash("/inspect --turn 2", "3 requests · 0 compactions · 2 tools")
-	slash("/resume", "·  2 turns")
-	slash("/model", "Provider aliases:")
+	wait(send("/resume\r"), "· 2 turns")
+	wait(send("\x1b"), "Enter send")
+	wait(send("/model\r"), "mock-start")
+	wait(send("\x1b"), "Enter send")
 	slash("/model other", "Model: mock-other")
 	slash("/mode work", "Mode: work")
 	slash("/mode invalid", "未知权限档位")

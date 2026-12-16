@@ -33,6 +33,7 @@ type Messages struct {
 	KeyHintIdle               string
 	KeyHintBusy               string
 	KeyHintAtPicker           string
+	KeyHintOptionPicker       string
 	KeyHintApproval           string
 	KeyHintApprovalSession    string
 	KeyHintApprovalNoRemember string
@@ -79,6 +80,7 @@ type Messages struct {
 	SlashDescNew            string
 	SlashDescResume         string
 	SlashDescModel          string
+	SlashDescEffort         string
 	SlashDescCompact        string
 	SlashDescMode           string
 	SlashDescMCP            string
@@ -99,6 +101,8 @@ type Messages struct {
 	SlashResumed            string
 	SlashModelFmt           string
 	SlashModelChangedFmt    string
+	SlashEffortUsage        string
+	SlashEffortChangedFmt   string
 	SlashCompacted          string
 	SlashModeUsage          string
 	SlashModeChangedFmt     string
@@ -134,6 +138,38 @@ type Messages struct {
 	AttachPathInvalid      string
 	AttachRemoveRangeFmt   string
 	AttachFailedFmt        string
+
+	PickerLoading            string
+	PickerNoMatch            string
+	PickerTitleModel         string
+	PickerEmptyModel         string
+	PickerTitleEffort        string
+	PickerTitleMode          string
+	PickerTitleResume        string
+	PickerEmptyResume        string
+	PickerTitleLang          string
+	PickerTitleThinking      string
+	PickerThinkingExpand     string
+	PickerThinkingExpandDesc string
+	PickerThinkingOnDesc     string
+	PickerThinkingOffDesc    string
+	PickerLangENDesc         string
+	PickerLangZHDesc         string
+
+	EffortDescOff    string
+	EffortDescLow    string
+	EffortDescMedium string
+	EffortDescHigh   string
+	EffortDescXHigh  string
+	EffortDescMax    string
+
+	ModeDescDefault string
+	ModeDescWork    string
+	ModeDescPlan    string
+	ModeDescYolo    string
+
+	ExitResumeHeader         string
+	ExitResumeHeaderUsageFmt string
 }
 
 // For 返回指定语言的文案表；未识别值回落到默认英文表。
@@ -149,6 +185,7 @@ var enMessages = Messages{
 	KeyHintIdle:               "Enter send · Shift+Enter newline · Ctrl+C exit",
 	KeyHintBusy:               "Esc cancel · Enter queue · Ctrl+C cancel",
 	KeyHintAtPicker:           "Tab/Enter select · ↑↓ move · Esc close",
+	KeyHintOptionPicker:       "↑↓ move · type filter · Enter select · Esc cancel",
 	KeyHintApproval:           "y once · n/Esc deny · s session · a always · Tab/Arrows + Enter",
 	KeyHintApprovalSession:    "y once · n/Esc deny · s session · Tab/Arrows + Enter",
 	KeyHintApprovalNoRemember: "y once · n/Esc deny · Tab/Arrows + Enter",
@@ -195,6 +232,7 @@ var enMessages = Messages{
 	SlashDescNew:            "Start a fresh conversation",
 	SlashDescResume:         "Resume a previous session",
 	SlashDescModel:          "Show or switch active model",
+	SlashDescEffort:         "Show or switch thinking effort (off|low|medium|high|xhigh|max)",
 	SlashDescCompact:        "Compact conversation context",
 	SlashDescMode:           "Show or switch mode (default|work|plan|yolo)",
 	SlashDescMCP:            "Show MCP server status",
@@ -214,6 +252,8 @@ var enMessages = Messages{
 	SlashResumed:            "Session resumed.",
 	SlashModelFmt:           "Current model: %s",
 	SlashModelChangedFmt:    "Model switched to %s.",
+	SlashEffortUsage:        "Usage: /effort [off|low|medium|high|xhigh|max]",
+	SlashEffortChangedFmt:   "Thinking effort switched to %s.",
 	SlashCompacted:          "Context compacted.",
 	SlashModeUsage:          "Usage: /mode [default|work|plan|yolo]",
 	SlashModeChangedFmt:     "Permission mode switched to %s.",
@@ -249,113 +289,38 @@ var enMessages = Messages{
 	AttachPathInvalid:      "Invalid image file path.",
 	AttachRemoveRangeFmt:   "Attachment index #%d out of range (1-%d).",
 	AttachFailedFmt:        "Failed to attach image: %s",
-}
 
-var zhMessages = Messages{
-	InputPlaceholder:          "输入问题…（/help 查看命令，@ 选择文件）",
-	KeyHintIdle:               "Enter 发送 · Shift+Enter 换行 · Ctrl+C 退出",
-	KeyHintBusy:               "Esc 中断 · Enter 排队 · Ctrl+C 中断",
-	KeyHintAtPicker:           "Tab/Enter 选择 · ↑↓ 移动 · Esc 关闭",
-	KeyHintApproval:           "y 仅本次 · n/Esc 拒绝 · s 本会话 · a 永久 · Tab/方向键 + Enter",
-	KeyHintApprovalSession:    "y 仅本次 · n/Esc 拒绝 · s 本会话 · Tab/方向键 + Enter",
-	KeyHintApprovalNoRemember: "y 仅本次 · n/Esc 拒绝 · Tab/方向键 + Enter",
+	PickerLoading:            "Loading…",
+	PickerNoMatch:            "No matching options.",
+	PickerTitleModel:         "Select model",
+	PickerEmptyModel:         "No configured models available.",
+	PickerTitleEffort:        "Select thinking effort",
+	PickerTitleMode:          "Select permission mode",
+	PickerTitleResume:        "Resume session",
+	PickerEmptyResume:        "No previous sessions in this workspace.",
+	PickerTitleLang:          "Select UI language",
+	PickerTitleThinking:      "Thinking display",
+	PickerThinkingExpand:     "expand",
+	PickerThinkingExpandDesc: "Print last thinking block to scrollback",
+	PickerThinkingOnDesc:     "Auto-expand thinking blocks",
+	PickerThinkingOffDesc:    "Collapse thinking blocks (Ctrl+O to expand)",
+	PickerLangENDesc:         "English UI",
+	PickerLangZHDesc:         "Simplified Chinese UI",
 
-	StatusReady:       "就绪",
-	StatusThinking:    "思考中",
-	StatusStreaming:   "输出中",
-	StatusRunning:     "执行中",
-	StatusWaitingPerm: "等待审批",
-	StatusCompacting:  "压缩上下文",
-	StatusInterrupted: "已中断",
-	StatusFailed:      "失败",
-	StatusDenied:      "已拒绝",
-	StatusBudget:      "超出预算",
+	EffortDescOff:    "Disable extended thinking",
+	EffortDescLow:    "Light reasoning",
+	EffortDescMedium: "Balanced reasoning",
+	EffortDescHigh:   "Deep reasoning",
+	EffortDescXHigh:  "Extra-high reasoning",
+	EffortDescMax:    "Maximum reasoning",
 
-	QueuedPrefixFmt:      "已排队：%s",
-	QueueFull:            "已有排队消息，可继续编辑或按 Esc 中断。",
-	QueueRestoreOverflow: "已暂存草稿（空行按 Enter 发送 · Esc 丢弃）：%s",
+	ModeDescDefault: "Ask before writes and commands",
+	ModeDescWork:    "Allow workspace writes; ask for commands",
+	ModeDescPlan:    "Read-only exploration mode",
+	ModeDescYolo:    "Auto-allow non-high-risk actions",
 
-	PermTitle:            "需要权限确认",
-	PermDeny:             "拒绝",
-	PermOnce:             "仅本次",
-	PermSession:          "本会话",
-	PermAlways:           "永久允许",
-	PermCannotRemember:   "复合、重定向或高危命令不支持「本会话 / 永久允许」。",
-	PermDraftPreserved:   "草稿已保留",
-	PermPersisted:        "已写入白名单",
-	PermPersistFailedFmt: "白名单写入失败：%s",
-	PermActionRead:       "读取",
-	PermActionWrite:      "写入",
-	PermActionExecute:    "执行",
-
-	HiddenLinesFmt: "隐藏 %d 行 · minicode inspect",
-	DiffModified:   "已修改",
-	MoreRunningFmt: "另有 %d 个工具运行中",
-
-	ThinkingLiveFmt:    "思考中… (%s)",
-	ThoughtDoneFmt:     "思考 %s",
-	ThoughtExpandHint:  "Ctrl+O 展开",
-	ThoughtExpandEmpty: "暂无可展开的思考内容。",
-
-	SlashCommandsHeader:     "可用命令：",
-	SlashDescHelp:           "查看命令列表",
-	SlashDescNew:            "开启新对话",
-	SlashDescResume:         "恢复历史会话",
-	SlashDescModel:          "查看或切换模型",
-	SlashDescCompact:        "手动压缩上下文",
-	SlashDescMode:           "查看或切换模式（default|work|plan|yolo）",
-	SlashDescMCP:            "查看 MCP 服务状态",
-	SlashDescLang:           "查看或切换界面语言",
-	SlashDescThinking:       "展开上次思考或开关自动展开（on|off）",
-	SlashDescInspect:        "核查请求与用量记录",
-	SlashDescAttach:         "附加、查看或清除待发送图片",
-	SlashDescPaste:          "从剪贴板粘贴图片",
-	SlashDescExit:           "退出 minicode",
-	SlashLangChanged:        "界面语言已切换为中文（zh）。",
-	SlashLangUsage:          "用法：/lang [en|zh]",
-	SlashThinkingUsage:      "用法：/thinking [on|off]",
-	SlashThinkingOn:         "已开启思考自动展开。",
-	SlashThinkingOff:        "已关闭思考自动展开（按 Ctrl+O 可手动展开）。",
-	SlashCleared:            "已开启新对话。",
-	SlashClearedWithGrants:  "已开启新对话，本会话临时授权已清除。",
-	SlashResumed:            "已恢复会话。",
-	SlashModelFmt:           "当前模型：%s",
-	SlashModelChangedFmt:    "模型已切换为 %s。",
-	SlashCompacted:          "上下文已压缩。",
-	SlashModeUsage:          "用法：/mode [default|work|plan|yolo]",
-	SlashModeChangedFmt:     "权限模式已切换为 %s。",
-	SlashMCPNone:            "未配置 MCP 服务。",
-	SlashInspectEmpty:       "暂无可核查的请求记录。",
-	SlashHookUnavailableFmt: "%s 需要完整会话宿主支持。",
-	SlashGoodbye:            "已退出。",
-	SlashUnknownFmt:         "未知命令：%s（输入 /help 查看）",
-	SlashBusyBlocked:        "当前回合执行中，请等待完成或按 Esc 中断。",
-	TurnInterrupted:         "本轮已中断。",
-	TurnFailedFmt:           "本轮失败：%s",
-	TurnDenied:              "已停止：权限被拒绝。",
-	TurnBudgetExceeded:      "已停止：超出预算上限。",
-	CompactedFmt:            "上下文已压缩：%d -> %d tokens",
-
-	AttachLabel:            "附件",
-	AttachClearHint:        "/attach clear",
-	AttachLoading:          "正在读取图片…",
-	AttachCleared:          "已清空待发送图片。",
-	AttachNone:             "当前没有待发送图片。",
-	AttachRemovedFmt:       "已移除第 %d 个附件。",
-	AttachUsage:            "用法：/attach <path> | rm <n> | clear",
-	AttachPasteUsage:       "用法：/paste（或 Ctrl+V / Alt+V）",
-	AttachDefaultPrompt:    "请查看并分析附件图片。",
-	AttachTooManyFmt:       "附件数量超出上限：单轮最多 %d 张。",
-	AttachTotalBytesFmt:    "单轮附件总大小超出 %s 上限。",
-	AttachNoClipboardTool:  "未检测到可用的剪贴板读图工具，请改用 /attach <path> 或 @path。",
-	AttachNoClipboardImage: "剪贴板中没有可用图片。",
-	AttachTimeout:          "读取或解码图片超时。",
-	AttachTooLarge:         "图片大小超出限制。",
-	AttachTooManyPixels:    "图片像素超过 6400 万安全上限。",
-	AttachUnsupported:      "不支持或无效的图片格式。",
-	AttachPathInvalid:      "无效的图片文件路径。",
-	AttachRemoveRangeFmt:   "附件编号 #%d 超出范围（1-%d）。",
-	AttachFailedFmt:        "附加图片失败：%s",
+	ExitResumeHeader:         "Resume this session with:",
+	ExitResumeHeaderUsageFmt: "Resume this session with (%d/%d tok):",
 }
 
 func init() {
@@ -373,6 +338,7 @@ func buildSlashHelp(m Messages) string {
 		{"/new", m.SlashDescNew},
 		{"/resume", m.SlashDescResume},
 		{"/model", m.SlashDescModel},
+		{"/effort", m.SlashDescEffort},
 		{"/compact", m.SlashDescCompact},
 		{"/mode", m.SlashDescMode},
 		{"/mcp", m.SlashDescMCP},

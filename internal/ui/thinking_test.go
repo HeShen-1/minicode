@@ -235,16 +235,20 @@ func TestThinkingExpandCtrlOAndSlashCommand(t *testing.T) {
 		m := newTestModel(nil)
 		m.setLang(lang)
 
-		// 1) 无思考内容时 Ctrl+O 输出柔和提示，/thinking 输出当前模式与用法。
+		// 1) 无思考内容时 Ctrl+O 输出柔和提示，/thinking 打开 3 项交互选择器并预选当前 off 档。
 		_, emptyCmd := m.Update(keyPress('o', tea.ModCtrl, ""))
 		emptyOut := pumpTestCmd(t, m, emptyCmd)
 		if !strings.Contains(emptyOut, m.msg.ThoughtExpandEmpty) {
 			t.Fatalf("lang=%s Ctrl+O without thinking = %q, want %q", lang, emptyOut, m.msg.ThoughtExpandEmpty)
 		}
-		modeOut := pumpTestCmd(t, m, m.handleSlash("/thinking"))
-		if !strings.Contains(modeOut, "thinking=off") {
-			t.Fatalf("lang=%s /thinking without retained text = %q, want thinking=off", lang, modeOut)
+		_ = m.handleSlash("/thinking")
+		if !m.optionPickerVisible() || m.optionPicker.kind != pickerThinking || len(m.optionPicker.items) != 3 {
+			t.Fatalf("lang=%s /thinking expected 3-item picker, got visible=%v kind=%v len=%d", lang, m.optionPickerVisible(), m.optionPicker.kind, len(m.optionPicker.items))
 		}
+		if sel, ok := m.optionPicker.selectedItem(); !ok || sel.Value != "off" {
+			t.Fatalf("lang=%s /thinking default selected = (%+v, %v), want off", lang, sel, ok)
+		}
+		m.Update(keyPress(tea.KeyEsc, 0, ""))
 
 		// 2) 默认折叠态提交带 Ctrl+O 展开提示，并保留思考正文供 Ctrl+O / /thinking 展开。
 		m.running = true
@@ -276,10 +280,13 @@ func TestThinkingExpandCtrlOAndSlashCommand(t *testing.T) {
 			t.Fatalf("lang=%s Ctrl+O expanded output missing expected lines:\n%s", lang, expanded)
 		}
 
-		// /thinking（无参）有保留内容时同样展开最近一次思考。
-		slashExpand := pumpTestCmd(t, m, m.handleSlash("/thinking"))
+		// /thinking（无参）打开选择器，选中首项 expand 后展开最近一次思考。
+		_ = m.handleSlash("/thinking")
+		m.Update(keyPress(tea.KeyDown, 0, "")) // 从 off(idx 2) 环绕到 expand(idx 0)
+		_, expandPickerCmd := m.Update(keyPress(tea.KeyEnter, 0, ""))
+		slashExpand := pumpTestCmd(t, m, expandPickerCmd)
 		if !strings.Contains(slashExpand, wantExpandedHead) || !strings.Contains(slashExpand, "step two: verify invariants") {
-			t.Fatalf("lang=%s /thinking no-arg did not expand retained thinking:\n%s", lang, slashExpand)
+			t.Fatalf("lang=%s /thinking picker expand did not expand retained thinking:\n%s", lang, slashExpand)
 		}
 
 		// 3) /thinking on 开启自动展开后，下次定稿直接内联提交完整思考块。

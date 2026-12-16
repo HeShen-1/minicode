@@ -27,9 +27,10 @@ type Options struct {
 	ListFiles      func(context.Context) ([]string, error) // 可选工作区文件列表源，供 @file 模糊补全使用
 	PasteImage     func(context.Context) (attach.Result, error)
 	AttachFile     func(context.Context, string) (attach.Result, error)
-	Hooks          HostHooks // 宿主斜杠命令钩子（/new /resume /model /compact /mode /mcp /inspect）
+	Hooks          HostHooks // 宿主斜杠命令钩子（/new /resume /model /effort /compact /mode /mcp /inspect）
 	SessionID      string
 	ModelName      string
+	Effort         string // 当前思考强度档位（缺省 "off"）
 	Mode           permission.Mode
 	Gate           *permission.Gate
 	GateID         string
