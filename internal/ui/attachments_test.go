@@ -366,3 +366,88 @@ func TestAttachmentBilingualErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestAttachmentLifecycleEpochQueueAndResumeList(t *testing.T) {
+	// [P1-1] 异步粘贴未落地前提交回合，旧代次结果必须被丢弃且不得泄漏到下一轮。
+	var (
+		mu   sync.Mutex
+		sent []runner.TurnRequest
+	)
+	r := stubRunner{fn: func(_ context.Context, req runner.TurnRequest, _ runner.PromptFunc, emit runner.EventFunc) runner.TurnResult {
+		mu.Lock()
+		sent = append(sent, req)
+		mu.Unlock()
+		res := runner.TurnResult{SessionID: req.SessionID, Outcome: runner.TurnOK}
+		emit(runner.Event{Kind: runner.EventTurnFinished, Result: &res})
+		return res
+	}}
+	img := testImageData("late.png", 512)
+	gatePaste := make(chan struct{})
+	m := newAttachTestModel(r, func(ctx context.Context) (attach.Result, error) {
+		select {
+		case <-gatePaste:
+			return attach.Result{Image: &img}, nil
+		case <-ctx.Done():
+			return attach.Result{Err: ctx.Err()}, ctx.Err()
+		}
+	}, func(ctx context.Context, path string) (attach.Result, error) {
+		res := attach.LoadImageFile(ctx, t.TempDir(), path, attach.DefaultConfig())
+		return res, res.Err
+	})
+
+	_, pasteCmd := m.Update(keyPress('v', tea.ModCtrl, ""))
+	if !m.attach.loading {
+		t.Fatal("expected loading before turn submit")
+	}
+	m.input.SetValue("send now")
+	turnCmd := m.UpdateAndRunEnterForTest(t)
+	pumpTestCmd(t, m, turnCmd)
+
+	close(gatePaste)
+	lateMsg := pasteCmd()
+	_, _ = m.Update(lateMsg)
+	if len(m.attach.items) != 0 || m.attach.loading {
+		t.Fatalf("stale async paste leaked across turn submit: len=%d loading=%v", len(m.attach.items), m.attach.loading)
+	}
+
+	// [P1-2] 运行中排队纯文本后，用户为下一轮粘贴的图片不得被自动派发的排队文本窃取。
+	img2 := testImageData("for-later.png", 256)
+	m2 := newAttachTestModel(r, func(context.Context) (attach.Result, error) {
+		return attach.Result{Image: &img2}, nil
+	}, nil)
+	m2.running = true
+	m2.turnID = 50
+	m2.queuedPrompt = "next queued text"
+	_, pCmd := m2.Update(keyPress('v', tea.ModCtrl, ""))
+	pumpTestCmd(t, m2, pCmd)
+	if len(m2.attach.items) != 1 {
+		t.Fatalf("expected 1 staged image during busy turn, got %d", len(m2.attach.items))
+	}
+	finCmd := m2.finishTurn(&runner.TurnResult{SessionID: "sess-attach", Outcome: runner.TurnOK})
+	pumpTestCmd(t, m2, finCmd)
+	mu.Lock()
+	last := sent[len(sent)-1]
+	mu.Unlock()
+	if last.Prompt != "next queued text" || len(last.Attachments) != 0 {
+		t.Fatalf("queued text prompt stole staged attachments: %+v", last)
+	}
+	if len(m2.attach.items) != 1 || m2.attach.items[0].Name != "for-later.png" {
+		t.Fatalf("staged image should remain untouched for user's next turn, got %+v", m2.attach.items)
+	}
+
+	// [P1-3] 无参数 /resume（仅列表）不得清空暂存附件；带参数 /resume <id> 才清空。
+	pumpTestCmd(t, m2, m2.handleSlash("/resume"))
+	if len(m2.attach.items) != 1 {
+		t.Fatalf("list-only /resume wiped staged attachments: len=%d", len(m2.attach.items))
+	}
+	pumpTestCmd(t, m2, m2.handleSlash("/resume sess-other"))
+	if len(m2.attach.items) != 0 {
+		t.Fatalf("/resume <id> did not clear staged attachments: len=%d", len(m2.attach.items))
+	}
+
+	// [P0-1] /attach ~ 不 panic 且返回错误提示。
+	out := pumpTestCmd(t, m, m.handleSlash("/attach ~"))
+	if !strings.Contains(out, m.msg.AttachPathInvalid) {
+		t.Fatalf("expected AttachPathInvalid for '/attach ~', got %q", out)
+	}
+}

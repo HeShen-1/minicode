@@ -1,6 +1,7 @@
 package attach
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -18,9 +19,12 @@ const (
 	DefaultClipboardTimeout = 3 * time.Second
 	// MaxInputImageBytes 在解码前硬限制原始读取字节数（20 MiB），防止 OOM。
 	MaxInputImageBytes = 20 << 20
+	// MaxSVGInputBytes 限制待栅格化的原始 SVG 字节数（2 MiB）。
+	MaxSVGInputBytes = 2 << 20
 	// MaxImagePixels 在全量解码前经 DecodeConfig 拦截解压炸弹（64 MP）。
-	MaxImagePixels int64 = 64_000_000
-	maxStderrBytes       = 1024
+	MaxImagePixels   int64 = 64_000_000
+	maxStderrBytes         = 1024
+	commandWaitDelay       = 200 * time.Millisecond
 )
 
 var (
@@ -57,10 +61,25 @@ func defaultClipboardEnv() clipboardEnv {
 }
 
 func runBoundedCommand(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return runBoundedCommandWithStdin(ctx, nil, name, args...)
+}
+
+func runBoundedCommandWithStdin(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
 	cmdCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	cmd := exec.CommandContext(cmdCtx, name, args...)
+	configureProcessGroup(cmd)
+	cmd.WaitDelay = commandWaitDelay
+	cmd.Cancel = func() error {
+		if cmd.Process != nil {
+			return killProcessGroup(cmd.Process)
+		}
+		return nil
+	}
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
@@ -73,11 +92,37 @@ func runBoundedCommand(ctx context.Context, name string, args ...string) ([]byte
 		return nil, err
 	}
 
-	data, readErr := io.ReadAll(io.LimitReader(stdout, MaxInputImageBytes+1))
-	errOut, _ := io.ReadAll(io.LimitReader(stderr, maxStderrBytes))
-	if len(data) > MaxInputImageBytes {
-		// 立即中止子进程，防止其继续向关闭的管道写入海量字节。
+	type pipeOut struct {
+		data    []byte
+		errOut  []byte
+		readErr error
+	}
+	readDone := make(chan pipeOut, 1)
+	go func() {
+		data, readErr := io.ReadAll(io.LimitReader(stdout, MaxInputImageBytes+1))
+		errOut, _ := io.ReadAll(io.LimitReader(stderr, maxStderrBytes))
+		readDone <- pipeOut{data: data, errOut: errOut, readErr: readErr}
+	}()
+
+	var res pipeOut
+	select {
+	case res = <-readDone:
+	case <-cmdCtx.Done():
+		// 进程组已在 cmd.Cancel 中被 SIGKILL；若仍有脱离进程组占着管道，在 WaitDelay 后强制关闭读端避免卡死。
+		timer := time.NewTimer(commandWaitDelay)
+		select {
+		case res = <-readDone:
+			timer.Stop()
+		case <-timer.C:
+			_ = stdout.Close()
+			_ = stderr.Close()
+			res = <-readDone
+		}
+	}
+
+	if len(res.data) > MaxInputImageBytes {
 		cancel()
+		_ = stdout.Close()
 		_ = cmd.Wait()
 		return nil, fmt.Errorf("%w: input exceeds %d bytes", ErrImageTooLarge, MaxInputImageBytes)
 	}
@@ -85,16 +130,16 @@ func runBoundedCommand(ctx context.Context, name string, args ...string) ([]byte
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if readErr != nil {
-		return nil, readErr
+	if res.readErr != nil {
+		return nil, res.readErr
 	}
 	if waitErr != nil {
-		if msg := strings.TrimSpace(string(errOut)); msg != "" {
+		if msg := strings.TrimSpace(string(res.errOut)); msg != "" {
 			return nil, fmt.Errorf("%w: %s", waitErr, msg)
 		}
 		return nil, waitErr
 	}
-	return data, nil
+	return res.data, nil
 }
 
 // ReadClipboardImage 显式读取系统剪贴板中的图片，严格受限于超时、原始字节与解码像素上限。

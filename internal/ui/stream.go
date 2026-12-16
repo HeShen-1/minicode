@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/runner"
 )
@@ -24,9 +25,22 @@ func (m *Model) startTurn(prompt string) tea.Cmd {
 		return m.printLine(m.pal.Warn, "▸ "+m.msg.SlashBusyBlocked)
 	}
 	attachments := m.attach.takeAll()
+	m.attach.advanceEpoch()
 	if strings.TrimSpace(prompt) == "" && len(attachments) > 0 {
 		prompt = m.msg.AttachDefaultPrompt
 	}
+	return m.startTurnWithAttachments(prompt, attachments)
+}
+
+// startQueuedTurn 仅派发运行期排队的纯文本后续提问，绝不窃取用户为下一轮手动暂存的图片。
+func (m *Model) startQueuedTurn(prompt string) tea.Cmd {
+	if m.running || m.hookBusy {
+		return nil
+	}
+	return m.startTurnWithAttachments(prompt, nil)
+}
+
+func (m *Model) startTurnWithAttachments(prompt string, attachments []llm.ImageData) tea.Cmd {
 
 	m.turnID++
 	m.running = true
@@ -276,7 +290,7 @@ func (m *Model) finishTurn(res *runner.TurnResult) tea.Cmd {
 	if res != nil && res.Outcome == runner.TurnOK && !m.turnCanceled && strings.TrimSpace(m.queuedPrompt) != "" {
 		nextPrompt := strings.TrimSpace(m.queuedPrompt)
 		m.queuedPrompt = ""
-		nextCmd = m.startTurn(nextPrompt)
+		nextCmd = m.startQueuedTurn(nextPrompt)
 	} else if res == nil || res.Outcome != runner.TurnOK || m.turnCanceled {
 		nextCmd = m.restoreQueuedPrompt()
 	}

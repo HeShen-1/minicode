@@ -330,24 +330,20 @@ func svgToPNGContext(ctx context.Context, data []byte, maxEdge int) ([]byte, err
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		bin, err := exec.LookPath(c.bin)
-		if err != nil {
+		if _, err := exec.LookPath(c.bin); err != nil {
 			continue
 		}
-		cmd := exec.CommandContext(ctx, bin, c.args(maxEdge)...)
-		cmd.Stdin = bytes.NewReader(data)
-		var out bytes.Buffer
-		cmd.Stdout = &out
-		if err := cmd.Run(); err != nil {
+		out, err := runBoundedCommandWithStdin(ctx, data, c.bin, c.args(maxEdge)...)
+		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
 			continue
 		}
-		if out.Len() == 0 {
+		if len(out) == 0 {
 			continue
 		}
-		return out.Bytes(), nil
+		return out, nil
 	}
 	return nil, fmt.Errorf("未找到 SVG 转换工具(rsvg-convert / inkscape / magick / convert)")
 }

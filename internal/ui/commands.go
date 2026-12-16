@@ -115,9 +115,10 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 			return m.printLine(m.pal.Warn, "▸ "+fmt.Sprintf(m.msg.SlashHookUnavailableFmt, cmd))
 		}
 		fn, fb := m.cfg.Hooks.OnResume, m.msg.SlashResumed
+		hasTarget := strings.TrimSpace(arg) != ""
 		return m.startHookCmd(cmd, "running", func(ctx context.Context) hookResultMsg {
 			out, err := fn(ctx, arg)
-			return hookResultMsg{cmd: cmd, out: out, clearUsage: true, invalidateFiles: true, fallback: fb, err: err}
+			return hookResultMsg{cmd: cmd, out: out, clearUsage: hasTarget, invalidateFiles: hasTarget, fallback: fb, err: err}
 		})
 
 	case "/model":

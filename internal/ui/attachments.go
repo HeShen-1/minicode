@@ -25,6 +25,7 @@ const (
 )
 
 type attachLoadedMsg struct {
+	epoch  int64
 	loadID int64
 	source string
 	result attach.Result
@@ -32,10 +33,16 @@ type attachLoadedMsg struct {
 }
 
 type attachmentState struct {
+	epoch   int64
 	items   []llm.ImageData
 	loading bool
 	loadID  int64
 	cancel  context.CancelFunc
+}
+
+func (s *attachmentState) advanceEpoch() {
+	s.epoch++
+	s.cancelLoad()
 }
 
 func (s *attachmentState) cancelLoad() {
@@ -48,7 +55,7 @@ func (s *attachmentState) cancelLoad() {
 }
 
 func (s *attachmentState) clear() {
-	s.cancelLoad()
+	s.advanceEpoch()
 	s.items = nil
 }
 
@@ -176,6 +183,7 @@ func (m *Model) startAttachFile(rawPath string) tea.Cmd {
 func (m *Model) launchAttachLoad(source string, fn func(context.Context) (attach.Result, error)) tea.Cmd {
 	m.attach.cancelLoad()
 	m.attach.loadID++
+	epoch := m.attach.epoch
 	id := m.attach.loadID
 	m.attach.loading = true
 	lCtx, cancel := context.WithTimeout(m.hookCtx(), attachLoadTimeout)
@@ -183,12 +191,12 @@ func (m *Model) launchAttachLoad(source string, fn func(context.Context) (attach
 	return func() tea.Msg {
 		defer cancel()
 		res, err := fn(lCtx)
-		return attachLoadedMsg{loadID: id, source: source, result: res, err: err}
+		return attachLoadedMsg{epoch: epoch, loadID: id, source: source, result: res, err: err}
 	}
 }
 
 func (m *Model) handleAttachLoaded(msg attachLoadedMsg) tea.Cmd {
-	if msg.loadID != m.attach.loadID || !m.attach.loading {
+	if msg.epoch != m.attach.epoch || msg.loadID != m.attach.loadID || !m.attach.loading {
 		return nil
 	}
 	m.attach.loading = false

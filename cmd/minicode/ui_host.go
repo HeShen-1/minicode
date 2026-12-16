@@ -88,6 +88,8 @@ func newUIHost(cmd *cobra.Command) (*runner.Engine, ui.Options, error) {
 		fmt.Fprintln(stderr, uiModeSummary(cfg))
 	}
 	history.SetLimits(cfg.Agent.ToolOutputMaxLines, cfg.Agent.ToolOutputMaxChars)
+	// Note: config.RuntimeConfig does not export [attachments] settings yet; Wave 3B will wire
+	// configured attachment limits here once RuntimeConfig exposes them (internal/config is frozen in Wave 3A).
 	host := uiHost{engine: engine, base: cfg.Base, sessionRoot: root, overrides: overrides, lang: lang, attachCfg: attach.DefaultConfig()}
 	return engine, ui.Options{
 		Runner: engine, WorkDir: cfg.Base, ModelName: engine.ModelName(), Mode: engine.Mode(), Lang: lang,

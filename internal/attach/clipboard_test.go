@@ -13,6 +13,7 @@ import (
 	"image/jpeg"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -283,7 +284,7 @@ func TestLoadImageFileWorkspaceAndGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 工作区相对路径与引号包裹均可加载。
+	// 工作区相对路径、引号包裹、以及工作区内绝对路径均可加载。
 	res := LoadImageFile(context.Background(), base, `"docs/ui.png"`, DefaultConfig())
 	if res.Image == nil || res.Image.Name != "docs/ui.png" || res.Image.Width != 24 {
 		t.Fatalf("relative LoadImageFile failed: %+v err=%v", res.Image, res.Err)
@@ -293,10 +294,30 @@ func TestLoadImageFileWorkspaceAndGuards(t *testing.T) {
 		t.Fatal("small PNG bytes altered")
 	}
 
-	// 显式绝对路径也可加载。
+	res = LoadImageFile(context.Background(), base, relFile, DefaultConfig())
+	if res.Image == nil || res.Image.Name != "docs/ui.png" {
+		t.Fatalf("in-workspace absolute LoadImageFile failed: %+v err=%v", res.Image, res.Err)
+	}
+
+	// [P0-1] 裸 "~" 与 "~/" 绝不 panic，安全拒绝。
+	for _, tilde := range []string{"~", "~/", `~\`} {
+		res = LoadImageFile(context.Background(), base, tilde, DefaultConfig())
+		if res.Image != nil || res.Err == nil {
+			t.Fatalf("expected error for %q, got %+v", tilde, res)
+		}
+	}
+
+	// [P0-2] 工作区外绝对路径与指向工作区外的符号链接均必须拦截。
 	res = LoadImageFile(context.Background(), base, absFile, DefaultConfig())
-	if res.Image == nil || res.Image.Name != "shot.png" {
-		t.Fatalf("absolute LoadImageFile failed: %+v err=%v", res.Image, res.Err)
+	if res.Image != nil || !errors.Is(res.Err, ErrPathInvalid) {
+		t.Fatalf("want ErrPathInvalid for out-of-workspace abs path %q, got %+v err=%v", absFile, res, res.Err)
+	}
+	escapeLink := filepath.Join(base, "escape.png")
+	if err := os.Symlink(absFile, escapeLink); err == nil {
+		res = LoadImageFile(context.Background(), base, "escape.png", DefaultConfig())
+		if res.Image != nil || !errors.Is(res.Err, ErrPathInvalid) {
+			t.Fatalf("want ErrPathInvalid for symlink escaping workspace, got %+v err=%v", res, res.Err)
+		}
 	}
 
 	// 相对路径穿越必须拦截。
@@ -327,5 +348,105 @@ func TestLoadImageFileWorkspaceAndGuards(t *testing.T) {
 	res = LoadImageFile(context.Background(), base, "notes.txt", DefaultConfig())
 	if res.Image != nil || !errors.Is(res.Err, ErrUnsupportedImage) {
 		t.Fatalf("want ErrUnsupportedImage for text file, got %+v err=%v", res, res.Err)
+	}
+}
+
+func makeWebPVP8X(w, h uint32) []byte {
+	var buf bytes.Buffer
+	buf.WriteString("RIFF")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(22))
+	buf.WriteString("WEBP")
+	buf.WriteString("VP8X")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(10))
+	buf.Write([]byte{0, 0, 0, 0}) // flags + reserved
+	wm1 := w - 1
+	hm1 := h - 1
+	buf.Write([]byte{byte(wm1), byte(wm1 >> 8), byte(wm1 >> 16)})
+	buf.Write([]byte{byte(hm1), byte(hm1 >> 8), byte(hm1 >> 16)})
+	return buf.Bytes()
+}
+
+func makeWebPVP8L(w, h uint32) []byte {
+	var buf bytes.Buffer
+	buf.WriteString("RIFF")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(17))
+	buf.WriteString("WEBP")
+	buf.WriteString("VP8L")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(5))
+	buf.WriteByte(0x2f)
+	packed := ((w - 1) & 0x3fff) | (((h - 1) & 0x3fff) << 14)
+	_ = binary.Write(&buf, binary.LittleEndian, packed)
+	return buf.Bytes()
+}
+
+func TestDecodeWebPAndSVGGuards(t *testing.T) {
+	base := t.TempDir()
+
+	// [P0-4] WebP VP8X 像素炸弹 (> 64 MP) 必须在接受前拦截。
+	webpBomb := filepath.Join(base, "bomb.webp")
+	if err := os.WriteFile(webpBomb, makeWebPVP8X(10_000, 10_000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res := LoadImageFile(context.Background(), base, "bomb.webp", DefaultConfig())
+	if res.Image != nil || !errors.Is(res.Err, ErrImageTooManyPixels) {
+		t.Fatalf("want ErrImageTooManyPixels for WebP VP8X bomb, got %+v err=%v", res, res.Err)
+	}
+
+	// 合法小 WebP VP8L 正确解析宽高并透传。
+	webpOK := filepath.Join(base, "ok.webp")
+	if err := os.WriteFile(webpOK, makeWebPVP8L(320, 240), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res = LoadImageFile(context.Background(), base, "ok.webp", DefaultConfig())
+	if res.Image == nil || res.Image.Width != 320 || res.Image.Height != 240 {
+		t.Fatalf("want valid WebP 320x240, got %+v err=%v", res.Image, res.Err)
+	}
+
+	// [P0-4] 超大 SVG (> 2 MiB) 与超大尺寸 SVG (> 64 MP) 均在栅格化前拦截。
+	bigSVG := `<svg xmlns="http://www.w3.org/2000/svg">` + strings.Repeat(" ", MaxSVGInputBytes+10) + `</svg>`
+	if err := os.WriteFile(filepath.Join(base, "big.svg"), []byte(bigSVG), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res = LoadImageFile(context.Background(), base, "big.svg", DefaultConfig())
+	if res.Image != nil || !errors.Is(res.Err, ErrImageTooLarge) {
+		t.Fatalf("want ErrImageTooLarge for >2MiB SVG, got %+v err=%v", res, res.Err)
+	}
+
+	bombSVG := `<svg xmlns="http://www.w3.org/2000/svg" width="20000" height="20000"><rect width="10" height="10"/></svg>`
+	if err := os.WriteFile(filepath.Join(base, "bomb.svg"), []byte(bombSVG), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res = LoadImageFile(context.Background(), base, "bomb.svg", DefaultConfig())
+	if res.Image != nil || !errors.Is(res.Err, ErrImageTooManyPixels) {
+		t.Fatalf("want ErrImageTooManyPixels for 20000x20000 SVG, got %+v err=%v", res, res.Err)
+	}
+}
+
+func TestRunBoundedCommandTimeoutKillsDescendantsPromptly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix process group test")
+	}
+	env := clipboardEnv{
+		GOOS:     "linux",
+		Getenv:   func(string) string { return "wayland-0" },
+		LookPath: func(string) (string, error) { return "/bin/sh", nil },
+		RunCommand: func(ctx context.Context, _ string, args ...string) ([]byte, error) {
+			if len(args) > 0 && args[0] == "--list-types" {
+				return []byte("image/png\n"), nil
+			}
+			// 派生后台子进程继承 stdout，验证超时能迅速终止整组而非卡到 30s。
+			return runBoundedCommand(ctx, "sh", "-c", "sleep 30 & wait")
+		},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	res := readClipboardImageWithEnv(ctx, DefaultConfig(), env)
+	elapsed := time.Since(start)
+	if res.Image != nil || !errors.Is(res.Err, context.DeadlineExceeded) {
+		t.Fatalf("want DeadlineExceeded, got %+v err=%v", res, res.Err)
+	}
+	if elapsed >= 500*time.Millisecond {
+		t.Fatalf("pipe timeout hung for %v (want <500ms)", elapsed)
 	}
 }
