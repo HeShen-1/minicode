@@ -24,10 +24,8 @@ if [[ -n "$unformatted" ]]; then
 fi
 
 if [[ "${1:-}" == "--quick" ]]; then
-	echo "[check] 2. architecture / spec / eval-anchor guards"
-	go test -count=1 ./internal/tui -run '^TestArch'
+	echo "[check] 2. architecture / eval-anchor guards"
 	go test -count=1 ./internal/agent -run '^TestEvalSelfKnowledgeRunAnchor$'
-	go test -count=1 ./internal/theme -run '^TestBuiltinThemesMatchSpec$'
 	go test -count=1 ./cmd/minicode -run '^TestArch'
 
 	echo "[check] 3. go vet"
@@ -42,7 +40,7 @@ go build -o bin/minicode ./cmd/minicode
 echo "[check] 3. go vet"
 go vet ./...
 
-echo "[check] 4. go test (含依赖 DAG / stdout 隔离 / 架构棘轮 / 主题规格 / 管道字节契约 / eval 锚点)"
+echo "[check] 4. go test (含依赖 DAG / stdout 隔离 / 架构棘轮 / eval 锚点)"
 go test -count=1 ./...
 
 echo "[check] 5. go test -race ./internal/..."

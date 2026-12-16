@@ -49,8 +49,6 @@ func TestStatsReportRendersTotalsDaysTop(t *testing.T) {
 	}
 	text := out.String()
 	wantLines := []string{
-		// 面板版式(#33,参考 CC /status):圆角边框 + 标签行;plain 无色只看文本
-		"╭",
 		"minicode 用量 · 近 30 天",
 		"会话 2 场",
 		"输入 1,150 tokens",
@@ -64,6 +62,9 @@ func TestStatsReportRendersTotalsDaysTop(t *testing.T) {
 		"Top 5(按 in+out)",
 		"11-17 18:00  第二个问题",
 		"11-15 09:00  帮我看看这段代码的边界条件",
+	}
+	if strings.Contains(text, "\x1b") {
+		t.Fatalf("stats plain summary must not emit ANSI escapes: %q", text)
 	}
 	for _, w := range wantLines {
 		if !strings.Contains(text, w) {

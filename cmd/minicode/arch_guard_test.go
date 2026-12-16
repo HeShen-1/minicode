@@ -15,78 +15,8 @@ import (
 	"testing"
 )
 
-// 架构棘轮测试：把 AGENTS.md 和 ADR-0001 里原本只靠人工评审检查的硬规则变成机械门禁。
-// 历史存量债用“棘轮表”冻结：存量不得膨胀，拆完降到线以下后测试会提醒从表里删掉，永久锁死成果。
-
-// legacyStatusThemeReaders 是 ADR-0001 绞杀式迁移完成前仍在代码里读取全局 statusTheme 的遗留文件清单。
-// 新文件一律禁止直接读取 statusTheme；每完成一刀迁移，把对应文件从此表删除。
-var legacyStatusThemeReaders = map[string]bool{
-	"banner.go":            true,
-	"keytable.go":          true,
-	"linesource.go":        true,
-	"linesource_perm.go":   true,
-	"main.go":              true,
-	"queue.go":             true,
-	"repl.go":              true,
-	"repl_screen.go":       true,
-	"repl_setup.go":        true,
-	"slash.go":             true,
-	"stats.go":             true,
-	"statusline.go":        true, // 全局定义与适配器本身
-	"todopanel.go":         true,
-	"transcript_viewer.go": true,
-	"viewer.go":            true,
-}
-
-// TestArchStatusThemeReaderRatchet 守住 ADR-0001「新代码不得新增对全局 statusTheme 的读取」。
-// 用 AST 检查真实标识符引用，避免注释里的 "statusTheme" 造成误报。
-func TestArchStatusThemeReaderRatchet(t *testing.T) {
-	seen := map[string]bool{}
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("读取 cmd/minicode 目录失败: %v", err)
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		fset := token.NewFileSet()
-		file, err := parser.ParseFile(fset, name, nil, 0)
-		if err != nil {
-			t.Fatalf("解析 %s 失败: %v", name, err)
-		}
-		readsGlobal := false
-		ast.Inspect(file, func(n ast.Node) bool {
-			id, ok := n.(*ast.Ident)
-			if ok && id.Name == "statusTheme" {
-				readsGlobal = true
-				return false
-			}
-			return true
-		})
-		if readsGlobal {
-			seen[name] = true
-			if !legacyStatusThemeReaders[name] {
-				t.Errorf("ADR-0001 违规: cmd/minicode/%s 新增了对包级全局 statusTheme 的引用（请改为显式入参或走适配器）", name)
-			}
-		}
-	}
-	for legacy := range legacyStatusThemeReaders {
-		if !seen[legacy] {
-			t.Errorf("棘轮收紧提醒: cmd/minicode/%s 已不再引用 statusTheme，请将其从 arch_guard_test.go 的 legacyStatusThemeReaders 删除", legacy)
-		}
-	}
-}
-
 // maxNonTestFileLines 对应 AGENTS.md「超过 800 行的文件不再加新功能——先拆新模块再继续」。
 const maxNonTestFileLines = 800
-
-// legacyOversizedFiles 冻结历史上已超 800 行的存量文件行数上限（只许减、不许增）。
-// #94 第 7 刀拆薄 box_state.go 后删除该条目。
-var legacyOversizedFiles = map[string]int{
-	"cmd/minicode/box_state.go": 836,
-}
 
 var skipWalkDirs = map[string]bool{
 	".git":    true,
@@ -97,10 +27,9 @@ var skipWalkDirs = map[string]bool{
 	"vendor":  true,
 }
 
-// TestArchFileSizeRatchet 守住 AGENTS.md 单文件 800 行红线，防止再次出现 887 行 main.go / 872 行 repl.go 式返工拆分。
+// TestArchFileSizeRatchet 守住 AGENTS.md 单文件 800 行红线（零存量豁免）。
 func TestArchFileSizeRatchet(t *testing.T) {
 	root := filepath.Join("..", "..")
-	seenLegacy := map[string]bool{}
 
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -128,16 +57,6 @@ func TestArchFileSizeRatchet(t *testing.T) {
 		if len(raw) > 0 && raw[len(raw)-1] != '\n' {
 			lines++
 		}
-		if capLines, isLegacy := legacyOversizedFiles[rel]; isLegacy {
-			seenLegacy[rel] = true
-			if lines > capLines {
-				t.Errorf("AGENTS.md 文件上限违规: %s 为 %d 行（存量棘轮上限 %d）——请先拆新模块再加功能", rel, lines, capLines)
-			} else if lines <= maxNonTestFileLines {
-				t.Errorf("棘轮收紧提醒: %s 已降至 %d 行（<= %d），请将其从 arch_guard_test.go 的 legacyOversizedFiles 删除",
-					rel, lines, maxNonTestFileLines)
-			}
-			return nil
-		}
 		if lines > maxNonTestFileLines {
 			t.Errorf("AGENTS.md 文件上限违规: %s 为 %d 行（上限 %d）——请先拆新模块再加功能", rel, lines, maxNonTestFileLines)
 		}
@@ -145,11 +64,6 @@ func TestArchFileSizeRatchet(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("扫描仓库 Go 文件行数失败: %v", err)
-	}
-	for legacy := range legacyOversizedFiles {
-		if !seenLegacy[legacy] {
-			t.Errorf("棘轮收紧提醒: %s 已不存在，请将其从 arch_guard_test.go 的 legacyOversizedFiles 删除", legacy)
-		}
 	}
 }
 
@@ -176,11 +90,6 @@ var coreSemanticPackages = map[string]bool{
 
 var uiPresentationImportPrefixes = []string{
 	archModulePrefix + "internal/ui",
-	archModulePrefix + "internal/tui",
-	archModulePrefix + "internal/theme",
-	archModulePrefix + "internal/mdrender",
-	archModulePrefix + "internal/keybind",
-	archModulePrefix + "internal/syntax",
 	"charm.land/lipgloss",
 	"charm.land/bubbletea",
 	"charm.land/bubbles",
@@ -291,7 +200,7 @@ func TestArchCoreTransitiveUIDependencies(t *testing.T) {
 	}
 }
 
-// TestArchNoDirectStdoutInInternal 守卫三轨输出契约（Pipe / TTY Line-Mode / Alt-Screen）：
+// TestArchNoDirectStdoutInInternal 守卫输出边界：
 // internal/ 下除评测驱动 internal/eval 外，非测试代码一律禁止直接写 os.Stdout 或调用 fmt.Print*，
 // 所有输出必须经回调/sink/Writer 由宿主统一编排，避免污染管道字节或破坏终端布局。
 func TestArchNoDirectStdoutInInternal(t *testing.T) {
@@ -348,12 +257,12 @@ func TestArchNoDirectStdoutInInternal(t *testing.T) {
 			}
 			if inSlice(fmtAliases, id.Name) && (sel.Sel.Name == "Print" || sel.Sel.Name == "Printf" || sel.Sel.Name == "Println") {
 				pos := fset.Position(sel.Pos())
-				t.Errorf("三轨输出边界违规: %s:%d 禁止直接调用 %s.%s（请经 Writer/sink 返回宿主渲染）",
+				t.Errorf("输出边界违规: %s:%d 禁止直接调用 %s.%s（请经 Writer/sink 返回宿主渲染）",
 					relPath, pos.Line, id.Name, sel.Sel.Name)
 			}
 			if inSlice(osAliases, id.Name) && sel.Sel.Name == "Stdout" {
 				pos := fset.Position(sel.Pos())
-				t.Errorf("三轨输出边界违规: %s:%d 禁止直接引用 %s.Stdout（请由调用方显式注入 io.Writer）",
+				t.Errorf("输出边界违规: %s:%d 禁止直接引用 %s.Stdout（请由调用方显式注入 io.Writer）",
 					relPath, pos.Line, id.Name)
 			}
 			return true

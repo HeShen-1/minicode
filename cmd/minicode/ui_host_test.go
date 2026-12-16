@@ -103,6 +103,9 @@ func TestUIHostInteractive(t *testing.T) {
 	if opts.Lang != i18n.LangEN || !strings.Contains(diag, "untrusted project: ignored language") {
 		t.Fatalf("host language=%s, diagnostics=%q", opts.Lang, diag)
 	}
+	if strings.Count(diag, `hint: run "minicode trust" to trust this project`) != 1 {
+		t.Fatalf("expected exactly one trust hint in diagnostics, got %q", diag)
+	}
 	files, err := opts.ListFiles(ctx)
 	if err != nil || !slices.Equal(files, []string{"sample.txt"}) {
 		t.Fatalf("workspace files = %v, %v", files, err)

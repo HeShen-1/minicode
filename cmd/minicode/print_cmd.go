@@ -63,10 +63,8 @@ func runPrint(cmd *cobra.Command, args []string) error {
 	if len(values) != 1 || len(args) != 0 {
 		return usageError("provide exactly one --print <prompt> or --print -, with no positional arguments")
 	}
-	for _, flag := range []string{"theme", "legacy-ui", "lang"} {
-		if f.Changed(flag) {
-			return usageError("--print conflicts with --%s", flag)
-		}
+	if f.Changed("lang") {
+		return usageError("--print conflicts with --lang")
 	}
 	resumeID, continueSession, disabled, err := sessionFlags(cmd)
 	if err != nil {
@@ -191,14 +189,39 @@ func runtimeOverrides(cmd *cobra.Command) (config.RuntimeOverrides, error) {
 
 func loadCLIRuntime(stderr io.Writer, base string, overrides config.RuntimeOverrides) (config.RuntimeConfig, error) {
 	cfg, err := config.LoadRuntime(base, overrides)
+	untrustedWarned := false
 	for _, warning := range cfg.Warnings {
 		fmt.Fprintln(stderr, warning)
+		if strings.HasPrefix(warning, "untrusted project:") {
+			untrustedWarned = true
+		}
+	}
+	if untrustedWarned {
+		fmt.Fprintln(stderr, `hint: run "minicode trust" to trust this project`)
 	}
 	return cfg, err
 }
 
+func checkProviderAuth(sel config.Selection) error {
+	if sel.APIKeyEnv != "" {
+		if os.Getenv(sel.APIKeyEnv) == "" {
+			return fmt.Errorf("missing API key for provider %q (model %q): set %s in your environment or configure [provider.%s] in ~/.config/minicode/config.toml",
+				sel.Name, sel.Model, sel.APIKeyEnv, sel.Name)
+		}
+		return nil
+	}
+	if sel.Protocol == "anthropic" && os.Getenv("ANTHROPIC_API_KEY") == "" && os.Getenv("ANTHROPIC_AUTH_TOKEN") == "" {
+		return fmt.Errorf("missing API key for provider %q (model %q): set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in your environment, or configure a provider in ~/.config/minicode/config.toml",
+			sel.Name, sel.Model)
+	}
+	return nil
+}
+
 func runtimeModel(cfg config.RuntimeConfig) (llm.LanguageModel, error) {
 	sel := cfg.Selection
+	if err := checkProviderAuth(sel); err != nil {
+		return nil, err
+	}
 	if sel.Protocol == "anthropic" && sel.APIKeyEnv != "" && sel.APIKeyEnv != "ANTHROPIC_API_KEY" {
 		// 旧 provider 工厂由 SDK 读取标准变量；只在独立 CLI 构造时临时映射。
 		old, existed := os.LookupEnv("ANTHROPIC_API_KEY")

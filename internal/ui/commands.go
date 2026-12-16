@@ -39,7 +39,7 @@ type hookResultMsg struct {
 
 var slashCommands = []string{
 	"/help", "/new", "/clear", "/resume", "/model",
-	"/compact", "/mode", "/mcp", "/lang", "/inspect", "/exit", "/quit",
+	"/compact", "/mode", "/mcp", "/lang", "/language", "/inspect", "/exit", "/quit",
 }
 
 func matchingSlashCommands(prefix string) []string {
@@ -70,7 +70,7 @@ func (m *Model) canSubmitWhileBusy(trimmed string) bool {
 		return false
 	}
 	switch strings.ToLower(fields[0]) {
-	case "/help", "/lang", "/exit", "/quit":
+	case "/help", "/lang", "/language", "/exit", "/quit":
 		return true
 	default:
 		return false
@@ -94,7 +94,7 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 	case "/help":
 		return m.printStyled(m.pal.Muted, m.msg.SlashHelp, false)
 
-	case "/lang":
+	case "/lang", "/language":
 		if len(fields) == 1 {
 			return m.printLine(m.pal.Muted, fmt.Sprintf("lang=%s · %s", m.lang, m.msg.SlashLangUsage))
 		}

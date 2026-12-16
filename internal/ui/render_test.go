@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -395,5 +396,53 @@ func TestRenderUserPromptBreathingRoomAndTurnFooter(t *testing.T) {
 		if strings.TrimSpace(ansi.Strip(got)) == "" {
 			t.Fatalf("non-OK outcome %q must still render explicit footer", outcome)
 		}
+	}
+}
+
+func TestRenderTurnFooterWrapsLongErrorUpToFourLines(t *testing.T) {
+	pal := NewPalette(true)
+	msg := i18n.For(i18n.LangEN)
+
+	// 2-3 line wrapped error preserves the full error reason without mid-sentence chop.
+	res := &runner.TurnResult{
+		Outcome: runner.TurnFailed,
+		Err:     fmt.Errorf("missing API key for provider default: set ANTHROPIC_API_KEY or configure ~/.config/minicode/config.toml"),
+	}
+	out := RenderTurnFooter(res, 44, pal, msg)
+	plain := ansi.Strip(out)
+	lines := strings.Split(plain, "\n")
+	if len(lines) < 2 || len(lines) > 4 {
+		t.Fatalf("expected 2..4 wrapped lines, got %d:\n%s", len(lines), plain)
+	}
+	if !strings.HasPrefix(lines[0], "✗ ") || !strings.HasPrefix(lines[1], "  ") {
+		t.Fatalf("expected '✗ ' prefix and '  ' continuation indent:\n%s", plain)
+	}
+	for i, l := range lines {
+		if w := ansi.StringWidth(l); w > 44 {
+			t.Errorf("line %d exceeds width 44 (%d): %q", i, w, l)
+		}
+	}
+	joined := strings.Join(lines, " ")
+	if !strings.Contains(joined, "ANTHROPIC_API_KEY") || !strings.Contains(joined, "config.toml") {
+		t.Fatalf("wrapped error lost key details:\n%s", plain)
+	}
+
+	// Extremely long errors are capped at 4 lines with ellipsis on line 4.
+	huge := &runner.TurnResult{
+		Outcome: runner.TurnFailed,
+		Err:     errors.New(strings.Repeat("verylongreason ", 30)),
+	}
+	capped := ansi.Strip(RenderTurnFooter(huge, 40, pal, msg))
+	capLines := strings.Split(capped, "\n")
+	if len(capLines) != 4 {
+		t.Fatalf("expected cap at 4 lines, got %d:\n%s", len(capLines), capped)
+	}
+	for i, l := range capLines {
+		if w := ansi.StringWidth(l); w > 40 {
+			t.Errorf("capped line %d exceeds width 40 (%d): %q", i, w, l)
+		}
+	}
+	if !strings.HasSuffix(capLines[3], "…") {
+		t.Fatalf("capped 4th line must end with ellipsis: %q", capLines[3])
 	}
 }

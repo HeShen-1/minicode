@@ -257,10 +257,35 @@ func RenderTurnFooter(res *runner.TurnResult, width int, pal Palette, msg i18n.M
 		if res.Err != nil {
 			errText = SanitizeInline(res.Err.Error())
 		}
-		return pal.Err.Render(FitWidth("✗ "+fmt.Sprintf(msg.TurnFailedFmt, errText), width))
+		return renderTurnFailed(fmt.Sprintf(msg.TurnFailedFmt, errText), width, pal)
 	default:
 		return ""
 	}
+}
+
+func renderTurnFailed(full string, width int, pal Palette) string {
+	const maxLines = 4
+	if width <= 0 {
+		return pal.Err.Render("✗ " + full)
+	}
+	bodyW := max(1, width-2)
+	lines := WrapLines(full, bodyW)
+	if len(lines) == 0 {
+		lines = []string{""}
+	}
+	if len(lines) > maxLines {
+		lines = lines[:maxLines]
+		lines[maxLines-1] = FitWidth(lines[maxLines-1]+"…", bodyW)
+	}
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		prefix := "  "
+		if i == 0 {
+			prefix = "✗ "
+		}
+		out[i] = pal.Err.Render(FitWidth(prefix+l, width))
+	}
+	return strings.Join(out, "\n")
 }
 
 // RenderApprovalBar 渲染位于底部受控区内的 4 态内联权限审批条（蓝图 §5.1）。

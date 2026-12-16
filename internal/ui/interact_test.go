@@ -363,6 +363,31 @@ func TestSlashCommandsHostHooksAndUnknownCommandGuard(t *testing.T) {
 	}
 }
 
+func TestSlashLanguageAlias(t *testing.T) {
+	m := newInteractTestModel(nil, HostHooks{}, nil)
+
+	if matches := matchingSlashCommands("/langu"); len(matches) != 1 || matches[0] != "/language" {
+		t.Fatalf("matchingSlashCommands(/langu) = %v, want [/language]", matches)
+	}
+
+	out := pumpTestCmd(t, m, m.handleSlash("/language zh"))
+	if m.lang != i18n.LangZH || !strings.Contains(out, i18n.For(i18n.LangZH).SlashLangChanged) {
+		t.Fatalf("/language zh failed: lang=%q out=%q", m.lang, out)
+	}
+
+	// Alias must also work while a turn is running.
+	m.running = true
+	out = pumpTestCmd(t, m, m.handleSlash("/language en"))
+	if m.lang != i18n.LangEN || !strings.Contains(out, i18n.For(i18n.LangEN).SlashLangChanged) {
+		t.Fatalf("/language en while running failed: lang=%q out=%q", m.lang, out)
+	}
+
+	query := pumpTestCmd(t, m, m.handleSlash("/language"))
+	if !strings.Contains(query, "lang=en") {
+		t.Fatalf("/language query = %q, want lang=en", query)
+	}
+}
+
 func (m *Model) UpdateAndRunEnterForTest(t *testing.T) tea.Cmd {
 	t.Helper()
 	_, cmd := m.Update(keyPress(tea.KeyEnter, 0, ""))
