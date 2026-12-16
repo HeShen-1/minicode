@@ -31,7 +31,12 @@ func runNewUI(cmd *cobra.Command) error {
 	}
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	engine, opts, err := newUIHost(cmd)
+	engine, opts, err := newUIHost(cmd, func(lang i18n.Lang) error {
+		if needs, err := config.NeedsFirstRunSetup(); err == nil && needs {
+			return maybeFirstRunSetup(os.Stdin, os.Stdout, os.Stderr, string(lang))
+		}
+		return nil
+	})
 	if err != nil {
 		return printContextError(ctx, err)
 	}
@@ -40,7 +45,7 @@ func runNewUI(cmd *cobra.Command) error {
 	return printContextError(ctx, ui.Run(ctx, opts))
 }
 
-func newUIHost(cmd *cobra.Command) (*runner.Engine, ui.Options, error) {
+func newUIHost(cmd *cobra.Command, setup func(i18n.Lang) error) (*runner.Engine, ui.Options, error) {
 	resumeID, latest, disabled, err := sessionFlags(cmd)
 	if err != nil {
 		return nil, ui.Options{}, err
@@ -55,6 +60,11 @@ func newUIHost(cmd *cobra.Command) (*runner.Engine, ui.Options, error) {
 		lang, err = i18n.ParseLang(langFlag)
 		if err != nil {
 			return nil, ui.Options{}, cliError{2, err}
+		}
+	}
+	if setup != nil {
+		if err := setup(lang); err != nil {
+			return nil, ui.Options{}, err
 		}
 	}
 	stderr := cmd.ErrOrStderr()
@@ -88,9 +98,7 @@ func newUIHost(cmd *cobra.Command) (*runner.Engine, ui.Options, error) {
 		fmt.Fprintln(stderr, uiModeSummary(cfg))
 	}
 	history.SetLimits(cfg.Agent.ToolOutputMaxLines, cfg.Agent.ToolOutputMaxChars)
-	// Note: config.RuntimeConfig does not export [attachments] settings yet; Wave 3B will wire
-	// configured attachment limits here once RuntimeConfig exposes them (internal/config is frozen in Wave 3A).
-	host := uiHost{engine: engine, base: cfg.Base, sessionRoot: root, overrides: overrides, lang: lang, attachCfg: attach.DefaultConfig()}
+	host := uiHost{engine: engine, base: cfg.Base, sessionRoot: root, overrides: overrides, lang: lang, attachCfg: cfg.Attachments}
 	return engine, ui.Options{
 		Runner: engine, WorkDir: cfg.Base, ModelName: engine.ModelName(), Mode: engine.Mode(), Lang: lang,
 		ListFiles: host.listFiles, PasteImage: host.pasteImage, AttachFile: host.attachFile, QueryTheme: true,

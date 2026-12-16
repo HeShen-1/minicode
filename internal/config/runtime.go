@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/HeShen-1/minicode/internal/attach"
 	"github.com/HeShen-1/minicode/internal/permission"
 )
 
@@ -30,6 +31,7 @@ type RuntimeConfig struct {
 	CommandCeiling  permission.Mode
 	Rules           permission.Rules
 	WebFetch        WebFetchConfig
+	Attachments     attach.Config
 	Agent           AgentSpec
 	Selection       Selection
 	ProviderAliases []string
@@ -153,6 +155,11 @@ func LoadRuntime(base string, cli RuntimeOverrides) (RuntimeConfig, error) {
 		return out, err
 	}
 	out.WebFetch = effective.WebFetch.Bounded()
+	attachments, err := effective.Attachments.resolve()
+	if err != nil {
+		return out, err
+	}
+	out.Attachments = attach.Config(attachments)
 	out.Rules.AllowHosts = slices.Clone(out.WebFetch.AllowHosts)
 	out.Rules.DenyHosts = slices.Clone(out.WebFetch.DenyHosts)
 	out.Agent, err = effective.Agent.resolve()

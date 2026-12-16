@@ -1,4 +1,4 @@
-package llm
+package llm_test
 
 import (
 	"context"
@@ -8,10 +8,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/HeShen-1/minicode/internal/config"
+	"github.com/HeShen-1/minicode/internal/llm"
 )
 
 // writeToml 在隔离目录写配置(与 config 包测试同款 helper)。
@@ -61,12 +61,12 @@ model = "model-b"
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	model, err := NewProvider(cfg.Protocol, cfg.Model, cfg.BaseURL, cfg.APIKeyEnv)
+	model, err := llm.NewProvider(cfg.Protocol, cfg.Model, cfg.BaseURL, cfg.APIKeyEnv)
 	if err != nil {
 		t.Fatalf("factory: %v", err)
 	}
 	res, err := model.Generate(context.Background(), "sys", nil,
-		[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}, nil)
+		[]llm.Message{{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "hi"}}}}, nil)
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
@@ -84,10 +84,10 @@ model = "model-b"
 // 协议校验:未知 protocol 显式报错(适配器由 protocol 决定,名字不是);
 // openai-compat 自 cycle 6 起是合法协议,不再是报错案例。
 func TestNewProviderUnknownProtocolErrors(t *testing.T) {
-	if _, err := NewProvider("carrier-pigeon", "m", "", ""); err == nil {
+	if _, err := llm.NewProvider("carrier-pigeon", "m", "", ""); err == nil {
 		t.Fatal("未知 protocol 必须报错")
 	}
-	if _, err := NewProvider("", "m", "", ""); err == nil {
+	if _, err := llm.NewProvider("", "m", "", ""); err == nil {
 		t.Fatal("空 protocol 必须报错")
 	}
 }
@@ -95,46 +95,27 @@ func TestNewProviderUnknownProtocolErrors(t *testing.T) {
 // openai-compat 经工厂构造:baseURL 必填(不硬编码任何端点),
 // 返回的是 OpenAICompatModel;apiKeyEnv 指向空环境变量 → 显式报错。
 func TestNewProviderOpenAICompatValidation(t *testing.T) {
-	if _, err := NewProvider("openai-compat", "m", "", ""); err == nil {
+	if _, err := llm.NewProvider("openai-compat", "m", "", ""); err == nil {
 		t.Fatal("openai-compat 无 baseURL 必须报错(端点只能来自配置)")
 	}
 	t.Setenv("MISSING_COMPAT_KEY", "")
-	if _, err := NewProvider("openai-compat", "m", "https://api.deepseek.com", "MISSING_COMPAT_KEY"); err == nil {
+	if _, err := llm.NewProvider("openai-compat", "m", "https://api.deepseek.com", "MISSING_COMPAT_KEY"); err == nil {
 		t.Fatal("apiKeyEnv 指向空环境变量必须报错")
 	}
 
-	m, err := NewProvider("openai-compat", "m", "https://api.deepseek.com", "", WithRetries(0))
+	m, err := llm.NewProvider("openai-compat", "m", "https://api.deepseek.com", "", llm.WithRetries(0))
 	if err != nil {
 		t.Fatalf("合法构造不应报错: %v", err)
 	}
-	if _, ok := m.(*OpenAICompatModel); !ok {
-		t.Fatalf("want *OpenAICompatModel, got %T", m)
-	}
-}
-
-// #63:工厂缺省套上重试装饰器(两协议只有这一处策略);WithRetries(0) 关闭,
-// 返回裸适配器;负数点名报错。
-func TestNewProviderRetryWiring(t *testing.T) {
-	m, err := NewProvider("anthropic", "glm-5.3-flash", "", "")
-	if err != nil {
-		t.Fatalf("got %v", err)
-	}
-	if r, ok := m.(*retried); !ok || r.policy.Max != DefaultRetries {
-		t.Fatalf("default must wrap with %d retries, got %T %+v", DefaultRetries, m, m)
-	}
-	m, err = NewProvider("anthropic", "glm-5.3-flash", "", "", WithRetries(20))
-	if r, ok := m.(*retried); err != nil || !ok || r.policy.Max != 20 {
-		t.Fatalf("WithRetries(20) must win, got %T %+v err=%v", m, m, err)
-	}
-	if _, err := NewProvider("anthropic", "m", "", "", WithRetries(-1)); err == nil || !strings.Contains(err.Error(), "重试次数") {
-		t.Fatalf("negative retries must be rejected, got %v", err)
+	if _, ok := m.(*llm.OpenAICompatModel); !ok {
+		t.Fatalf("want *llm.OpenAICompatModel, got %T", m)
 	}
 }
 
 // 配置缺省与 llm 缺省是同一个数:两处各写一份常量,用测试钉住。
 func TestDefaultRetriesMatchConfig(t *testing.T) {
-	if DefaultRetries != config.DefaultAPIRetries {
-		t.Fatalf("llm.DefaultRetries=%d, config.DefaultAPIRetries=%d", DefaultRetries, config.DefaultAPIRetries)
+	if llm.DefaultRetries != config.DefaultAPIRetries {
+		t.Fatalf("llm.DefaultRetries=%d, config.DefaultAPIRetries=%d", llm.DefaultRetries, config.DefaultAPIRetries)
 	}
 }
 
@@ -174,12 +155,12 @@ model = "deepseek-chat"
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	model, err := NewProvider(cfg.Protocol, cfg.Model, cfg.BaseURL, cfg.APIKeyEnv)
+	model, err := llm.NewProvider(cfg.Protocol, cfg.Model, cfg.BaseURL, cfg.APIKeyEnv)
 	if err != nil {
 		t.Fatalf("factory: %v", err)
 	}
 	res, err := model.Generate(context.Background(), "sys", nil,
-		[]Message{{Role: "user", Blocks: []Block{{Type: BlockText, Text: "hi"}}}}, nil)
+		[]llm.Message{{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "hi"}}}}, nil)
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
@@ -200,11 +181,11 @@ model = "deepseek-chat"
 // anthropic 协议 + 空 baseURL = SDK 默认端点(读 ANTHROPIC_BASE_URL);
 // 关闭重试时工厂返回裸适配器。
 func TestNewProviderAnthropicNoBaseURLIsLegacyConstruction(t *testing.T) {
-	m, err := NewProvider("anthropic", "glm-5.3-flash", "", "", WithRetries(0))
+	m, err := llm.NewProvider("anthropic", "glm-5.3-flash", "", "", llm.WithRetries(0))
 	if err != nil {
 		t.Fatalf("got %v", err)
 	}
-	if _, ok := m.(*AnthropicModel); !ok {
-		t.Fatalf("want *AnthropicModel, got %T", m)
+	if _, ok := m.(*llm.AnthropicModel); !ok {
+		t.Fatalf("want *llm.AnthropicModel, got %T", m)
 	}
 }

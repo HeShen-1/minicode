@@ -18,6 +18,25 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2"
 )
 
+// #63:工厂缺省套上重试装饰器(两协议只有这一处策略);WithRetries(0) 关闭,
+// 返回裸适配器;负数点名报错。
+func TestNewProviderRetryWiring(t *testing.T) {
+	m, err := NewProvider("anthropic", "glm-5.3-flash", "", "")
+	if err != nil {
+		t.Fatalf("got %v", err)
+	}
+	if r, ok := m.(*retried); !ok || r.policy.Max != DefaultRetries {
+		t.Fatalf("default must wrap with %d retries, got %T %+v", DefaultRetries, m, m)
+	}
+	m, err = NewProvider("anthropic", "glm-5.3-flash", "", "", WithRetries(20))
+	if r, ok := m.(*retried); err != nil || !ok || r.policy.Max != 20 {
+		t.Fatalf("WithRetries(20) must win, got %T %+v err=%v", m, m, err)
+	}
+	if _, err := NewProvider("anthropic", "m", "", "", WithRetries(-1)); err == nil || !strings.Contains(err.Error(), "重试次数") {
+		t.Fatalf("negative retries must be rejected, got %v", err)
+	}
+}
+
 // ===== 分类:只重试已知的瞬时错误 =====
 
 func TestPlanClassifies(t *testing.T) {

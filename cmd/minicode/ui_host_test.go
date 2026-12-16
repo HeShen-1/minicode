@@ -360,7 +360,7 @@ func TestUIHostStartupFlagsAndSessions(t *testing.T) {
 		{[]string{"--resume", result.SessionID, "--continue"}, "choose either"},
 		{[]string{"--no-session", "--continue"}, "conflicts"},
 	} {
-		_, _, err := newUIHost(uiHostCommand(t, io.Discard, tc.flags))
+		_, _, err := newUIHost(uiHostCommand(t, io.Discard, tc.flags), nil)
 		if err == nil || cliExitCode(err) != 2 || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("flags %v returned %v, want usage error containing %q", tc.flags, err, tc.want)
 		}
@@ -408,7 +408,7 @@ api_retries = 0
 func openUIHost(t *testing.T, flags ...string) (*runner.Engine, ui.Options, string) {
 	t.Helper()
 	var stderr strings.Builder
-	engine, opts, err := newUIHost(uiHostCommand(t, &stderr, flags))
+	engine, opts, err := newUIHost(uiHostCommand(t, &stderr, flags), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

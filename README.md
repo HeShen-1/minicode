@@ -14,11 +14,11 @@
 
 minicode 是一个用 Go 实现的终端编程助手。你可以在自己的仓库里用它读代码、修 bug、跑测试，也可以顺着同一次任务看懂 agent 如何使用工具，再 fork 出适合自己的版本。
 
-[快速开始](#快速开始) · [读懂工具循环](#一次工具调用怎样完成) · [定制与 fork](#定制与-fork) · [CLI 使用参考](docs/cli-reference.md)
+[快速开始](#快速开始) · [核心能力](#核心能力) · [源码导读](#源码导读) · [定制与 fork](#定制与-fork) · [CLI 使用参考](docs/cli-reference.md)
 
 ## 快速开始
 
-需要 Go 1.27.0 或更高版本。逐键编辑和固定布局 TUI 可在 Linux 终端使用。克隆仓库并安装命令，确认 Go 的可执行文件目录已加入 `PATH`（通常是 `~/go/bin`）。
+需要 Go 1.27.0 或更高版本。克隆仓库并安装命令，确认 Go 的可执行文件目录已加入 `PATH`（通常是 `~/go/bin`）。
 
 ```sh
 git clone https://github.com/HeShen-1/minicode.git
@@ -26,12 +26,33 @@ cd minicode
 go install ./cmd/minicode
 ```
 
-在要处理的项目中完成本地模型连接配置，然后从该目录启动 minicode。进入后可以直接提问，用 `/help` 查看命令，`/exit` 退出。 [首次运行配置](docs/cli-reference.md#配置模型)
+运行 `minicode setup` 选择模型供应商。向导把默认供应商、模型和密钥环境变量名写入 `~/.config/minicode/config.toml`，密钥值由当前 shell 提供。交互终端首次启动时，若全局配置和已识别的密钥环境变量都缺失，也会提供可跳过的向导。[模型配置](docs/cli-reference.md#配置模型)
+
+进入项目后，可用 `minicode trust` 允许该项目的 `.minicode.toml` 提供完整覆盖。用 `minicode` 启动，或用 `minicode --lang zh` 指定中文界面。交互中用 `/help` 查看命令，`/exit` 退出。
 
 ```sh
+minicode setup
 cd /path/to/your/project
+minicode trust
 minicode
+minicode --lang zh
 ```
+
+脚本用 `-p` 执行单次提问，或用 `--print -` 从标准输入读取多行提问。最终回答写到 stdout，诊断写到 stderr。任务结束后，可查看当前项目最近一次会话的审计记录。
+
+```sh
+minicode -p "概括这个项目的测试入口"
+cat task.txt | minicode --print -
+minicode inspect --latest
+```
+
+## 核心能力
+
+- **主屏流式 TUI**。Bubble Tea v2 在终端主屏流式显示回答和思考预览，完成的输出进入原生回滚区。`/` 菜单对齐显示命令和说明，`@file:L1-L2` 引用文件行范围，编辑工具展示红绿行内 diff。
+- **显式图片附件**。`Ctrl+V` 或 `/paste` 读取剪贴板图片，`/attach <path>` 读取工作区内图片。加载受超时、字节与解码像素护栏约束，发送前可用 `/attach rm <n>` 移除或用 `/attach clear` 清空。全局 `[attachments]` 可配置开关、大小和缩放等选项。
+- **四态权限**。审批提供 `Deny`、`Once`、`Session`、`Always`，可记忆范围由操作类型和规则决定。未经信任的项目只能在允许的范围内收紧权限。
+- **可核查会话**。`inspect` 查看模型请求、压缩、工具授权与用量证据。`~/.minicode/sessions/` 用规范工作区路径的哈希隔离项目，并将大图片保存为会话记录引用的私有旁路文件。
+- **网络读取**。`web_fetch` 默认关闭，可在全局配置中开启并使用独立网络权限。按 OWASP SSRF 防护原则校验目标地址、DNS 结果、实际连接和重定向，并限制超时与响应大小。网页正文作为不可信数据处理。
 
 ## 给它一个任务
 
@@ -58,29 +79,36 @@ minicode
     依次处理工具请求，将各自的结果按调用 ID 合成一条消息，追加到历史
 ```
 
-用户中断或模型调用失败也会结束这次提问；主代理默认没有轮数上限，需要护栏时在 `.minicode.toml` 写 `[agent] max_turns = <n>`，到达上限的最后一轮会停用工具并由模型给出收尾总结；子代理有独立限制。不限轮的两道兜底：最近 10 轮里同一工具调用（名 + 入参 + 输出）重复 5 次即判定死循环并停止（`[agent] loop_detection`），长任务中途每轮按阈值把历史压缩为摘要、保留最近 2 回合（`[agent] turn_compaction`）。修复是否成功，要看原命令的实际输出和相关测试结果。想跟进源码，可以从 `Agent.run` 读起，再看 `Registry.Run` 如何按名字找到工具。 [主循环](internal/agent/agent.go#L67) · [工具注册表](internal/tools/tools.go#L51)
+用户中断或模型调用失败也会结束这次提问。主代理默认没有轮数上限，可通过 `[agent] max_turns` 设定上限。工具调用重复检测与回合间压缩分别由 `[agent] loop_detection` 和 `[agent] turn_compaction` 控制。
+
+## 源码导读
+
+1. `cmd/minicode/` 解析参数和配置，将交互 TTY 与 `--print` 接到同一运行引擎。[CLI 入口](cmd/minicode/main.go) · [交互宿主](cmd/minicode/ui_host.go)
+2. `internal/runner/` 装配模型、权限、工具和会话，运行一次用户回合并发布结构化事件。[回合引擎](internal/runner/engine.go)
+3. `internal/agent` 的 `Agent.Run` 推进模型和工具循环，由 `internal/tools/` 的注册表分派调用并返回结果。[主循环](internal/agent/agent.go) · [工具注册表](internal/tools/tools.go)
+4. `internal/sessions/` 保存可回放的会话与审计事件，供续聊和 `inspect` 读取。[记录器](internal/sessions/recorder.go)
+5. `internal/ui/` 消费 Runner 的事件，在主屏渲染流式内容、工具结果和审批交互。[主屏入口](internal/ui/run.go)
 
 ## 定制与 fork
 
 | 我想做什么 | 从哪里开始 |
 | --- | --- |
 | 写项目约定或加一条自己的 `/命令` | 在工作目录放项目指令或 Markdown 命令模板。[项目指令与自定义命令](docs/cli-reference.md#项目指令与自定义命令) |
-| 让模型使用已有的外部工具 | 在项目配置中接入一个 stdio MCP 服务。[MCP 工具](docs/cli-reference.md#mcp-工具) |
-| 在 fork 中加入一个原生 Go 工具 | 参考现有工具如何声明参数并执行，再把工具加入内置列表。[读文件工具](internal/tools/read.go) · [内置工具列表](cmd/minicode/main.go#L378) |
+| 让模型使用已有的外部工具 | 在全局配置或受信任的项目配置中接入 stdio MCP 服务。[MCP 工具](docs/cli-reference.md#mcp-工具) |
+| 在 fork 中加入一个原生 Go 工具 | 参考现有工具如何声明参数并执行，再把工具加入 Runner 的注册表。[读文件工具](internal/tools/read.go) · [工具装配](internal/runner/tools.go) |
 | 让某个工具也能回传图片 | 工具加 `RunRich`，返回「文本块 + `BlockImage`」，loop 会把它接到同一个 tool_result 上。[附件处理](internal/attach/attach.go) |
-| 改变 agent 何时继续或结束 | 从模型响应后的分支入手，可直接追到下一轮读取的历史。[停止条件](internal/agent/agent.go#L167) |
+| 改变 agent 何时继续或结束 | 从模型响应后的分支入手，可直接追到下一轮读取的历史。[主循环](internal/agent/agent.go) |
 | 改变哪些操作需要确认 | 文件与命令的判定集中在权限包。[权限决策](internal/permission/permission.go) · [命令规则](internal/permission/execute.go) |
 
-终端按键、主题、会话恢复和配置示例见 [CLI 使用参考](docs/cli-reference.md)。
+终端按键、会话恢复和配置示例见 [CLI 使用参考](docs/cli-reference.md)。
 
 ## 开发与验证
 
-在 minicode 源码仓库运行以下检查。GitHub CI 在推送到 `main` 和提交或更新 PR 时执行同样的三项检查。 [CI 工作流](.github/workflows/ci.yml)
+本地交付运行 `make check`，覆盖格式、构建、vet、全量测试和 `internal/` 竞态检测。涉及交互宿主或 UI 时，补跑 CLI 竞态测试并核对实际终端或 PTY 场景。
 
 ```sh
-make build
-make vet
-make test
+make check
+go test -race ./cmd/minicode/...
 ```
 
 改动提示词、agent 循环或其他评测可见行为后，手动运行 `make eval`。这套 25 项回归包含真实模型调用，可能产生费用。 [评测规则与结果](docs/cli-reference.md#运行评测)

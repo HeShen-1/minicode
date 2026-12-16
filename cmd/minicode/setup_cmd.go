@@ -53,16 +53,12 @@ func setupTTY(stream any) bool {
 	return ok && term.IsTerminal(f.Fd())
 }
 
-// maybeFirstRunSetup is the entry point for a host with a line-oriented TTY.
+// maybeFirstRunSetup 仅在实际终端中启动可跳过的向导。
 func maybeFirstRunSetup(in io.Reader, out, errOut io.Writer, lang string) error {
 	if !(setupTTY(in) && setupTTY(out)) {
 		return nil
 	}
-	needs, err := config.NeedsFirstRunSetup()
-	if err != nil || !needs {
-		return err
-	}
-	_, err = runSetupWizard(in, out, errOut, lang, true)
+	_, err := runSetupWizard(in, out, errOut, lang, true)
 	return err
 }
 

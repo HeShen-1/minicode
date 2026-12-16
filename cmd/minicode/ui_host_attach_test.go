@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/sessions"
 	"github.com/HeShen-1/minicode/internal/ui"
 )
@@ -34,8 +35,7 @@ func TestUIHostImageAttachmentEndToEnd(t *testing.T) {
 	if err := png.Encode(&pngBuf, img); err != nil {
 		t.Fatal(err)
 	}
-	pngBytes := pngBuf.Bytes()
-	wantB64 := base64.StdEncoding.EncodeToString(pngBytes)
+	inputPNG := pngBuf.Bytes()
 
 	var seenImageURL atomic.Value
 	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -69,12 +69,21 @@ func TestUIHostImageAttachmentEndToEnd(t *testing.T) {
 	defer mock.Close()
 
 	base := setupUIHostConfig(t, mock.URL)
+	path, err := config.GlobalConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	global, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeUIHostFile(t, path, string(global)+"\n[attachments]\nmax_edge = 4\n")
 	shotPath := filepath.Join(base, "shot.png")
-	if err := os.WriteFile(shotPath, pngBytes, 0o600); err != nil {
+	if err := os.WriteFile(shotPath, inputPNG, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	outside := filepath.Join(t.TempDir(), "outside.png")
-	if err := os.WriteFile(outside, pngBytes, 0o600); err != nil {
+	if err := os.WriteFile(outside, inputPNG, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	engine, opts, _ := openUIHost(t, "--lang=en")
@@ -138,8 +147,17 @@ func TestUIHostImageAttachmentEndToEnd(t *testing.T) {
 	}
 
 	gotURL, _ := seenImageURL.Load().(string)
-	if gotURL != "data:image/png;base64,"+wantB64 {
+	encoded, ok := strings.CutPrefix(gotURL, "data:image/png;base64,")
+	if !ok {
 		t.Fatalf("HTTP LLM request missing attached PNG image_url, got %q", gotURL)
+	}
+	pngBytes, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dimensions, err := png.DecodeConfig(bytes.NewReader(pngBytes))
+	if err != nil || dimensions.Width != 4 || dimensions.Height != 4 {
+		t.Fatalf("attached image must honor configured max_edge=4, got %+v, %v", dimensions, err)
 	}
 
 	jsonlPath, err := sessions.FindAuditSession(sessions.Dir(), base, engine.SessionID())
@@ -150,7 +168,7 @@ func TestUIHostImageAttachmentEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(rawJSONL, []byte(wantB64)) {
+	if bytes.Contains(rawJSONL, []byte(encoded)) {
 		t.Fatal("JSONL bloated with inline base64 image instead of sidecar ref")
 	}
 	sum := sha256.Sum256(pngBytes)

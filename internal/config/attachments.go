@@ -48,7 +48,10 @@ func LoadAttachments() (AttachmentsSpec, error) {
 	if err != nil {
 		return AttachmentsSpec{}, err
 	}
-	a := fc.Attachments
+	return fc.Attachments.resolve()
+}
+
+func (a attachmentsSpec) resolve() (AttachmentsSpec, error) {
 	if a.MaxBytes < 0 {
 		return AttachmentsSpec{}, fmt.Errorf("attachments.max_bytes 不能为负( got %d)", a.MaxBytes)
 	}

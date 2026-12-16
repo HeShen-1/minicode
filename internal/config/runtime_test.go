@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/HeShen-1/minicode/internal/attach"
 	"github.com/HeShen-1/minicode/internal/permission"
 )
 
@@ -28,6 +29,61 @@ func writeConfigFixture(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRuntimeAttachmentLayers(t *testing.T) {
+	base, global, store := runtimeFixture(t)
+	load := func() RuntimeConfig {
+		t.Helper()
+		cfg, err := LoadRuntime(base, RuntimeOverrides{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	if got := load().Attachments; got != attach.DefaultConfig() {
+		t.Fatalf("attachment defaults = %+v, want %+v", got, attach.DefaultConfig())
+	}
+	writeConfigFixture(t, global, `[attachments]
+enabled = false
+max_bytes = 123456
+max_edge = 1024
+jpeg_quality = 66
+auto_resize = false
+svg_to_png = false
+formats = ".PNG, jpeg, png"
+`)
+	writeConfigFixture(t, filepath.Join(base, ".minicode.toml"), "[attachments]\nenabled = true\nmax_edge = 2048\n")
+	want := attach.Config{MaxBytes: 123456, MaxEdge: 1024, JPEGQuality: 66, Formats: "png,jpeg"}
+	cfg := load()
+	if cfg.Attachments != want || !strings.Contains(strings.Join(cfg.Warnings, "\n"), "untrusted project: ignored attachments") {
+		t.Fatalf("untrusted project attachments = %+v, warnings = %v, want global %+v and warning", cfg.Attachments, cfg.Warnings, want)
+	}
+	if err := store.Set(base, true); err != nil {
+		t.Fatal(err)
+	}
+	want.Enabled, want.MaxEdge = true, 2048
+	if got := load().Attachments; got != want {
+		t.Fatalf("trusted project attachments = %+v, want %+v", got, want)
+	}
+}
+
+func TestRuntimeAttachmentValidation(t *testing.T) {
+	for _, tc := range []struct{ setting, field string }{
+		{"unknown = true", "attachments.unknown"},
+		{"max_bytes = -1", "attachments.max_bytes"},
+		{"max_edge = 1.5", "attachments.max_edge"},
+		{"jpeg_quality = 101", "attachments.jpeg_quality"},
+		{`formats = "bmp"`, "attachments.formats"},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			base, global, _ := runtimeFixture(t)
+			writeConfigFixture(t, global, "[attachments]\n"+tc.setting+"\n")
+			if _, err := LoadRuntime(base, RuntimeOverrides{}); err == nil || !strings.Contains(err.Error(), tc.field) {
+				t.Fatalf("LoadRuntime error = %v, want %q", err, tc.field)
+			}
+		})
 	}
 }
 
