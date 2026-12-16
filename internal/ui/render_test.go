@@ -129,15 +129,29 @@ func TestRenderMarkdownHugeIndentAndEscapedPipeTable(t *testing.T) {
 		}
 	}
 
-	// 回归 P1-5：单元格含转义 \| 时绝不丢尾列。
+	// 回归 P1-5：单元格含转义 \|（奇数反斜杠）保留在单元格内，含偶数反斜杠 a\\|b 正常作为列分隔符且不降级原文。
 	escapedTable := strings.Join([]string{
 		"| Expr | Meaning | Tail |",
 		"| --- | --- | --- |",
 		`| a \| b | pipe | KEEP_TAIL |`,
+		`| a \\\| b | slashpipe | KEEP_ODD |`,
 	}, "\n")
 	plain := ansi.Strip(RenderMarkdown(escapedTable, 80, pal))
-	if !strings.Contains(plain, "a | b") || !strings.Contains(plain, "KEEP_TAIL") {
-		t.Fatalf("escaped-pipe table lost content or tail column:\n%s", plain)
+	if !strings.Contains(plain, "─┼─") || !strings.Contains(plain, "a | b") || !strings.Contains(plain, `a \| b`) || !strings.Contains(plain, "KEEP_TAIL") || !strings.Contains(plain, "KEEP_ODD") {
+		t.Fatalf("escaped-pipe table lost content or degraded unexpectedly:\n%s", plain)
+	}
+
+	evenBackslashTable := strings.Join([]string{
+		"| col1 | col2 |",
+		"| --- | --- |",
+		`| a\\|b |`,
+	}, "\n")
+	plainEven := ansi.Strip(RenderMarkdown(evenBackslashTable, 80, pal))
+	if !strings.Contains(plainEven, "─┼─") {
+		t.Fatalf("even-backslash a\\\\|b should split into 2 aligned columns, not degrade to raw:\n%s", plainEven)
+	}
+	if !strings.Contains(plainEven, `a\`) || !strings.Contains(plainEven, "│ b") {
+		t.Fatalf("even-backslash table columns incorrect:\n%s", plainEven)
 	}
 
 	// 列数不一致的畸形表格必须降级原文保留全部列，不可截断丢列。

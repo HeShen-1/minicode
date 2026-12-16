@@ -2,8 +2,8 @@ package ui
 
 import (
 	"context"
-	"fmt"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/spinner"
@@ -22,6 +22,10 @@ const (
 	focusInput focusState = iota
 	focusApproval
 )
+
+// approvalGuardWindow 防止普通终端（无键盘增强协议，OS 按键连发带 IsRepeat=false）
+// 在前一条审批刚落槌并切出下一条审批时，被残留的连发 y/s/a/Enter 误批准。
+const approvalGuardWindow = 150 * time.Millisecond
 
 type activeTool struct {
 	CallID   string
@@ -52,6 +56,7 @@ type Model struct {
 	running         bool
 	turnID          int64
 	turnEnded       bool
+	turnCanceled    bool
 	turnCancel      context.CancelFunc
 	turnCh          <-chan streamItem
 	statusKey       string
@@ -61,8 +66,10 @@ type Model struct {
 	activeTools     map[string]*activeTool
 	activeToolOrder []string
 
-	approval       *approvalState
-	pendingPrompts []*approvalState
+	now             func() time.Time
+	approval        *approvalState
+	approvalShownAt time.Time
+	pendingPrompts  []*approvalState
 }
 
 // NewModel 构造主屏流式 TUI 模型（便于在单元测试与真实终端中复用同一状态机）。
@@ -91,10 +98,16 @@ func NewModel(cfg Config, progDone <-chan struct{}) *Model {
 	ta := newInputArea(w, h, pal, msg)
 	sp := spinner.New(spinner.WithSpinner(spinner.MiniDot))
 
+	nowFn := cfg.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+
 	return &Model{
 		cfg:          cfg,
 		parentCtx:    parentCtx,
 		progDone:     progDone,
+		now:          nowFn,
 		width:        w,
 		height:       h,
 		pal:          pal,
@@ -295,40 +308,6 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	return cmd
 }
 
-func isCtrlC(k tea.Key) bool {
-	return k.Code == 'c' && k.Mod == tea.ModCtrl && k.Text == ""
-}
-
-func isPlainEnter(k tea.Key) bool {
-	if k.Text != "" {
-		return false
-	}
-	if k.Code == tea.KeyEnter && k.Mod == 0 {
-		return true
-	}
-	return k.Code == 'm' && k.Mod == tea.ModCtrl
-}
-
-// canSubmitWhileBusy 判断当前文本是否允许在运行中提交（不抹掉未提交的草稿）。
-func (m *Model) canSubmitWhileBusy(trimmed string) bool {
-	if !m.running {
-		return true
-	}
-	if !strings.HasPrefix(trimmed, "/") {
-		return false
-	}
-	fields := strings.Fields(trimmed)
-	if len(fields) == 0 {
-		return false
-	}
-	switch strings.ToLower(fields[0]) {
-	case "/help", "/lang", "/exit", "/quit":
-		return true
-	default:
-		return false
-	}
-}
-
 func (m *Model) handleApprovalKey(k tea.Key) tea.Cmd {
 	ap := m.approval
 	if ap == nil {
@@ -349,9 +328,21 @@ func (m *Model) handleApprovalKey(k tea.Key) tea.Cmd {
 		return nil
 	}
 	if decision, ok := ap.decisionForKey(k); ok {
+		// 拒绝操作（Esc/n/d）始终零延迟放行；任何允许操作在审批刚弹出的保护窗口内忽略，
+		// 抵御无键盘增强协议终端的 OS 连发键跨弹窗误批。
+		if decision != permission.OutcomeDeny && !m.approvalShownAt.IsZero() && m.nowTime().Sub(m.approvalShownAt) < approvalGuardWindow {
+			return nil
+		}
 		m.resolveApproval(ap.Target, decision)
 	}
 	return nil
+}
+
+func (m *Model) nowTime() time.Time {
+	if m.now != nil {
+		return m.now()
+	}
+	return time.Now()
 }
 
 // resolveApproval 按归属目标校验后落槌；如还有排队的并发问询则顺序切至下一条，
@@ -367,10 +358,12 @@ func (m *Model) resolveApproval(target ApprovalTarget, decision permission.Grant
 		next.FrozenDraft = draft
 		next.rebuildChoices(m.msg)
 		m.approval = next
+		m.approvalShownAt = m.nowTime()
 		m.focus = focusApproval
 		return true
 	}
 	m.approval = nil
+	m.approvalShownAt = time.Time{}
 	m.focus = focusInput
 	m.input.SetValue(draft)
 	m.input.MoveToEnd()
@@ -396,6 +389,7 @@ func (m *Model) denyAllApprovals() {
 		queued.resolve(queued.Target, permission.OutcomeDeny)
 	}
 	m.pendingPrompts = nil
+	m.approvalShownAt = time.Time{}
 	m.focus = focusInput
 	if hasDraft {
 		m.input.SetValue(draft)
@@ -405,75 +399,9 @@ func (m *Model) denyAllApprovals() {
 }
 
 func (m *Model) cancelActiveTurn() {
+	m.turnCanceled = true
 	if m.turnCancel != nil {
 		m.turnCancel()
 	}
 	m.statusKey = "interrupted"
-}
-
-func (m *Model) submitText(text string) tea.Cmd {
-	if strings.HasPrefix(text, "/") {
-		return m.handleSlash(text)
-	}
-	if m.running {
-		return tea.Println(m.pal.Warn.Render(FitWidth("▸ "+m.msg.SlashBusyBlocked, m.width)))
-	}
-	return m.startTurn(text)
-}
-
-func (m *Model) handleSlash(line string) tea.Cmd {
-	fields := strings.Fields(line)
-	if len(fields) == 0 {
-		return nil
-	}
-	cmd := strings.ToLower(fields[0])
-	switch cmd {
-	case "/help":
-		return tea.Println(m.pal.Muted.Render(m.msg.SlashHelp))
-	case "/lang":
-		if len(fields) == 1 {
-			info := fmt.Sprintf("lang=%s · %s", m.lang, m.msg.SlashLangUsage)
-			return tea.Println(m.pal.Muted.Render(FitWidth(info, m.width)))
-		}
-		lang, err := i18n.ParseLang(fields[1])
-		if err != nil {
-			errLine := fmt.Sprintf("✗ %s · %s", SanitizeInline(err.Error()), m.msg.SlashLangUsage)
-			return tea.Println(m.pal.Err.Render(FitWidth(errLine, m.width)))
-		}
-		m.setLang(lang)
-		return tea.Println(m.pal.OK.Render(FitWidth("✓ "+m.msg.SlashLangChanged, m.width)))
-	case "/clear", "/new":
-		if m.running {
-			return tea.Println(m.pal.Warn.Render(FitWidth("▸ "+m.msg.SlashBusyBlocked, m.width)))
-		}
-		m.turnUsage = llm.Usage{}
-		if m.cfg.OnResetSession != nil {
-			m.cfg.OnResetSession()
-			return tea.Println(m.pal.Muted.Render(FitWidth("✓ "+m.msg.SlashClearedWithGrants, m.width)))
-		}
-		if m.cfg.OnClear != nil {
-			m.cfg.OnClear()
-		}
-		return tea.Println(m.pal.Muted.Render(FitWidth("✓ "+m.msg.SlashCleared, m.width)))
-	case "/exit", "/quit":
-		m.denyAllApprovals()
-		if m.running {
-			m.cancelActiveTurn()
-		}
-		return tea.Sequence(tea.Println(m.pal.Muted.Render(m.msg.SlashGoodbye)), tea.Quit)
-	default:
-		return tea.Println(m.pal.Err.Render(FitWidth("✗ "+fmt.Sprintf(m.msg.SlashUnknownFmt, SanitizeInline(cmd)), m.width)))
-	}
-}
-
-func (m *Model) setLang(lang i18n.Lang) {
-	m.lang = lang
-	m.msg = i18n.For(lang)
-	m.input.Placeholder = m.msg.InputPlaceholder
-	if m.approval != nil {
-		m.approval.rebuildChoices(m.msg)
-	}
-	for _, queued := range m.pendingPrompts {
-		queued.rebuildChoices(m.msg)
-	}
 }

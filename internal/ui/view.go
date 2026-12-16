@@ -16,6 +16,7 @@ func (m *Model) startTurn(prompt string) tea.Cmd {
 	m.turnID++
 	m.running = true
 	m.turnEnded = false
+	m.turnCanceled = false
 	m.statusKey = "thinking"
 	clear(m.streamBlocks)
 	m.streamOrder = m.streamOrder[:0]
@@ -44,6 +45,16 @@ func (m *Model) handleStreamItem(item streamItem) tea.Cmd {
 	}
 
 	if item.prompt != nil {
+		// 取消后的同回合缓冲问询立即拒绝，绝不重新弹出审批条。
+		if m.turnCanceled {
+			if item.prompt.reply != nil {
+				select {
+				case item.prompt.reply <- permission.AskResponse{Decision: permission.OutcomeDeny}:
+				default:
+				}
+			}
+			return waitStreamCmd(m.turnID, m.turnCh, m.progDone)
+		}
 		target := ApprovalTarget{
 			TurnID:    m.turnID,
 			SessionID: item.prompt.req.SessionID,
@@ -54,6 +65,7 @@ func (m *Model) handleStreamItem(item streamItem) tea.Cmd {
 			draft := m.input.Value()
 			m.input.Blur()
 			m.approval = newApprovalState(target, item.prompt.req, draft, item.prompt.reply, m.msg)
+			m.approvalShownAt = m.nowTime()
 			m.focus = focusApproval
 		} else {
 			// 已有活跃审批时入队串行处理，绝不覆盖前一条问询或造成交叉误批。
@@ -168,10 +180,13 @@ func (m *Model) finishTurn(res *runner.TurnResult) tea.Cmd {
 	m.statusKey = ""
 
 	var blocks []string
-	for _, id := range m.streamOrder {
-		if sb := m.streamBlocks[id]; sb != nil && sb.Len() > 0 {
-			if rendered := RenderMarkdown(sb.String(), m.width, m.pal); rendered != "" {
-				blocks = append(blocks, rendered)
+	// 仅在回合正常结束（TurnOK）时冲刷尾部未定稿流式块；中断/失败/拒绝绝不把半成品提交进 scrollback。
+	if res != nil && res.Outcome == runner.TurnOK {
+		for _, id := range m.streamOrder {
+			if sb := m.streamBlocks[id]; sb != nil && sb.Len() > 0 {
+				if rendered := RenderMarkdown(sb.String(), m.width, m.pal); rendered != "" {
+					blocks = append(blocks, rendered)
+				}
 			}
 		}
 	}

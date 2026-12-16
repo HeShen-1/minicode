@@ -68,6 +68,9 @@ func (p *linuxPTY) resize(t *testing.T, cols, rows uint16) {
 	if err := unix.IoctlSetWinsize(int(p.master.Fd()), unix.TIOCSWINSZ, ws); err != nil {
 		t.Fatalf("TIOCSWINSZ %dx%d failed: %v", cols, rows, err)
 	}
+	// 测试进程以 O_NOCTTY 打开副端，内核不会向自身派发 SIGWINCH；显式发送 SIGWINCH
+	// 触发 Bubble Tea 从真实 PTY fd 读取新尺寸并向 Model 投递 WindowSizeMsg。
+	_ = syscall.Kill(os.Getpid(), syscall.SIGWINCH)
 }
 
 type syncedBuf struct {
@@ -130,29 +133,35 @@ func TestPTYScrollbackNumberedLinesMidSessionResizeAndRestore(t *testing.T) {
 	out := &syncedBuf{}
 	drainDone := drainPTYMaster(pty.master, out)
 
-	halfDone := make(chan struct{})
-	resumeHalf := make(chan struct{})
+	phase1Done := make(chan struct{})
+	startPhase2 := make(chan struct{})
+	phase2Done := make(chan struct{})
+	startPhase3 := make(chan struct{})
+	narrowProbe := "NARROW-CHECK-0123456789-ABCDEFGHIJKLMNO-WRAPTAIL"
 
 	r := stubRunner{fn: func(ctx context.Context, req runner.TurnRequest, _ runner.PromptFunc, emit runner.EventFunc) runner.TurnResult {
-		for i := 1; i <= 15; i++ {
-			emit(runner.Event{
-				Kind:    runner.EventTextFinalized,
-				BlockID: fmt.Sprintf("n_%02d", i),
-				Text:    fmt.Sprintf("SCROLL-%03d primary-screen line 中文🚀", i),
-			})
+		for i := 1; i <= 10; i++ {
+			emit(runner.Event{Kind: runner.EventTextFinalized, BlockID: fmt.Sprintf("n_%02d", i), Text: fmt.Sprintf("SCROLL-%03d primary-screen line 中文🚀", i)})
 		}
-		close(halfDone)
+		close(phase1Done)
 		select {
-		case <-resumeHalf:
+		case <-startPhase2:
 		case <-ctx.Done():
 			return runner.TurnResult{SessionID: req.SessionID, Outcome: runner.TurnInterrupted}
 		}
-		for i := 16; i <= 30; i++ {
-			emit(runner.Event{
-				Kind:    runner.EventTextFinalized,
-				BlockID: fmt.Sprintf("n_%02d", i),
-				Text:    fmt.Sprintf("SCROLL-%03d after-resize line 中文🚀", i),
-			})
+		// 阶段 2 在 40x16 窄屏下输出：发送 48 列长行以验证 40 列真实折行生效。
+		emit(runner.Event{Kind: runner.EventTextFinalized, BlockID: "narrow_probe", Text: narrowProbe})
+		for i := 11; i <= 20; i++ {
+			emit(runner.Event{Kind: runner.EventTextFinalized, BlockID: fmt.Sprintf("n_%02d", i), Text: fmt.Sprintf("SCROLL-%03d narrow-40 line", i)})
+		}
+		close(phase2Done)
+		select {
+		case <-startPhase3:
+		case <-ctx.Done():
+			return runner.TurnResult{SessionID: req.SessionID, Outcome: runner.TurnInterrupted}
+		}
+		for i := 21; i <= 30; i++ {
+			emit(runner.Event{Kind: runner.EventTextFinalized, BlockID: fmt.Sprintf("n_%02d", i), Text: fmt.Sprintf("SCROLL-%03d restored-80 line 中文🚀", i)})
 		}
 		res := runner.TurnResult{SessionID: req.SessionID, Outcome: runner.TurnOK}
 		emit(runner.Event{Kind: runner.EventTurnFinished, Result: &res})
@@ -177,15 +186,34 @@ func TestPTYScrollbackNumberedLinesMidSessionResizeAndRestore(t *testing.T) {
 			IsDark:        true,
 		})
 	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-errCh:
+		case <-time.After(3 * time.Second):
+		}
+	})
 
-	// 会话中途触发宽窄交替 resize（80x24 -> 40x16 -> 80x24），再继续输出后半段。
-	<-halfDone
-	waitForPlain(t, out, "SCROLL-015", 5*time.Second)
+	// 阶段 1 结束 -> 切到 40x16 -> 在 40 列窄屏下实际输出并断言已折行 -> 再切回 80x24 完成阶段 3。
+	<-phase1Done
+	waitForPlain(t, out, "SCROLL-010", 5*time.Second)
 	pty.resize(t, 40, 16)
-	time.Sleep(30 * time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
+	close(startPhase2)
+
+	<-phase2Done
+	waitForPlain(t, out, "SCROLL-020", 5*time.Second)
+	narrowPlain := ansi.Strip(out.String())
+	if strings.Contains(narrowPlain, narrowProbe) {
+		t.Fatalf("40-col resize did not take effect: 48-col probe was not wrapped:\n%s", narrowPlain)
+	}
+	if !strings.Contains(narrowPlain, "NARROW-CHECK-0123456789") || !strings.Contains(narrowPlain, "WRAPTAIL") {
+		t.Fatalf("40-col wrapped probe lost prefix or tail:\n%s", narrowPlain)
+	}
+
 	pty.resize(t, 80, 24)
-	time.Sleep(30 * time.Millisecond)
-	close(resumeHalf)
+	time.Sleep(50 * time.Millisecond)
+	close(startPhase3)
 
 	waitForPlain(t, out, "SCROLL-030", 5*time.Second)
 
@@ -200,6 +228,7 @@ func TestPTYScrollbackNumberedLinesMidSessionResizeAndRestore(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for ui.Run exit")
 	}
+	errCh <- nil
 
 	afterTermios, err := unix.IoctlGetTermios(int(pty.slave.Fd()), unix.TCGETS)
 	if err != nil {
@@ -331,14 +360,14 @@ func TestPTYApprovalDraftSurvivesPasteAndEscCancel(t *testing.T) {
 	waitForPlain(t, out, "Approval required", 5*time.Second)
 	waitForPlain(t, out, "draft preserved", 5*time.Second)
 
-	// 发送包含 y/a/Enter（故意不含 s）的真实 bracketed paste，验证绝不误批。
+	// 发送包含 y/a/Enter（故意不含 s）的真实 bracketed paste，验证绝不误批（同时自然越过 150ms 保护窗）。
 	if _, err := pty.master.Write([]byte("\x1b[200~y\na\n\x1b[201~")); err != nil {
 		t.Fatalf("write bracketed paste: %v", err)
 	}
 	select {
 	case got := <-decisionCh:
 		t.Fatalf("bracketed paste prematurely approved with %q", got)
-	case <-time.After(120 * time.Millisecond):
+	case <-time.After(180 * time.Millisecond):
 	}
 
 	// 发送与粘贴内容完全不同的真实按键 's'（Session），排除粘贴掩盖真实决策的可能。

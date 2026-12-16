@@ -158,6 +158,39 @@ func TestInterleavedStreamingBlockIDsNoPrematureOrDuplicateCommit(t *testing.T) 
 	}
 }
 
+func TestFinishTurnSkipsUnfinalizedBlocksOnInterrupt(t *testing.T) {
+	m := newTestModel(nil)
+	m.running = true
+	m.turnID = 10
+	m.turnCh = make(chan streamItem)
+
+	// ΔA -> FinalA -> ΔB -> TurnInterrupted：只提交已定稿的 A，绝不把未定稿草稿 B 写入 scrollback。
+	m.handleStreamItem(streamItem{turnID: 10, event: &runner.Event{Kind: runner.EventTextDelta, BlockID: "A", Text: "part-A"}})
+	finalCmd := m.handleStreamItem(streamItem{turnID: 10, event: &runner.Event{Kind: runner.EventTextFinalized, BlockID: "A", Text: "FINAL-A"}})
+	if finalCmd == nil {
+		t.Fatal("expected print sequence for FinalA")
+	}
+	m.handleStreamItem(streamItem{turnID: 10, event: &runner.Event{Kind: runner.EventTextDelta, BlockID: "B", Text: "UNFINALIZED-DRAFT-B"}})
+
+	interruptCmd := m.handleStreamItem(streamItem{turnID: 10, event: &runner.Event{
+		Kind:   runner.EventTurnInterrupted,
+		Result: &runner.TurnResult{Outcome: runner.TurnInterrupted},
+	}})
+	if interruptCmd == nil {
+		t.Fatal("expected interrupted footer print cmd")
+	}
+	printed := ansi.Strip(fmt.Sprint(interruptCmd()))
+	if strings.Contains(printed, "UNFINALIZED-DRAFT-B") {
+		t.Fatalf("TurnInterrupted must NOT commit unfinalized block B to scrollback: %q", printed)
+	}
+	if !strings.Contains(printed, "Turn interrupted.") {
+		t.Fatalf("expected interrupted footer, got: %q", printed)
+	}
+	if len(m.streamBlocks) != 0 || len(m.streamOrder) != 0 {
+		t.Fatalf("expected streamBlocks cleared after interrupt, got %+v", m.streamBlocks)
+	}
+}
+
 func TestEnterWhileBusyPreservesDraft(t *testing.T) {
 	m := newTestModel(nil)
 	m.running = true

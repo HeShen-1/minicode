@@ -218,7 +218,8 @@ func isTableSep(trimmed string) bool {
 	return true
 }
 
-// splitTableCells 按未转义的 '|' 拆单元格，保留单元格内转义的 '\|'（还原为 '|'）。
+// splitTableCells 按真正未转义的 '|' 拆单元格：统计 '|' 前连续反斜杠数，
+// 奇数个反斜杠转义 '|' 为字面字符，偶数个反斜杠（如 a\\|b）保留字面反斜杠并将 '|' 作为列分隔符。
 func splitTableCells(row string) []string {
 	row = strings.TrimSpace(row)
 	if strings.HasPrefix(row, "|") {
@@ -230,9 +231,24 @@ func splitTableCells(row string) []string {
 	var cells []string
 	var cur strings.Builder
 	for i := 0; i < len(row); i++ {
-		if row[i] == '\\' && i+1 < len(row) && row[i+1] == '|' {
-			cur.WriteByte('|')
-			i++
+		if row[i] == '\\' {
+			j := i
+			for j < len(row) && row[j] == '\\' {
+				j++
+			}
+			if j < len(row) && row[j] == '|' {
+				bs := j - i
+				cur.WriteString(strings.Repeat(`\`, bs/2))
+				if bs%2 == 1 {
+					cur.WriteByte('|')
+					i = j
+				} else {
+					i = j - 1
+				}
+				continue
+			}
+			cur.WriteString(row[i:j])
+			i = j - 1
 			continue
 		}
 		if row[i] == '|' {

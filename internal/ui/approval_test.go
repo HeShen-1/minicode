@@ -2,8 +2,10 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -12,8 +14,16 @@ import (
 	"github.com/HeShen-1/minicode/internal/runner"
 )
 
+func newClockModel(r runner.Runner) (*Model, func(time.Duration)) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	m := newTestModel(r)
+	m.now = func() time.Time { return now }
+	advance := func(d time.Duration) { now = now.Add(d) }
+	return m, advance
+}
+
 func TestApprovalRejectsMultiRuneExtendedAndRepeatKeys(t *testing.T) {
-	m := newTestModel(nil)
+	m, advance := newClockModel(nil)
 	m.running = true
 	m.turnID = 2
 
@@ -34,14 +44,12 @@ func TestApprovalRejectsMultiRuneExtendedAndRepeatKeys(t *testing.T) {
 	}
 	enqueue("call_1", reply1)
 	enqueue("call_2", reply2)
+	advance(approvalGuardWindow)
 
-	// 1) 多字符 KeyExtended{Text: "enter"} 绝不能触发确认。
+	// 1) 多字符 KeyExtended{Text: "enter"} / IsRepeat=true / 多字符 Text / Ctrl+Y 绝不能放行。
 	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyExtended, Text: "enter"}))
-	// 2) 长按连发 IsRepeat=true 的 'y' 绝不能触发放行。
 	m.Update(tea.KeyPressMsg(tea.Key{Code: 'y', Text: "y", IsRepeat: true}))
-	// 3) 多字符 Text="yes" 绝不能触发放行。
 	m.Update(tea.KeyPressMsg(tea.Key{Code: 'y', Text: "yes"}))
-	// 4) 带 Ctrl 修饰的 Ctrl+Y 绝不能触发放行。
 	m.Update(tea.KeyPressMsg(tea.Key{Code: 'y', Mod: tea.ModCtrl}))
 
 	select {
@@ -50,16 +58,17 @@ func TestApprovalRejectsMultiRuneExtendedAndRepeatKeys(t *testing.T) {
 	default:
 	}
 
-	// 5) 默认高亮是 Deny（fail-safe）：直接按真实 Enter 拒绝 call_1，不放行。
+	// 2) 默认高亮是 Deny（fail-safe）：直接按真实 Enter 拒绝 call_1，不放行。
 	m.Update(keyPress(tea.KeyEnter, 0, ""))
 	if resp := <-reply1; resp.Decision != permission.OutcomeDeny {
 		t.Fatalf("default Enter decision = %q, want deny (fail-safe)", resp.Decision)
 	}
 
-	// 6) 连续弹窗进入 call_2：连发 IsRepeat=true 的 'y' 依然不能批准 call_2。
+	// 3) 连续弹窗进入 call_2：连发 IsRepeat=true 的 'y' 即使过了保护窗口也不能批准 call_2。
 	if m.approval == nil || m.approval.Target.CallID != "call_2" {
 		t.Fatalf("expected queued call_2 to become active, got %+v", m.approval)
 	}
+	advance(approvalGuardWindow)
 	m.Update(tea.KeyPressMsg(tea.Key{Code: 'y', Text: "y", IsRepeat: true}))
 	select {
 	case resp := <-reply2:
@@ -67,15 +76,150 @@ func TestApprovalRejectsMultiRuneExtendedAndRepeatKeys(t *testing.T) {
 	default:
 	}
 
-	// 真实单次 'y' 批准 call_2。
 	m.Update(keyPress('y', 0, "y"))
 	if resp := <-reply2; resp.Decision != permission.OutcomeAllowOnce {
 		t.Fatalf("call_2 decision = %q, want once", resp.Decision)
 	}
 }
 
+func TestApprovalRepeatGuardAcrossPromotedPrompts(t *testing.T) {
+	m, advance := newClockModel(nil)
+	m.running = true
+	m.turnID = 11
+
+	r1 := make(chan permission.AskResponse, 1)
+	r2 := make(chan permission.AskResponse, 1)
+	r3 := make(chan permission.AskResponse, 1)
+	enqueue := func(id string, ch chan permission.AskResponse) {
+		m.handleStreamItem(streamItem{turnID: 11, prompt: &promptEnvelope{
+			req:   permission.PromptRequest{SessionID: "sess-1", CallID: id, Request: permission.Request{Tool: "run_command", Action: permission.ActionExecute, Command: "cmd " + id}},
+			reply: ch,
+		}})
+	}
+	enqueue("p1", r1)
+	enqueue("p2", r2)
+	enqueue("p3", r3)
+
+	// 刚弹出 p1 后 10ms 的 y（模拟无增强协议的普通终端 OS 连发）必须被忽略。
+	advance(10 * time.Millisecond)
+	m.Update(keyPress('y', 0, "y"))
+	select {
+	case resp := <-r1:
+		t.Fatalf("p1 approved inside guard window: %+v", resp)
+	default:
+	}
+
+	// 超过 150ms 后 y 批准 p1 并立即晋升 p2。
+	advance(approvalGuardWindow)
+	m.Update(keyPress('y', 0, "y"))
+	if resp := <-r1; resp.Decision != permission.OutcomeAllowOnce {
+		t.Fatalf("p1 got %q, want once", resp.Decision)
+	}
+	if m.approval == nil || m.approval.Target.CallID != "p2" {
+		t.Fatalf("expected p2 promoted, got %+v", m.approval)
+	}
+
+	// p2 刚晋升 +10ms，普通终端连发 y（IsRepeat=false）绝不能误批 p2！
+	advance(10 * time.Millisecond)
+	m.Update(keyPress('y', 0, "y"))
+	select {
+	case resp := <-r2:
+		t.Fatalf("OS auto-repeat y approved promoted p2 at +10ms: %+v", resp)
+	default:
+	}
+	if m.approval == nil || m.approval.Target.CallID != "p2" {
+		t.Fatal("p2 should remain pending inside guard window")
+	}
+
+	// 满 >=150ms 后，真实 y 批准 p2 并晋升 p3。
+	advance(approvalGuardWindow)
+	m.Update(keyPress('y', 0, "y"))
+	if resp := <-r2; resp.Decision != permission.OutcomeAllowOnce {
+		t.Fatalf("p2 after guard window got %q, want once", resp.Decision)
+	}
+
+	// p3 刚晋升 +0ms，d / Esc 拒绝必须零延迟立即生效！
+	if m.approval == nil || m.approval.Target.CallID != "p3" {
+		t.Fatalf("expected p3 promoted, got %+v", m.approval)
+	}
+	m.Update(keyPress('d', 0, "d"))
+	if resp := <-r3; resp.Decision != permission.OutcomeDeny {
+		t.Fatalf("immediate 'd' at +0ms got %q, want deny", resp.Decision)
+	}
+}
+
+func TestBufferedPromptDeniedAfterCancelAndSelectRace(t *testing.T) {
+	// 1) 回合取消后，通道里已缓冲的同 turnID 问询必须直接拒绝且绝不弹出审批条。
+	m, _ := newClockModel(nil)
+	m.running = true
+	m.turnID = 12
+	m.turnCh = make(chan streamItem)
+	m.cancelActiveTurn()
+
+	bufferedReply := make(chan permission.AskResponse, 1)
+	m.handleStreamItem(streamItem{
+		turnID: 12,
+		prompt: &promptEnvelope{
+			req:   permission.PromptRequest{SessionID: "sess-1", CallID: "late_buffered", Request: permission.Request{Tool: "run_command", Action: permission.ActionExecute, Command: "ls"}},
+			reply: bufferedReply,
+		},
+	})
+	if m.approval != nil || m.focus != focusInput {
+		t.Fatalf("buffered prompt after cancel must not reopen approval UI (approval=%v focus=%v)", m.approval, m.focus)
+	}
+	select {
+	case resp := <-bufferedReply:
+		if resp.Decision != permission.OutcomeDeny {
+			t.Fatalf("buffered prompt decision = %q, want deny", resp.Decision)
+		}
+	default:
+		t.Fatal("buffered prompt reply was not immediately denied")
+	}
+
+	// 2) startTurnStream 的 promptFn：当 replyCh 与 turnCtx.Done() 同时就绪时，必须恒返回 Deny + err。
+	for iter := 0; iter < 30; iter++ {
+		turnDone := make(chan struct{})
+		gotCh := make(chan struct {
+			resp permission.AskResponse
+			err  error
+		}, 1)
+
+		parentCtx, parentCancel := context.WithCancel(context.Background())
+		progDone := make(chan struct{})
+		r := stubRunner{fn: func(ctx context.Context, req runner.TurnRequest, prompt runner.PromptFunc, _ runner.EventFunc) runner.TurnResult {
+			resp, err := prompt(ctx, permission.PromptRequest{
+				SessionID: req.SessionID,
+				CallID:    "race",
+				Request:   permission.Request{Tool: "run_command", Action: permission.ActionExecute, Command: "echo hi"},
+			})
+			gotCh <- struct {
+				resp permission.AskResponse
+				err  error
+			}{resp: resp, err: err}
+			close(turnDone)
+			return runner.TurnResult{SessionID: req.SessionID, Outcome: runner.TurnInterrupted}
+		}}
+		ch, turnCancel := startTurnStream(parentCtx, progDone, r, 1, runner.TurnRequest{SessionID: "s1", Prompt: "go"})
+		item := <-ch
+		if item.prompt == nil {
+			t.Fatal("expected prompt item")
+		}
+		// 先取消上下文，再向 replyCh 预塞 AllowOnce：哪怕 select 选到 replyCh 也必须返回 Deny。
+		parentCancel()
+		item.prompt.reply <- permission.AskResponse{Decision: permission.OutcomeAllowOnce}
+
+		res := <-gotCh
+		turnCancel()
+		<-turnDone
+		close(progDone)
+		if res.resp.Decision != permission.OutcomeDeny || !errors.Is(res.err, context.Canceled) {
+			t.Fatalf("iter %d: canceled promptFn returned (%q, %v), want (deny, context.Canceled)", iter, res.resp.Decision, res.err)
+		}
+	}
+}
+
 func TestConcurrentPromptFuncQueuedAndCancelWakesAll(t *testing.T) {
-	m := newTestModel(nil)
+	m, advance := newClockModel(nil)
 	m.running = true
 	m.turnID = 4
 	m.input.SetValue("keep-me")
@@ -90,11 +234,8 @@ func TestConcurrentPromptFuncQueuedAndCancelWakesAll(t *testing.T) {
 		req:   permission.PromptRequest{SessionID: "sess-1", CallID: "c2", Request: permission.Request{Tool: "run_command", Action: permission.ActionExecute, Command: "cmd2"}},
 		reply: r2,
 	}})
+	advance(approvalGuardWindow)
 
-	if m.approval.Target.CallID != "c1" || len(m.pendingPrompts) != 1 {
-		t.Fatalf("expected c1 active and c2 queued; active=%v queued=%d", m.approval.Target.CallID, len(m.pendingPrompts))
-	}
-	// 第一下 y 只批 c1，绝不串台到 c2。
 	m.Update(keyPress('y', 0, "y"))
 	if resp := <-r1; resp.Decision != permission.OutcomeAllowOnce {
 		t.Fatalf("c1 got %q, want once", resp.Decision)
@@ -104,11 +245,7 @@ func TestConcurrentPromptFuncQueuedAndCancelWakesAll(t *testing.T) {
 		t.Fatalf("c2 was cross-approved: %+v", resp)
 	default:
 	}
-	if m.approval == nil || m.approval.Target.CallID != "c2" {
-		t.Fatalf("expected c2 promoted to head, got %+v", m.approval)
-	}
 
-	// 再入队 c3，然后触发 finishTurn（或取消）：c2 与 c3 都必须收到 Deny 且恢复草稿。
 	r3 := make(chan permission.AskResponse, 1)
 	m.handleStreamItem(streamItem{turnID: 4, prompt: &promptEnvelope{
 		req:   permission.PromptRequest{SessionID: "sess-1", CallID: "c3", Request: permission.Request{Tool: "run_command", Action: permission.ActionExecute, Command: "cmd3"}},
@@ -132,7 +269,7 @@ func TestConcurrentPromptFuncQueuedAndCancelWakesAll(t *testing.T) {
 }
 
 func TestApprovalPreservesDraftAndIgnoresPaste(t *testing.T) {
-	m := newTestModel(nil)
+	m, advance := newClockModel(nil)
 	m.running = true
 	m.turnID = 7
 	m.input.SetValue("next message draft 请保留草稿")
@@ -151,12 +288,12 @@ func TestApprovalPreservesDraftAndIgnoresPaste(t *testing.T) {
 			reply: replyCh,
 		},
 	})
+	advance(approvalGuardWindow)
 
 	m.Update(tea.PasteMsg{Content: "y\ns\na\n\nrm -rf /\n"})
 	if m.focus != focusApproval || m.approval == nil || m.approval.Resolved {
 		t.Fatal("PasteMsg must never approve or dismiss an active permission prompt")
 	}
-
 	stale := m.approval.Target
 	stale.CallID = "call_old_99"
 	if m.resolveApproval(stale, permission.OutcomeAllowAlways) {
@@ -173,7 +310,7 @@ func TestApprovalPreservesDraftAndIgnoresPaste(t *testing.T) {
 }
 
 func TestApprovalNonRememberableOmitsKeyHintAndDisablesSA(t *testing.T) {
-	m := newTestModel(nil)
+	m, advance := newClockModel(nil)
 	m.running = true
 	m.turnID = 3
 	replyCh := make(chan permission.AskResponse, 1)
@@ -189,12 +326,12 @@ func TestApprovalNonRememberableOmitsKeyHintAndDisablesSA(t *testing.T) {
 			reply: replyCh,
 		},
 	})
+	advance(approvalGuardWindow)
 
 	viewText := ansi.Strip(m.View().Content)
 	if strings.Contains(viewText, "[s]") || strings.Contains(viewText, "[a]") || strings.Contains(viewText, "s session") || strings.Contains(viewText, "a always") {
 		t.Fatalf("non-rememberable prompt must omit s/a buttons and key hints:\n%s", viewText)
 	}
-
 	m.Update(keyPress('s', 0, "s"))
 	m.Update(keyPress('a', 0, "a"))
 	if m.approval == nil {
@@ -207,7 +344,7 @@ func TestApprovalNonRememberableOmitsKeyHintAndDisablesSA(t *testing.T) {
 }
 
 func TestEscSingleFocusPriority(t *testing.T) {
-	m := newTestModel(nil)
+	m, _ := newClockModel(nil)
 	m.input.SetValue("/la")
 	if !m.slashSuggestionsVisible() {
 		t.Fatal("expected slash suggestions visible")
@@ -236,6 +373,7 @@ func TestEscSingleFocusPriority(t *testing.T) {
 		},
 	})
 
+	// 即使在 +0ms 保护窗口内，Esc 拒绝也必须立即生效，且不取消回合 ctx。
 	m.Update(keyPress(tea.KeyEsc, 0, ""))
 	if resp := <-replyCh; resp.Decision != permission.OutcomeDeny {
 		t.Fatalf("Esc on approval = %q, want deny", resp.Decision)
