@@ -5,11 +5,9 @@ import (
 	"strings"
 	"time"
 
-	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"github.com/HeShen-1/minicode/internal/i18n"
 	"github.com/HeShen-1/minicode/internal/llm"
@@ -60,6 +58,7 @@ type Model struct {
 
 	slashPicker       slashPickerState
 	atPicker          atPickerState
+	attach            attachmentState
 	queuedPrompt      string
 	retainedDraft     string
 	queueOverflowWarn bool
@@ -139,50 +138,6 @@ func NewModel(cfg Config, progDone <-chan struct{}) *Model {
 	}
 }
 
-func newInputArea(width, height int, pal Palette, msg i18n.Messages) textarea.Model {
-	ta := textarea.New()
-	ta.ShowLineNumbers = false
-	ta.DynamicHeight = true
-	ta.MinHeight = 1
-	ta.MaxHeight = clampInputHeight(height)
-	ta.CharLimit = 0
-	ta.EndOfBufferCharacter = ' '
-	ta.Placeholder = msg.InputPlaceholder
-	ta.SetVirtualCursor(false)
-	ta.SetWidth(max(12, width-2))
-	// 仅 Shift+Enter 与 Ctrl+J 直接插换行；普通 Enter 由宿主判断续行或提交。
-	ta.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("shift+enter", "ctrl+j"))
-	applyInputStyle(&ta, pal)
-	ta.Focus()
-	return ta
-}
-
-func applyInputStyle(ta *textarea.Model, pal Palette) {
-	st := textarea.DefaultStyles(pal.IsDark)
-	st.Focused.CursorLine = lipgloss.NewStyle()
-	st.Blurred.CursorLine = lipgloss.NewStyle()
-	st.Focused.Placeholder = pal.Muted
-	st.Blurred.Placeholder = pal.Muted
-	ta.SetStyles(st)
-	ta.SetPromptFunc(2, func(info textarea.PromptInfo) string {
-		if info.LineNumber == 0 {
-			return pal.Prompt.Render("› ")
-		}
-		return pal.Muted.Render("· ")
-	})
-}
-
-func clampInputHeight(termHeight int) int {
-	h := termHeight / 3
-	if h < 1 {
-		return 1
-	}
-	if h > 5 {
-		return 5
-	}
-	return h
-}
-
 // Init 一次性打印极简单行启动头并启动转轮；如配置了初始提示词则紧随其后启动首轮。
 func (m *Model) Init() tea.Cmd {
 	header := RenderHeader(m.cfg.ModelName, string(m.currentMode()), m.cfg.WorkDir, m.width, m.pal)
@@ -235,6 +190,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case hookResultMsg:
 		return m, m.handleHookResult(msg)
+
+	case attachLoadedMsg:
+		return m, m.handleAttachLoaded(msg)
 
 	case tea.PasteMsg:
 		// 审批激活期间坚决吞掉粘贴，绝不允许粘贴正文里的 y/s/a/Enter 误批（蓝图 §5.1）。
@@ -289,6 +247,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 
 	if isCtrlC(k) {
 		m.denyAllApprovals()
+		m.attach.cancelLoad()
 		if m.hookBusy {
 			return m.cancelActiveHook()
 		}
@@ -325,6 +284,9 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	if cmd, handled := m.handleSlashPickerKey(k); handled {
 		return tea.Batch(loadCmd, cmd)
 	}
+	if cmd, handled := m.handleAttachmentKey(k); handled {
+		return tea.Batch(loadCmd, cmd)
+	}
 
 	// Esc 严格单焦点优先级：1) 关 @file 补全(含异步加载中) -> 2) 关斜杠菜单 -> 3) 拒绝审批 -> 4) 取消异步钩子/运行中回合。
 	if k.Code == tea.KeyEsc && k.Mod == 0 && k.Text == "" {
@@ -341,6 +303,10 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		if m.running {
 			return m.cancelActiveTurn()
+		}
+		if m.attach.loading {
+			m.attach.cancelLoad()
+			return nil
 		}
 		if m.retainedDraft != "" {
 			m.retainedDraft = ""
@@ -368,12 +334,15 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 					return tea.Batch(loadCmd, m.submitText(draft))
 				}
 			}
+			if len(m.attach.items) > 0 {
+				return tea.Batch(loadCmd, m.submitAttachmentsOnly())
+			}
 			return loadCmd
 		}
-		// 运行中按下 Enter 若该输入被忙状态拦截（如钩子运行中、被拒斜杠或已有排队消息），原样保留草稿绝不清空。
+		// 运行中按下 Enter 若该输入被忙状态拦截（如钩子运行中、被拒斜杠、带附件或已有排队消息），原样保留草稿与附件。
 		if !m.canSubmitWhileBusy(trimmed) {
 			warn := m.msg.SlashBusyBlocked
-			if !strings.HasPrefix(trimmed, "/") && m.running && !m.hookBusy && m.queuedPrompt != "" {
+			if !strings.HasPrefix(trimmed, "/") && m.running && !m.hookBusy && m.queuedPrompt != "" && len(m.attach.items) == 0 {
 				warn = m.msg.QueueFull
 			}
 			return tea.Batch(loadCmd, m.printLine(m.pal.Warn, "▸ "+warn))
@@ -460,6 +429,9 @@ func (m *Model) submitText(text string) tea.Cmd {
 		return m.printLine(m.pal.Warn, "▸ "+m.msg.SlashBusyBlocked)
 	}
 	if m.running {
+		if len(m.attach.items) > 0 {
+			return m.printLine(m.pal.Warn, "▸ "+m.msg.SlashBusyBlocked)
+		}
 		if m.queuedPrompt == "" {
 			m.queuedPrompt = text
 			m.queueOverflowWarn = false

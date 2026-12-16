@@ -6,9 +6,13 @@ import (
 	"io"
 	"time"
 
+	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
 
+	"github.com/HeShen-1/minicode/internal/attach"
 	"github.com/HeShen-1/minicode/internal/i18n"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/runner"
@@ -21,7 +25,9 @@ type Options struct {
 	ParentCtx      context.Context                         // 可选父上下文；Run(ctx) 自动注入并在退出时级联取消
 	Now            func() time.Time                        // 可选时钟源（测试注入）；nil 默认 time.Now
 	ListFiles      func(context.Context) ([]string, error) // 可选工作区文件列表源，供 @file 模糊补全使用
-	Hooks          HostHooks                               // 宿主斜杠命令钩子（/new /resume /model /compact /mode /mcp /inspect）
+	PasteImage     func(context.Context) (attach.Result, error)
+	AttachFile     func(context.Context, string) (attach.Result, error)
+	Hooks          HostHooks // 宿主斜杠命令钩子（/new /resume /model /compact /mode /mcp /inspect）
 	SessionID      string
 	ModelName      string
 	Mode           permission.Mode
@@ -224,4 +230,48 @@ func isPlainEnter(k tea.Key) bool {
 		return true
 	}
 	return k.Code == 'm' && k.Mod == tea.ModCtrl
+}
+
+func newInputArea(width, height int, pal Palette, msg i18n.Messages) textarea.Model {
+	ta := textarea.New()
+	ta.ShowLineNumbers = false
+	ta.DynamicHeight = true
+	ta.MinHeight = 1
+	ta.MaxHeight = clampInputHeight(height)
+	ta.CharLimit = 0
+	ta.EndOfBufferCharacter = ' '
+	ta.Placeholder = msg.InputPlaceholder
+	ta.SetVirtualCursor(false)
+	ta.SetWidth(max(12, width-2))
+	// 仅 Shift+Enter 与 Ctrl+J 直接插换行；普通 Enter 由宿主判断续行或提交。
+	ta.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("shift+enter", "ctrl+j"))
+	applyInputStyle(&ta, pal)
+	ta.Focus()
+	return ta
+}
+
+func applyInputStyle(ta *textarea.Model, pal Palette) {
+	st := textarea.DefaultStyles(pal.IsDark)
+	st.Focused.CursorLine = lipgloss.NewStyle()
+	st.Blurred.CursorLine = lipgloss.NewStyle()
+	st.Focused.Placeholder = pal.Muted
+	st.Blurred.Placeholder = pal.Muted
+	ta.SetStyles(st)
+	ta.SetPromptFunc(2, func(info textarea.PromptInfo) string {
+		if info.LineNumber == 0 {
+			return pal.Prompt.Render("› ")
+		}
+		return pal.Muted.Render("· ")
+	})
+}
+
+func clampInputHeight(termHeight int) int {
+	h := termHeight / 3
+	if h < 1 {
+		return 1
+	}
+	if h > 5 {
+		return 5
+	}
+	return h
 }

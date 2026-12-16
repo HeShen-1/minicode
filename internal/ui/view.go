@@ -26,6 +26,7 @@ func (m *Model) View() tea.View {
 	var (
 		focusBlock   string
 		dividerLine  string
+		attachLine   string
 		queuedLine   string
 		pickerBlock  string
 		bottomBar    string
@@ -62,7 +63,7 @@ func (m *Model) View() tea.View {
 		used++
 	}
 
-	// 3) 排队中或溢出的后续提问指示（单行）
+	// 3) 排队中或溢出的后续提问指示（单行）及待发送图片附件条（单行）
 	if hasInput && used < budget {
 		if summary := strings.TrimSpace(SanitizeInline(m.queuedPrompt)); summary != "" {
 			queuedLine = m.pal.Muted.Render(FitWidth("▸ "+fmt.Sprintf(m.msg.QueuedPrefixFmt, summary), m.width))
@@ -70,6 +71,12 @@ func (m *Model) View() tea.View {
 		} else if summary := strings.TrimSpace(SanitizeInline(m.retainedDraft)); summary != "" {
 			text := "▸ " + fmt.Sprintf(m.msg.QueueRestoreOverflow, summary)
 			queuedLine = m.pal.Muted.Render(FitWidth(text, m.width))
+			used++
+		}
+	}
+	if hasInput && used < budget && m.attach.hasStrip() {
+		attachLine = m.renderAttachStrip()
+		if attachLine != "" {
 			used++
 		}
 	}
@@ -129,6 +136,9 @@ func (m *Model) View() tea.View {
 	}
 	if dividerLine != "" {
 		sections = append(sections, dividerLine)
+	}
+	if attachLine != "" {
+		sections = append(sections, attachLine)
 	}
 	cursorOffset = countViewLines(sections)
 	if focusBlock != "" {

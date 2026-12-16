@@ -81,6 +81,8 @@ type Messages struct {
 	SlashDescMCP            string
 	SlashDescLang           string
 	SlashDescInspect        string
+	SlashDescAttach         string
+	SlashDescPaste          string
 	SlashDescExit           string
 	SlashHelp               string
 	SlashLangChanged        string
@@ -104,6 +106,27 @@ type Messages struct {
 	TurnDenied              string
 	TurnBudgetExceeded      string
 	CompactedFmt            string
+
+	AttachLabel            string
+	AttachClearHint        string
+	AttachLoading          string
+	AttachCleared          string
+	AttachNone             string
+	AttachRemovedFmt       string
+	AttachUsage            string
+	AttachPasteUsage       string
+	AttachDefaultPrompt    string
+	AttachTooManyFmt       string
+	AttachTotalBytesFmt    string
+	AttachNoClipboardTool  string
+	AttachNoClipboardImage string
+	AttachTimeout          string
+	AttachTooLarge         string
+	AttachTooManyPixels    string
+	AttachUnsupported      string
+	AttachPathInvalid      string
+	AttachRemoveRangeFmt   string
+	AttachFailedFmt        string
 }
 
 // For 返回指定语言的文案表；未识别值回落到默认英文表。
@@ -167,6 +190,8 @@ var enMessages = Messages{
 	SlashDescMCP:            "Show MCP server status",
 	SlashDescLang:           "Show or switch UI language",
 	SlashDescInspect:        "Inspect recorded requests and usage",
+	SlashDescAttach:         "Attach, list, or clear staged images",
+	SlashDescPaste:          "Paste an image from the clipboard",
 	SlashDescExit:           "Exit minicode",
 	SlashLangChanged:        "UI language switched to English (en).",
 	SlashLangUsage:          "Usage: /lang [en|zh]",
@@ -189,6 +214,27 @@ var enMessages = Messages{
 	TurnDenied:              "Stopped: permission denied.",
 	TurnBudgetExceeded:      "Stopped: budget exceeded.",
 	CompactedFmt:            "Compacted context: %d -> %d tokens",
+
+	AttachLabel:            "attachments",
+	AttachClearHint:        "/attach clear",
+	AttachLoading:          "attaching image…",
+	AttachCleared:          "Cleared staged attachments.",
+	AttachNone:             "No staged attachments.",
+	AttachRemovedFmt:       "Removed attachment #%d.",
+	AttachUsage:            "Usage: /attach <path> | rm <n> | clear",
+	AttachPasteUsage:       "Usage: /paste (or Ctrl+V / Alt+V)",
+	AttachDefaultPrompt:    "Please analyze the attached image(s).",
+	AttachTooManyFmt:       "Too many attachments: max %d per turn.",
+	AttachTotalBytesFmt:    "Total attachment size exceeds %s per turn.",
+	AttachNoClipboardTool:  "No clipboard image tool available; use /attach <path> or @path.",
+	AttachNoClipboardImage: "Clipboard does not contain an image.",
+	AttachTimeout:          "Timed out reading or decoding image.",
+	AttachTooLarge:         "Image exceeds size limit.",
+	AttachTooManyPixels:    "Image dimensions exceed 64 MP safety limit.",
+	AttachUnsupported:      "Unsupported or invalid image.",
+	AttachPathInvalid:      "Invalid image file path.",
+	AttachRemoveRangeFmt:   "Attachment index #%d out of range (1-%d).",
+	AttachFailedFmt:        "Failed to attach image: %s",
 }
 
 var zhMessages = Messages{
@@ -244,6 +290,8 @@ var zhMessages = Messages{
 	SlashDescMCP:            "查看 MCP 服务状态",
 	SlashDescLang:           "查看或切换界面语言",
 	SlashDescInspect:        "核查请求与用量记录",
+	SlashDescAttach:         "附加、查看或清除待发送图片",
+	SlashDescPaste:          "从剪贴板粘贴图片",
 	SlashDescExit:           "退出 minicode",
 	SlashLangChanged:        "界面语言已切换为中文（zh）。",
 	SlashLangUsage:          "用法：/lang [en|zh]",
@@ -266,6 +314,27 @@ var zhMessages = Messages{
 	TurnDenied:              "已停止：权限被拒绝。",
 	TurnBudgetExceeded:      "已停止：超出预算上限。",
 	CompactedFmt:            "上下文已压缩：%d -> %d tokens",
+
+	AttachLabel:            "附件",
+	AttachClearHint:        "/attach clear",
+	AttachLoading:          "正在读取图片…",
+	AttachCleared:          "已清空待发送图片。",
+	AttachNone:             "当前没有待发送图片。",
+	AttachRemovedFmt:       "已移除第 %d 个附件。",
+	AttachUsage:            "用法：/attach <path> | rm <n> | clear",
+	AttachPasteUsage:       "用法：/paste（或 Ctrl+V / Alt+V）",
+	AttachDefaultPrompt:    "请查看并分析附件图片。",
+	AttachTooManyFmt:       "附件数量超出上限：单轮最多 %d 张。",
+	AttachTotalBytesFmt:    "单轮附件总大小超出 %s 上限。",
+	AttachNoClipboardTool:  "未检测到可用的剪贴板读图工具，请改用 /attach <path> 或 @path。",
+	AttachNoClipboardImage: "剪贴板中没有可用图片。",
+	AttachTimeout:          "读取或解码图片超时。",
+	AttachTooLarge:         "图片大小超出限制。",
+	AttachTooManyPixels:    "图片像素超过 6400 万安全上限。",
+	AttachUnsupported:      "不支持或无效的图片格式。",
+	AttachPathInvalid:      "无效的图片文件路径。",
+	AttachRemoveRangeFmt:   "附件编号 #%d 超出范围（1-%d）。",
+	AttachFailedFmt:        "附加图片失败：%s",
 }
 
 func init() {
@@ -288,6 +357,8 @@ func buildSlashHelp(m Messages) string {
 		{"/mcp", m.SlashDescMCP},
 		{"/lang", m.SlashDescLang},
 		{"/inspect", m.SlashDescInspect},
+		{"/attach", m.SlashDescAttach},
+		{"/paste", m.SlashDescPaste},
 		{"/exit", m.SlashDescExit},
 	}
 	// 与交互式斜杠菜单保持同一左对齐列宽（含最宽别名 /language 9 + 4 = 13 列）。

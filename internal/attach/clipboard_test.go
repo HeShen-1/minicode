@@ -1,0 +1,331 @@
+package attach
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"hash/crc32"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func makeJPEG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetRGBA(x, y, color.RGBA{uint8(x % 256), uint8(y % 256), 64, 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90}); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// makePNGBombHeader 构造声明超大尺寸（如 10000x10000）的合法 PNG 头，用于验证 DecodeConfig 拦截解压炸弹。
+func makePNGBombHeader(w, h uint32) []byte {
+	var buf bytes.Buffer
+	buf.WriteString("\x89PNG\r\n\x1a\n")
+	var ihdr [13]byte
+	binary.BigEndian.PutUint32(ihdr[0:4], w)
+	binary.BigEndian.PutUint32(ihdr[4:8], h)
+	ihdr[8] = 8 // bit depth
+	ihdr[9] = 6 // RGBA
+	writePNGChunk(&buf, "IHDR", ihdr[:])
+	writePNGChunk(&buf, "IEND", nil)
+	return buf.Bytes()
+}
+
+func writePNGChunk(buf *bytes.Buffer, kind string, data []byte) {
+	var lenBuf [4]byte
+	binary.BigEndian.PutUint32(lenBuf[:], uint32(len(data)))
+	buf.Write(lenBuf[:])
+	buf.WriteString(kind)
+	buf.Write(data)
+	h := crc32.NewIEEE()
+	_, _ = h.Write([]byte(kind))
+	_, _ = h.Write(data)
+	var crcBuf [4]byte
+	binary.BigEndian.PutUint32(crcBuf[:], h.Sum32())
+	buf.Write(crcBuf[:])
+}
+
+func TestReadClipboardImageWaylandPNGAndJPEGResize(t *testing.T) {
+	pngBytes := makePNG(t, 2400, 1200, false)
+	env := clipboardEnv{
+		GOOS: "linux",
+		Getenv: func(k string) string {
+			if k == "WAYLAND_DISPLAY" {
+				return "wayland-0"
+			}
+			return ""
+		},
+		LookPath: func(bin string) (string, error) {
+			if bin == "wl-paste" {
+				return "/usr/bin/wl-paste", nil
+			}
+			return "", errors.New("not found")
+		},
+		RunCommand: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			if name != "wl-paste" {
+				return nil, errors.New("unexpected binary")
+			}
+			if len(args) == 1 && args[0] == "--list-types" {
+				return []byte("text/plain\nimage/png\n"), nil
+			}
+			if len(args) == 3 && args[0] == "--no-newline" && args[1] == "--type" && args[2] == "image/png" {
+				return pngBytes, nil
+			}
+			return nil, errors.New("unexpected args")
+		},
+	}
+
+	cfg := defaultCfg()
+	cfg.MaxEdge = 1000
+	res := readClipboardImageWithEnv(context.Background(), cfg, env)
+	if res.Image == nil || res.Err != nil {
+		t.Fatalf("want resized PNG image, got err=%v placeholder=%q", res.Err, res.Placeholder)
+	}
+	if res.Image.MIME != "image/png" || res.Image.Width != 1000 || res.Image.Height != 500 || res.Image.Name != "clipboard.png" {
+		t.Fatalf("unexpected image metadata: %+v", res.Image)
+	}
+
+	// 验证 JPEG 路径（且按配置转码/保留尺寸）。
+	jpgBytes := makeJPEG(t, 80, 40)
+	env.RunCommand = func(_ context.Context, name string, args ...string) ([]byte, error) {
+		if len(args) == 1 && args[0] == "--list-types" {
+			return []byte("image/jpeg\n"), nil
+		}
+		if len(args) == 3 && args[2] == "image/jpeg" {
+			return jpgBytes, nil
+		}
+		return nil, errors.New("unexpected args")
+	}
+	res = readClipboardImageWithEnv(context.Background(), defaultCfg(), env)
+	if res.Image == nil || res.Image.MIME != "image/jpeg" || res.Image.Name != "clipboard.jpg" {
+		t.Fatalf("want JPEG clipboard image, got %+v err=%v", res.Image, res.Err)
+	}
+}
+
+func TestReadClipboardImageX11AndDarwin(t *testing.T) {
+	pngBytes := makePNG(t, 32, 24, false)
+
+	x11Env := clipboardEnv{
+		GOOS: "linux",
+		Getenv: func(k string) string {
+			if k == "DISPLAY" {
+				return ":0"
+			}
+			return ""
+		},
+		LookPath: func(bin string) (string, error) {
+			if bin == "xclip" {
+				return "/usr/bin/xclip", nil
+			}
+			return "", errors.New("not found")
+		},
+		RunCommand: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			if name != "xclip" {
+				return nil, errors.New("unexpected binary")
+			}
+			joined := strings.Join(args, " ")
+			if joined == "-selection clipboard -t TARGETS -o" {
+				return []byte("TARGETS\nimage/png\n"), nil
+			}
+			if joined == "-selection clipboard -t image/png -o" {
+				return pngBytes, nil
+			}
+			return nil, errors.New("unexpected args")
+		},
+	}
+	res := readClipboardImageWithEnv(context.Background(), Config{}, x11Env)
+	if res.Image == nil || res.Image.Width != 32 || res.Image.Height != 24 {
+		t.Fatalf("X11 clipboard failed: %+v err=%v", res.Image, res.Err)
+	}
+
+	// macOS osascript 十六进制 PNGf 回退路径。
+	darwinEnv := clipboardEnv{
+		GOOS:   "darwin",
+		Getenv: func(string) string { return "" },
+		LookPath: func(bin string) (string, error) {
+			if bin == "osascript" {
+				return "/usr/bin/osascript", nil
+			}
+			return "", errors.New("not found")
+		},
+		RunCommand: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			if name != "osascript" {
+				return nil, errors.New("unexpected binary")
+			}
+			return []byte("«data PNGf" + strings.ToUpper(hex.EncodeToString(pngBytes)) + "»\n"), nil
+		},
+	}
+	res = readClipboardImageWithEnv(context.Background(), Config{}, darwinEnv)
+	if res.Image == nil || res.Image.MIME != "image/png" || res.Image.Width != 32 {
+		t.Fatalf("Darwin osascript fallback failed: %+v err=%v", res.Image, res.Err)
+	}
+}
+
+func TestReadClipboardImageEmptyAndMissingTool(t *testing.T) {
+	// 1) 仅有纯文本 / 空剪贴板 → ErrClipboardNoImage
+	textOnlyEnv := clipboardEnv{
+		GOOS: "linux",
+		Getenv: func(k string) string {
+			if k == "WAYLAND_DISPLAY" {
+				return "wayland-0"
+			}
+			return ""
+		},
+		LookPath: func(bin string) (string, error) { return "/usr/bin/" + bin, nil },
+		RunCommand: func(_ context.Context, _ string, _ ...string) ([]byte, error) {
+			return []byte("text/plain;charset=utf-8\n"), nil
+		},
+	}
+	res := readClipboardImageWithEnv(context.Background(), defaultCfg(), textOnlyEnv)
+	if res.Image != nil || !errors.Is(res.Err, ErrClipboardNoImage) {
+		t.Fatalf("want ErrClipboardNoImage for text-only clipboard, got %+v err=%v", res, res.Err)
+	}
+
+	// 2) 无显示环境变量（如 SSH 会话）→ ErrNoClipboardTool
+	sshEnv := clipboardEnv{
+		GOOS:     "linux",
+		Getenv:   func(string) string { return "" },
+		LookPath: func(string) (string, error) { return "", errors.New("not found") },
+	}
+	res = readClipboardImageWithEnv(context.Background(), defaultCfg(), sshEnv)
+	if res.Image != nil || !errors.Is(res.Err, ErrNoClipboardTool) {
+		t.Fatalf("want ErrNoClipboardTool for headless env, got %+v err=%v", res, res.Err)
+	}
+
+	// 3) 有 DISPLAY 但缺少 xclip 二进制 → ErrNoClipboardTool
+	missingBinEnv := clipboardEnv{
+		GOOS:     "linux",
+		Getenv:   func(k string) string { return ":0" },
+		LookPath: func(string) (string, error) { return "", errors.New("not found") },
+	}
+	res = readClipboardImageWithEnv(context.Background(), defaultCfg(), missingBinEnv)
+	if res.Image != nil || !errors.Is(res.Err, ErrNoClipboardTool) {
+		t.Fatalf("want ErrNoClipboardTool for missing binary, got %+v err=%v", res, res.Err)
+	}
+}
+
+func TestReadClipboardImageGuardsRawSizePixelBombAndTimeout(t *testing.T) {
+	baseEnv := func(run func(context.Context, string, ...string) ([]byte, error)) clipboardEnv {
+		return clipboardEnv{
+			GOOS:       "linux",
+			Getenv:     func(k string) string { return "wayland-0" },
+			LookPath:   func(bin string) (string, error) { return "/usr/bin/" + bin, nil },
+			RunCommand: run,
+		}
+	}
+
+	// 1) 原始字节超出 20 MiB 上限：在解码前拒绝。
+	oversized := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, MaxInputImageBytes+10)...)
+	res := readClipboardImageWithEnv(context.Background(), defaultCfg(), baseEnv(func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if args[0] == "--list-types" {
+			return []byte("image/png\n"), nil
+		}
+		return oversized, nil
+	}))
+	if res.Image != nil || !errors.Is(res.Err, ErrImageTooLarge) {
+		t.Fatalf("want ErrImageTooLarge for >20MiB input, got %+v err=%v", res, res.Err)
+	}
+
+	// 2) 解压炸弹（10000x10000 = 100MP > 64MP）：由 DecodeConfig 在全量 Decode 前拦截。
+	bomb := makePNGBombHeader(10_000, 10_000)
+	res = readClipboardImageWithEnv(context.Background(), defaultCfg(), baseEnv(func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if args[0] == "--list-types" {
+			return []byte("image/png\n"), nil
+		}
+		return bomb, nil
+	}))
+	if res.Image != nil || !errors.Is(res.Err, ErrImageTooManyPixels) {
+		t.Fatalf("want ErrImageTooManyPixels for 100MP bomb, got %+v err=%v", res, res.Err)
+	}
+
+	// 3) 超时 / 上下文取消不阻塞。
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	res = readClipboardImageWithEnv(ctx, defaultCfg(), baseEnv(func(c context.Context, _ string, _ ...string) ([]byte, error) {
+		<-c.Done()
+		return nil, c.Err()
+	}))
+	if res.Image != nil || !errors.Is(res.Err, context.DeadlineExceeded) {
+		t.Fatalf("want DeadlineExceeded on timeout, got %+v err=%v", res, res.Err)
+	}
+}
+
+func TestLoadImageFileWorkspaceAndGuards(t *testing.T) {
+	base := t.TempDir()
+	outsideDir := t.TempDir()
+	pngBytes := makePNG(t, 24, 16, false)
+
+	relFile := filepath.Join(base, "docs", "ui.png")
+	if err := os.MkdirAll(filepath.Dir(relFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(relFile, pngBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	absFile := filepath.Join(outsideDir, "shot.png")
+	if err := os.WriteFile(absFile, pngBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 工作区相对路径与引号包裹均可加载。
+	res := LoadImageFile(context.Background(), base, `"docs/ui.png"`, DefaultConfig())
+	if res.Image == nil || res.Image.Name != "docs/ui.png" || res.Image.Width != 24 {
+		t.Fatalf("relative LoadImageFile failed: %+v err=%v", res.Image, res.Err)
+	}
+	got, _ := base64.StdEncoding.DecodeString(res.Image.Base64)
+	if !bytes.Equal(got, pngBytes) {
+		t.Fatal("small PNG bytes altered")
+	}
+
+	// 显式绝对路径也可加载。
+	res = LoadImageFile(context.Background(), base, absFile, DefaultConfig())
+	if res.Image == nil || res.Image.Name != "shot.png" {
+		t.Fatalf("absolute LoadImageFile failed: %+v err=%v", res.Image, res.Err)
+	}
+
+	// 相对路径穿越必须拦截。
+	escapeRel, err := filepath.Rel(base, absFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res = LoadImageFile(context.Background(), base, escapeRel, DefaultConfig())
+	if res.Image != nil || !errors.Is(res.Err, ErrPathInvalid) {
+		t.Fatalf("want ErrPathInvalid for relative traversal %q, got %+v err=%v", escapeRel, res, res.Err)
+	}
+
+	// 像素炸弹文件拦截。
+	bombPath := filepath.Join(base, "bomb.png")
+	if err := os.WriteFile(bombPath, makePNGBombHeader(9000, 9000), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res = LoadImageFile(context.Background(), base, "bomb.png", DefaultConfig())
+	if res.Image != nil || !errors.Is(res.Err, ErrImageTooManyPixels) {
+		t.Fatalf("want ErrImageTooManyPixels for file bomb, got %+v err=%v", res, res.Err)
+	}
+
+	// 非图片文本文件拦截。
+	txtPath := filepath.Join(base, "notes.txt")
+	if err := os.WriteFile(txtPath, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res = LoadImageFile(context.Background(), base, "notes.txt", DefaultConfig())
+	if res.Image != nil || !errors.Is(res.Err, ErrUnsupportedImage) {
+		t.Fatalf("want ErrUnsupportedImage for text file, got %+v err=%v", res, res.Err)
+	}
+}

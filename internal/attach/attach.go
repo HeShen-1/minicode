@@ -9,6 +9,7 @@ package attach
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"fmt"
 	"image"
@@ -42,6 +43,18 @@ const (
 	DefaultMaxEdge     = 2000
 	DefaultJPEGQuality = 80
 )
+
+// DefaultConfig 返回启用自动缩放与 SVG 转码的默认图片附件配置。
+func DefaultConfig() Config {
+	return Config{
+		Enabled:     true,
+		MaxBytes:    DefaultMaxBytes,
+		MaxEdge:     DefaultMaxEdge,
+		JPEGQuality: DefaultJPEGQuality,
+		AutoResize:  true,
+		SVGToPNG:    true,
+	}
+}
 
 // KnownFormats 是本包认得的图片扩展名(小写,不带点)。webp 只做透传不缩放:
 // 标准库无解码器,各模型对 webp 支持不一,交给协议层自己拒绝。
@@ -303,19 +316,32 @@ var svgConverters = []struct {
 }
 
 func svgToPNG(data []byte, maxEdge int) ([]byte, error) {
+	return svgToPNGContext(context.Background(), data, maxEdge)
+}
+
+func svgToPNGContext(ctx context.Context, data []byte, maxEdge int) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if maxEdge <= 0 {
 		maxEdge = DefaultMaxEdge
 	}
 	for _, c := range svgConverters {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		bin, err := exec.LookPath(c.bin)
 		if err != nil {
 			continue
 		}
-		cmd := exec.Command(bin, c.args(maxEdge)...)
+		cmd := exec.CommandContext(ctx, bin, c.args(maxEdge)...)
 		cmd.Stdin = bytes.NewReader(data)
 		var out bytes.Buffer
 		cmd.Stdout = &out
 		if err := cmd.Run(); err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			continue
 		}
 		if out.Len() == 0 {
