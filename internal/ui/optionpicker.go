@@ -103,28 +103,14 @@ func (p *optionPickerState) visibleRows(maxRows int) int {
 }
 
 func (p *optionPickerState) clampSelection() {
-	n := len(p.filtered)
-	if n == 0 {
-		p.selected, p.offset = 0, 0
-		return
-	}
-	p.selected = min(max(0, p.selected), n-1)
 	win := max(1, min(maxOptionPickerRows, p.pageSize))
-	if p.selected < p.offset {
-		p.offset = p.selected
-	} else if p.selected >= p.offset+win {
-		p.offset = p.selected - win + 1
-	}
-	if maxOff := max(0, n-win); p.offset > maxOff {
-		p.offset = maxOff
-	}
-	p.offset = max(0, p.offset)
+	p.selected, p.offset = clampScrollWindow(p.selected, p.offset, len(p.filtered), win)
 }
 
 func (p *optionPickerState) move(delta int, pageSize int) {
 	p.pageSize = pageSize
 	if n := len(p.filtered); n > 0 {
-		p.selected = (p.selected + delta%n + n) % n
+		p.selected = wrapIndex(p.selected, delta, n)
 		p.clampSelection()
 	}
 }
@@ -179,23 +165,10 @@ func (p *optionPickerState) render(width, maxRows int, pal Palette, msg i18n.Mes
 	}
 
 	if p.loading {
-		if maxRows == 1 {
-			return pal.Muted.Render(FitWidth("▸ "+title+" · "+msg.PickerLoading, w))
-		}
-		return strings.Join([]string{
-			pal.Muted.Render(FitWidth(headerText, w)),
-			pal.Muted.Render(FitWidth("  "+msg.PickerLoading, w)),
-		}, "\n")
+		return renderOptionPickerStatus(title, headerText, msg.PickerLoading, w, maxRows, pal)
 	}
-
 	if len(p.filtered) == 0 {
-		if maxRows == 1 {
-			return pal.Muted.Render(FitWidth("▸ "+title+" · "+msg.PickerNoMatch, w))
-		}
-		return strings.Join([]string{
-			pal.Muted.Render(FitWidth(headerText, w)),
-			pal.Muted.Render(FitWidth("  "+msg.PickerNoMatch, w)),
-		}, "\n")
+		return renderOptionPickerStatus(title, headerText, msg.PickerNoMatch, w, maxRows, pal)
 	}
 
 	showHeader := maxRows >= 2
@@ -217,6 +190,13 @@ func (p *optionPickerState) render(width, maxRows int, pal Palette, msg i18n.Mes
 		rows = append(rows, renderOptionRow(p.filtered[idx], idx == p.selected, w, colW, pal))
 	}
 	return strings.Join(rows, "\n")
+}
+
+func renderOptionPickerStatus(title, headerText, status string, width, maxRows int, pal Palette) string {
+	if maxRows == 1 {
+		return pal.Muted.Render(FitWidth("▸ "+title+" · "+status, width))
+	}
+	return pal.Muted.Render(FitWidth(headerText, width)) + "\n" + pal.Muted.Render(FitWidth("  "+status, width))
 }
 
 func optionLabelColWidth(items []OptionItem, width int) int {
@@ -337,13 +317,7 @@ func (m *Model) closeAllPickers() {
 }
 
 func (m *Model) startOptionPickerLoad(kind optionPickerKind, title, emptyMsg string, listFn func(context.Context) ([]OptionItem, error)) tea.Cmd {
-	m.effortPicker.close()
-	m.atPicker.cancelLoad()
-	m.atPicker.close()
-	m.slashPicker.reset()
-	m.slashPicker.dismiss()
-
-	m.optionPicker.close()
+	m.closeAllPickers()
 	m.optionPicker.active = true
 	m.optionPicker.loading = true
 	m.optionPicker.kind = kind
@@ -395,15 +369,15 @@ func (m *Model) handleOptionPickerKey(k tea.Key) (tea.Cmd, bool) {
 		return nil, false
 	}
 	switch {
-	case k.Code == tea.KeyEsc && k.Mod == 0 && k.Text == "":
+	case isPlainEsc(k):
 		m.optionPicker.close()
 		return nil, true
 
-	case (k.Code == tea.KeyUp && k.Mod == 0 && k.Text == "") || (k.Code == 'p' && k.Mod == tea.ModCtrl && k.Text == ""):
+	case isPickerPrevKey(k):
 		m.optionPicker.move(-1, m.optionPickerVisibleBudget())
 		return nil, true
 
-	case (k.Code == tea.KeyDown && k.Mod == 0 && k.Text == "") || (k.Code == 'n' && k.Mod == tea.ModCtrl && k.Text == ""):
+	case isPickerNextKey(k):
 		m.optionPicker.move(1, m.optionPickerVisibleBudget())
 		return nil, true
 

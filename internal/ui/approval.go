@@ -156,7 +156,7 @@ func (a *approvalState) decisionForKey(k tea.Key) (decision permission.GrantDeci
 	if k.IsRepeat {
 		return "", "", false, false
 	}
-	if k.Code == tea.KeyEsc && k.Mod == 0 && k.Text == "" {
+	if isPlainEsc(k) {
 		return permission.OutcomeDeny, "esc", true, true
 	}
 	if k.Code == tea.KeyEnter && k.Mod == 0 && k.Text == "" {

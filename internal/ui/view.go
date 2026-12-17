@@ -293,24 +293,8 @@ func (m *Model) renderThinkingPreview(maxLines int) string {
 		return lines[0]
 	}
 
-	clean := strings.TrimSpace(SanitizeBlock(m.thinking.buf.String()))
-	if clean == "" {
-		return lines[0]
-	}
-	const gutterPlain = "  │ "
-	bodyW := max(4, m.width-ansi.StringWidth(gutterPlain))
-	wrapped := WrapLines(clean, bodyW)
-	if len(wrapped) == 0 {
-		return lines[0]
-	}
 	maxBody := min(maxThinkingPreviewLines-1, maxLines-1)
-	if len(wrapped) > maxBody {
-		wrapped = wrapped[len(wrapped)-maxBody:]
-	}
-	gutter := m.pal.Gutter.Render(gutterPlain)
-	for _, l := range wrapped {
-		lines = append(lines, FitWidth(gutter+m.pal.Muted.Render(l), m.width))
-	}
+	lines = append(lines, renderThinkingBodyLines(m.thinking.buf.String(), m.width, maxBody, m.pal)...)
 	return strings.Join(lines, "\n")
 }
 

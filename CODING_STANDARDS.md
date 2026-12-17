@@ -1,6 +1,6 @@
 # CODING_STANDARDS.md
 
-供代码评审（reviewer）与合流前自检使用。可机检红线（`gofmt`、包依赖 DAG 与语义/UI 隔离、`internal/` 零直写 stdout、文件 800 行棘轮、`internal/tui` 零包级 `var`/零 IO/零硬编码颜色字面量、`statusTheme` 读者棘轮、`self_knowledge` 第 85 行锚点、主题规格令牌比对、管道字节契约与 `internal/` 竞态）已由 `make check` 自动拦截；本文只保留**需要人/评审员判断的共性防线**。
+供代码评审（reviewer）与合流前自检使用。可机检红线（`gofmt`、包依赖 DAG 与核心/UI 传递依赖隔离、`internal/ui` 禁直接导入 `internal/config`、`internal/` 除 `eval` 外零直写 stdout、全库非测试文件 800 行上限与 `self_knowledge` 第 85 行锚点、`internal/` 竞态）已由 `make check` 与 `cmd/minicode/arch_guard_test.go` 自动拦截；本文只保留**需要人/评审员判断的共性防线**。
 
 ## 1. 单一状态真相与交叉事件矩阵
 
@@ -16,16 +16,16 @@
 
 - **原始数据保持无样式**：工具入参 map、文件路径、输出正文、diff 快照在模型/存储/宿主状态中保持原始纯文本；SGR 颜色与 OSC 8 超链接只在最终渲染边界施加（核心业务包禁导入 UI/渲染包已由 AST 门禁锁死）。
 - **结构化状态优先于文案猜测**：拒绝、失败、耗时为零、探索工具状态由显式布尔/枚举字段表达，禁止仅靠匹配中文提示前缀覆盖成功结果（#106）；空片段在加 SGR 之前跳过，避免样式序列阻断尾部修剪（#85）。
-- **语义主题令牌**：按语义角色选用 `theme.Theme` 字段，严禁为视觉相近借用无关令牌或硬编码色值；缺失语义角色时先扩充 `.claude/tui-preview.html` 与 `internal/theme` 结构定义。
-- **全路径净化与双路径一致**：文本截断走 `internal/textcut.Cut`（符文安全），带 ANSI/OSC 的行宽裁剪走 `internal/tui.FitHeadANSI` 并在切点闭合未完结的 OSC 8 链接（#69）；成功输出、diff、流式预览与**含文件片段的报错信息**全部净化；触及工具展示或流式输出时，核对**实时渲染路径与历史回看/重建路径**表现一致。
+- **语义配色令牌**：按语义角色选用 `internal/ui` 的 `ui.Palette` 字段，严禁为视觉相近借用无关令牌或在组件中散落硬编码色值；缺失语义角色时先在 `internal/ui/palette.go` 的 `ui.Palette` 中扩充并同步校验深浅背景与 `Plain`（`NO_COLOR` / Ascii）退化效果。
+- **全路径净化与双路径一致**：文本截断走 `internal/textcut.Cut`（符文安全），渲染边界净化走 `ui.SanitizeInline` / `ui.SanitizeBlock`，带 ANSI 序列的行宽裁剪走 `ui.FitWidth`；成功输出、diff、流式预览与**含文件片段的报错信息**全部净化；触及工具展示或流式输出时，核对**实时渲染路径与历史回看/重建路径**表现一致。
 
-## 3. 三轨输出契约
+## 3. 输出与终端轨道契约
 
-minicode 存在三条并行的运行轨道，改动 UI、主题、输入或配置路径时须全部核对：
+minicode 存在并行的非交互与交互终端轨道，改动 UI、配色、输入或配置路径时须全部核对：
 
-1. **Pipe / Non-TTY / Eval**：stdout 与 stderr 历史字节冻结（包括显式 `--theme` 与旧配置迁移提示，#65 `a06d49b`、#109 `8327587`）。
-2. **TTY Line-Mode（降级轨）**：矮/窄屏、`plain`、`input_frame=none`、`[` 灌回主屏后——队列提示、拒绝/等待时长、spinner 避让、鼠标关闭（原生选字）必须与固定布局语义一致（#65、#68）。
-3. **TTY Fixed Alt-Screen**：窄宽边界（`80×24` 与宽屏）、行尾防 pending-wrap（占满末列前留余量）、隐藏光标停靠在覆盖格上以保 IME 锚点（#33、#70）。
+1. **Pipe / Non-TTY（`-p/--print`）与 Eval（`minicode eval`）**：`-p/--print` 下 stdout 仅输出最终回答、诊断与报错走 stderr 且退出码语义保持稳定，无 TTY 直接启动交互入口必须返回 exit code 2 并提示改用 `-p/--print`；`minicode eval` 作为独立评测套件保留 `self_knowledge` 第 85 行锚点与 25/25 回归契约。
+2. **NO_COLOR / Ascii 纯文本降级**：`ui.Palette.Plain` 开启时，Starship 启动色带与底部状态栏退化为 `·` 连接的纯文本，状态仍保留可见符号（`●`/`✓`/`✗`/`▸`），不依赖颜色作为唯一区分手段。
+3. **TTY 主屏（Bubble Tea v2，禁用 AltScreen 与鼠标接管）**：窄宽边界（`40×8`、`80×24` 与宽屏）、行尾防 pending-wrap（末列留余量）、定稿内容经 `tea.Println` 写入原生 scrollback，退出前清空底部受控区。
 
 ## 4. 配置“响亮失败”与安全边界负向用例
 
@@ -36,17 +36,17 @@ minicode 存在三条并行的运行轨道，改动 UI、主题、输入或配�
 
 ## 5. 切片与重构纪律
 
-- **先纯后新**：动老宿主状态面时，先拆一票逐字节等价的纯组件重构 PR（如 #83、#88、#97、#102），再开一票功能 PR（如 #98、#103）；单一 PR 只改一个强耦合 TUI 面，避免 #65 式多分支大合流。
-- **外观先定规格**：改主题、颜色、欢迎卡或布局形态前，先更新 `.claude/tui-preview.html` 与 `docs/cli-reference.md` 并核对真值，再改代码。
+- **先纯后新**：动交互宿主或 `internal/ui` 状态面时，先拆一票逐字节等价的纯组件重构 PR，再开一票功能 PR；单一 PR 只改一个强耦合 UI 面，避免多分支大合流。
+- **外观先定规格**：改配色、状态带或交互布局形态前，先对齐 `docs/redesign-blueprint.md` 与 `docs/cli-reference.md`，再改代码。
 - **收口即清临时测试**：评审诊断用的临时探针测试合流前整理为最小行为回归测试并删除诊断打印（`d030066`）。
-- **同步收紧棘轮**：当重构把某文件移出 `statusTheme` 全局读取或降回 `<= 800` 行时，在同一提交里从 `cmd/minicode/arch_guard_test.go` 的棘轮表删除该项，永久锁死成果。
+- **同步守住架构门禁与体量预算**：持续通过 `cmd/minicode/arch_guard_test.go` 的全部自动化门禁（`TestArchFileSizeRatchet` 全库非测试文件 `<= 800` 行、核心/UI 传递依赖隔离、`internal/ui` 零直接导入 `internal/config`、`internal/` 除 `eval` 外零直写 stdout），并在人工评审时守住 `cmd/minicode/` 与 `internal/ui/`（含测试）单文件 `< 500` 行目标。
 
 ## 6. 单边界校验与代码克制（Anti-Slop）
 
 借鉴 OpenCode、Pi、OMP 的反 AI 废话代码实践，避免为了“显得严谨”制造噪音与维护债：
 
 - **信任边界一次校验**：只在系统信任边界（CLI 参数、`.minicode.toml`、工具 JSON 入参、LLM 流响应、外部文件/环境变量）做解析与合法性校验，向内传递已定型的强类型结构；内部受信任路径不重复做冗余防御判空或重复解析。
-- **中央工具优先于本地再造**：写任何截断、宽度测量、路径裁剪、diff、权限解析、主题渲染助手前，先查 `internal/textcut`、`internal/tui`、`internal/diff`、`internal/permission`、`internal/theme` 是否已有实现；缺选项时扩展中央实现而非本地复制分叉。
+- **中央工具优先于本地再造**：写任何截断、宽度测量、路径裁剪、diff、权限解析、配色或净化渲染助手前，先查 `internal/textcut`、`internal/ui`（`ui.FitWidth`、`ui.Palette`、`ui.SanitizeInline` 等）、`internal/diff`、`internal/permission` 是否已有实现；缺选项时扩展中央实现而非本地复制分叉。
 - **扁平控制流与节制抽象**：优先早返回减少 `else` 嵌套；不提前为单次调用抽取碎片化 helper，仅在命名真实业务概念或复用时抽函数；热路径不做序列化判等（如 `json.Marshal` 比较结构体）或无谓拷贝。
 - **推测性边界先对齐再实现**：为极低概率的假想竞态或理论边界增加锁、状态机或配置复杂度前，先向用户说明具体故障模式、触发概率与维护成本，获认可后再动工。
 
@@ -60,5 +60,5 @@ minicode 存在三条并行的运行轨道，改动 UI、主题、输入或配�
   - **空泛断言**：仅断言 `err == nil`、输出非空、长度增长或“没有 panic”，却未断言语义结果或有界行为；
   - **脆弱文案耦合**：无下游解析契约却硬锁长段提示词或提示文案措辞；
   - **跨层重复 Mock**：高层集成测试已证明的行为，不再通过堆 mock 在底层重复写一遍。
-- **禁止 `source-grep` 测试**：严禁在测试中把 `.go` 源码当纯文本读入并用 `strings.Contains` / 正则断言“调用了某函数”或“包含某注释”。行为用真实执行契约测试，结构与架构不变量一律用 `go/parser` AST 门禁（`cmd/minicode/arch_guard_test.go`、`internal/tui/arch_test.go`）表达。
+- **禁止 `source-grep` 测试**：严禁在测试中把 `.go` 源码当纯文本读入并用 `strings.Contains` / 正则断言“调用了某函数”或“包含某注释”。行为用真实执行契约测试，结构与架构不变量一律用 `go/parser` AST 门禁（`cmd/minicode/arch_guard_test.go`）表达。
 - **全套件安全（Full-Suite Safe）**：测试不得向后续测试泄漏包级状态、环境变量或工作目录修改；统一用 `t.Setenv`、`t.TempDir` 与 `t.Cleanup` 隔离与恢复。

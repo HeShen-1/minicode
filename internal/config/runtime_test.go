@@ -125,8 +125,7 @@ deny_commands = ["git push"]
 max_turns = 7
 api_retries = 0
 `)
-	writeConfigFixture(t, filepath.Join(base, ".minicode.toml"), `theme = "plain"
-language = "en"
+	writeConfigFixture(t, filepath.Join(base, ".minicode.toml"), `language = "en"
 default_provider = "test"
 [provider.test]
 base_url = "http://127.0.0.1:8888/v1"
@@ -156,7 +155,7 @@ command = "never-auto-start"
 		!reflect.DeepEqual(cfg.Rules.ProtectPaths, []string{"private/**"}) {
 		t.Fatalf("incorrect permission merge: %+v", cfg.Rules)
 	}
-	for _, key := range []string{"provider", "agent", "mcp", "permissions.allow_commands", "legacy REPL"} {
+	for _, key := range []string{"provider", "agent", "mcp", "permissions.allow_commands"} {
 		if !strings.Contains(strings.Join(cfg.Warnings, "\n"), key) {
 			t.Errorf("missing diagnostic for %s: %v", key, cfg.Warnings)
 		}
@@ -225,6 +224,99 @@ func TestRuntimeConfigRejectsInvalidValues(t *testing.T) {
 			_, err := LoadRuntime(base, RuntimeOverrides{})
 			if err == nil || !strings.Contains(err.Error(), tc.field) || strings.Contains(err.Error(), "never-display-this") {
 				t.Fatalf("expected safe error naming %s, got %v", tc.field, err)
+			}
+		})
+	}
+}
+
+func TestRuntimeConfigRejectsLegacyFields(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+		field string
+	}{
+		{"theme", `theme = "plain"`, "theme"},
+		{"themes", "[themes.custom]\nbase = \"dark\"\n", "themes"},
+		{"ui", "[ui]\nbell = \"never\"\n", "ui"},
+		{"keys", "[keys]\nsubmit = \"ctrl+j\"\n", "keys"},
+	}
+	for _, scope := range []string{"global", "untrusted_project", "trusted_project"} {
+		for _, tc := range cases {
+			t.Run(scope+"/"+tc.name, func(t *testing.T) {
+				base, global, store := runtimeFixture(t)
+				target := global
+				if scope != "global" {
+					target = filepath.Join(base, configFileName)
+				}
+				if scope == "trusted_project" {
+					if err := store.Set(base, true); err != nil {
+						t.Fatal(err)
+					}
+				}
+				writeConfigFixture(t, target, tc.input)
+				_, err := LoadRuntime(base, RuntimeOverrides{})
+				if err == nil {
+					t.Fatalf("LoadRuntime(%s %s) succeeded, want unknown configuration fields naming %q", scope, tc.name, tc.field)
+				}
+				_, fieldsPart, ok := strings.Cut(err.Error(), "unknown configuration fields ")
+				if !ok || !strings.Contains(fieldsPart, tc.field) {
+					t.Fatalf("LoadRuntime(%s %s) error = %v, want unknown configuration fields list naming %q", scope, tc.name, err, tc.field)
+				}
+			})
+		}
+	}
+}
+
+func TestRuntimeConfigPlaintextCredentialScoping(t *testing.T) {
+	t.Run("unknown legacy table named api_key is reported as unknown field", func(t *testing.T) {
+		base, global, _ := runtimeFixture(t)
+		writeConfigFixture(t, global, "[themes.api_key]\nbase = \"dark\"\n")
+		_, err := LoadRuntime(base, RuntimeOverrides{})
+		if err == nil {
+			t.Fatal("expected error for [themes.api_key]")
+		}
+		if strings.Contains(err.Error(), "plaintext credential") {
+			t.Fatalf("[themes.api_key] must not be misclassified as plaintext credential: %v", err)
+		}
+		_, fieldsPart, ok := strings.Cut(err.Error(), "unknown configuration fields ")
+		if !ok || !strings.Contains(fieldsPart, "themes.api_key") {
+			t.Fatalf("error = %v, want unknown configuration fields naming themes.api_key", err)
+		}
+	})
+
+	for _, tc := range []struct {
+		name  string
+		input string
+		field string
+	}{
+		{"top-level api_key", `api_key = "never-display-this"`, "api_key"},
+		{"provider api_key", "[provider.demo]\napi_key = \"never-display-this\"\n", "provider.demo.api_key"},
+		{"mcp env api_key", "[mcp.docs]\ncommand = \"echo\"\n[mcp.docs.env]\napi_key = \"never-display-this\"\n", "mcp.docs.env.api_key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, global, _ := runtimeFixture(t)
+			writeConfigFixture(t, global, tc.input)
+			_, err := LoadRuntime(base, RuntimeOverrides{})
+			if err == nil || !strings.Contains(err.Error(), "plaintext credential field "+tc.field) || strings.Contains(err.Error(), "never-display-this") {
+				t.Fatalf("error = %v, want safe plaintext credential error naming %q", err, tc.field)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name   string
+		input  string
+		field  string
+		secret string
+	}{
+		{"mcp args table element", "[mcp.docs]\ncommand = \"echo\"\nargs = [{api_key = \"SYNTHETIC_ARG_VALUE\"}]\n", "[mcp.docs].args[0]", "SYNTHETIC_ARG_VALUE"},
+		{"mcp allow table element", "[mcp]\nallow = [{auth_token = \"SYNTHETIC_ALLOW_VALUE\"}]\n", "[mcp].allow[0]", "SYNTHETIC_ALLOW_VALUE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, global, _ := runtimeFixture(t)
+			writeConfigFixture(t, global, tc.input)
+			_, err := LoadRuntime(base, RuntimeOverrides{})
+			if err == nil || !strings.Contains(err.Error(), tc.field) || strings.Contains(err.Error(), tc.secret) {
+				t.Fatalf("error = %v, want type error naming %q without leaking %q", err, tc.field, tc.secret)
 			}
 		})
 	}

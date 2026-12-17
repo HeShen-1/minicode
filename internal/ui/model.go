@@ -364,7 +364,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 
 	// Esc 严格单焦点优先级：1) 关 @file 补全(含异步加载中) -> 2) 关斜杠菜单 -> 3) 拒绝审批 -> 4) 取消异步钩子/运行中回合。
-	if k.Code == tea.KeyEsc && k.Mod == 0 && k.Text == "" {
+	if isPlainEsc(k) {
 		if m.atPickerVisible() || m.atPicker.loading {
 			m.atPicker.dismiss()
 			return nil

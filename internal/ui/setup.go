@@ -230,23 +230,22 @@ func (m *setupModel) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 
 func (m *setupModel) handlePickerKey(k tea.Key) tea.Cmd {
 	switch {
-	case (k.Code == tea.KeyEsc && k.Mod == 0 && k.Text == "") ||
-		(k.Code == 'd' && k.Mod == tea.ModCtrl && k.Text == "") ||
-		(k.Mod == 0 && k.Text == "q"):
+	case isPlainEsc(k) || isCtrlD(k) || (k.Mod == 0 && k.Text == "q"):
 		m.canceled = true
 		return tea.Quit
 	case m.opts.AllowSkip && k.Mod == 0 && strings.EqualFold(k.Text, "s"):
 		m.canceled = true
 		return tea.Quit
+	// setup 选择器保留原有的 Code/Mod 宽松匹配（不限制 k.Text == ""），避免带文本载荷的导航键失效。
 	case (k.Code == tea.KeyUp && k.Mod == 0) || (k.Code == 'p' && k.Mod == tea.ModCtrl) || (k.Mod == 0 && k.Text == "k"):
 		if len(m.options) > 0 {
-			m.cursor = (m.cursor - 1 + len(m.options)) % len(m.options)
+			m.cursor = wrapIndex(m.cursor, -1, len(m.options))
 			m.syncPickerScroll()
 		}
 		return nil
 	case (k.Code == tea.KeyDown && k.Mod == 0) || (k.Code == 'n' && k.Mod == tea.ModCtrl) || (k.Mod == 0 && k.Text == "j"):
 		if len(m.options) > 0 {
-			m.cursor = (m.cursor + 1) % len(m.options)
+			m.cursor = wrapIndex(m.cursor, 1, len(m.options))
 			m.syncPickerScroll()
 		}
 		return nil
@@ -333,7 +332,7 @@ func (m *setupModel) setFocus(idx int) tea.Cmd {
 	if m.focus < setupFieldLanguage {
 		m.inputs[m.focus].Blur()
 	}
-	m.focus = (idx + setupFieldCount) % setupFieldCount
+	m.focus = wrapIndex(idx, 0, setupFieldCount)
 	if m.focus != setupFieldAPIKeyEnv {
 		m.apiKeyPasteErr = false
 	}
@@ -346,7 +345,7 @@ func (m *setupModel) setFocus(idx int) tea.Cmd {
 
 func (m *setupModel) handleFormKey(msg tea.KeyPressMsg, k tea.Key) tea.Cmd {
 	switch {
-	case k.Code == tea.KeyEsc && k.Mod == 0 && k.Text == "":
+	case isPlainEsc(k):
 		if m.focus < setupFieldLanguage {
 			m.inputs[m.focus].Blur()
 		}

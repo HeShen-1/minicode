@@ -132,32 +132,14 @@ func (p *slashPickerState) visibleRows(maxRows int) int {
 }
 
 func (p *slashPickerState) clampSelection(total, maxRows int) {
-	if total <= 0 {
-		p.selected, p.offset = 0, 0
-		return
-	}
-	p.selected = min(max(0, p.selected), total-1)
-	win := p.visibleRows(maxRows)
-	if win <= 0 {
-		p.offset = 0
-		return
-	}
-	if p.selected < p.offset {
-		p.offset = p.selected
-	} else if p.selected >= p.offset+win {
-		p.offset = p.selected - win + 1
-	}
-	if maxOff := max(0, total-win); p.offset > maxOff {
-		p.offset = maxOff
-	}
-	p.offset = max(0, p.offset)
+	p.selected, p.offset = clampScrollWindow(p.selected, p.offset, total, p.visibleRows(maxRows))
 }
 
 func (p *slashPickerState) move(delta int, raw string, maxRows int) {
 	p.syncQuery(raw)
 	matches := matchingSlashItems(raw)
 	if n := len(matches); n > 0 {
-		p.selected = (p.selected + delta%n + n) % n
+		p.selected = wrapIndex(p.selected, delta, n)
 		p.clampSelection(n, maxRows)
 	}
 }
@@ -237,15 +219,15 @@ func (m *Model) handleSlashPickerKey(k tea.Key) (tea.Cmd, bool) {
 		return nil, false
 	}
 	switch {
-	case k.Code == tea.KeyEsc && k.Mod == 0 && k.Text == "":
+	case isPlainEsc(k):
 		m.slashPicker.dismiss()
 		return nil, true
 
-	case (k.Code == tea.KeyUp && k.Mod == 0 && k.Text == "") || (k.Code == 'p' && k.Mod == tea.ModCtrl && k.Text == ""):
+	case isPickerPrevKey(k):
 		m.slashPicker.move(-1, m.input.Value(), m.slashPickerPageBudget())
 		return nil, true
 
-	case (k.Code == tea.KeyDown && k.Mod == 0 && k.Text == "") || (k.Code == 'n' && k.Mod == tea.ModCtrl && k.Text == ""):
+	case isPickerNextKey(k):
 		m.slashPicker.move(1, m.input.Value(), m.slashPickerPageBudget())
 		return nil, true
 

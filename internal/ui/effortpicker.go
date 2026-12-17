@@ -187,11 +187,7 @@ func (p *effortPickerState) renderCompactTrack(width int, pal Palette) string {
 }
 
 func (m *Model) openEffortPicker() tea.Cmd {
-	m.optionPicker.close()
-	m.atPicker.cancelLoad()
-	m.atPicker.close()
-	m.slashPicker.reset()
-	m.slashPicker.dismiss()
+	m.closeAllPickers()
 	m.effortPicker.open(m.currentEffort())
 	return nil
 }
@@ -208,7 +204,7 @@ func (m *Model) handleEffortPickerKey(k tea.Key) (tea.Cmd, bool) {
 		return nil, false
 	}
 	switch {
-	case k.Code == tea.KeyEsc && k.Mod == 0 && k.Text == "":
+	case isPlainEsc(k):
 		m.effortPicker.close()
 		return nil, true
 

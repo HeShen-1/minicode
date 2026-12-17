@@ -41,7 +41,7 @@
 
 - **内置预设**：`anthropic`、`openai`、`deepseek`、`glm`、`openrouter`，以及自定义模板 `custom-openai`、`custom-anthropic`。
 - **凭据安全**：TOML 只保存环境变量名（`api_key_env`、`base_url_env`），不保存明文密钥。Anthropic 协议默认读取 `ANTHROPIC_API_KEY` 或 `ANTHROPIC_AUTH_TOKEN`。
-- **严格校验**：未知字段或非法取值会点名报错，绝不静默忽略。
+- **严格校验**：未知字段或非法取值会点名报错，绝不静默忽略。旧版 REPL 配置项 `theme`、`[themes]`、`[ui]`、`[keys]` 已彻底移除，出现在全局或项目配置中均会按未知字段拒绝。
 
 ### 全局配置示例
 
@@ -161,7 +161,7 @@ protect_paths = ["*.env", ".git/**"]
 | `project_instructions` | `true` | 是否自动加载项目指令文件 |
 | `instructions_budget` | `8000` | 项目指令字符预算（下限 `100`） |
 | `custom_commands` | `true` | 是否加载 `.minicode/commands/` 自定义命令 |
-| `todo_tool` | `true` | 是否向模型提供待办工具 |
+| `todo_tool` | `true` | 当前未接入主运行引擎（仅保留用于 `make eval` 评测兼容） |
 | `command_timeout_ms` | `60000` | 命令前台超时毫秒数（下限 `5000`） |
 | `interactive_extra_commands` | `[]` | 追加需要交互终端的命令名列表 |
 | `max_turns` | `0` | 每次提问的轮数上限（`0` 表示不限；最后一轮停用工具做收尾） |

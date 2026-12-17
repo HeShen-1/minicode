@@ -57,10 +57,6 @@ type runtimeFile struct {
 	Agent           agentSpec                  `toml:"agent"`
 	Effort          string                     `toml:"effort"`
 	MCP             map[string]any             `toml:"mcp"`
-	Theme           string                     `toml:"theme"`
-	Themes          map[string]ThemeSpec       `toml:"themes"`
-	UI              uiSpec                     `toml:"ui"`
-	Keys            map[string]string          `toml:"keys"`
 	Attachments     attachmentsSpec            `toml:"attachments"`
 }
 
@@ -310,12 +306,7 @@ func (c *RuntimeConfig) readLayerData(path string, data []byte, dst *runtimeFile
 		return nil, "", fmt.Errorf("%s: %w", path, err)
 	}
 	for _, key := range md.Keys() {
-		last := strings.ToLower(key[len(key)-1])
-		if len(key) >= 4 && key[0] == "mcp" && key[2] == "env_vars" {
-			continue
-		}
-		if last == "api_key" || last == "auth_token" || (len(key) >= 4 && key[0] == "mcp" && key[2] == "env" &&
-			(strings.Contains(last, "key") || strings.Contains(last, "token") || strings.Contains(last, "secret") || strings.Contains(last, "password"))) {
+		if isPlaintextCredentialKey(key) {
 			return nil, "", fmt.Errorf("%s: plaintext credential field %s is prohibited; use an environment variable reference", path, key)
 		}
 	}
@@ -365,12 +356,21 @@ func (c *RuntimeConfig) readLayerData(path string, data []byte, dst *runtimeFile
 		}
 	}
 	c.Sources = append(c.Sources, path)
-	for _, key := range []string{"theme", "themes", "ui", "keys"} {
-		if md.IsDefined(key) {
-			c.Warnings = append(c.Warnings, fmt.Sprintf("%s: %s is a legacy REPL preference; single-turn execution ignores it", path, key))
-		}
-	}
 	return &md, string(data), nil
+}
+
+// isPlaintextCredentialKey 将明文凭据拦截限定在真实凭据位置（顶层、provider.<name> 与 mcp.<name>.env），
+// 避免未知旧节表（如 [themes.api_key]）被误判为明文凭据而掩盖 unknown configuration fields 报错。
+func isPlaintextCredentialKey(key toml.Key) bool {
+	if len(key) == 0 {
+		return false
+	}
+	last := strings.ToLower(key[len(key)-1])
+	if (len(key) == 1 || (len(key) == 3 && key[0] == "provider")) && (last == "api_key" || last == "auth_token") {
+		return true
+	}
+	return len(key) >= 4 && key[0] == "mcp" && key[2] == "env" &&
+		(strings.Contains(last, "key") || strings.Contains(last, "token") || strings.Contains(last, "secret") || strings.Contains(last, "password"))
 }
 
 func (c *RuntimeConfig) restrictProject(dst *runtimeFile, p runtimeFile, globalProviders map[string]runtimeProvider, md *toml.MetaData) {

@@ -118,25 +118,7 @@ func (m *setupModel) pickerPageBudget() int {
 }
 
 func (m *setupModel) syncPickerScroll() {
-	total := len(m.options)
-	if total == 0 {
-		m.cursor, m.scrollOffset = 0, 0
-		return
-	}
-	m.cursor = max(0, min(m.cursor, total-1))
-	budget := m.pickerPageBudget()
-	if total <= budget {
-		m.scrollOffset = 0
-		return
-	}
-	if m.cursor < m.scrollOffset {
-		m.scrollOffset = m.cursor
-	}
-	if m.cursor >= m.scrollOffset+budget {
-		m.scrollOffset = m.cursor - budget + 1
-	}
-	maxOff := total - budget
-	m.scrollOffset = max(0, min(m.scrollOffset, maxOff))
+	m.cursor, m.scrollOffset = clampScrollWindow(m.cursor, m.scrollOffset, len(m.options), m.pickerPageBudget())
 }
 
 func (m *setupModel) viewPicker() string {

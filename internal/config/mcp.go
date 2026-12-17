@@ -46,10 +46,14 @@ func parseMCP(rawConfig map[string]any) (MCPConfig, error) {
 		if !ok {
 			return MCPConfig{}, fmt.Errorf("[mcp].allow 必须是字符串数组")
 		}
-		for _, v := range list {
+		for i, v := range list {
 			s, ok := v.(string)
-			if !ok || strings.TrimSpace(s) == "" {
-				return MCPConfig{}, fmt.Errorf("[mcp].allow 含非字符串或空项 %v", v)
+			if !ok {
+				// 仅输出索引与类型，避免把含凭据的非法表/值原样回显到错误日志。
+				return MCPConfig{}, fmt.Errorf("[mcp].allow[%d] 必须是字符串 (got %T)", i, v)
+			}
+			if strings.TrimSpace(s) == "" {
+				return MCPConfig{}, fmt.Errorf("[mcp].allow[%d] 不能为空字符串", i)
 			}
 			out.Allow = append(out.Allow, strings.TrimSpace(s))
 		}
@@ -80,10 +84,11 @@ func parseMCP(rawConfig map[string]any) (MCPConfig, error) {
 				if !ok {
 					return MCPConfig{}, fmt.Errorf("[mcp.%s].args 必须是字符串数组", name)
 				}
-				for _, v := range list {
+				for i, v := range list {
 					s, ok := v.(string)
 					if !ok {
-						return MCPConfig{}, fmt.Errorf("[mcp.%s].args 含非字符串项 %v", name, v)
+						// 仅输出索引与类型，避免非法元素携带的敏感值泄漏到 stderr。
+						return MCPConfig{}, fmt.Errorf("[mcp.%s].args[%d] 必须是字符串 (got %T)", name, i, v)
 					}
 					srv.Args = append(srv.Args, s)
 				}

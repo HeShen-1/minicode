@@ -331,14 +331,3 @@ func (m *Model) pickerPageBudget(maxRows int) int {
 	}
 	return min(maxRows, m.pickerAvailableBudget(used))
 }
-
-func isImagePasteKey(k tea.Key) bool {
-	if k.IsRepeat || k.Text != "" {
-		return false
-	}
-	return k.Code == 'v' && (k.Mod == tea.ModCtrl || k.Mod == tea.ModAlt)
-}
-
-func isPlainBackspace(k tea.Key) bool {
-	return k.Code == tea.KeyBackspace && k.Mod == 0 && k.Text == ""
-}

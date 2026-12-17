@@ -561,135 +561,30 @@ model = "glm-old"
 	}
 }
 
-// [ui] 段解析(#35):resize_debounce_ms 显式配置生效,非法负值点名报错,
-// 不静默吞(配置即产品)。
-func TestLoadUIResizeDebounce(t *testing.T) {
-	writeToml(t, "[ui]\nresize_debounce_ms = 120\n")
-	spec, err := LoadUI()
-	if err != nil {
-		t.Fatalf("合法配置不该报错: %v", err)
-	}
-	if spec.ResizeDebounce != 120 {
-		t.Fatalf("want 120, got %d", spec.ResizeDebounce)
-	}
-
-	writeToml(t, "[ui]\nresize_debounce_ms = -1\n")
-	if _, err := LoadUI(); err == nil || !strings.Contains(err.Error(), "resize_debounce_ms") {
-		t.Fatalf("负值应点名报错, got %v", err)
-	}
-}
-
-// #46:标题/链接缺省开、bell 缺省 always;可显式关,非法 bell 点名报错。
-func TestLoadUINotifications(t *testing.T) {
-	writeToml(t, "[ui]\n")
-	spec, err := LoadUI()
-	if err != nil || !spec.SetTitle || !spec.Hyperlinks || spec.Bell != "always" {
-		t.Fatalf("缺省, got %+v err=%v", spec, err)
-	}
-	writeToml(t, "[ui]\nset_title = false\nhyperlinks = false\nbell = \"never\"\n")
-	spec, err = LoadUI()
-	if err != nil || spec.SetTitle || spec.Hyperlinks || spec.Bell != "never" {
-		t.Fatalf("显式关闭, got %+v err=%v", spec, err)
-	}
-	writeToml(t, "[ui]\nbell = \"loud\"\n")
-	if _, err := LoadUI(); err == nil || !strings.Contains(err.Error(), "bell") {
-		t.Fatalf("非法 bell 应点名报错, got %v", err)
-	}
-}
-
-// #44A/#44B:附件上限缺省 32768,! shell 缺省开、可显式关。
-func TestLoadUIAtAndBang(t *testing.T) {
-	writeToml(t, "[ui]\n")
-	spec, err := LoadUI()
-	if err != nil || spec.AtAttachMax != DefaultAtAttachMaxBytes || !spec.BangShell {
-		t.Fatalf("缺省, got at=%d bang=%v err=%v", spec.AtAttachMax, spec.BangShell, err)
-	}
-	writeToml(t, "[ui]\nat_attach_max_bytes = 1024\nbang_shell = false\n")
-	spec, err = LoadUI()
-	if err != nil || spec.AtAttachMax != 1024 || spec.BangShell {
-		t.Fatalf("显式配置, got at=%d bang=%v err=%v", spec.AtAttachMax, spec.BangShell, err)
-	}
-}
-
-// [ui].show_key_hints:方案 A 默认关（纯净底细线）,显式 true 开;非法值点名报错。
-func TestLoadUIShowKeyHints(t *testing.T) {
-	writeToml(t, "[ui]\n")
-	spec, err := LoadUI()
-	if err != nil || spec.ShowKeyHints {
-		t.Fatalf("缺省应 false, got %v err=%v", spec.ShowKeyHints, err)
-	}
-	writeToml(t, "[ui]\nshow_key_hints = true\n")
-	spec, err = LoadUI()
-	if err != nil || !spec.ShowKeyHints {
-		t.Fatalf("显式 true 应开启, got %v err=%v", spec.ShowKeyHints, err)
-	}
-}
-
-func TestLoadUIShowKeyHintsInvalid(t *testing.T) {
-	writeToml(t, "[ui]\nshow_key_hints = \"no\"\n")
-	if _, err := LoadUI(); err == nil || !strings.Contains(err.Error(), "show_key_hints") {
-		t.Fatalf("非法值应点名报错, got %v", err)
-	}
-}
-
-// [ui].paste_fold_min_lines(#40):缺省=5,显式 0=关闭,负值点名报错。
-func TestLoadUIPasteFoldMin(t *testing.T) {
-	writeToml(t, "[ui]\n")
-	spec, err := LoadUI()
-	if err != nil || spec.PasteFoldMin != DefaultPasteFoldMin {
-		t.Fatalf("缺省应为 5, got %d err=%v", spec.PasteFoldMin, err)
-	}
-
-	writeToml(t, "[ui]\npaste_fold_min_lines = 0\n")
-	spec, err = LoadUI()
-	if err != nil || spec.PasteFoldMin != 0 {
-		t.Fatalf("显式 0 应关闭, got %d err=%v", spec.PasteFoldMin, err)
-	}
-
-	writeToml(t, "[ui]\npaste_fold_min_lines = 12\n")
-	spec, err = LoadUI()
-	if err != nil || spec.PasteFoldMin != 12 {
-		t.Fatalf("want 12, got %d err=%v", spec.PasteFoldMin, err)
-	}
-
-	writeToml(t, "[ui]\npaste_fold_min_lines = -1\n")
-	if _, err := LoadUI(); err == nil || !strings.Contains(err.Error(), "paste_fold_min_lines") {
-		t.Fatalf("负值应点名报错, got %v", err)
-	}
-}
-
-// [ui].exit_guard_ms(#41):两段式 Ctrl-C 窗口可配,负值点名报错。
-func TestLoadUIExitGuardMs(t *testing.T) {
-	writeToml(t, "[ui]\nexit_guard_ms = 1500\n")
-	spec, err := LoadUI()
-	if err != nil {
-		t.Fatalf("合法配置不该报错: %v", err)
-	}
-	if spec.ExitGuardMs != 1500 {
-		t.Fatalf("want 1500, got %d", spec.ExitGuardMs)
-	}
-
-	writeToml(t, "[ui]\nexit_guard_ms = -1\n")
-	if _, err := LoadUI(); err == nil || !strings.Contains(err.Error(), "exit_guard_ms") {
-		t.Fatalf("负值应点名报错, got %v", err)
-	}
-}
-
-// [ui].at_attach_max_bytes(#44A):0/缺省=默认,负值点名报错(评审修复:
-// 此前负值静默回落默认,违反「非法值绝不静默吞」)。
-func TestLoadUIAtAttachMax(t *testing.T) {
-	writeToml(t, "[ui]\nat_attach_max_bytes = 1024\n")
-	spec, err := LoadUI()
-	if err != nil {
-		t.Fatalf("合法配置不该报错: %v", err)
-	}
-	if spec.AtAttachMax != 1024 {
-		t.Fatalf("want 1024, got %d", spec.AtAttachMax)
-	}
-
-	writeToml(t, "[ui]\nat_attach_max_bytes = -1\n")
-	if _, err := LoadUI(); err == nil || !strings.Contains(err.Error(), "at_attach_max_bytes") {
-		t.Fatalf("负值应点名报错, got %v", err)
+// 旧版 theme/themes/ui/keys 字段已彻底移除，在严格新 schema 下必须按未知字段点名报错。
+func TestLoadRejectsRemovedLegacyConfigFields(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+		field string
+	}{
+		{"theme", "theme = \"plain\"\n", "theme"},
+		{"themes", "[themes.custom]\nbase = \"dark\"\n", "themes"},
+		{"ui", "[ui]\nbell = \"never\"\n", "ui"},
+		{"keys", "[keys]\nsubmit = \"ctrl+j\"\n", "keys"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeToml(t, tc.input)
+			_, err := Load()
+			if err == nil {
+				t.Fatalf("期望拒绝旧字段 %s，实际 err=nil", tc.field)
+			}
+			_, after, ok := strings.Cut(err.Error(), "未知配置字段: ")
+			fieldsPart, _, _ := strings.Cut(after, "(")
+			if !ok || !strings.Contains(fieldsPart, tc.field) {
+				t.Fatalf("期望未知配置字段段包含 %q，实际 err=%v", tc.field, err)
+			}
+		})
 	}
 }
 
@@ -730,20 +625,6 @@ func TestLoadAgentToolOutput(t *testing.T) {
 	writeToml(t, "[agent]\ntool_output_max_chars = 10\n")
 	if _, err := LoadAgent(); err == nil || !strings.Contains(err.Error(), "tool_output_max_chars") {
 		t.Fatalf("低于下限应点名报错, got %v", err)
-	}
-}
-
-// #49:子代理实时进度缺省开,可显式关闭(关则只显示标题/收口)。
-func TestLoadUITaskProgress(t *testing.T) {
-	writeToml(t, "[ui]\n")
-	spec, err := LoadUI()
-	if err != nil || !spec.TaskProgress {
-		t.Fatalf("缺省应开, got %+v err=%v", spec, err)
-	}
-	writeToml(t, "[ui]\ntask_progress = false\n")
-	spec, err = LoadUI()
-	if err != nil || spec.TaskProgress {
-		t.Fatalf("显式关闭, got %+v err=%v", spec, err)
 	}
 }
 

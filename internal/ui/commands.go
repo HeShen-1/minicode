@@ -167,7 +167,7 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 					return hookResultMsg{cmd: cmd, out: out, newModel: newModel, err: err}
 				})
 			}
-			return m.printLine(m.pal.Muted, fmt.Sprintf(m.msg.SlashModelFmt, modelOrDefault(m.cfg.ModelName)))
+			return m.printLine(m.pal.Muted, fmt.Sprintf(m.msg.SlashModelFmt, nameOrDefault(m.cfg.ModelName)))
 		}
 		return m.runModelSwitch(arg)
 
@@ -379,9 +379,9 @@ func (m *Model) handleHookResult(msg hookResultMsg) tea.Cmd {
 	fb := msg.fallback
 	switch msg.cmd {
 	case "/model":
-		fb = fmt.Sprintf(m.msg.SlashModelChangedFmt, modelOrDefault(m.cfg.ModelName))
+		fb = fmt.Sprintf(m.msg.SlashModelChangedFmt, nameOrDefault(m.cfg.ModelName))
 	case "/provider":
-		fb = fmt.Sprintf(m.msg.SlashProviderChangedFmt, providerOrDefault(m.cfg.ProviderName), modelOrDefault(m.cfg.ModelName))
+		fb = fmt.Sprintf(m.msg.SlashProviderChangedFmt, nameOrDefault(m.cfg.ProviderName), nameOrDefault(m.cfg.ModelName))
 	case "/effort":
 		fb = fmt.Sprintf(m.msg.SlashEffortChangedFmt, m.currentEffort())
 	case "/mode":
@@ -440,15 +440,7 @@ func (m *Model) printStyled(st anyStyle, text string, singleLine bool) tea.Cmd {
 	return m.commitPrintln(strings.Join(lines, "\n"))
 }
 
-func modelOrDefault(name string) string {
-	clean := strings.TrimSpace(SanitizeInline(name))
-	if clean == "" {
-		return "default"
-	}
-	return clean
-}
-
-func providerOrDefault(name string) string {
+func nameOrDefault(name string) string {
 	clean := strings.TrimSpace(SanitizeInline(name))
 	if clean == "" {
 		return "default"

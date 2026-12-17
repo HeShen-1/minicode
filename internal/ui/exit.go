@@ -7,10 +7,6 @@ type quitFlushMsg struct{}
 
 func quitFlushCmd() tea.Msg { return quitFlushMsg{} }
 
-func isCtrlD(k tea.Key) bool {
-	return k.Code == 'd' && k.Mod == tea.ModCtrl && k.Text == ""
-}
-
 // beginQuit 统一收口所有退出入口（/exit、/quit、空闲 Ctrl+C、空行 Ctrl+D 及外部 ctx/SIGTERM）：
 // 释放待决审批、异步加载与活跃回合，关闭全部选择器并置 quitting=true 使 View() 返回空帧，
 // 再经 quitFlushMsg 触发 tea.Quit，确保 Bubble Tea v2 在退出前完整刷出空帧擦除主屏旧界面（P1-3）。

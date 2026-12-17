@@ -250,11 +250,7 @@ func (m *Model) applyStreamEvent(ev runner.Event, printBlocks *[]string) {
 		// 仅移除并提交对应 BlockID 尚未增量落盘的剩余尾部，绝不重复提交已落盘段落，也绝不抹掉交错块。
 		remaining, emitted := m.finalizeStreamBlock(ev.BlockID, ev.Text)
 		if !m.turnCanceled {
-			if rendered := RenderMarkdown(remaining, m.width, m.pal); rendered != "" {
-				if emitted || m.lastCommitted == commitTool || m.lastCommitted == commitThinking {
-					rendered = "\n" + rendered
-				}
-				m.lastCommitted = commitProse
+			if rendered := m.formatProseCommit(remaining, emitted); rendered != "" {
 				*printBlocks = append(*printBlocks, rendered)
 			}
 		}
@@ -325,14 +321,22 @@ func (m *Model) appendAndCommitStreamDelta(blockID, delta string) string {
 	}
 	prefix := uncommitted[:n]
 	blk.committedLen += n
-	rendered := RenderMarkdown(prefix, m.width, m.pal)
+	rendered := m.formatProseCommit(prefix, blk.emitted)
 	if rendered == "" {
 		return ""
 	}
-	if blk.emitted || m.lastCommitted == commitTool || m.lastCommitted == commitThinking {
+	blk.emitted = true
+	return rendered
+}
+
+func (m *Model) formatProseCommit(text string, forceGap bool) string {
+	rendered := RenderMarkdown(text, m.width, m.pal)
+	if rendered == "" {
+		return ""
+	}
+	if forceGap || m.lastCommitted == commitTool || m.lastCommitted == commitThinking {
 		rendered = "\n" + rendered
 	}
-	blk.emitted = true
 	m.lastCommitted = commitProse
 	return rendered
 }
@@ -383,11 +387,7 @@ func (m *Model) finishTurn(res *runner.TurnResult) tea.Cmd {
 	if res != nil && res.Outcome == runner.TurnOK && !m.turnCanceled {
 		for _, id := range m.streamOrder {
 			if sb := m.streamBlocks[id]; sb != nil && sb.Len() > 0 {
-				if rendered := RenderMarkdown(sb.String(), m.width, m.pal); rendered != "" {
-					if sb.emitted || m.lastCommitted == commitTool || m.lastCommitted == commitThinking {
-						rendered = "\n" + rendered
-					}
-					m.lastCommitted = commitProse
+				if rendered := m.formatProseCommit(sb.String(), sb.emitted); rendered != "" {
 					blocks = append(blocks, rendered)
 				}
 			}

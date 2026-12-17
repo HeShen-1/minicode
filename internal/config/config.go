@@ -18,6 +18,9 @@ import (
 	"github.com/HeShen-1/minicode/internal/permission"
 )
 
+// Version 是产品版本号（供 MCP clientInfo 等展示位使用；构建期版本注入由后续发布任务接管）。
+const Version = "0.3.0"
+
 const (
 	MaxToolLines          = 50    // 单个工具输出截断:最多这么多行
 	MaxToolChars          = 4000  // ...以及最多这么多字符
@@ -173,19 +176,15 @@ type Selection struct {
 	Model      string // 已解析的模型 id("[1M]" 类客户端后缀已剥)
 }
 
-// fileConfig 是 .minicode.toml 的解码目标。schema 收敛在 provider 路由 +
-// permissions 规则(#17)+ 主题(theme.go);未知字段经 md.Undecoded() 直接
-// 报错列出,绝不静默吞。
+// fileConfig 是 .minicode.toml 的解码目标。schema 收敛在 provider 路由、
+// permissions / agent / effort / mcp / attachments 规则；未知字段经 md.Undecoded()
+// 直接报错列出，绝不静默吞。
 type fileConfig struct {
 	DefaultProvider string                  `toml:"default_provider"`
 	Providers       map[string]providerSpec `toml:"provider"`
 	Permissions     permissionsSpec         `toml:"permissions"`
-	Theme           string                  `toml:"theme"`
 	Effort          string                  `toml:"effort"`
 	Agent           agentSpec               `toml:"agent"`
-	Themes          map[string]ThemeSpec    `toml:"themes"`
-	UI              uiSpec                  `toml:"ui"`
-	Keys            map[string]string       `toml:"keys"`        // #56:action = "ctrl+j"
 	MCP             map[string]any          `toml:"mcp"`         // #57:[mcp] allow + [mcp.<name>] 段;严格校验在 LoadMCP
 	Attachments     attachmentsSpec         `toml:"attachments"` // #64:图片附件(开关/缩放/格式/SVG)
 }
@@ -269,7 +268,7 @@ func loadFile() (fileConfig, error) {
 		}
 		if len(keys) > 0 {
 			return fileConfig{}, fmt.Errorf(
-				"%s: 未知配置字段: %s(合法字段: default_provider / provider.<name>.protocol|base_url_env|api_key_env|model|models / permissions.allow_commands|deny_commands|protect_paths|grant_scope_tools / agent.command_timeout_ms|todo_tool|instructions_budget|project_instructions|custom_commands|interactive_extra_commands|max_turns|api_retries|tool_output_max_lines|tool_output_max_chars|background_notify|loop_detection|turn_compaction / theme / themes.<name> 的 base|light|colors.*|banner|banner_gradient|prompt|answer|exit_line|input_frame|placeholder|input_label|tool_line|turn_line|status_segments|status_sep|status_label_color|status_value_color|diff_add|diff_del|diff_context|diff_hunk|diff_lineno|diff_linenoe|syntax_keyword|syntax_string|syntax_comment|selection|cursor / keys.<action> / ui.context_window|resize_debounce_ms|exit_guard_ms|paste_fold_min_lines|inline_diff_lines|command_tail_lines|group_exploration|show_key_hints|at_attach_max_bytes|bang_shell|set_title|bell|hyperlinks|task_progress|esc_esc_undo|theme_auto / attachments.enabled|max_bytes|max_edge|jpeg_quality|auto_resize|svg_to_png|formats)",
+				"%s: 未知配置字段: %s(合法字段: default_provider / effort / provider.<name>.protocol|base_url_env|api_key_env|model|models / permissions.allow_commands|deny_commands|protect_paths|grant_scope_tools / agent.command_timeout_ms|todo_tool|instructions_budget|project_instructions|custom_commands|interactive_extra_commands|max_turns|max_tokens|api_retries|tool_output_max_lines|tool_output_max_chars|background_notify|loop_detection|turn_compaction|parallel_tools|prompt_cache|steer_queue / mcp / attachments.enabled|max_bytes|max_edge|jpeg_quality|auto_resize|svg_to_png|formats)",
 				ConfigPath(), strings.Join(keys, ", "))
 		}
 	}
@@ -354,9 +353,8 @@ func resolveNamedChecks(name string, spec providerSpec) (Selection, error) {
 	return sel, nil
 }
 
-// ContextWindowFor 按模型 id 返回已知的最大上下文 tokens;0 = 未知(底栏 ctx 段
-// 退回 in/out 文本)。只登记实机口径清楚的 GLM 中转:1M;不猜别的模型。
-// [ui].context_window 显式配置优先,本函数只在没配时兜底。
+// ContextWindowFor 按模型 id 返回已知的最大上下文 tokens;0 = 未知。
+// 只登记实机口径清楚的 GLM 中转:1M;不猜别的模型。
 func ContextWindowFor(model string) int {
 	if strings.Contains(strings.ToLower(model), "glm") {
 		return 1_000_000

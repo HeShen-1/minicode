@@ -80,14 +80,8 @@ func typeSetupText(m *setupModel, s string) {
 func TestSetupPickerOrderingBadgesAndArrowNav(t *testing.T) {
 	detected := SetupDetected{
 		Providers: []SetupProvider{
-			{
-				Name: "openai", Protocol: "openai-compat", BaseURL: "https://api.openai.com/v1",
-				APIKeyEnv: "OPENAI_API_KEY", Model: "gpt-5", Source: "global", EnvSet: false,
-			},
-			{
-				Name: "glm", Protocol: "openai-compat", BaseURL: "https://open.bigmodel.cn/api/paas/v4",
-				APIKeyEnv: "GLM_API_KEY", Model: "glm-5.4", Source: "project", EnvSet: false,
-			},
+			{Name: "openai", Protocol: "openai-compat", BaseURL: "https://api.openai.com/v1", APIKeyEnv: "OPENAI_API_KEY", Model: "gpt-5", Source: "global"},
+			{Name: "glm", Protocol: "openai-compat", BaseURL: "https://open.bigmodel.cn/api/paas/v4", APIKeyEnv: "GLM_API_KEY", Model: "glm-5.4", Source: "project"},
 		},
 		EnvVarsSet: []string{"ANTHROPIC_AUTH_TOKEN"},
 	}
@@ -123,15 +117,8 @@ func TestSetupPickerOrderingBadgesAndArrowNav(t *testing.T) {
 
 	plain := ansi.Strip(m.View().Content)
 	for _, want := range []string{
-		"minicode setup",
-		"已检测到：",
-		"glm (项目已配 · glm-5.4)",
-		"ANTHROPIC_AUTH_TOKEN (环境已设置)",
-		"▸ openai [已配置]",
-		"glm [项目已配]",
-		"anthropic [环境就绪]",
-		"跳过设置",
-		"↑/↓ 选择",
+		"minicode setup", "已检测到：", "glm (项目已配 · glm-5.4)", "ANTHROPIC_AUTH_TOKEN (环境已设置)",
+		"▸ openai [已配置]", "glm [项目已配]", "anthropic [环境就绪]", "跳过设置", "↑/↓ 选择",
 	} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("picker view missing %q:\n%s", want, plain)
@@ -143,21 +130,20 @@ func TestSetupPickerOrderingBadgesAndArrowNav(t *testing.T) {
 	if m.cursor != 1 || m.options[m.cursor].name != "glm" {
 		t.Fatalf("after Down: cursor=%d option=%+v", m.cursor, m.options[m.cursor])
 	}
-	plain = ansi.Strip(m.View().Content)
-	if !strings.Contains(plain, "▸ glm [项目已配]") {
+	if plain = ansi.Strip(m.View().Content); !strings.Contains(plain, "▸ glm [项目已配]") {
 		t.Fatalf("selection marker did not move to glm:\n%s", plain)
 	}
-	sendSetupKey(m, tea.KeyPressMsg{Code: 'j', Text: "j"})
-	if m.cursor != 2 {
-		t.Fatalf("after j: cursor=%d, want 2", m.cursor)
-	}
-	sendSetupKey(m, tea.KeyPressMsg{Code: tea.KeyUp})
-	if m.cursor != 1 {
-		t.Fatalf("after Up: cursor=%d, want 1", m.cursor)
-	}
-	sendSetupKey(m, tea.KeyPressMsg{Code: 'k', Text: "k"})
-	if m.cursor != 0 {
-		t.Fatalf("after k: cursor=%d, want 0", m.cursor)
+	for _, step := range []struct {
+		key  tea.KeyPressMsg
+		want int
+	}{
+		{tea.KeyPressMsg{Code: 'j', Text: "j"}, 2},
+		{tea.KeyPressMsg{Code: tea.KeyUp}, 1},
+		{tea.KeyPressMsg{Code: 'k', Text: "k"}, 0},
+	} {
+		if sendSetupKey(m, step.key); m.cursor != step.want {
+			t.Fatalf("after %+v: cursor=%d, want %d", step.key, m.cursor, step.want)
+		}
 	}
 }
 
@@ -487,5 +473,23 @@ func TestSetupPickerShortTerminalScrollAndReservedAliases(t *testing.T) {
 	sendSetupKey(m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
 	if m.submitted || m.focus != setupFieldProvider || m.submitErr == "" {
 		t.Fatalf("reserved alias should be rejected on provider field: submitted=%v focus=%d err=%q", m.submitted, m.focus, m.submitErr)
+	}
+}
+
+func TestSetupPickerNavWithNonEmptyText(t *testing.T) {
+	m := newTestSetupModel(SetupOptions{Lang: i18n.LangEN})
+	steps := []struct {
+		key  tea.KeyPressMsg
+		want int
+	}{
+		{tea.KeyPressMsg{Code: tea.KeyDown, Text: "down"}, 1},
+		{tea.KeyPressMsg{Code: 'n', Mod: tea.ModCtrl, Text: "\x0e"}, 2},
+		{tea.KeyPressMsg{Code: tea.KeyUp, Text: "up"}, 1},
+		{tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl, Text: "\x10"}, 0},
+	}
+	for _, step := range steps {
+		if sendSetupKey(m, step.key); m.cursor != step.want {
+			t.Fatalf("key %+v: cursor=%d, want %d", step.key, m.cursor, step.want)
+		}
 	}
 }

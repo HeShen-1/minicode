@@ -179,27 +179,13 @@ func (p *atPickerState) visibleWindowRows() int {
 }
 
 func (p *atPickerState) clampSelection() {
-	if len(p.matches) == 0 {
-		p.selected, p.offset = 0, 0
-		return
-	}
-	win := p.visibleWindowRows()
-	p.selected = min(max(0, p.selected), len(p.matches)-1)
-	if p.selected < p.offset {
-		p.offset = p.selected
-	} else if p.selected >= p.offset+win {
-		p.offset = p.selected - win + 1
-	}
-	if maxOff := max(0, len(p.matches)-win); p.offset > maxOff {
-		p.offset = maxOff
-	}
-	p.offset = max(0, p.offset)
+	p.selected, p.offset = clampScrollWindow(p.selected, p.offset, len(p.matches), p.visibleWindowRows())
 }
 
 func (p *atPickerState) move(delta int, pageSize int) {
 	p.pageSize = pageSize
 	if n := len(p.matches); n > 0 {
-		p.selected = (p.selected + delta%n + n) % n
+		p.selected = wrapIndex(p.selected, delta, n)
 		p.clampSelection()
 	}
 }
@@ -411,13 +397,13 @@ func (m *Model) handleAtPickerKey(k tea.Key) (tea.Cmd, bool) {
 		return nil, false
 	}
 	switch {
-	case k.Code == tea.KeyEsc && k.Mod == 0 && k.Text == "":
+	case isPlainEsc(k):
 		m.atPicker.dismiss()
 		return nil, true
-	case (k.Code == tea.KeyUp && k.Mod == 0 && k.Text == "") || (k.Code == 'p' && k.Mod == tea.ModCtrl && k.Text == ""):
+	case isPickerPrevKey(k):
 		m.atPicker.move(-1, m.atPickerPageBudget())
 		return nil, true
-	case (k.Code == tea.KeyDown && k.Mod == 0 && k.Text == "") || (k.Code == 'n' && k.Mod == tea.ModCtrl && k.Text == ""):
+	case isPickerNextKey(k):
 		m.atPicker.move(1, m.atPickerPageBudget())
 		return nil, true
 	case (k.Code == tea.KeyTab && k.Mod == 0 && k.Text == "") || isPlainEnter(k):

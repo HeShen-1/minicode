@@ -11,31 +11,41 @@ import (
 	"github.com/HeShen-1/minicode/internal/i18n"
 )
 
-// RenderThinkingExpanded 渲染展开后的思考正文：▾ 标题行 + 全路径净化折行 + 柔和 │ 边线。
-func RenderThinkingExpanded(text string, durationMS int64, width int, pal Palette, msg i18n.Messages) string {
-	dur := time.Duration(max(0, durationMS)) * time.Millisecond
-	head := "▾ " + fmt.Sprintf(msg.ThoughtDoneFmt, formatThinkingDuration(dur))
-	lines := []string{pal.Muted.Render(FitWidth(head, width))}
-
+// renderThinkingBodyLines 对思考正文做净化折行并附加柔和 │ 边线；
+// tailLimit > 0 时仅保留末尾若干行（供实时预览复用），<= 0 时返回全部行。
+func renderThinkingBodyLines(text string, width, tailLimit int, pal Palette) []string {
 	clean := strings.TrimSpace(SanitizeBlock(text))
 	if clean == "" {
-		return lines[0]
+		return nil
 	}
 	const gutterPlain = "  │ "
 	bodyW := max(4, width-ansi.StringWidth(gutterPlain))
+	wrapped := WrapLines(clean, bodyW)
+	if len(wrapped) == 0 {
+		return nil
+	}
+	if tailLimit > 0 && len(wrapped) > tailLimit {
+		wrapped = wrapped[len(wrapped)-tailLimit:]
+	}
 	gutter := pal.Gutter.Render(gutterPlain)
-	for _, l := range WrapLines(clean, bodyW) {
+	lines := make([]string, 0, len(wrapped))
+	for _, l := range wrapped {
 		if l == "" {
 			lines = append(lines, FitWidth(gutter, width))
 			continue
 		}
 		lines = append(lines, FitWidth(gutter+pal.Muted.Render(l), width))
 	}
-	return strings.Join(lines, "\n")
+	return lines
 }
 
-func isCtrlO(k tea.Key) bool {
-	return k.Code == 'o' && k.Mod == tea.ModCtrl && k.Text == ""
+// RenderThinkingExpanded 渲染展开后的思考正文：▾ 标题行 + 全路径净化折行 + 柔和 │ 边线。
+func RenderThinkingExpanded(text string, durationMS int64, width int, pal Palette, msg i18n.Messages) string {
+	dur := time.Duration(max(0, durationMS)) * time.Millisecond
+	head := "▾ " + fmt.Sprintf(msg.ThoughtDoneFmt, formatThinkingDuration(dur))
+	lines := []string{pal.Muted.Render(FitWidth(head, width))}
+	lines = append(lines, renderThinkingBodyLines(text, width, 0, pal)...)
+	return strings.Join(lines, "\n")
 }
 
 func (m *Model) clearRetainedThinking() {

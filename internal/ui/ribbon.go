@@ -98,12 +98,23 @@ func formatGitBadge(ws WorkspaceMeta, compact bool) (string, bool) {
 	return b.String(), ws.GitDirty
 }
 
+func ribbonSeparator(pal Palette) string {
+	if pal.Plain {
+		return " · "
+	}
+	return " "
+}
+
+func gitPillStyle(dirty bool, pal Palette) lipgloss.Style {
+	if dirty {
+		return pal.PillGitDirty
+	}
+	return pal.PillGitClean
+}
+
 func formatModelBadge(providerName, modelName string) string {
 	provider := strings.TrimSpace(SanitizeInline(providerName))
-	model := strings.TrimSpace(SanitizeInline(modelName))
-	if model == "" {
-		model = "default"
-	}
+	model := nameOrDefault(modelName)
 	if provider != "" && provider != "default" && !strings.EqualFold(provider, model) {
 		return provider + " · " + model
 	}
@@ -159,11 +170,7 @@ func RenderStartupBanner(data StartupBannerData, width, maxLines int, pal Palett
 		segs = append(segs, rawSeg{text: dir, style: pal.PillDir, isPath: true, maxCap: dirCap})
 	}
 	if gitText, dirty := formatGitBadge(data.Workspace, false); gitText != "" {
-		st := pal.PillGitClean
-		if dirty {
-			st = pal.PillGitDirty
-		}
-		segs = append(segs, rawSeg{text: gitText, style: st, maxCap: 28})
+		segs = append(segs, rawSeg{text: gitText, style: gitPillStyle(dirty, pal), maxCap: 28})
 	}
 	for i, tc := range data.Workspace.Toolchains {
 		if i >= 3 {
@@ -182,10 +189,7 @@ func RenderStartupBanner(data StartupBannerData, width, maxLines int, pal Palett
 	}
 	segs = append(segs, rawSeg{text: mode, style: pal.ModePill(mode), essential: true})
 
-	sep := " "
-	if pal.Plain {
-		sep = " · "
-	}
+	sep := ribbonSeparator(pal)
 	sepW := ansi.StringWidth(sep)
 
 	if width <= 0 {
@@ -333,29 +337,11 @@ func (m *Model) renderBottomBar() string {
 	case m.running || m.hookBusy:
 		badge = m.pal.Warn.Render(m.spinner.View())
 		label = m.statusText()
-		switch {
-		case m.effortPickerVisible():
-			hint = m.msg.KeyHintEffortSlider
-		case m.optionPickerVisible():
-			hint = m.msg.KeyHintOptionPicker
-		case m.atPickerVisible():
-			hint = m.msg.KeyHintAtPicker
-		default:
-			hint = m.msg.KeyHintBusy
-		}
+		hint = m.pickerOrDefaultHint(m.msg.KeyHintBusy)
 	default:
 		badge = m.pal.OK.Render("●")
 		label = m.msg.StatusReady
-		switch {
-		case m.effortPickerVisible():
-			hint = m.msg.KeyHintEffortSlider
-		case m.optionPickerVisible():
-			hint = m.msg.KeyHintOptionPicker
-		case m.atPickerVisible() || m.slashSuggestionsVisible():
-			hint = m.msg.KeyHintAtPicker
-		default:
-			hint = m.msg.KeyHintIdle
-		}
+		hint = m.pickerOrDefaultHint(m.msg.KeyHintIdle)
 	}
 
 	statusSeg := badge + " " + label
@@ -368,10 +354,7 @@ func (m *Model) renderBottomBar() string {
 	modeStr := string(m.currentMode())
 	modeSeg := renderPill(modeStr, m.pal.ModePill(modeStr), m.pal)
 
-	sep := " "
-	if m.pal.Plain {
-		sep = " · "
-	}
+	sep := ribbonSeparator(m.pal)
 	sepW := ansi.StringWidth(sep)
 
 	width := m.width
@@ -429,11 +412,7 @@ func (m *Model) renderBottomBar() string {
 
 	if width >= 92 {
 		if gitText, dirty := formatGitBadge(m.cfg.Workspace, true); gitText != "" {
-			st := m.pal.PillGitClean
-			if dirty {
-				st = m.pal.PillGitDirty
-			}
-			cand := renderPillFitted(gitText, 22, false, st, m.pal)
+			cand := renderPillFitted(gitText, 22, false, gitPillStyle(dirty, m.pal), m.pal)
 			if tryReserve(cand) {
 				gitSeg = cand
 			}
@@ -491,4 +470,17 @@ func (m *Model) renderBottomBar() string {
 		return FitWidth(line, width)
 	}
 	return line
+}
+
+func (m *Model) pickerOrDefaultHint(fallback string) string {
+	switch {
+	case m.effortPickerVisible():
+		return m.msg.KeyHintEffortSlider
+	case m.optionPickerVisible():
+		return m.msg.KeyHintOptionPicker
+	case m.atPickerVisible() || m.slashSuggestionsVisible():
+		return m.msg.KeyHintAtPicker
+	default:
+		return fallback
+	}
 }

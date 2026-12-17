@@ -11,11 +11,7 @@ import (
 )
 
 func (m *Model) openOptionPickerSync(kind optionPickerKind, title string, items []OptionItem) tea.Cmd {
-	m.effortPicker.close()
-	m.atPicker.cancelLoad()
-	m.atPicker.close()
-	m.slashPicker.reset()
-	m.slashPicker.dismiss()
+	m.closeAllPickers()
 	m.optionPicker.open(kind, title, items, m.optionPickerVisibleBudget())
 	return nil
 }
@@ -31,7 +27,7 @@ func (m *Model) openProviderPicker() tea.Cmd {
 			return hookResultMsg{cmd: "/provider", out: out, newProvider: newProvider, newModel: newModel, err: err}
 		})
 	}
-	return m.printLine(m.pal.Muted, fmt.Sprintf(m.msg.SlashProviderFmt, providerOrDefault(m.cfg.ProviderName), modelOrDefault(m.cfg.ModelName)))
+	return m.printLine(m.pal.Muted, fmt.Sprintf(m.msg.SlashProviderFmt, nameOrDefault(m.cfg.ProviderName), nameOrDefault(m.cfg.ModelName)))
 }
 
 func (m *Model) openModePicker() tea.Cmd {

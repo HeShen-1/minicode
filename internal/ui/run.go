@@ -324,20 +324,6 @@ func hasTrailingContinuation(s string) bool {
 	return count%2 == 1
 }
 
-func isCtrlC(k tea.Key) bool {
-	return k.Code == 'c' && k.Mod == tea.ModCtrl && k.Text == ""
-}
-
-func isPlainEnter(k tea.Key) bool {
-	if k.Text != "" {
-		return false
-	}
-	if k.Code == tea.KeyEnter && k.Mod == 0 {
-		return true
-	}
-	return k.Code == 'm' && k.Mod == tea.ModCtrl
-}
-
 func newInputArea(width, height int, pal Palette, msg i18n.Messages) textarea.Model {
 	ta := textarea.New()
 	ta.ShowLineNumbers = false
