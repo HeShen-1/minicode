@@ -20,6 +20,7 @@ import (
 
 type RuntimeOverrides struct {
 	Mode     string
+	Provider string
 	Model    string
 	MaxTurns *int
 }
@@ -139,7 +140,7 @@ func LoadRuntime(base string, cli RuntimeOverrides) (RuntimeConfig, error) {
 		}
 	}
 	out.ProviderAliases = slices.Sorted(maps.Keys(presets))
-	if cli.Mode != "" || cli.Model != "" || cli.MaxTurns != nil {
+	if cli.Mode != "" || cli.Provider != "" || cli.Model != "" || cli.MaxTurns != nil {
 		out.Sources = append(out.Sources, "CLI flags")
 	}
 	if cli.Mode != "" {
@@ -179,37 +180,55 @@ func LoadRuntime(base string, cli RuntimeOverrides) (RuntimeConfig, error) {
 	if err != nil {
 		return out, err
 	}
-	name, model := effective.DefaultProvider, effective.Model
-	if name == "" {
-		name = defaultProviderName
-		if len(globalProviders) == 1 {
-			for k := range globalProviders {
-				name = k
+	var (
+		name string
+		spec runtimeProvider
+		ok   bool
+	)
+	if cli.Provider != "" {
+		// 显式指定 provider 时与 Model 正交解耦：不继承顶层 effective.Model，也不把 cli.Model 当成别名劫持。
+		spec, ok = presets[cli.Provider]
+		if !ok {
+			return out, fmt.Errorf("unknown provider alias %q", cli.Provider)
+		}
+		name = cli.Provider
+		if cli.Model != "" {
+			spec.Model = cli.Model
+		}
+	} else {
+		var model string
+		name, model = effective.DefaultProvider, effective.Model
+		if name == "" {
+			name = defaultProviderName
+			if len(globalProviders) == 1 {
+				for k := range globalProviders {
+					name = k
+				}
+			}
+			if len(effective.Providers) == 1 && len(globalProviders) == 0 {
+				for k := range effective.Providers {
+					name = k
+				}
+			}
+			if (len(globalProviders) > 1 || len(effective.Providers) > 1) && model == "" && cli.Model == "" {
+				return out, fmt.Errorf("default_provider is required when multiple providers are configured")
 			}
 		}
-		if len(effective.Providers) == 1 && len(globalProviders) == 0 {
-			for k := range effective.Providers {
-				name = k
+		if cli.Model != "" {
+			model = cli.Model
+		}
+		if model != "" {
+			if _, isAlias := presets[model]; isAlias {
+				name, model = model, ""
 			}
 		}
-		if (len(globalProviders) > 1 || len(effective.Providers) > 1) && model == "" && cli.Model == "" {
-			return out, fmt.Errorf("default_provider is required when multiple providers are configured")
+		spec, ok = presets[name]
+		if !ok {
+			return out, fmt.Errorf("unknown provider alias %q", name)
 		}
-	}
-	if cli.Model != "" {
-		model = cli.Model
-	}
-	if model != "" {
-		if _, ok := presets[model]; ok {
-			name, model = model, ""
+		if model != "" {
+			spec.Model = model
 		}
-	}
-	spec, ok := presets[name]
-	if !ok {
-		return out, fmt.Errorf("unknown provider alias %q", name)
-	}
-	if model != "" {
-		spec.Model = model
 	}
 	out.Selection, err = resolveRuntimeSelection(name, spec)
 	if err != nil {
@@ -409,6 +428,9 @@ func layerProvider(providers map[string]runtimeProvider, name string, src runtim
 	}
 	if src.Model != "" {
 		p.Model = src.Model
+	}
+	if cleaned := normalizeModelList(src.Models); len(cleaned) > 0 {
+		p.Models = cleaned
 	}
 	providers[name] = p
 }

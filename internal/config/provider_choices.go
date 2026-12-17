@@ -9,25 +9,33 @@ import (
 // ProviderChoice 暴露结构化可选 provider 候选清单，供宿主 /model 交互选择器消费。
 // 密钥值永不进此结构，只暴露环境变量名与是否就绪状态。
 type ProviderChoice struct {
-	Alias      string // provider 别名（如 anthropic, glm, deepseek）
-	Model      string // 该 provider 的默认/配置模型名（已 stripModelSuffix）
-	Protocol   string // anthropic | openai-compat
-	BaseURL    string // 已解析的端点（不暴露明文密钥）
-	APIKeyEnv  string // 所需环境变量名（绝不放密钥值）
-	KeyReady   bool   // APIKeyEnv == "" || os.Getenv(APIKeyEnv) != ""
-	Configured bool   // 是否来自用户全局或受信任项目配置（而非仅内置 preset）
-	Active     bool   // 是否为当前 Selection.Name
+	Alias      string   // provider 别名（如 anthropic, glm, deepseek）
+	Model      string   // 该 provider 的默认/配置模型名（已 stripModelSuffix）
+	Models     []string // 该供应商可用的去重有序模型列表
+	Protocol   string   // anthropic | openai-compat
+	BaseURL    string   // 已解析的端点（不暴露明文密钥）
+	APIKeyEnv  string   // 所需环境变量名（绝不放密钥值）
+	KeyReady   bool     // APIKeyEnv == "" || os.Getenv(APIKeyEnv) != ""
+	Configured bool     // 是否来自用户全局或受信任项目配置（而非仅内置 preset）
+	Active     bool     // 是否为当前 Selection.Name
 }
 
 func buildProviderChoices(presets map[string]runtimeProvider, configured map[string]bool, active Selection) []ProviderChoice {
 	choices := make([]ProviderChoice, 0, len(presets))
 	for alias, spec := range presets {
+		// 用户已显式配置至少一个 provider 且未显式配置/激活内置 default 时，
+		// 跳过内置 default，避免选择器与已配置 provider 重复展示同一模型。
+		if alias == defaultProviderName && len(configured) > 0 && active.Name != defaultProviderName && !configured[defaultProviderName] {
+			continue
+		}
 		isActive := alias == active.Name
 		model := stripModelSuffix(spec.Model)
 		baseURL := resolveChoiceBaseURL(spec)
+		activeModel := ""
 		if isActive {
 			if active.Model != "" {
 				model = active.Model
+				activeModel = active.Model
 			}
 			if active.BaseURL != "" && validEndpoint(active.BaseURL) {
 				baseURL = active.BaseURL
@@ -38,6 +46,7 @@ func buildProviderChoices(presets map[string]runtimeProvider, configured map[str
 		choices = append(choices, ProviderChoice{
 			Alias:      alias,
 			Model:      model,
+			Models:     buildProviderModels(alias, baseURL, spec, activeModel),
 			Protocol:   spec.Protocol,
 			BaseURL:    baseURL,
 			APIKeyEnv:  spec.APIKeyEnv,

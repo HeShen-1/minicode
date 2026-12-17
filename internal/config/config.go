@@ -193,10 +193,11 @@ type fileConfig struct {
 // providerSpec 是一段 provider 配置。密钥只以环境变量名出现(base_url_env /
 // api_key_env),值永远从环境/secret.env 读,不落盘。
 type providerSpec struct {
-	Protocol   string `toml:"protocol"`
-	BaseURLEnv string `toml:"base_url_env"`
-	APIKeyEnv  string `toml:"api_key_env"`
-	Model      string `toml:"model"`
+	Protocol   string   `toml:"protocol"`
+	BaseURLEnv string   `toml:"base_url_env"`
+	APIKeyEnv  string   `toml:"api_key_env"`
+	Model      string   `toml:"model"`
+	Models     []string `toml:"models"`
 }
 
 // ConfigPath 返回配置文件路径(工作目录下,与 secret.env 同层):
@@ -268,7 +269,7 @@ func loadFile() (fileConfig, error) {
 		}
 		if len(keys) > 0 {
 			return fileConfig{}, fmt.Errorf(
-				"%s: 未知配置字段: %s(合法字段: default_provider / provider.<name>.protocol|base_url_env|api_key_env|model / permissions.allow_commands|deny_commands|protect_paths|grant_scope_tools / agent.command_timeout_ms|todo_tool|instructions_budget|project_instructions|custom_commands|interactive_extra_commands|max_turns|api_retries|tool_output_max_lines|tool_output_max_chars|background_notify|loop_detection|turn_compaction / theme / themes.<name> 的 base|light|colors.*|banner|banner_gradient|prompt|answer|exit_line|input_frame|placeholder|input_label|tool_line|turn_line|status_segments|status_sep|status_label_color|status_value_color|diff_add|diff_del|diff_context|diff_hunk|diff_lineno|diff_linenoe|syntax_keyword|syntax_string|syntax_comment|selection|cursor / keys.<action> / ui.context_window|resize_debounce_ms|exit_guard_ms|paste_fold_min_lines|inline_diff_lines|command_tail_lines|group_exploration|show_key_hints|at_attach_max_bytes|bang_shell|set_title|bell|hyperlinks|task_progress|esc_esc_undo|theme_auto / attachments.enabled|max_bytes|max_edge|jpeg_quality|auto_resize|svg_to_png|formats)",
+				"%s: 未知配置字段: %s(合法字段: default_provider / provider.<name>.protocol|base_url_env|api_key_env|model|models / permissions.allow_commands|deny_commands|protect_paths|grant_scope_tools / agent.command_timeout_ms|todo_tool|instructions_budget|project_instructions|custom_commands|interactive_extra_commands|max_turns|api_retries|tool_output_max_lines|tool_output_max_chars|background_notify|loop_detection|turn_compaction / theme / themes.<name> 的 base|light|colors.*|banner|banner_gradient|prompt|answer|exit_line|input_frame|placeholder|input_label|tool_line|turn_line|status_segments|status_sep|status_label_color|status_value_color|diff_add|diff_del|diff_context|diff_hunk|diff_lineno|diff_linenoe|syntax_keyword|syntax_string|syntax_comment|selection|cursor / keys.<action> / ui.context_window|resize_debounce_ms|exit_guard_ms|paste_fold_min_lines|inline_diff_lines|command_tail_lines|group_exploration|show_key_hints|at_attach_max_bytes|bang_shell|set_title|bell|hyperlinks|task_progress|esc_esc_undo|theme_auto / attachments.enabled|max_bytes|max_edge|jpeg_quality|auto_resize|svg_to_png|formats)",
 				ConfigPath(), strings.Join(keys, ", "))
 		}
 	}

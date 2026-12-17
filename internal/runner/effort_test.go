@@ -100,17 +100,21 @@ func TestEngineEffortLifecycleAndProtocolMapping(t *testing.T) {
 	oaiCfg := cfg
 	oaiCfg.Selection = config.Selection{Name: "openai", Protocol: "openai-compat", Model: "gpt-5"}
 	oaiCfg.ProviderChoices = []config.ProviderChoice{
-		{Alias: "openai", Protocol: "openai-compat", Model: "gpt-5", Active: true},
+		{Alias: "openai", Protocol: "openai-compat", Model: "gpt-5", Models: []string{"gpt-5", "gpt-4.1"}, Active: true},
 	}
 	engine.SetModel(oaiCfg, model)
+	oaiCfg.ProviderChoices[0].Models[0] = "caller-mutated"
 
-	// 验证 Config().ProviderChoices 是深拷贝，外部篡改不影响 Engine。
+	// 验证 Config().ProviderChoices 及其 Models 是深拷贝，外部篡改不影响 Engine。
 	snapshot := engine.Config()
-	if len(snapshot.ProviderChoices) != 1 || snapshot.ProviderChoices[0].Alias != "openai" {
-		t.Fatalf("SetModel did not update ProviderChoices: %+v", snapshot.ProviderChoices)
+	if len(snapshot.ProviderChoices) != 1 || snapshot.ProviderChoices[0].Alias != "openai" ||
+		len(snapshot.ProviderChoices[0].Models) != 2 || snapshot.ProviderChoices[0].Models[0] != "gpt-5" {
+		t.Fatalf("SetModel did not deep-copy ProviderChoices: %+v", snapshot.ProviderChoices)
 	}
 	snapshot.ProviderChoices[0].Alias = "mutated"
-	if engine.Config().ProviderChoices[0].Alias != "openai" {
+	snapshot.ProviderChoices[0].Models[0] = "mutated-model"
+	after := engine.Config()
+	if after.ProviderChoices[0].Alias != "openai" || after.ProviderChoices[0].Models[0] != "gpt-5" {
 		t.Fatal("Config().ProviderChoices returned aliased slice")
 	}
 

@@ -82,7 +82,7 @@ func (e *Engine) SetModel(cfg config.RuntimeConfig, model llm.LanguageModel) {
 	defer e.stateMu.Unlock()
 	e.cfg.Selection, e.model = cfg.Selection, model
 	e.cfg.ProviderAliases = slices.Clone(cfg.ProviderAliases)
-	e.cfg.ProviderChoices = slices.Clone(cfg.ProviderChoices)
+	e.cfg.ProviderChoices = cloneProviderChoices(cfg.ProviderChoices)
 }
 
 // SetEffort 校验并更新当前会话的思考强度档位，后续回合生效；非法值保持原状态不变。
@@ -164,7 +164,7 @@ func cloneRuntime(cfg config.RuntimeConfig) config.RuntimeConfig {
 	cfg.Sources = slices.Clone(cfg.Sources)
 	cfg.Warnings = slices.Clone(cfg.Warnings)
 	cfg.ProviderAliases = slices.Clone(cfg.ProviderAliases)
-	cfg.ProviderChoices = slices.Clone(cfg.ProviderChoices)
+	cfg.ProviderChoices = cloneProviderChoices(cfg.ProviderChoices)
 	cfg.Rules.AllowCommands = slices.Clone(cfg.Rules.AllowCommands)
 	cfg.Rules.DenyCommands = slices.Clone(cfg.Rules.DenyCommands)
 	cfg.Rules.ProtectPaths = slices.Clone(cfg.Rules.ProtectPaths)
@@ -178,6 +178,17 @@ func cloneRuntime(cfg config.RuntimeConfig) config.RuntimeConfig {
 		cfg.MCP.Servers[name] = server
 	}
 	return cfg
+}
+
+func cloneProviderChoices(src []config.ProviderChoice) []config.ProviderChoice {
+	if src == nil {
+		return nil
+	}
+	dst := slices.Clone(src)
+	for i := range dst {
+		dst[i].Models = slices.Clone(dst[i].Models)
+	}
+	return dst
 }
 
 func (e *Engine) Usage() llm.Usage {

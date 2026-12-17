@@ -196,8 +196,9 @@ model = "proj-model"
 		}
 	}
 
-	// Active(glm) → Configured(alpha, zeta) → Builtin KeyReady(default, openai) → Builtin !KeyReady(anthropic, deepseek, openrouter)
-	wantOrder := []string{"glm", "alpha", "zeta", "default", "openai", "anthropic", "deepseek", "openrouter"}
+	// Active(glm) → Configured(alpha, zeta) → Builtin KeyReady(openai) → Builtin !KeyReady(anthropic, deepseek, openrouter)
+	// 已显式配置 provider 且未显式配置/激活 default 时，不再重复展示内置 default。
+	wantOrder := []string{"glm", "alpha", "zeta", "openai", "anthropic", "deepseek", "openrouter"}
 	if !reflect.DeepEqual(gotAliases, wantOrder) {
 		t.Fatalf("ProviderChoices order = %v, want %v", gotAliases, wantOrder)
 	}
@@ -214,9 +215,8 @@ model = "proj-model"
 	if zeta.Active || !zeta.Configured || !zeta.KeyReady || zeta.Model != "zeta-1" || zeta.BaseURL != "https://proxy.example.com/v1" {
 		t.Fatalf("unexpected zeta choice: %+v", zeta)
 	}
-	def := byAlias["default"]
-	if def.Active || def.Configured || !def.KeyReady || def.BaseURL != "https://api.anthropic.com" || def.APIKeyEnv != "" {
-		t.Fatalf("unexpected default choice: %+v", def)
+	if _, hasDefault := byAlias["default"]; hasDefault {
+		t.Fatalf("unconfigured inactive default must be omitted when providers are configured: %+v", byAlias["default"])
 	}
 	oai := byAlias["openai"]
 	if oai.Active || oai.Configured || !oai.KeyReady || oai.APIKeyEnv != "OPENAI_API_KEY" {
@@ -242,7 +242,7 @@ model = "proj-model"
 			projChoice = c
 		}
 	}
-	wantTrustedOrder := []string{"glm", "alpha", "proj_only", "zeta", "default", "openai", "anthropic", "deepseek", "openrouter"}
+	wantTrustedOrder := []string{"glm", "alpha", "proj_only", "zeta", "openai", "anthropic", "deepseek", "openrouter"}
 	if !reflect.DeepEqual(trustedAliases, wantTrustedOrder) {
 		t.Fatalf("trusted ProviderChoices order = %v, want %v", trustedAliases, wantTrustedOrder)
 	}
@@ -292,6 +292,10 @@ model = "m4"
 protocol = "openai-compat"
 base_url_env = "TRAILING_QUERY_URL"
 model = "m5"
+
+[provider.bad_anthropic_env]
+protocol = "anthropic"
+model = "m6"
 `)
 
 	cfg, err := LoadRuntime(base, RuntimeOverrides{})
@@ -302,8 +306,12 @@ model = "m5"
 	for _, c := range cfg.ProviderChoices {
 		byAlias[c.Alias] = c
 	}
-	for _, alias := range []string{"bad_secret", "bad_cred", "bad_query", "bad_trailing_hash", "bad_trailing_query", "default"} {
-		if got := byAlias[alias].BaseURL; got != "" {
+	for _, alias := range []string{"bad_secret", "bad_cred", "bad_query", "bad_trailing_hash", "bad_trailing_query", "bad_anthropic_env"} {
+		ch, ok := byAlias[alias]
+		if !ok {
+			t.Fatalf("expected inactive provider %q in ProviderChoices", alias)
+		}
+		if got := ch.BaseURL; got != "" {
 			t.Errorf("inactive provider %q leaked invalid BaseURL = %q, want empty", alias, got)
 		}
 	}
