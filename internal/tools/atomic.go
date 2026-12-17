@@ -12,6 +12,38 @@ import (
 
 var errReread = errors.New("文件已被外部修改，请重新 read_file 后再编辑")
 
+// WriteSnapshot 携带 write_file/edit_file 原子替换成功瞬间的精确前后快照，
+// 供上层 runner 直接构造检查点，消除工具返回后再重读磁盘的 TOCTOU 竞态。
+type WriteSnapshot struct {
+	Base      string
+	RootInfo  os.FileInfo
+	RelPath   string
+	Existed   bool
+	Mode      os.FileMode
+	Before    []byte
+	After     []byte
+	AfterMode os.FileMode
+}
+
+// WriteObserver 在 write_file/edit_file 原子替换成功后同步接收精确前后快照。
+type WriteObserver func(WriteSnapshot)
+
+type writeObserverKey struct{}
+
+// WithWriteObserver 在 ctx 上挂载文件写快照观察者。
+func WithWriteObserver(ctx context.Context, fn WriteObserver) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, writeObserverKey{}, fn)
+}
+
+func notifyWriteObserver(ctx context.Context, snap WriteSnapshot) {
+	if fn, ok := ctx.Value(writeObserverKey{}).(WriteObserver); ok && fn != nil {
+		fn(snap)
+	}
+}
+
 func unchanged(a, b os.FileInfo) bool {
 	if a == nil || b == nil {
 		return a == b

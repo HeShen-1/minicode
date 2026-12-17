@@ -35,6 +35,7 @@ var slashCatalog = []slashCommandSpec{
 	{name: "/mcp", desc: func(m i18n.Messages) string { return m.SlashDescMCP }},
 	{name: "/thinking", takesArg: true, hasPicker: true, desc: func(m i18n.Messages) string { return m.SlashDescThinking }},
 	{name: "/inspect", takesArg: true, desc: func(m i18n.Messages) string { return m.SlashDescInspect }},
+	{name: "/undo", desc: func(m i18n.Messages) string { return m.SlashDescUndo }},
 	{name: "/attach", takesArg: true, desc: func(m i18n.Messages) string { return m.SlashDescAttach }},
 	{name: "/paste", desc: func(m i18n.Messages) string { return m.SlashDescPaste }},
 	{name: "/exit", desc: func(m i18n.Messages) string { return m.SlashDescExit }},

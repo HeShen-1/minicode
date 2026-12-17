@@ -10,6 +10,7 @@ import (
 
 	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/sessions"
+	"github.com/HeShen-1/minicode/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -92,7 +93,11 @@ func writeInspection(w io.Writer, report sessions.AuditReport) error {
 	if report.UserTurn != 0 {
 		fmt.Fprintf(&b, " · user turn %d", report.UserTurn)
 	}
-	fmt.Fprintf(&b, "\n%d requests · %d compactions · %d tools · %d usage records\n", len(report.Requests), len(report.Compactions), len(report.Tools), len(report.Usage))
+	fmt.Fprintf(&b, "\n%d requests · %d compactions · %d tools · %d usage records", len(report.Requests), len(report.Compactions), len(report.Tools), len(report.Usage))
+	if len(report.Undos) > 0 {
+		fmt.Fprintf(&b, " · %d undos", len(report.Undos))
+	}
+	b.WriteByte('\n')
 	for _, warning := range report.Warnings {
 		fmt.Fprintf(&b, "Warning: %s\n", warning)
 	}
@@ -131,6 +136,23 @@ func writeInspection(w io.Writer, report sessions.AuditReport) error {
 		}
 		b.WriteByte('\n')
 	}
+	if len(report.Undos) > 0 {
+		fmt.Fprintf(&b, "\nUndos (%d)\n", len(report.Undos))
+		for _, u := range report.Undos {
+			fmt.Fprintf(&b, "  %s target_turn=%d outcome=%s · %s · had_commands=%t\n",
+				auditPosition(u.AuditPosition), u.TargetTurn, ui.SanitizeInline(u.Outcome),
+				u.FinishedAt.Format("15:04:05.000Z07:00"), u.HadCommands)
+			if len(u.Restored) > 0 {
+				fmt.Fprintf(&b, "    Restored %q\n", sanitizeInspectSlice(u.Restored))
+			}
+			if len(u.Removed) > 0 {
+				fmt.Fprintf(&b, "    Removed %q\n", sanitizeInspectSlice(u.Removed))
+			}
+			if len(u.Conflicts) > 0 {
+				fmt.Fprintf(&b, "    Conflicts %q\n", sanitizeInspectSlice(u.Conflicts))
+			}
+		}
+	}
 	fmt.Fprintf(&b, "\nUsage · %s\n", report.UsageNote)
 	for _, u := range report.UsageByKind {
 		if u.Calls > 1 {
@@ -159,4 +181,12 @@ func countLabel(n *int) string {
 		return "unknown"
 	}
 	return fmt.Sprint(*n)
+}
+
+func sanitizeInspectSlice(items []string) []string {
+	clean := make([]string, len(items))
+	for i, item := range items {
+		clean[i] = ui.SanitizeInline(item)
+	}
+	return clean
 }

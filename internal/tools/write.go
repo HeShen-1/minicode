@@ -74,10 +74,25 @@ func NewWriteFile(base string, gate *permission.Gate) Tool {
 				}
 				return fmt.Sprintf("错误: 权限拒绝: %s(如需写入,请让用户调整权限档位或 .minicode.toml [permissions] 规则)", reason), true
 			}
-			_, err = replaceFile(ctx, root, rel, content, before)
+			after, err := replaceFile(ctx, root, rel, content, before)
 			if err != nil {
 				return fmt.Sprintf("错误: 写入失败: %v", err), true
 			}
+			var beforeMode os.FileMode
+			if before != nil {
+				beforeMode = before.Mode()
+			}
+			rootInfo, _ := root.Stat(".")
+			notifyWriteObserver(ctx, WriteSnapshot{
+				Base:      base,
+				RootInfo:  rootInfo,
+				RelPath:   rel,
+				Existed:   before != nil,
+				Mode:      beforeMode,
+				Before:    oldData,
+				After:     []byte(content),
+				AfterMode: after.Mode(),
+			})
 			return fmt.Sprintf("已写入 %s(%d 字符)。注意: 直接覆盖原文件。", path, len(content)), false
 		},
 	}

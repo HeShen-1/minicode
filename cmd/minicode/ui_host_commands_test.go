@@ -167,6 +167,14 @@ func TestUIHostEffortModelProviderSplitAndSessions(t *testing.T) {
 	if _, err := noSessHost.listSessions(context.Background()); err == nil {
 		t.Fatal("listSessions with recording disabled must return error")
 	}
+
+	// 7) OnUndo 已注入宿主，新会话空栈返回中文空提示。
+	if opts.Hooks.OnUndo == nil {
+		t.Fatal("buildUIHost must wire Hooks.OnUndo")
+	}
+	if out, err := opts.Hooks.OnUndo(context.Background()); err != nil || !strings.Contains(out, "没有可回滚") {
+		t.Fatalf("Hooks.OnUndo() on fresh session = (%q, %v)", out, err)
+	}
 }
 
 func TestUIHostConfigReloadDoesNotLeakRawTOMLSecret(t *testing.T) {

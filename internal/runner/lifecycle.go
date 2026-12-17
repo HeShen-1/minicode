@@ -23,6 +23,7 @@ func (e *Engine) Reset() {
 	e.messages, e.userTurn, e.manualAttempts = nil, 0, 0
 	e.resumed, e.resumeWarnings = false, nil
 	e.reads.Reset()
+	e.clearCheckpoints()
 	e.resetSessionState("", llm.Usage{})
 }
 
@@ -43,10 +44,11 @@ func (e *Engine) Resume(sessionID string) (int, error) {
 	e.messages, e.userTurn, e.manualAttempts = s.Messages, s.UserTurns, s.ManualAttempts
 	e.resumed, e.resumeWarnings = true, s.Warnings
 	e.reads.Reset()
-	for path := range s.ReadPaths() {
-		if abs, err := tools.ResolveIn(e.cfg.Base, path); err == nil {
-			e.reads.Mark(abs)
-		}
+	e.clearCheckpoints()
+	for abs := range s.ResolveReadPaths(func(path string) (string, error) {
+		return tools.ResolveIn(e.cfg.Base, path)
+	}) {
+		e.reads.Mark(abs)
 	}
 	e.resetSessionState(strings.TrimSuffix(filepath.Base(e.rec.Path()), ".jsonl"), s.Usage)
 	return len(e.messages), nil

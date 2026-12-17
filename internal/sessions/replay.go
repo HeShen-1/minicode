@@ -23,14 +23,21 @@ func Replay(r io.Reader) ([]llm.Message, error) {
 	return state.Messages, err
 }
 
+type undoReadInvalidation struct {
+	atMsg int
+	paths []string
+}
+
 type ReplayState struct {
-	Messages       []llm.Message
-	Warnings       []string
-	Usage          llm.Usage
-	UserTurns      int
-	ManualAttempts int
-	recoveredTail  bool
-	checkpointed   bool
+	Messages          []llm.Message
+	Warnings          []string
+	Usage             llm.Usage
+	UserTurns         int
+	ManualAttempts    int
+	recoveredTail     bool
+	checkpointed      bool
+	cwd               string
+	undoInvalidations []undoReadInvalidation
 }
 
 // ReplayWithDiagnostics 让宿主自行呈现恢复警告。
@@ -55,6 +62,10 @@ func ReplayWithDiagnostics(r io.Reader) (ReplayState, error) {
 			state.Warnings = append(state.Warnings, fmt.Sprintf("line %d: %v", line, err))
 		})
 		switch ev.Type {
+		case "session_meta":
+			if ev.Cwd != "" {
+				state.cwd = ev.Cwd
+			}
 		case "message":
 			if ev.Message == nil {
 				return state, fmt.Errorf("第 %d 行 message 事件缺载荷", line)
@@ -90,7 +101,31 @@ func ReplayWithDiagnostics(r io.Reader) (ReplayState, error) {
 			if err != nil {
 				return state, fmt.Errorf("第 %d 行 compact 事件: %w", line, err)
 			}
+			if len(state.undoInvalidations) > 0 && ev.Replaced != nil {
+				from, to := ev.Replaced.From, ev.Replaced.To
+				delta := len(ev.Messages) - (to - from)
+				for i := range state.undoInvalidations {
+					cut := state.undoInvalidations[i].atMsg
+					switch {
+					case cut >= to:
+						state.undoInvalidations[i].atMsg = cut + delta
+					case cut > from:
+						state.undoInvalidations[i].atMsg = from + len(ev.Messages)
+					}
+				}
+			}
 			msgs = spliced
+		case "audit_undo":
+			var u UndoAuditEvent
+			if json.Unmarshal(ev.Audit, &u) == nil && (len(u.Restored) > 0 || len(u.Removed) > 0) {
+				paths := make([]string, 0, len(u.Restored)+len(u.Removed))
+				paths = append(paths, u.Restored...)
+				paths = append(paths, u.Removed...)
+				state.undoInvalidations = append(state.undoInvalidations, undoReadInvalidation{
+					atMsg: len(msgs),
+					paths: paths,
+				})
+			}
 		case "rewind": // #51:回退只声明有效前缀,历史行照旧保留在文件里
 			keep = ev.RewindKeep
 			if !hasAudit {
@@ -104,6 +139,9 @@ func ReplayWithDiagnostics(r io.Reader) (ReplayState, error) {
 			}
 			msgs = append(msgs[:0], ev.Messages...)
 			keep = -1
+			// 恢复点（含 ResumeAdopted 裁剪悬空 tool_call 后写入的 restore）绝不能抹去此前已落盘的 audit_undo 失效边界，
+			// 将既有失效点夹紧到新消息长度，保证二次恢复不会复活回滚前的旧 read_file 授权。
+			state.clampUndoInvalidations(len(msgs))
 			if !hasAudit {
 				legacyUsage = rewindUsage(ev)
 			}
@@ -114,6 +152,7 @@ func ReplayWithDiagnostics(r io.Reader) (ReplayState, error) {
 	}
 	if keep >= 0 && keep < len(msgs) { // 最后一条标记决定当前有效历史
 		msgs = msgs[:keep]
+		state.clampUndoInvalidations(len(msgs))
 	}
 	state.Warnings = append(state.Warnings, reader.warnings...)
 	state.recoveredTail = reader.recoveredTail
@@ -168,43 +207,149 @@ func splice(msgs []llm.Message, ev event) ([]llm.Message, error) {
 // "该文件读过"的会话状态。compact 已替换掉的历史不算数——resume 后模型
 // 看不见的读取就该重新 read(edit_file 的拒绝文案会指路),这是设计不是丢失。
 func ReadPaths(r io.Reader) (map[string]bool, error) {
-	msgs, err := Replay(r)
+	state, err := ReplayWithDiagnostics(r)
+	for _, warning := range state.Warnings {
+		fmt.Fprintf(os.Stderr, "[sessions] %s\n", warning)
+	}
 	if err != nil {
 		return nil, err
 	}
-	return readPaths(msgs), nil
+	return readPaths(state.Messages, state.cwd, state.undoInvalidations), nil
 }
 
-func (s ReplayState) ReadPaths() map[string]bool {
+func (s *ReplayState) clampUndoInvalidations(msgLen int) {
+	for i := range s.undoInvalidations {
+		if s.undoInvalidations[i].atMsg > msgLen {
+			s.undoInvalidations[i].atMsg = msgLen
+		}
+	}
+}
+
+// ResolveReadPaths 按事件时间顺序重放 read_file 成功结果与 audit_undo 失效记录；
+// 调用方注入路径规范化解析器（如 tools.ResolveIn）即可同步消除符号链接别名；
+// 若某条已回滚路径无法安全解析，采用 fail-closed 清空已读集合，绝不复活旧读授权。
+func (s ReplayState) ResolveReadPaths(resolve func(string) (string, error)) map[string]bool {
 	reads := make(map[string]bool)
 	pending := make(map[string]string)
-	for _, m := range s.Messages {
+	invIdx := 0
+	applyDueInvalidations := func(pos int, drainAll bool) {
+		for invIdx < len(s.undoInvalidations) && (drainAll || s.undoInvalidations[invIdx].atMsg <= pos) {
+			for _, p := range s.undoInvalidations[invIdx].paths {
+				key, err := resolve(p)
+				if err != nil || key == "" {
+					clear(reads)
+					continue
+				}
+				delete(reads, key)
+			}
+			invIdx++
+		}
+	}
+
+	for msgIdx, m := range s.Messages {
+		applyDueInvalidations(msgIdx, false)
 		for _, b := range m.Blocks {
 			switch {
 			case b.Type == llm.BlockToolCall && b.Name == "read_file":
 				pending[b.ID], _ = b.Input["path"].(string)
 			case b.Type == llm.BlockToolResult:
 				if path := pending[b.ID]; path != "" && !b.IsError {
-					reads[path] = true
+					if key, err := resolve(path); err == nil && key != "" {
+						reads[key] = true
+					}
 				}
 				delete(pending, b.ID)
 			}
 		}
 	}
+	applyDueInvalidations(len(s.Messages), true)
 	return reads
 }
 
-func readPaths(msgs []llm.Message) map[string]bool {
-	reads := make(map[string]bool)
-	for _, m := range msgs {
+func (s ReplayState) ReadPaths() map[string]bool {
+	readsByKey := make(map[string]string)
+	pending := make(map[string]string)
+	invIdx := 0
+	applyDueInvalidations := func(pos int, drainAll bool) {
+		for invIdx < len(s.undoInvalidations) && (drainAll || s.undoInvalidations[invIdx].atMsg <= pos) {
+			for _, p := range s.undoInvalidations[invIdx].paths {
+				if key := normalizeReadPathKey(s.cwd, p); key != "" {
+					delete(readsByKey, key)
+				}
+			}
+			invIdx++
+		}
+	}
+
+	for msgIdx, m := range s.Messages {
+		applyDueInvalidations(msgIdx, false)
+		for _, b := range m.Blocks {
+			switch {
+			case b.Type == llm.BlockToolCall && b.Name == "read_file":
+				pending[b.ID], _ = b.Input["path"].(string)
+			case b.Type == llm.BlockToolResult:
+				if path := pending[b.ID]; path != "" && !b.IsError {
+					if key := normalizeReadPathKey(s.cwd, path); key != "" {
+						readsByKey[key] = path
+					}
+				}
+				delete(pending, b.ID)
+			}
+		}
+	}
+	applyDueInvalidations(len(s.Messages), true)
+
+	out := make(map[string]bool, len(readsByKey))
+	for _, raw := range readsByKey {
+		out[raw] = true
+	}
+	return out
+}
+
+func readPaths(msgs []llm.Message, cwd string, invalidations []undoReadInvalidation) map[string]bool {
+	readsByKey := make(map[string]string)
+	invIdx := 0
+	applyDueInvalidations := func(pos int, drainAll bool) {
+		for invIdx < len(invalidations) && (drainAll || invalidations[invIdx].atMsg <= pos) {
+			for _, p := range invalidations[invIdx].paths {
+				if key := normalizeReadPathKey(cwd, p); key != "" {
+					delete(readsByKey, key)
+				}
+			}
+			invIdx++
+		}
+	}
+	for msgIdx, m := range msgs {
+		applyDueInvalidations(msgIdx, false)
 		for _, b := range m.Blocks {
 			if b.Type != llm.BlockToolCall || b.Name != "read_file" {
 				continue
 			}
 			if p, ok := b.Input["path"].(string); ok && p != "" {
-				reads[p] = true
+				if key := normalizeReadPathKey(cwd, p); key != "" {
+					readsByKey[key] = p
+				}
 			}
 		}
 	}
-	return reads
+	applyDueInvalidations(len(msgs), true)
+
+	out := make(map[string]bool, len(readsByKey))
+	for _, raw := range readsByKey {
+		out[raw] = true
+	}
+	return out
+}
+
+func normalizeReadPathKey(cwd, raw string) string {
+	if raw == "" {
+		return ""
+	}
+	p := raw
+	if filepath.IsAbs(p) && cwd != "" {
+		if rel, err := filepath.Rel(cwd, p); err == nil && filepath.IsLocal(rel) {
+			p = rel
+		}
+	}
+	return filepath.ToSlash(filepath.Clean(p))
 }

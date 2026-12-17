@@ -92,6 +92,7 @@ models = ["your-default-model", "your-fast-model"]
 | `/mcp` | 查看当前已配置的 MCP 服务与工具状态 |
 | `/thinking [on\|off]` | 无参数时打开思考展示选择器；`on` 自动展开后续思考正文，`off` 默认折叠为单行留证 |
 | `/inspect [args]` | 在当前会话内查看最近回合的模型请求、压缩、工具授权与用量核查摘要 |
+| `/undo` | 回滚上一轮 `write_file` / `edit_file` 对工作区文件的修改（先校验冲突再原子恢复，自动记录审计） |
 | `/attach <path\|list\|rm n\|clear>` | 附加工作区内图片文件、查看已暂存附件、按编号移除或全部清空 |
 | `/paste` | 异步读取系统剪贴板中的图片并暂存为待发送附件 |
 | `/exit`、`/quit` | 干净退出交互会话 |

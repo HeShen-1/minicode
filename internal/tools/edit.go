@@ -120,6 +120,17 @@ func NewEditFile(base string, gate *permission.Gate, reads *ReadTracker) Tool {
 				return fmt.Sprintf("错误: 写入失败: %v", err), true
 			}
 			reads.record(target, after)
+			rootInfo, _ := root.Stat(".")
+			notifyWriteObserver(ctx, WriteSnapshot{
+				Base:      base,
+				RootInfo:  rootInfo,
+				RelPath:   rel,
+				Existed:   true,
+				Mode:      before.Mode(),
+				Before:    data,
+				After:     []byte(updated),
+				AfterMode: after.Mode(),
+			})
 			return fmt.Sprintf("已编辑 %s:替换 %d 处。", path, n), false
 		},
 	}

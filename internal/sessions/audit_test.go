@@ -200,3 +200,163 @@ func equalMsgs(a, b []llm.Message) bool {
 	}
 	return true
 }
+
+func TestUndoAuditRoundTripExportAndReplaySafety(t *testing.T) {
+	root, cwd := t.TempDir(), t.TempDir()
+	rec := New(root)
+	rec.OpenAudited(Meta{Cwd: cwd, StartedAt: ts, Model: "test"})
+	id := auditID(rec.Path())
+	rec.Message(llm.Message{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "edit file"}}})
+	rec.UndoAudit(UndoAuditEvent{
+		AuditPosition: AuditPosition{SessionID: id, UserTurn: 1},
+		TargetTurn:    1,
+		Outcome:       "conflict",
+		Conflicts:     []string{"a.txt (modified externally)"},
+		HadCommands:   false,
+		FinishedAt:    ts,
+	})
+	rec.UndoAudit(UndoAuditEvent{
+		AuditPosition: AuditPosition{SessionID: id, UserTurn: 2},
+		TargetTurn:    1,
+		Outcome:       "ok",
+		Restored:      []string{"a.txt"},
+		Removed:       []string{"new.txt"},
+		HadCommands:   true,
+		FinishedAt:    ts,
+	})
+	rec.Close()
+
+	f, err := os.Open(rec.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	report, err := ReadAudit(f, id, 0)
+	if err != nil {
+		t.Fatalf("ReadAudit: %v", err)
+	}
+	if len(report.Undos) != 2 || report.Undos[0].Outcome != "conflict" || report.Undos[1].Outcome != "ok" || !report.Undos[1].HadCommands {
+		t.Fatalf("unexpected Undos: %+v", report.Undos)
+	}
+
+	if _, err := f.Seek(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	turn2, err := ReadAudit(f, id, 2)
+	if err != nil || len(turn2.Undos) != 1 || turn2.Undos[0].Outcome != "ok" {
+		t.Fatalf("ReadAudit(turn=2) Undos = %+v, err=%v", turn2.Undos, err)
+	}
+
+	var exported strings.Builder
+	if err := ExportRedacted(&exported, report); err != nil {
+		t.Fatalf("ExportRedacted: %v", err)
+	}
+	for _, want := range []string{`"undos"`, `"conflict"`, `"a.txt"`, `"new.txt"`, `"had_commands": true`} {
+		if !strings.Contains(exported.String(), want) {
+			t.Fatalf("ExportRedacted missing %q:\n%s", want, exported.String())
+		}
+	}
+
+	if _, err := f.Seek(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := Replay(f)
+	if err != nil || len(msgs) != 1 || msgs[0].Blocks[0].Text != "edit file" {
+		t.Fatalf("audit_undo must not affect Replay: msgs=%+v err=%v", msgs, err)
+	}
+}
+
+func TestUndoAuditSanitizesControlCharsAndInvalidatesReplayReadPaths(t *testing.T) {
+	// 1) ExportRedacted 与 Recorder.UndoAudit 剥离 ANSI 转义序列与换行/控制字符。
+	var exported strings.Builder
+	dirtyReport := AuditReport{
+		Version:   auditVersion,
+		SessionID: "sess-dirty",
+		Undos: []UndoAuditEvent{
+			{
+				AuditPosition: AuditPosition{SessionID: "sess-dirty", UserTurn: 1},
+				TargetTurn:    1,
+				Outcome:       "ok\x1b[31m\nspoof",
+				Restored:      []string{"dir/\x1b]0;title\x07evil\r\n.txt", "/home/alice/secret/file.txt", `C:\Users\alice\secret.txt`, "safe/ok.txt"},
+				Removed:       []string{"new\x1b[2J.txt"},
+				Conflicts: []string{
+					"/home/alice/a.txt (open /home/alice/secret: permission denied)",
+					"foo (/home/alice/nested-secret) (modified externally)",
+					"a.txt (modified externally)",
+					"raw os error with secret-token",
+				},
+				FinishedAt: ts,
+			},
+			{
+				AuditPosition: AuditPosition{SessionID: "sess-dirty", UserTurn: 2},
+				TargetTurn:    2,
+				Outcome:       "unknown-outcome-value",
+				FinishedAt:    ts,
+			},
+		},
+	}
+	if err := ExportRedacted(&exported, dirtyReport); err != nil {
+		t.Fatalf("ExportRedacted: %v", err)
+	}
+	out := exported.String()
+	for _, forbidden := range []string{"\x1b", "\x07", `\u001b`, `\nspoof`, `\r\n`, "/home/alice", "nested-secret", `C:\\Users\\alice`, "permission denied", "secret-token", "unknown-outcome-value"} {
+		if strings.Contains(out, forbidden) {
+			t.Fatalf("ExportRedacted leaked forbidden/unredacted content %q:\n%s", forbidden, out)
+		}
+	}
+	for _, want := range []string{`"outcome": "[redacted]"`, `"safe/ok.txt"`, `"a.txt (modified externally)"`, `"[redacted]"`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("ExportRedacted missing expected value %q:\n%s", want, out)
+		}
+	}
+
+	// 2) ReplayWithDiagnostics.ReadPaths 移除被 audit_undo 回滚过的路径，但保留回滚后重新 read_file 的路径。
+	root, cwd := t.TempDir(), "/tmp/proj-undo"
+	rec := New(root)
+	rec.OpenAudited(Meta{Cwd: cwd, StartedAt: ts, Model: "test"})
+	id := auditID(rec.Path())
+	rec.Message(llm.Message{Role: "assistant", Blocks: []llm.Block{
+		{Type: llm.BlockToolCall, ID: "r-a", Name: "read_file", Input: map[string]any{"path": "./a.txt"}},
+		{Type: llm.BlockToolCall, ID: "r-b", Name: "read_file", Input: map[string]any{"path": "b.txt"}},
+		{Type: llm.BlockToolCall, ID: "r-c", Name: "read_file", Input: map[string]any{"path": "c.txt"}},
+	}})
+	rec.Message(llm.Message{Role: "user", Blocks: []llm.Block{
+		{Type: llm.BlockToolResult, ID: "r-a", Text: "ok"},
+		{Type: llm.BlockToolResult, ID: "r-b", Text: "ok"},
+		{Type: llm.BlockToolResult, ID: "r-c", Text: "ok"},
+	}})
+	rec.UndoAudit(UndoAuditEvent{
+		AuditPosition: AuditPosition{SessionID: id, UserTurn: 1},
+		TargetTurn:    1,
+		Outcome:       "ok",
+		Restored:      []string{"a.txt"},
+		Removed:       []string{"b.txt"},
+		FinishedAt:    ts,
+	})
+	// b.txt 在 undo 后重新读取，应当恢复有效；a.txt 未重读，必须被移除；c.txt 未被 undo，保持有效。
+	rec.Message(llm.Message{Role: "assistant", Blocks: []llm.Block{
+		{Type: llm.BlockToolCall, ID: "r-b2", Name: "read_file", Input: map[string]any{"path": "b.txt"}},
+	}})
+	rec.Message(llm.Message{Role: "user", Blocks: []llm.Block{
+		{Type: llm.BlockToolResult, ID: "r-b2", Text: "ok"},
+	}})
+	rec.Close()
+
+	f, err := os.Open(rec.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	state, err := ReplayWithDiagnostics(f)
+	if err != nil {
+		t.Fatalf("ReplayWithDiagnostics: %v", err)
+	}
+	reads := state.ReadPaths()
+	if reads["./a.txt"] || reads["a.txt"] {
+		t.Fatalf("ReadPaths resurrected undone file a.txt: %v", reads)
+	}
+	if !reads["b.txt"] || !reads["c.txt"] {
+		t.Fatalf("ReadPaths should keep re-read b.txt and untouched c.txt, got %v", reads)
+	}
+}

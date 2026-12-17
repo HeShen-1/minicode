@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -23,6 +24,7 @@ type HostHooks struct {
 	OnMode        func(ctx context.Context, mode string) (newMode string, msg string, err error)
 	OnMCP         func(ctx context.Context) (string, error)
 	OnInspect     func(ctx context.Context, args string) (string, error)
+	OnUndo        func(ctx context.Context) (string, error)
 	ListModels    func(ctx context.Context) ([]OptionItem, error)
 	ListProviders func(ctx context.Context) ([]OptionItem, error)
 	ListSessions  func(ctx context.Context) ([]OptionItem, error)
@@ -222,6 +224,19 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 			return hookResultMsg{cmd: cmd, out: out, muted: true, err: err}
 		})
 
+	case "/undo":
+		if arg != "" {
+			return m.printLine(m.pal.Err, "✗ "+m.msg.SlashUndoUsage)
+		}
+		if m.cfg.Hooks.OnUndo == nil {
+			return m.printLine(m.pal.Warn, "▸ "+fmt.Sprintf(m.msg.SlashHookUnavailableFmt, cmd))
+		}
+		fn, fb := m.cfg.Hooks.OnUndo, m.msg.SlashUndone
+		return m.startHookCmd(cmd, "running", func(ctx context.Context) hookResultMsg {
+			out, err := fn(ctx)
+			return hookResultMsg{cmd: cmd, out: out, invalidateFiles: true, fallback: fb, err: err}
+		})
+
 	case "/attach":
 		return m.handleAttachSlash(arg)
 
@@ -332,6 +347,9 @@ func (m *Model) handleHookResult(msg hookResultMsg) tea.Cmd {
 
 	// 若 /new、带目标的 /resume 或 /model /effort /mode 已实际完成引擎状态更新（err == nil），
 	// 即便在结果抵达前触发了晚到 Esc 取消，也必须同步刷新 UI 状态栏与会话缓存，避免 UI 与引擎脱节（P1-5）。
+	// /undo 无论全部成功还是中途部分失败，只要实际执行过回滚（非取消错误），都必须刷新 @ 文件缓存，
+	// 并且即使 Esc 晚到也不得吞掉已落盘的回滚结果与命令副作用提醒。
+	undoCompleted := msg.cmd == "/undo" && !errors.Is(msg.err, context.Canceled) && !errors.Is(msg.err, context.DeadlineExceeded)
 	if msg.err == nil {
 		if msg.clearUsage {
 			m.turnUsage = llm.Usage{}
@@ -358,15 +376,22 @@ func (m *Model) handleHookResult(msg hookResultMsg) tea.Cmd {
 		if msg.newMode != "" {
 			m.applyModeLabel(msg.newMode)
 		}
+	} else if undoCompleted && msg.invalidateFiles {
+		m.atPicker.invalidateFiles()
 	}
 
-	if wasCanceled {
+	if wasCanceled && !undoCompleted {
 		return m.printLine(m.pal.Warn, "▸ "+m.msg.TurnInterrupted)
 	}
 
 	if msg.err != nil {
 		restoreCmd := m.restoreQueuedPrompt()
-		errCmd := m.printLine(m.pal.Err, "✗ "+SanitizeInline(msg.err.Error()))
+		var errCmd tea.Cmd
+		if msg.cmd == "/undo" {
+			errCmd = m.printStyled(m.pal.Err, "✗ "+strings.TrimSpace(SanitizeBlock(msg.err.Error())), false)
+		} else {
+			errCmd = m.printLine(m.pal.Err, "✗ "+SanitizeInline(msg.err.Error()))
+		}
 		return tea.Batch(errCmd, restoreCmd)
 	}
 

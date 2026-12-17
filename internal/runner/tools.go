@@ -137,6 +137,9 @@ func (t *turn) ToolEvent(ev agent.ToolEvent) {
 		row.GrantScope = string(permission.OutcomeDeny)
 	}
 	t.engine.rec.ToolAudit(row)
+	if ev.ToolName == "run_command" && status == sessions.ToolOK {
+		t.markCheckpointCommandLocked()
+	}
 	event.Status = status
 	key := invocation(ev.ToolName, ev.Input)
 	details := t.toolDetails[key]
@@ -185,6 +188,7 @@ func (t *turn) observeTool(tool tools.Tool) tools.Tool {
 		var root *os.Root
 		var path, before string
 		if tool.Action == permission.ActionWrite {
+			ctx = tools.WithWriteObserver(ctx, t.recordWriteSnapshot)
 			target, _ := args["path"].(string)
 			if abs, err := tools.ResolveIn(t.engine.cfg.Base, target); err == nil {
 				if relative, err := filepath.Rel(t.engine.cfg.Base, abs); err == nil {

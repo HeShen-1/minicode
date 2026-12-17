@@ -353,7 +353,7 @@ func TestSlashCommandsHostHooksAndUnknownCommandGuard(t *testing.T) {
 	}
 
 	helpOut := pumpTestCmd(t, m, m.handleSlash("/help"))
-	for _, cmdName := range []string{"/help", "/new", "/resume", "/model", "/provider", "/compact", "/mode", "/mcp", "/inspect", "/exit"} {
+	for _, cmdName := range []string{"/help", "/new", "/resume", "/model", "/provider", "/compact", "/mode", "/mcp", "/inspect", "/undo", "/exit"} {
 		if !strings.Contains(helpOut, cmdName) {
 			t.Fatalf("/help missing command %q:\n%s", cmdName, helpOut)
 		}

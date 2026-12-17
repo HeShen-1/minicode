@@ -129,7 +129,7 @@ func buildUIHost(cmd *cobra.Command, setup func(i18n.Lang) error) (*runner.Engin
 		ListFiles: host.listFiles, PasteImage: host.pasteImage, AttachFile: host.attachFile, QueryTheme: true,
 		Hooks: ui.HostHooks{
 			OnNew: host.reset, OnResume: host.resume, OnModel: host.model, OnProvider: host.provider, OnEffort: host.effort,
-			OnCompact: host.compact, OnMode: host.mode, OnMCP: host.mcp, OnInspect: host.inspect,
+			OnCompact: host.compact, OnMode: host.mode, OnMCP: host.mcp, OnInspect: host.inspect, OnUndo: host.undo,
 			ListModels: host.listModels, ListProviders: host.listProviders, ListSessions: host.listSessions,
 		},
 	}, nil
@@ -306,7 +306,7 @@ func (h uiHost) inspect(ctx context.Context, args string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(report.Requests)+len(report.Compactions)+len(report.Tools)+len(report.Usage) == 0 {
+	if len(report.Requests)+len(report.Compactions)+len(report.Tools)+len(report.Usage)+len(report.Undos) == 0 {
 		if turn > 0 {
 			return fmt.Sprintf("No inspect records for turn %d.", turn), nil
 		}

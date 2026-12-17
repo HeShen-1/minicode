@@ -69,6 +69,7 @@ func (r *Recorder) ResumeAdopted(cwd, id string) (ReplayState, error) {
 	trimmed := trimDanglingToolCalls(state.Messages)
 	if state.checkpointed || len(trimmed) != len(state.Messages) {
 		state.Messages = trimmed
+		state.clampUndoInvalidations(len(trimmed))
 		r.Restore(trimmed, state.UserTurns, state.Usage.Input, state.Usage.Output, state.Usage.CacheRead, state.Usage.CacheCreation)
 	}
 	return state, nil

@@ -46,6 +46,16 @@ func (t *ReadTracker) Reset() {
 	t.mu.Unlock()
 }
 
+// Forget 移除指定绝对路径的已读登记，用于 /undo 恢复或删除文件后强制重新 read_file 再编辑。
+func (t *ReadTracker) Forget(abs string) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	delete(t.paths, abs)
+	t.mu.Unlock()
+}
+
 // Snapshot 导出已读路径副本(#51:undo 快照)。
 func (t *ReadTracker) Snapshot() map[string]bool {
 	if t == nil {

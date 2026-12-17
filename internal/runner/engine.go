@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -20,21 +21,26 @@ import (
 
 // Engine owns conversation state for a single session.
 type Engine struct {
-	cfg            config.RuntimeConfig
-	model          llm.LanguageModel
-	rec            *sessions.Recorder
-	mu             sync.Mutex   // 序列化回合和会话变更。
-	stateMu        sync.RWMutex // 让宿主回调可读取状态。
-	reads          *tools.ReadTracker
-	usage          llm.Usage
-	sessionID      string
-	resumed        bool
-	resumeWarnings []string
-	manualAttempts int
-	messages       []llm.Message
-	userTurn       int
-	gate           *permission.Gate
-	ceiling        *permission.Gate
+	cfg             config.RuntimeConfig
+	model           llm.LanguageModel
+	rec             *sessions.Recorder
+	mu              sync.Mutex   // 序列化回合和会话变更。
+	stateMu         sync.RWMutex // 让宿主回调可读取状态。
+	reads           *tools.ReadTracker
+	usage           llm.Usage
+	sessionID       string
+	resumed         bool
+	resumeWarnings  []string
+	manualAttempts  int
+	messages        []llm.Message
+	userTurn        int
+	gate            *permission.Gate
+	ceiling         *permission.Gate
+	checkpoints     []*turnCheckpoint
+	checkpointBytes int64
+	checkpointCount int
+	undoApplyHook   func(rel string, entry *fileSnapshot) error // 仅用于包内单测确定性注入阶段二中途失败。
+	undoTmpHook     func(dir *os.Root, tmp string)              // 仅用于包内单测确定性模拟外部调包临时文件。
 }
 
 func New(cfg config.RuntimeConfig, model llm.LanguageModel, recorder *sessions.Recorder) *Engine {
@@ -69,6 +75,7 @@ type turn struct {
 	captureErr         error
 	permissions        map[string]permission.PermissionAudit
 	toolDetails        map[toolInvocation]toolDetails
+	checkpoint         *turnCheckpoint
 }
 
 func (e *Engine) RunTurn(parent context.Context, req TurnRequest, prompt PromptFunc, emit EventFunc) (result TurnResult) {
@@ -108,6 +115,8 @@ func (e *Engine) RunTurn(parent context.Context, req TurnRequest, prompt PromptF
 		return result
 	}
 	e.userTurn++
+	t.checkpoint = newTurnCheckpoint(e.userTurn)
+	defer func() { e.pushCheckpoint(t.checkpoint) }()
 	e.manualAttempts = 0
 	if e.resumed {
 		system += "\n" + sessions.StaleHintText

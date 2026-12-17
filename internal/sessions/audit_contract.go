@@ -151,3 +151,15 @@ type UsageAuditEvent struct {
 	Cost       UsageCost     `json:"cost"`
 	Outcome    UsageOutcome  `json:"outcome"`
 }
+
+// UndoAuditEvent 记录一次 /undo 工作区回滚的结果与受影响路径（仅含工作区相对路径，不含文件内容）。
+type UndoAuditEvent struct {
+	AuditPosition
+	TargetTurn  int       `json:"target_turn"`
+	Outcome     string    `json:"outcome"` // ok | conflict | failed
+	Restored    []string  `json:"restored,omitempty"`
+	Removed     []string  `json:"removed,omitempty"`
+	Conflicts   []string  `json:"conflicts,omitempty"`
+	HadCommands bool      `json:"had_commands"`
+	FinishedAt  time.Time `json:"finished_at"`
+}

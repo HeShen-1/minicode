@@ -10,9 +10,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
+
+var auditEscapeSeq = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))`)
 
 const auditVersion = 1
 
@@ -27,6 +32,7 @@ func (r *Recorder) RequestAudit(e RequestAuditEvent) {
 func (r *Recorder) CompactionAudit(e CompactionAuditEvent) { r.audit("compaction_audit", e) }
 func (r *Recorder) ToolAudit(e ToolAuditEvent)             { r.audit("tool_audit", e) }
 func (r *Recorder) UsageAudit(e UsageAuditEvent)           { r.audit("usage_audit", e) }
+func (r *Recorder) UndoAudit(e UndoAuditEvent)             { r.audit("audit_undo", e) }
 
 func (r *Recorder) audit(kind string, value any) {
 	payload, err := json.Marshal(value)
@@ -57,6 +63,7 @@ type AuditReport struct {
 	Requests    []RequestAuditEvent    `json:"requests"`
 	Compactions []CompactionAuditEvent `json:"compactions"`
 	Tools       []ToolAuditEvent       `json:"tools"`
+	Undos       []UndoAuditEvent       `json:"undos,omitempty"`
 	Usage       []UsageAuditEvent      `json:"usage"`
 	UsageByKind []UsageTotal           `json:"usage_by_kind"`
 	Warnings    []string               `json:"warnings,omitempty"`
@@ -77,6 +84,8 @@ func ReadAudit(r io.Reader, sessionID string, turn int) (AuditReport, error) {
 			err = readAuditRow(row.Audit, turn, &report.Compactions)
 		case "tool_audit":
 			err = readAuditRow(row.Audit, turn, &report.Tools)
+		case "audit_undo":
+			err = readAuditRow(row.Audit, turn, &report.Undos)
 		case "usage_audit":
 			err = readAuditRow(row.Audit, turn, &report.Usage)
 		}
@@ -193,7 +202,133 @@ func ExportRedacted(w io.Writer, report AuditReport) error {
 		report.Tools[i].MatchedRule = ""
 		report.Tools[i].PersistErr = ""
 	}
+	if len(report.Undos) > 0 {
+		undos := make([]UndoAuditEvent, len(report.Undos))
+		for i, u := range report.Undos {
+			undos[i] = redactUndoAudit(u)
+		}
+		report.Undos = undos
+	}
 	return WriteAuditJSON(w, report)
+}
+
+var safeUndoConflictReasons = map[string]bool{
+	"file exceeded checkpoint size limit":       true,
+	"turn exceeded checkpoint memory budget":    true,
+	"turn exceeded checkpoint file count limit": true,
+	"workspace root changed":                    true,
+	"intermediate path is a symlink":            true,
+	"replaced by symlink":                       true,
+	"file removed externally":                   true,
+	"not a regular file":                        true,
+	"permissions modified externally":           true,
+	"modified externally":                       true,
+	"cannot inspect file":                       true,
+	"cannot read file":                          true,
+	"not applied after earlier failure":         true,
+	"restore failed":                            true,
+}
+
+func redactUndoAudit(u UndoAuditEvent) UndoAuditEvent {
+	u.Outcome = redactAuditOutcome(u.Outcome)
+	u.Restored = redactAuditPaths(u.Restored)
+	u.Removed = redactAuditPaths(u.Removed)
+	u.Conflicts = redactAuditConflicts(u.Conflicts)
+	return u
+}
+
+func redactAuditOutcome(raw string) string {
+	switch raw {
+	case "", "ok", "conflict", "failed":
+		return raw
+	default:
+		return "[redacted]"
+	}
+}
+
+func redactAuditPaths(src []string) []string {
+	if len(src) == 0 {
+		return slices.Clone(src)
+	}
+	out := make([]string, len(src))
+	for i, s := range src {
+		out[i] = redactAuditPath(s)
+	}
+	return out
+}
+
+func redactAuditPath(raw string) string {
+	if isSafeRelativeAuditPath(raw) {
+		return raw
+	}
+	return "[redacted]"
+}
+
+func isSafeRelativeAuditPath(p string) bool {
+	if p == "" || strings.TrimSpace(p) != p {
+		return false
+	}
+	if sanitizeAuditText(p) != p {
+		return false
+	}
+	if strings.ContainsAny(p, "()") || isAbsoluteAuditPath(p) {
+		return false
+	}
+	if p == "." {
+		return true
+	}
+	return filepath.IsLocal(filepath.FromSlash(p))
+}
+
+func isAbsoluteAuditPath(p string) bool {
+	if filepath.IsAbs(p) || strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) {
+		return true
+	}
+	// 同时拦截 Windows 盘符绝对路径（如 C:\... 或 C:/...），避免跨平台导出泄露本机目录。
+	if len(p) >= 2 && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':' {
+		return true
+	}
+	return false
+}
+
+func redactAuditConflicts(src []string) []string {
+	if len(src) == 0 {
+		return slices.Clone(src)
+	}
+	out := make([]string, len(src))
+	for i, s := range src {
+		out[i] = redactAuditConflict(s)
+	}
+	return out
+}
+
+// redactAuditConflict 严格采用白名单收敛冲突条目：仅放行「安全工作区相对路径 + 已知原因码」或纯已知原因码；
+// 含绝对路径、嵌套括号、控制字符或任意原始报错文本的一律整条替换为 "[redacted]"。
+func redactAuditConflict(raw string) string {
+	if safeUndoConflictReasons[raw] {
+		return raw
+	}
+	idx := strings.LastIndex(raw, " (")
+	if idx <= 0 || !strings.HasSuffix(raw, ")") {
+		return "[redacted]"
+	}
+	pathPart := raw[:idx]
+	reasonPart := raw[idx+2 : len(raw)-1]
+	if !safeUndoConflictReasons[reasonPart] || !isSafeRelativeAuditPath(pathPart) {
+		return "[redacted]"
+	}
+	return pathPart + " (" + reasonPart + ")"
+}
+
+// sanitizeAuditText 剥离 ANSI 转义序列并替换控制/换行符，防止审计脱敏导出注入终端控制字符。
+func sanitizeAuditText(s string) string {
+	stripped := auditEscapeSeq.ReplaceAllString(s, "")
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf) {
+			return ' '
+		}
+		return r
+	}, stripped)
 }
 
 func redactSources(sources []string) []string {

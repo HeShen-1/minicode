@@ -89,6 +89,7 @@ type Messages struct {
 	SlashDescMCP            string
 	SlashDescThinking       string
 	SlashDescInspect        string
+	SlashDescUndo           string
 	SlashDescAttach         string
 	SlashDescPaste          string
 	SlashDescExit           string
@@ -110,6 +111,17 @@ type Messages struct {
 	SlashModeChangedFmt     string
 	SlashMCPNone            string
 	SlashInspectEmpty       string
+	SlashUndoUsage          string
+	SlashUndone             string
+	SlashUndoEmpty          string
+	SlashUndoRestoredFmt    string
+	SlashUndoLabelRestored  string
+	SlashUndoLabelRemoved   string
+	SlashUndoRemainingFmt   string
+	SlashUndoCommandsWarn   string
+	SlashUndoConflictFmt    string
+	SlashUndoPartialFmt     string
+	SlashUndoPlanBlocked    string
 	SlashHookUnavailableFmt string
 	SlashGoodbye            string
 	SlashUnknownFmt         string
@@ -246,6 +258,7 @@ var enMessages = Messages{
 	SlashDescMCP:            "Show MCP server status",
 	SlashDescThinking:       "Expand last thinking or toggle auto-expand (on|off)",
 	SlashDescInspect:        "Inspect recorded requests and usage",
+	SlashDescUndo:           "Roll back file edits from the last turn",
 	SlashDescAttach:         "Attach, list, or clear staged images",
 	SlashDescPaste:          "Paste an image from the clipboard",
 	SlashDescExit:           "Exit minicode",
@@ -266,6 +279,17 @@ var enMessages = Messages{
 	SlashModeChangedFmt:     "Permission mode switched to %s.",
 	SlashMCPNone:            "No MCP servers configured.",
 	SlashInspectEmpty:       "No inspect records available.",
+	SlashUndoUsage:          "Usage: /undo",
+	SlashUndone:             "Rolled back last turn.",
+	SlashUndoEmpty:          "Nothing to undo in this session.",
+	SlashUndoRestoredFmt:    "Undid turn %d",
+	SlashUndoLabelRestored:  "restored",
+	SlashUndoLabelRemoved:   "removed",
+	SlashUndoRemainingFmt:   "%d undoable turn(s) remaining",
+	SlashUndoCommandsWarn:   "Note: shell command side effects from run_command were not rolled back.",
+	SlashUndoConflictFmt:    "Undo aborted (no files modified) — conflicts in turn %d:",
+	SlashUndoPartialFmt:     "Undo partially failed in turn %d (some files were already modified):",
+	SlashUndoPlanBlocked:    "Undo is disabled in plan (read-only) mode. Switch mode with /mode work or /mode default first.",
 	SlashHookUnavailableFmt: "%s requires an active session host.",
 	SlashGoodbye:            "Goodbye.",
 	SlashUnknownFmt:         "Unknown command: %s (try /help)",
@@ -355,6 +379,7 @@ func buildSlashHelp(m Messages) string {
 		{"/mcp", m.SlashDescMCP},
 		{"/thinking", m.SlashDescThinking},
 		{"/inspect", m.SlashDescInspect},
+		{"/undo", m.SlashDescUndo},
 		{"/attach", m.SlashDescAttach},
 		{"/paste", m.SlashDescPaste},
 		{"/exit", m.SlashDescExit},
