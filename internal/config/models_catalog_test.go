@@ -426,3 +426,97 @@ modelz = ["glm-5.4"]
 		t.Fatalf("legacy Load() unknown field hint missing models: %v", err)
 	}
 }
+
+func TestInvalidPortEndpointRejectedAndNoCatalogInference(t *testing.T) {
+	base, global, _ := runtimeFixture(t)
+	t.Setenv("ACTIVE_KEY", "sk-active")
+	t.Setenv("BAD_BIGMODEL_PORT_URL", "https://open.bigmodel.cn:99999/v1")
+
+	// 1) 非活跃 provider 的 base_url_env 含越界端口 :99999：BaseURL 必须置空，且不得触发 GLM 目录推断。
+	writeConfigFixture(t, global, `default_provider = "active_relay"
+[provider.active_relay]
+protocol = "openai-compat"
+base_url = "https://relay.example.com/v1"
+api_key_env = "ACTIVE_KEY"
+model = "relay-1"
+
+[provider.bad_port_zhipu]
+protocol = "openai-compat"
+base_url_env = "BAD_BIGMODEL_PORT_URL"
+model = "custom-only"
+`)
+
+	cfg, err := LoadRuntime(base, RuntimeOverrides{})
+	if err != nil {
+		t.Fatalf("LoadRuntime: %v", err)
+	}
+	var bad ProviderChoice
+	found := false
+	for _, ch := range cfg.ProviderChoices {
+		if ch.Alias == "bad_port_zhipu" {
+			bad, found = ch, true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("missing bad_port_zhipu in ProviderChoices: %+v", cfg.ProviderChoices)
+	}
+	if bad.BaseURL != "" {
+		t.Fatalf("invalid port endpoint leaked into BaseURL = %q, want empty", bad.BaseURL)
+	}
+	if !reflect.DeepEqual(bad.Models, []string{"custom-only"}) {
+		t.Fatalf("invalid port endpoint triggered GLM catalog inference: got %v, want [custom-only]", bad.Models)
+	}
+
+	// 2) 直接写在配置的 base_url 含 :99999 必须在加载期显式拒绝。
+	writeConfigFixture(t, global, `default_provider = "bad"
+[provider.bad]
+protocol = "openai-compat"
+base_url = "https://open.bigmodel.cn:99999/v1"
+model = "glm-4.7"
+`)
+	if _, err := LoadRuntime(base, RuntimeOverrides{}); err == nil || !strings.Contains(err.Error(), "base_url") {
+		t.Fatalf("expected invalid port base_url error, got %v", err)
+	}
+}
+
+func TestModelNormalizationConsistencyAcrossSelectionAndChoices(t *testing.T) {
+	base, global, _ := runtimeFixture(t)
+	t.Setenv("GLM_API_KEY", "sk-glm-ok")
+
+	writeConfigFixture(t, global, `default_provider = "glm"
+[provider.glm]
+protocol = "openai-compat"
+base_url = "https://open.bigmodel.cn/api/paas/v4"
+api_key_env = "GLM_API_KEY"
+model = "  glm-4.6 [1M]  "
+`)
+
+	// 配置级显式 model 含前后空白与 [1M] 后缀。
+	cfgFromFile, err := LoadRuntime(base, RuntimeOverrides{})
+	if err != nil {
+		t.Fatalf("LoadRuntime(file): %v", err)
+	}
+	chFile, ok := cfgFromFile.ActiveProviderChoice()
+	if !ok {
+		t.Fatal("missing active choice")
+	}
+	if cfgFromFile.Selection.Model != "glm-4.6" || chFile.Model != "glm-4.6" || len(chFile.Models) == 0 || chFile.Models[0] != "glm-4.6" {
+		t.Fatalf("file model normalization mismatch: Selection.Model=%q Choice.Model=%q Models=%v",
+			cfgFromFile.Selection.Model, chFile.Model, chFile.Models)
+	}
+
+	// CLI 显式覆写 model 含前后空白与 [1M] 后缀。
+	cfgFromCLI, err := LoadRuntime(base, RuntimeOverrides{Provider: "glm", Model: "  glm-4.7 [1M]  "})
+	if err != nil {
+		t.Fatalf("LoadRuntime(cli): %v", err)
+	}
+	chCLI, ok := cfgFromCLI.ActiveProviderChoice()
+	if !ok {
+		t.Fatal("missing active choice for CLI override")
+	}
+	if cfgFromCLI.Selection.Model != "glm-4.7" || chCLI.Model != "glm-4.7" || len(chCLI.Models) == 0 || chCLI.Models[0] != "glm-4.7" {
+		t.Fatalf("CLI model normalization mismatch: Selection.Model=%q Choice.Model=%q Models=%v",
+			cfgFromCLI.Selection.Model, chCLI.Model, chCLI.Models)
+	}
+}

@@ -29,19 +29,19 @@ func buildProviderChoices(presets map[string]runtimeProvider, configured map[str
 			continue
 		}
 		isActive := alias == active.Name
-		model := stripModelSuffix(spec.Model)
+		model := normalizeModelID(spec.Model)
 		baseURL := resolveChoiceBaseURL(spec)
 		activeModel := ""
 		if isActive {
-			if active.Model != "" {
-				model = active.Model
-				activeModel = active.Model
+			if normActive := normalizeModelID(active.Model); normActive != "" {
+				model = normActive
+				activeModel = normActive
 			}
 			if active.BaseURL != "" && validEndpoint(active.BaseURL) {
 				baseURL = active.BaseURL
 			}
 		} else if model == "" {
-			model = Model()
+			model = normalizeModelID(Model())
 		}
 		choices = append(choices, ProviderChoice{
 			Alias:      alias,

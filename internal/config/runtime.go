@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -257,10 +258,10 @@ func resolveRuntimeSelection(name string, spec runtimeProvider) (Selection, erro
 		BaseURLEnv: spec.BaseURLEnv,
 		BaseURL:    spec.BaseURL,
 		APIKeyEnv:  spec.APIKeyEnv,
-		Model:      stripModelSuffix(spec.Model),
+		Model:      normalizeModelID(spec.Model),
 	}
 	if sel.Model == "" {
-		sel.Model = Model()
+		sel.Model = normalizeModelID(Model())
 	}
 	if spec.BaseURLEnv != "" {
 		v := os.Getenv(spec.BaseURLEnv)
@@ -279,8 +280,17 @@ func resolveRuntimeSelection(name string, spec runtimeProvider) (Selection, erro
 
 func validEndpoint(raw string) bool {
 	u, err := url.Parse(raw)
-	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() != "" &&
-		u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" && !strings.Contains(raw, "#")
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" ||
+		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(raw, "#") {
+		return false
+	}
+	if p := u.Port(); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 65535 {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *RuntimeConfig) readLayer(path string, dst *runtimeFile) (*toml.MetaData, string, error) {
