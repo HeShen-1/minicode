@@ -226,6 +226,6 @@
 
 #### M4 待收口项（诚实盘点）
 
-1. **宿主 + UI 分项代码预算超标**：当前 `cmd/minicode/`（2,252 行）与 `internal/ui/`（7,419 行）合计 **9,671 行**（加上 `i18n` / `runner` 共 11,499 行），显著高于第 2 节原定 3,000–4,000 行警戒线。M4 需在不牺牲测试覆盖与可读性的前提下，复盘并收敛 `internal/ui/` 与 `internal/config/` 中残留的旧字段兼容层和重复渲染分支。
-2. **真机 / 真实模型验收记录补齐**：本地自动化门禁（`make check`、PTY 交互测试、架构依赖守卫）已全部通过，但五家模型预设（Anthropic / OpenAI / DeepSeek / GLM / OpenRouter）的逐一真实工具调用实测、25 项 `make eval` 封板基线记录，以及完整的 `tmux`/SSH 与第 8 节端到端日用修复验收记录仍待在 M4 前补齐归档。
-3. **`internal/todos` 去留与配置旧字段退役**：`internal/todos` 仍因 `eval` 的 `todo_event_done` 暂留；`internal/config/` 内部仍保留少量旧 `theme`/`ui`/`keys` 解码兼容代码，需在 M4 完成迁移提示与彻底清理。
+1. **宿主 + UI 分项代码预算与依赖边界收口**：当前 `cmd/minicode/`（2,252 行）与 `internal/ui/`（7,419 行）合计 **9,671 行**（加上 `i18n` / `runner` 共 11,499 行），显著高于第 2 节原定 3,000–4,000 行警戒线；同时 `internal/ui/setup*.go` 仍直接导入 `internal/config`。M4 需收口边界、清理 `internal/config/` 残留的旧 `theme`/`ui`/`keys` 解码兼容层并精简重复渲染分支。
+2. **多模型预设与生态真机验收补齐**：本地自动化门禁（`make check`、PTY/tmux 交互测试、架构依赖守卫）与 **25 项真实模型回归评测（`make eval` = `25/25 @ a1f2a5b`，`glm-5.3-flash`，2026-12-17）**已全部通过；其余四家预设（Anthropic 官方 / OpenAI / DeepSeek / OpenRouter）的逐一真实工具调用实测、跨平台发布与完整的 SSH 日用验收留待 M4 补齐。
+3. **高频编码能力演进（M4 方向）**：围绕真实日用补充改动回滚 `/undo`、MCP 实战拉起与 `/mcp` 完善、子代理（`task`）主屏透明化、`/init` 生成 `AGENTS.md`，以及 `minicode --version` 与自动化构建发布。
