@@ -2,12 +2,14 @@ package ui
 
 import (
 	"context"
+	"os"
 	"strings"
 	"time"
 
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
 
 	"github.com/HeShen-1/minicode/internal/i18n"
 	"github.com/HeShen-1/minicode/internal/llm"
@@ -60,6 +62,7 @@ type Model struct {
 	slashPicker        slashPickerState
 	atPicker           atPickerState
 	optionPicker       optionPickerState
+	effortPicker       effortPickerState
 	attach             attachmentState
 	effort             string
 	quitting           bool
@@ -126,6 +129,11 @@ func NewModel(cfg Config, progDone <-chan struct{}) *Model {
 		h = 24
 	}
 	pal := NewPalette(cfg.IsDark)
+	if cfg.ColorProfile != nil && (*cfg.ColorProfile == colorprofile.Ascii || *cfg.ColorProfile == colorprofile.NoTTY) {
+		pal.Plain = true
+	} else if os.Getenv("NO_COLOR") != "" {
+		pal.Plain = true
+	}
 	msg := i18n.For(lang)
 
 	ta := newInputArea(w, h, pal, msg)
@@ -155,9 +163,9 @@ func NewModel(cfg Config, progDone <-chan struct{}) *Model {
 	}
 }
 
-// Init 一次性打印极简单行启动头并启动转轮；如配置了初始提示词则紧随其后启动首轮。
+// Init 一次性打印 Starship 启动色带并启动转轮；如配置了初始提示词则紧随其后启动首轮。
 func (m *Model) Init() tea.Cmd {
-	header := RenderHeader(m.cfg.ModelName, string(m.currentMode()), m.cfg.WorkDir, m.width, m.pal)
+	header := m.renderInitBanner()
 	// 启动头后附加 1 行呼吸空行，避免底部输入分隔线直接紧贴启动头。
 	// Init 显式串联 cursorSyncCmd（仅翻转一次），清空 pendingPrintSync 避免与 printLineMessage 双重翻转抵消。
 	seq := []tea.Cmd{m.commitPrintln(header + "\n")}
@@ -201,8 +209,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.BackgroundColorMsg:
+		plain := m.pal.Plain
 		m.pal = NewPalette(msg.IsDark())
+		m.pal.Plain = plain
 		applyInputStyle(&m.input, m.pal)
+		return m, nil
+
+	case tea.ColorProfileMsg:
+		m.pal.Plain = msg.Profile == colorprofile.Ascii || msg.Profile == colorprofile.NoTTY || os.Getenv("NO_COLOR") != ""
 		return m, nil
 
 	case spinner.TickMsg:
@@ -217,7 +231,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.cursorSyncFlip = !m.cursorSyncFlip
 		return m, nil
 
-	case tea.ColorProfileMsg, tea.EnvMsg, tea.FocusMsg, tea.BlurMsg,
+	case tea.EnvMsg, tea.FocusMsg, tea.BlurMsg,
 		tea.ModeReportMsg, tea.KeyboardEnhancementsMsg, tea.TerminalVersionMsg, tea.CursorPositionMsg:
 		return m, nil
 
@@ -234,7 +248,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case atFilesLoadedMsg:
-		if m.focus == focusInput && !m.optionPicker.active {
+		if m.focus == focusInput && !m.optionPicker.active && !m.effortPicker.active {
 			m.atPicker.onLoaded(msg, m.input, m.nowTime(), m.atPickerPageBudget())
 		}
 		return m, nil
@@ -250,7 +264,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.PasteMsg:
 		// 审批激活期间坚决吞掉粘贴，绝不允许粘贴正文里的 y/s/a/Enter 误批（蓝图 §5.1）。
-		if m.focus == focusApproval {
+		if m.focus == focusApproval || m.effortPicker.active {
 			return m, nil
 		}
 		if m.optionPicker.active || m.optionPicker.loading {
@@ -325,6 +339,9 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.handleApprovalKey(k)
 	}
 
+	if cmd, handled := m.handleEffortPickerKey(k); handled {
+		return cmd
+	}
 	if cmd, handled := m.handleOptionPickerKey(k); handled {
 		return cmd
 	}
@@ -340,21 +357,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	loadCmd := m.syncAtPickerIfNeeded()
 
 	// @file 与斜杠菜单交互优先于普通回车发送与 Esc 取消回合，但不抢占审批焦点。
-	if m.atPickerVisible() {
-		switch {
-		case k.Code == tea.KeyEsc && k.Mod == 0 && k.Text == "":
-			m.atPicker.dismiss()
-			return nil
-		case (k.Code == tea.KeyUp && k.Mod == 0 && k.Text == "") || (k.Code == 'p' && k.Mod == tea.ModCtrl && k.Text == ""):
-			m.atPicker.move(-1, m.atPickerPageBudget())
-			return nil
-		case (k.Code == tea.KeyDown && k.Mod == 0 && k.Text == "") || (k.Code == 'n' && k.Mod == tea.ModCtrl && k.Text == ""):
-			m.atPicker.move(1, m.atPickerPageBudget())
-			return nil
-		case (k.Code == tea.KeyTab && k.Mod == 0 && k.Text == "") || isPlainEnter(k):
-			m.atPicker.accept(&m.input)
-			return nil
-		}
+	if cmd, handled := m.handleAtPickerKey(k); handled {
+		return tea.Batch(loadCmd, cmd)
 	}
 
 	if cmd, handled := m.handleSlashPickerKey(k); handled {
@@ -485,8 +489,5 @@ func (m *Model) setLang(lang i18n.Lang) {
 	}
 	for _, queued := range m.pendingPrompts {
 		queued.rebuildChoices(m.msg)
-	}
-	if m.cfg.Hooks.OnLangChange != nil {
-		m.cfg.Hooks.OnLangChange(lang)
 	}
 }

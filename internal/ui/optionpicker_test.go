@@ -10,30 +10,43 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/HeShen-1/minicode/internal/i18n"
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/permission"
 )
 
-func TestOptionPickerAllSixInteractiveSlashCommands(t *testing.T) {
+func TestOptionPickerAllInteractiveSlashCommands(t *testing.T) {
 	var (
-		gotModel  string
-		gotEffort string
-		gotMode   string
-		gotResume string
-		gotLang   i18n.Lang
+		gotModel    string
+		gotProvider string
+		gotEffort   string
+		gotMode     string
+		gotResume   string
 	)
 	hooks := HostHooks{
 		ListModels: func(context.Context) ([]OptionItem, error) {
 			return []OptionItem{
-				{Value: "anthropic", Label: "anthropic · claude-sonnet", Description: "anthropic · key ready", Active: true},
-				{Value: "glm", Label: "glm · glm-5", Description: "openai-compat · key ready"},
-				{Value: "deepseek", Label: "deepseek · deepseek-chat", Description: "openai-compat · [missing DEEPSEEK_API_KEY]", Disabled: true},
+				{Value: "glm-5.4", Label: "glm-5.4", Description: "anthropic · default · key ready", Active: true},
+				{Value: "glm-4.7", Label: "glm-4.7", Description: "anthropic · key ready"},
+				{Value: OptionActionSwitchProvider, Label: "⇄ Switch provider…", Description: "Open /provider selector", Action: OptionActionSwitchProvider},
 			}, nil
 		},
 		OnModel: func(_ context.Context, name string) (string, string, error) {
 			gotModel = name
-			return "glm-5", "Model: glm-5", nil
+			return name, "Model: " + name, nil
+		},
+		ListProviders: func(context.Context) ([]OptionItem, error) {
+			return []OptionItem{
+				{Value: "anthropic", Label: "anthropic", Description: "glm-5.4 · anthropic · configured · key ready", Active: true},
+				{Value: "openai", Label: "openai", Description: "gpt-5 · openai-compat · key ready"},
+				{Value: "deepseek", Label: "deepseek", Description: "deepseek-chat · openai-compat · [missing DEEPSEEK_API_KEY]", Disabled: true},
+			}, nil
+		},
+		OnProvider: func(_ context.Context, name string) (string, string, string, error) {
+			gotProvider = name
+			if name == "deepseek" {
+				return "", "", "", errors.New(`missing API key for provider "deepseek": set DEEPSEEK_API_KEY`)
+			}
+			return name, "gpt-5", "Provider: " + name + " (gpt-5)", nil
 		},
 		OnEffort: func(_ context.Context, level string) (string, string, error) {
 			gotEffort = level
@@ -53,57 +66,73 @@ func TestOptionPickerAllSixInteractiveSlashCommands(t *testing.T) {
 			gotResume = target
 			return "Resumed " + target, nil
 		},
-		OnLangChange: func(lang i18n.Lang) {
-			gotLang = lang
-		},
 	}
 
 	m := newInteractTestModel(nil, hooks, nil)
+	m.cfg.ProviderName = "anthropic"
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
 	m.turnUsage = llm.Usage{Input: 300, Output: 100}
 	m.lastThinkingText = "verify invariants"
 	m.lastThinkingDurMS = 1200
 
-	// 1) /model 异步加载 -> 过滤 "glm" -> Enter 确认热切模型并刷新状态栏。
+	// 1) /model 仅列出当前供应商模型 + 切换供应商入口；过滤 "4.7" 确认切换模型。
 	pumpTestCmd(t, m, m.handleSlash("/model"))
 	if !m.optionPickerVisible() || m.optionPicker.kind != pickerModel {
 		t.Fatalf("/model did not open picker: visible=%v kind=%v", m.optionPickerVisible(), m.optionPicker.kind)
 	}
-	if sel, ok := m.optionPicker.selectedItem(); !ok || sel.Value != "anthropic" {
-		t.Fatalf("/model did not pre-select active item: %+v, %v", sel, ok)
+	if !strings.Contains(m.optionPicker.title, "anthropic") {
+		t.Fatalf("/model title missing active provider: %q", m.optionPicker.title)
 	}
-	for _, r := range "glm" {
+	if sel, ok := m.optionPicker.selectedItem(); !ok || sel.Value != "glm-5.4" {
+		t.Fatalf("/model did not pre-select active model: %+v, %v", sel, ok)
+	}
+	for _, r := range "4.7" {
 		m.Update(keyPress(r, 0, string(r)))
 	}
 	viewPlain := ansi.Strip(m.View().Content)
-	if !strings.Contains(viewPlain, "filter: glm") || !strings.Contains(viewPlain, "glm-5") {
+	if !strings.Contains(viewPlain, "filter: 4.7") || !strings.Contains(viewPlain, "glm-4.7") {
 		t.Fatalf("filtered /model view missing filter/match:\n%s", viewPlain)
 	}
 	_, confirmCmd := m.Update(keyPress(tea.KeyEnter, 0, ""))
 	pumpTestCmd(t, m, confirmCmd)
-	if gotModel != "glm" || m.cfg.ModelName != "glm-5" || m.optionPickerVisible() {
+	if gotModel != "glm-4.7" || m.cfg.ModelName != "glm-4.7" || m.optionPickerVisible() {
 		t.Fatalf("/model confirm failed: got=%q model=%q visible=%v", gotModel, m.cfg.ModelName, m.optionPickerVisible())
 	}
 
-	// 2) /effort 打开 6 档选择器，移动并选中 high，底部状态栏显示 effort:high；窄屏 (<60) 隐藏 effort。
-	_ = m.handleSlash("/effort")
-	if !m.optionPickerVisible() || len(m.optionPicker.items) != 6 {
-		t.Fatalf("/effort picker expected 6 levels, got visible=%v len=%d", m.optionPickerVisible(), len(m.optionPicker.items))
+	// 1b) /model 末尾选择 "⇄ Switch provider…" 自动跳转打开 /provider 选择器，再选 openai 热切供应商与模型。
+	pumpTestCmd(t, m, m.handleSlash("/model"))
+	m.Update(keyPress(tea.KeyUp, 0, "")) // wrap to last item (Switch provider)
+	_, jumpCmd := m.Update(keyPress(tea.KeyEnter, 0, ""))
+	pumpTestCmd(t, m, jumpCmd)
+	if !m.optionPickerVisible() || m.optionPicker.kind != pickerProvider {
+		t.Fatalf("switch provider action did not open /provider picker: visible=%v kind=%v", m.optionPickerVisible(), m.optionPicker.kind)
 	}
-	m.Update(keyPress(tea.KeyDown, 0, "")) // low
-	m.Update(keyPress(tea.KeyDown, 0, "")) // medium
-	m.Update(keyPress(tea.KeyDown, 0, "")) // high
+	m.Update(keyPress(tea.KeyDown, 0, "")) // openai
+	_, provCmd := m.Update(keyPress(tea.KeyEnter, 0, ""))
+	pumpTestCmd(t, m, provCmd)
+	if gotProvider != "openai" || m.cfg.ProviderName != "openai" || m.cfg.ModelName != "gpt-5" {
+		t.Fatalf("/provider confirm failed: got=%q provider=%q model=%q", gotProvider, m.cfg.ProviderName, m.cfg.ModelName)
+	}
+
+	// 2) /effort 打开横轴滑块，按 → 三次选中 high，底部状态栏显示 ◆ high；窄屏 (<60) 隐藏 effort。
+	_ = m.handleSlash("/effort")
+	if !m.effortPickerVisible() {
+		t.Fatalf("/effort did not open horizontal effort slider")
+	}
+	m.Update(keyPress(tea.KeyRight, 0, "")) // low
+	m.Update(keyPress(tea.KeyRight, 0, "")) // medium
+	m.Update(keyPress(tea.KeyRight, 0, "")) // high
 	_, effCmd := m.Update(keyPress(tea.KeyEnter, 0, ""))
 	pumpTestCmd(t, m, effCmd)
 	if gotEffort != "high" || m.currentEffort() != "high" {
 		t.Fatalf("/effort confirm = (hook=%q, model=%q), want high", gotEffort, m.currentEffort())
 	}
-	if !strings.Contains(ansi.Strip(m.View().Content), "effort:high") {
-		t.Fatalf("wide bottom bar missing effort:high:\n%s", ansi.Strip(m.View().Content))
+	if !strings.Contains(ansi.Strip(m.View().Content), "◆ high") {
+		t.Fatalf("wide bottom bar missing ◆ high:\n%s", ansi.Strip(m.View().Content))
 	}
 	m.Update(tea.WindowSizeMsg{Width: 50, Height: 24})
-	if strings.Contains(ansi.Strip(m.View().Content), "effort:high") {
-		t.Fatalf("narrow (<60) bottom bar should omit effort:high:\n%s", ansi.Strip(m.View().Content))
+	if strings.Contains(ansi.Strip(m.View().Content), "◆ high") {
+		t.Fatalf("narrow (<60) bottom bar should omit ◆ high:\n%s", ansi.Strip(m.View().Content))
 	}
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
 
@@ -131,16 +160,7 @@ func TestOptionPickerAllSixInteractiveSlashCommands(t *testing.T) {
 		t.Fatalf("/resume confirm failed: got=%q usage=%+v think=%q", gotResume, m.turnUsage, m.lastThinkingText)
 	}
 
-	// 5) /lang 打开双语选择器，切到 zh 并触发 OnLangChange。
-	_ = m.handleSlash("/lang")
-	m.Update(keyPress(tea.KeyDown, 0, "")) // zh
-	_, langCmd := m.Update(keyPress(tea.KeyEnter, 0, ""))
-	pumpTestCmd(t, m, langCmd)
-	if m.lang != i18n.LangZH || gotLang != i18n.LangZH {
-		t.Fatalf("/lang picker confirm = (lang=%q, hook=%q), want zh", m.lang, gotLang)
-	}
-
-	// 6) /thinking 打开 3 项选择器，选中 on 开启自动展开。
+	// 5) /thinking 打开 3 项选择器，选中 on 开启自动展开。
 	_ = m.handleSlash("/thinking")
 	m.Update(keyPress(tea.KeyUp, 0, "")) // off(2) -> on(1)
 	_, thinkCmd := m.Update(keyPress(tea.KeyEnter, 0, ""))
@@ -238,9 +258,9 @@ func TestOptionPickerBudget40x8AndApprovalFocusIsolation(t *testing.T) {
 		t.Fatalf("ListSessions error handling failed: visible=%v out=%q", m.optionPickerVisible(), errOut)
 	}
 
-	// 40x8 短窄屏下遍历 6 档 /effort，高度严格 <= 8，行宽严格 <= 40，选中项始终可见。
-	_ = m.handleSlash("/effort")
-	for step := 0; step < len(validEffortLevels); step++ {
+	// 40x8 短窄屏下遍历 4 档 /mode，高度严格 <= 8，行宽严格 <= 40，选中项始终可见。
+	_ = m.handleSlash("/mode")
+	for step := 0; step < 4; step++ {
 		v := m.View()
 		lines := strings.Split(v.Content, "\n")
 		if len(lines) > 8 {
@@ -277,7 +297,7 @@ func TestOptionPickerBudget40x8AndApprovalFocusIsolation(t *testing.T) {
 		t.Fatalf("approval must close optionPicker and take focus: focus=%v active=%v", m.focus, m.optionPicker.active)
 	}
 	viewPlain := ansi.Strip(m.View().Content)
-	if strings.Contains(viewPlain, m.msg.PickerTitleEffort) {
+	if strings.Contains(viewPlain, m.msg.PickerTitleMode) {
 		t.Fatalf("View rendered optionPicker during active approval:\n%s", viewPlain)
 	}
 	if len(strings.Split(m.View().Content, "\n")) > 8 {
@@ -311,6 +331,9 @@ func TestEffortSlashStandaloneValidationAndBusyGuard(t *testing.T) {
 // UI 状态栏仍必须同步到最新值，绝不与引擎脱节。
 func TestLateEscAfterSuccessfulModelModeEffortHookSyncsUIState(t *testing.T) {
 	hooks := HostHooks{
+		OnProvider: func(context.Context, string) (string, string, string, error) {
+			return "late-provider", "late-provider-model", "", nil
+		},
 		OnModel: func(context.Context, string) (string, string, error) {
 			return "late-model", "", nil
 		},
@@ -322,9 +345,9 @@ func TestLateEscAfterSuccessfulModelModeEffortHookSyncsUIState(t *testing.T) {
 		},
 	}
 	m := newInteractTestModel(nil, hooks, nil)
-	m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
 
-	for _, cmdLine := range []string{"/model late-model", "/effort xhigh", "/mode work"} {
+	for _, cmdLine := range []string{"/provider late-provider", "/model late-model", "/effort xhigh", "/mode work"} {
 		hookCmd := m.handleSlash(cmdLine)
 		if hookCmd == nil || !m.hookBusy {
 			t.Fatalf("%s did not start async hook", cmdLine)
@@ -342,11 +365,11 @@ func TestLateEscAfterSuccessfulModelModeEffortHookSyncsUIState(t *testing.T) {
 		}
 	}
 
-	if m.cfg.ModelName != "late-model" || m.currentEffort() != "xhigh" || m.currentMode() != permission.ModeWork {
-		t.Fatalf("late Esc desynced UI state: model=%q effort=%q mode=%q", m.cfg.ModelName, m.currentEffort(), m.currentMode())
+	if m.cfg.ProviderName != "late-provider" || m.cfg.ModelName != "late-model" || m.currentEffort() != "xhigh" || m.currentMode() != permission.ModeWork {
+		t.Fatalf("late Esc desynced UI state: provider=%q model=%q effort=%q mode=%q", m.cfg.ProviderName, m.cfg.ModelName, m.currentEffort(), m.currentMode())
 	}
 	viewPlain := ansi.Strip(m.View().Content)
-	for _, want := range []string{"late-model", "effort:xhigh", "work"} {
+	for _, want := range []string{"late-model", "◆ xhigh", "work"} {
 		if !strings.Contains(viewPlain, want) {
 			t.Fatalf("bottom bar missing synced %q after late Esc:\n%s", want, viewPlain)
 		}

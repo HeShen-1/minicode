@@ -68,8 +68,8 @@ func TestCatalogCompletenessAndFallback(t *testing.T) {
 			t.Fatalf("lang %q SlashHelp description column too narrow (%d): %q", lang, firstDescCol, lines[1])
 		}
 		descs := []string{
-			m.SlashDescHelp, m.SlashDescNew, m.SlashDescResume, m.SlashDescModel, m.SlashDescEffort, m.SlashDescCompact,
-			m.SlashDescMode, m.SlashDescMCP, m.SlashDescLang, m.SlashDescThinking, m.SlashDescInspect,
+			m.SlashDescHelp, m.SlashDescNew, m.SlashDescResume, m.SlashDescModel, m.SlashDescProvider, m.SlashDescEffort, m.SlashDescCompact,
+			m.SlashDescMode, m.SlashDescMCP, m.SlashDescThinking, m.SlashDescInspect,
 			m.SlashDescAttach, m.SlashDescPaste, m.SlashDescExit,
 		}
 		for i, desc := range descs {

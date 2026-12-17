@@ -188,6 +188,7 @@ func (m *Model) handleStreamPrompt(p *promptEnvelope) {
 	if m.approval == nil {
 		draft := m.input.Value()
 		m.input.Blur()
+		m.effortPicker.close()
 		m.optionPicker.close()
 		m.atPicker.cancelLoad()
 		m.atPicker.close()

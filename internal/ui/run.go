@@ -29,12 +29,14 @@ type Options struct {
 	AttachFile     func(context.Context, string) (attach.Result, error)
 	Hooks          HostHooks // 宿主斜杠命令钩子（/new /resume /model /effort /compact /mode /mcp /inspect）
 	SessionID      string
+	ProviderName   string
 	ModelName      string
 	Effort         string // 当前思考强度档位（缺省 "off"）
 	Mode           permission.Mode
 	Gate           *permission.Gate
 	GateID         string
 	WorkDir        string
+	Workspace      WorkspaceMeta
 	Lang           i18n.Lang
 	Input          io.Reader
 	Output         io.Writer

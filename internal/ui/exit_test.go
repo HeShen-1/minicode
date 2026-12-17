@@ -27,6 +27,16 @@ func findLineIndex(lines []string, needle string) int {
 	return -1
 }
 
+// findLinePrefixIndex 返回以 prefix 开头的首个视图行号（精确匹配列 0 输入提示符 › ）。
+func findLinePrefixIndex(lines []string, prefix string) int {
+	for i, l := range lines {
+		if strings.HasPrefix(l, prefix) {
+			return i
+		}
+	}
+	return -1
+}
+
 // TestPickersRenderAboveTopDividerWithStableDockedComposer 验证：
 // 1) @file、/ 命令菜单、optionPicker 全部渲染在顶部分隔线 ─── 上方；
 // 2) 打开、过滤、收起 picker 时贴底输入框与状态栏行号零跳动；
@@ -281,7 +291,7 @@ func TestShortScreen40x8And40x10PickerStability(t *testing.T) {
 						}
 					}
 					topDiv := findLineIndex(lines, divider)
-					inputIdx := findLineIndex(lines, "› ")
+					inputIdx := findLinePrefixIndex(lines, "› ")
 					if expectCursor && (v.Cursor == nil || v.Cursor.Y != inputIdx) {
 						t.Fatalf("%s: cursor=%+v, want Y=%d", label, v.Cursor, inputIdx)
 					}
@@ -290,12 +300,29 @@ func TestShortScreen40x8And40x10PickerStability(t *testing.T) {
 
 				baseDiv, baseIn := checkState("idle", true)
 
+				// 1) 横轴 /effort 滑块打开、左右滑动、关闭均不跳动。
 				_ = m.handleSlash("/effort")
 				openDiv, openIn := checkState("open /effort", false)
 				if openDiv != baseDiv || openIn != baseIn {
 					t.Fatalf("open /effort jumped composer: div %d->%d, input %d->%d", baseDiv, openDiv, baseIn, openIn)
 				}
+				m.Update(keyPress(tea.KeyRight, 0, ""))
+				slideDiv, slideIn := checkState("slide /effort", false)
+				if slideDiv != baseDiv || slideIn != baseIn {
+					t.Fatalf("sliding /effort jumped composer: div %d->%d, input %d->%d", baseDiv, slideDiv, baseIn, slideIn)
+				}
+				m.Update(keyPress(tea.KeyEsc, 0, ""))
+				closeEffortDiv, closeEffortIn := checkState("closed /effort", true)
+				if closeEffortDiv != baseDiv || closeEffortIn != baseIn {
+					t.Fatalf("closing /effort jumped composer: div %d->%d, input %d->%d", baseDiv, closeEffortDiv, baseIn, closeEffortIn)
+				}
 
+				// 2) optionPicker（/mode）打开、过滤 0 匹配、关闭同样零跳动。
+				_ = m.handleSlash("/mode")
+				modeDiv, modeIn := checkState("open /mode", false)
+				if modeDiv != baseDiv || modeIn != baseIn {
+					t.Fatalf("open /mode jumped composer: div %d->%d, input %d->%d", baseDiv, modeDiv, baseIn, modeIn)
+				}
 				for _, r := range "zzz" {
 					m.Update(keyPress(r, 0, string(r)))
 				}

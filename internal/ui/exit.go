@@ -29,8 +29,12 @@ func (m *Model) beginQuit() tea.Cmd {
 	return quitFlushCmd
 }
 
-// handleCtrlC 处理 Ctrl+C 优先级：先关交互选择器（不退出）-> 取消活跃钩子/回合 -> 空闲干净退出。
+// handleCtrlC 处理 Ctrl+C 优先级：先关交互选择器/滑块（不退出）-> 取消活跃钩子/回合 -> 空闲干净退出。
 func (m *Model) handleCtrlC() tea.Cmd {
+	if m.effortPicker.active {
+		m.effortPicker.close()
+		return nil
+	}
 	if m.optionPicker.active || m.optionPicker.loading {
 		m.optionPicker.close()
 		return nil

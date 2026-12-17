@@ -121,16 +121,16 @@ func buildUIHost(cmd *cobra.Command, setup func(i18n.Lang) error) (*runner.Engin
 		sessionRoot: root,
 		overrides:   overrides,
 		lang:        lang,
-		langState:   newUIHostLang(lang),
 		attachCfg:   cfg.Attachments,
 	}
+	ws := probeWorkspaceMeta(cmd.Context(), cfg.Base)
 	return engine, host, ui.Options{
-		Runner: engine, WorkDir: cfg.Base, ModelName: engine.ModelName(), Effort: engine.Effort(), Mode: engine.Mode(), Lang: lang,
+		Runner: engine, WorkDir: cfg.Base, Workspace: ws, ProviderName: cfg.Selection.Name, ModelName: engine.ModelName(), Effort: engine.Effort(), Mode: engine.Mode(), Lang: lang,
 		ListFiles: host.listFiles, PasteImage: host.pasteImage, AttachFile: host.attachFile, QueryTheme: true,
 		Hooks: ui.HostHooks{
-			OnNew: host.reset, OnResume: host.resume, OnModel: host.model, OnEffort: host.effort,
+			OnNew: host.reset, OnResume: host.resume, OnModel: host.model, OnProvider: host.provider, OnEffort: host.effort,
 			OnCompact: host.compact, OnMode: host.mode, OnMCP: host.mcp, OnInspect: host.inspect,
-			ListModels: host.listModels, ListSessions: host.listSessions, OnLangChange: host.setLang,
+			ListModels: host.listModels, ListProviders: host.listProviders, ListSessions: host.listSessions,
 		},
 	}, nil
 }
@@ -163,7 +163,6 @@ type uiHost struct {
 	sessionRoot string
 	overrides   config.RuntimeOverrides
 	lang        i18n.Lang
-	langState   *uiHostLang
 	attachCfg   attach.Config
 }
 
@@ -221,11 +220,15 @@ func (h uiHost) model(ctx context.Context, name string) (string, string, error) 
 	if err := ctx.Err(); err != nil {
 		return "", "", err
 	}
+	curSel := h.engine.Config().Selection
 	if name == "" {
-		cfg := h.engine.Config()
-		return "", fmt.Sprintf("Model: %s · Provider aliases: %s", h.engine.ModelName(), strings.Join(cfg.ProviderAliases, ", ")), nil
+		return "", fmt.Sprintf("Model: %s (provider: %s)", h.engine.ModelName(), curSel.Name), nil
 	}
+	// 仅在当前活跃供应商上热切模型，显式锁定 Provider 避免意外跳回 default_provider。
 	overrides := h.overrides
+	if curSel.Name != "" {
+		overrides.Provider = curSel.Name
+	}
 	overrides.Model = name
 	var diagnostics strings.Builder
 	cfg, err := loadCLIRuntime(&diagnostics, h.base, overrides)

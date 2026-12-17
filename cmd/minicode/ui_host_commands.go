@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -9,7 +8,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/BurntSushi/toml"
 
@@ -27,50 +25,11 @@ var (
 	safeBaseURLEnvPattern      = regexp.MustCompile(`^\[provider\.[^\]]+\] base_url_env="[A-Za-z_][A-Za-z0-9_]*" is empty; set [A-Za-z_][A-Za-z0-9_]* in your environment or configure \[provider\.[^\]]+\] in ~/.config/minicode/config\.toml$`)
 )
 
-type uiHostLang struct {
-	mu   sync.RWMutex
-	lang i18n.Lang
-}
-
-func newUIHostLang(lang i18n.Lang) *uiHostLang {
-	if lang == "" {
-		lang = i18n.LangEN
-	}
-	return &uiHostLang{lang: lang}
-}
-
-func (l *uiHostLang) get() i18n.Lang {
-	l.mu.RLock()
-	defer l.mu.RUnlock()
-	if l.lang == "" {
-		return i18n.LangEN
-	}
-	return l.lang
-}
-
-func (l *uiHostLang) set(lang i18n.Lang) {
-	if lang == "" {
-		return
-	}
-	l.mu.Lock()
-	l.lang = lang
-	l.mu.Unlock()
-}
-
 func (h uiHost) currentLang() i18n.Lang {
-	if h.langState != nil {
-		return h.langState.get()
-	}
 	if h.lang != "" {
 		return h.lang
 	}
 	return i18n.LangEN
-}
-
-func (h uiHost) setLang(lang i18n.Lang) {
-	if h.langState != nil {
-		h.langState.set(lang)
-	}
 }
 
 func (h uiHost) effort(ctx context.Context, level string) (string, string, error) {
@@ -84,36 +43,93 @@ func (h uiHost) effort(ctx context.Context, level string) (string, string, error
 	return normalized, "", nil
 }
 
-// listModels 实时读取配置并结合引擎当前活跃模型构造 /model 交互选择器候选清单。
-// 严禁暴露明文密钥，仅显示所需环境变量名与是否就绪状态。
-func (h uiHost) listModels(ctx context.Context) ([]ui.OptionItem, error) {
+// loadActiveRuntimeForPicker 按当前引擎活跃供应商重新读取配置（清空 CLI --model 覆盖以反映真实默认模型），
+// 供 /model 与 /provider 选择器共享，确保配置错误一律经 sanitizeConfigLoadErr 默认拒绝脱敏。
+func (h uiHost) loadActiveRuntimeForPicker(ctx context.Context) (config.RuntimeConfig, config.Selection, string, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return config.RuntimeConfig{}, config.Selection{}, "", err
 	}
 	curCfg := h.engine.Config()
 	curSel := curCfg.Selection
 	curModel := strings.TrimSpace(h.engine.ModelName())
 
-	// 清空 CLI --model 覆盖，使 ProviderChoices 展示各 provider 真实的默认模型，
-	// 避免 --model <custom> 启动时把当前自定义模型误当成 provider 默认模型（P1-4）。
 	overrides := h.overrides
 	overrides.Model = ""
-	cfg, err := loadCLIRuntime(io.Discard, h.base, overrides)
-	if err != nil && curSel.Name != "" &&
-		(err.Error() == "default_provider is required when multiple providers are configured" || strings.HasPrefix(err.Error(), "missing API key for provider ")) {
-		overrides.Model = curSel.Name
-		cfg, err = loadCLIRuntime(io.Discard, h.base, overrides)
+	if curSel.Name != "" {
+		overrides.Provider = curSel.Name
 	}
+	cfg, err := loadCLIRuntime(io.Discard, h.base, overrides)
 	if err != nil {
-		return nil, sanitizeConfigLoadErr(err)
+		return config.RuntimeConfig{}, curSel, curModel, sanitizeConfigLoadErr(err)
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return config.RuntimeConfig{}, curSel, curModel, err
 	}
-	return buildModelOptionItems(cfg.ProviderChoices, curSel, curModel, h.currentLang()), nil
+	return cfg, curSel, curModel, nil
 }
 
-// sanitizeConfigLoadErr 对 /model 重载路径的所有配置解析与校验错误执行默认拒绝脱敏（P0-1）：
+// listModels 仅展示当前活跃供应商提供的模型（来自 ActiveProviderChoice().Models），
+// 末尾附带「⇄ 切换供应商…」动作项一键跳转 /provider，绝不混入未配置/无密钥的其他供应商。
+func (h uiHost) listModels(ctx context.Context) ([]ui.OptionItem, error) {
+	cfg, curSel, curModel, err := h.loadActiveRuntimeForPicker(ctx)
+	if err != nil {
+		return nil, err
+	}
+	active, ok := cfg.ActiveProviderChoice()
+	if !ok {
+		active = config.ProviderChoice{
+			Alias:    curSel.Name,
+			Model:    curModel,
+			Models:   []string{curModel},
+			Protocol: curSel.Protocol,
+			KeyReady: true,
+			Active:   true,
+		}
+	}
+	return buildActiveProviderModelItems(active, curModel, h.currentLang()), nil
+}
+
+// listProviders 列出全部供应商（活跃优先 → 已配置 → 有密钥预设 → 其余预设），
+// 标明协议、默认模型与密钥状态（密钥就绪 vs [缺失 ENV_VAR]），绝不暴露明文密钥。
+func (h uiHost) listProviders(ctx context.Context) ([]ui.OptionItem, error) {
+	cfg, _, curModel, err := h.loadActiveRuntimeForPicker(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return buildProviderOptionItems(cfg.ProviderChoices, curModel, h.currentLang()), nil
+}
+
+// provider 热切活跃供应商：缺失 API Key 时拒绝切换并给出环境变量与 minicode setup 指引；
+// 密钥就绪（或无需密钥）时热切并同步返回新供应商名与默认模型。
+func (h uiHost) provider(ctx context.Context, name string) (string, string, string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", "", "", err
+	}
+	alias := strings.TrimSpace(name)
+	if alias == "" {
+		curSel := h.engine.Config().Selection
+		return "", "", fmt.Sprintf("Provider: %s (%s)", curSel.Name, h.engine.ModelName()), nil
+	}
+	overrides := h.overrides
+	overrides.Provider = alias
+	overrides.Model = ""
+	var diagnostics strings.Builder
+	cfg, err := loadCLIRuntime(&diagnostics, h.base, overrides)
+	if err != nil {
+		return "", "", "", sanitizeConfigLoadErr(err)
+	}
+	model, err := runtimeModel(cfg)
+	if err != nil {
+		return "", "", "", fmt.Errorf("%s%s", ui.SanitizeBlock(diagnostics.String()), ui.SanitizeInline(err.Error()))
+	}
+	if err := ctx.Err(); err != nil {
+		return "", "", "", err
+	}
+	h.engine.SetModel(cfg, model)
+	return cfg.Selection.Name, cfg.Selection.Model, fmt.Sprintf("%sProvider: %s (%s)", diagnostics.String(), cfg.Selection.Name, cfg.Selection.Model), nil
+}
+
+// sanitizeConfigLoadErr 对 /model 与 /provider 重载路径的所有配置解析与校验错误执行默认拒绝脱敏（P0-1）：
 // 仅放行已知不含原始配置值的安全错误，阻断 TOML 语法、effort、mcp、permissions 等报错把
 // 配置文件中的明文假密钥或原始值回显到终端与 scrollback。
 func sanitizeConfigLoadErr(err error) error {
@@ -167,8 +183,8 @@ func formatSafeConfigReloadError(msg string) (string, bool) {
 		return msg, true
 	case strings.HasPrefix(msg, "missing API key for provider "):
 		if m := safeMissingAPIKeyPattern.FindStringSubmatch(msg); len(m) == 4 {
-			// 剥离 (model "...") 原始配置值，仅保留 provider 别名与所需环境变量名指引。
-			return fmt.Sprintf("missing API key for provider %q: set %s in your environment or configure [provider.%s] in ~/.config/minicode/config.toml", m[1], m[2], m[3]), true
+			// 剥离 (model "...") 原始配置值，仅保留 provider 别名、环境变量名与 setup 指引。
+			return fmt.Sprintf("missing API key for provider %q: set %s in your environment, run minicode setup, or configure [provider.%s] in ~/.config/minicode/config.toml", m[1], m[2], m[3]), true
 		}
 		return "", false
 	case strings.HasPrefix(msg, "unknown provider alias "):
@@ -182,90 +198,97 @@ func formatSafeConfigReloadError(msg string) (string, bool) {
 	}
 }
 
-func buildModelOptionItems(choices []config.ProviderChoice, curSel config.Selection, curModel string, lang i18n.Lang) []ui.OptionItem {
-	type modelEntry struct {
-		choice   config.ProviderChoice
-		value    string
-		isCustom bool
-	}
-	entries := make([]modelEntry, 0, len(choices)+1)
-	matchedActive := false
-	for _, c := range choices {
-		isCurrentProvider := curSel.Name != "" && c.Alias == curSel.Name
-		if isCurrentProvider {
-			matchedActive = true
-			if curModel != "" && curModel != c.Model {
-				// 运行态已切到自定义模型：将自定义模型作为独立 Active 首项（Value 为真实模型名），
-				// 同时保留原 provider 别名项在下方供用户随时切回默认模型（P1-4）。
-				customChoice := c
-				customChoice.Model = curModel
-				customChoice.Active = true
-				entries = append(entries, modelEntry{choice: customChoice, value: curModel, isCustom: true})
-
-				c.Active = false
-				entries = append(entries, modelEntry{choice: c, value: c.Alias})
-				continue
-			}
-			c.Active = true
-			if curModel != "" {
-				c.Model = curModel
-			}
-			entries = append(entries, modelEntry{choice: c, value: c.Alias})
-			continue
-		}
-		c.Active = false
-		entries = append(entries, modelEntry{choice: c, value: c.Alias})
-	}
-	if !matchedActive && (curSel.Name != "" || curModel != "") {
-		val := curModel
-		if val == "" {
-			val = curSel.Name
-		}
-		entries = append(entries, modelEntry{
-			choice: config.ProviderChoice{
-				Alias:    curSel.Name,
-				Model:    curModel,
-				Protocol: curSel.Protocol,
-				KeyReady: true,
-				Active:   true,
-			},
-			value:    val,
-			isCustom: curModel != "",
-		})
-	}
-	slices.SortFunc(entries, func(a, b modelEntry) int {
-		if r := cmp.Compare(modelChoiceRank(a.choice), modelChoiceRank(b.choice)); r != 0 {
-			return r
-		}
-		return cmp.Compare(a.choice.Alias, b.choice.Alias)
-	})
-
+func buildActiveProviderModelItems(active config.ProviderChoice, curModel string, lang i18n.Lang) []ui.OptionItem {
 	isZH := lang == i18n.LangZH
-	items := make([]ui.OptionItem, 0, len(entries))
-	for _, e := range entries {
-		c := e.choice
-		val := e.value
-		if val == "" {
-			val = c.Model
-		}
-		label := c.Alias
-		if label != "" && c.Model != "" {
-			label = c.Alias + " · " + c.Model
-		} else if label == "" {
-			label = c.Model
-		}
+	msg := i18n.For(lang)
 
-		var descParts []string
-		if c.Protocol != "" {
-			descParts = append(descParts, c.Protocol)
+	seen := make(map[string]struct{}, len(active.Models)+1)
+	ordered := make([]string, 0, len(active.Models)+1)
+	add := func(m string) {
+		m = strings.TrimSpace(m)
+		if m == "" {
+			return
 		}
-		if e.isCustom {
+		if _, dup := seen[m]; dup {
+			return
+		}
+		seen[m] = struct{}{}
+		ordered = append(ordered, m)
+	}
+
+	if curModel != "" {
+		add(curModel)
+	}
+	add(active.Model)
+	for _, m := range active.Models {
+		add(m)
+	}
+
+	items := make([]ui.OptionItem, 0, len(ordered)+1)
+	for _, modelID := range ordered {
+		isActive := curModel != "" && modelID == curModel
+		if curModel == "" && modelID == active.Model {
+			isActive = true
+		}
+		var descParts []string
+		if active.Protocol != "" {
+			descParts = append(descParts, active.Protocol)
+		}
+		switch {
+		case modelID == active.Model:
+			if isZH {
+				descParts = append(descParts, "默认")
+			} else {
+				descParts = append(descParts, "default")
+			}
+		case isActive && !slices.Contains(active.Models, modelID):
 			if isZH {
 				descParts = append(descParts, "自定义")
 			} else {
 				descParts = append(descParts, "custom")
 			}
-		} else if c.Configured {
+		}
+		if active.KeyReady {
+			if isZH {
+				descParts = append(descParts, "密钥就绪")
+			} else {
+				descParts = append(descParts, "key ready")
+			}
+		}
+		items = append(items, ui.OptionItem{
+			Value:       modelID,
+			Label:       modelID,
+			Description: strings.Join(descParts, " · "),
+			Active:      isActive,
+		})
+	}
+
+	// 列表末尾提供一键跳转 /provider 的动作项，保持 /model 与 /provider 职责清晰分离。
+	items = append(items, ui.OptionItem{
+		Value:       ui.OptionActionSwitchProvider,
+		Label:       msg.PickerSwitchProviderLabel,
+		Description: msg.PickerSwitchProviderDesc,
+		Action:      ui.OptionActionSwitchProvider,
+	})
+	return items
+}
+
+func buildProviderOptionItems(choices []config.ProviderChoice, curModel string, lang i18n.Lang) []ui.OptionItem {
+	isZH := lang == i18n.LangZH
+	items := make([]ui.OptionItem, 0, len(choices))
+	for _, c := range choices {
+		modelName := c.Model
+		if c.Active && curModel != "" {
+			modelName = curModel
+		}
+		var descParts []string
+		if modelName != "" {
+			descParts = append(descParts, modelName)
+		}
+		if c.Protocol != "" {
+			descParts = append(descParts, c.Protocol)
+		}
+		if c.Configured {
 			if isZH {
 				descParts = append(descParts, "已配置")
 			} else {
@@ -288,27 +311,14 @@ func buildModelOptionItems(choices []config.ProviderChoice, curSel config.Select
 		}
 
 		items = append(items, ui.OptionItem{
-			Value:       val,
-			Label:       label,
+			Value:       c.Alias,
+			Label:       c.Alias,
 			Description: strings.Join(descParts, " · "),
 			Active:      c.Active,
 			Disabled:    !c.KeyReady,
 		})
 	}
 	return items
-}
-
-func modelChoiceRank(c config.ProviderChoice) int {
-	switch {
-	case c.Active:
-		return 0
-	case c.Configured:
-		return 1
-	case c.KeyReady:
-		return 2
-	default:
-		return 3
-	}
 }
 
 func (h uiHost) listSessions(ctx context.Context) ([]ui.OptionItem, error) {

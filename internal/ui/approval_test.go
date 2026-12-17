@@ -351,7 +351,7 @@ func TestApprovalNonRememberableOmitsKeyHintAndDisablesSA(t *testing.T) {
 
 func TestEscSingleFocusPriority(t *testing.T) {
 	m, _ := newClockModel(nil)
-	m.input.SetValue("/la")
+	m.input.SetValue("/mo")
 	if !m.slashSuggestionsVisible() {
 		t.Fatal("expected slash suggestions visible")
 	}

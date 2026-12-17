@@ -106,6 +106,8 @@ func (m *Model) View() tea.View {
 	pickerBudget := m.pickerAvailableBudget(used)
 	if hasInput && pickerBudget > 0 {
 		switch {
+		case m.effortPickerVisible():
+			pickerBlock = m.effortPicker.render(m.currentEffort(), m.width, pickerBudget, m.pal, m.msg)
 		case m.optionPickerVisible():
 			pickerBlock = m.optionPicker.render(m.width, pickerBudget, m.pal, m.msg)
 		case m.atPickerVisible():
@@ -239,7 +241,7 @@ func (m *Model) View() tea.View {
 	sections = append(sections, composerSections...)
 
 	var cursor *tea.Cursor
-	if hasInput && !m.optionPickerVisible() {
+	if hasInput && !m.optionPickerVisible() && !m.effortPickerVisible() {
 		if c := m.input.Cursor(); c != nil {
 			c.Y += cursorOffset
 			cursor = c
@@ -340,60 +342,6 @@ func (m *Model) renderStreamTail(maxLines int) string {
 		}
 	}
 	return strings.Join(wrapped, "\n")
-}
-
-func (m *Model) renderBottomBar() string {
-	var badge string
-	var label string
-	var hint string
-	switch {
-	case m.focus == focusApproval && m.approval != nil:
-		badge = m.pal.Warn.Render("▸")
-		label = m.msg.StatusWaitingPerm
-		if len(m.pendingPrompts) > 0 {
-			label = fmt.Sprintf("%s (+%d)", label, len(m.pendingPrompts))
-		}
-		hint = m.approval.keyHint(m.msg)
-	case m.running || m.hookBusy:
-		badge = m.pal.Warn.Render(m.spinner.View())
-		label = m.statusText()
-		switch {
-		case m.optionPickerVisible():
-			hint = m.msg.KeyHintOptionPicker
-		case m.atPickerVisible():
-			hint = m.msg.KeyHintAtPicker
-		default:
-			hint = m.msg.KeyHintBusy
-		}
-	default:
-		badge = m.pal.OK.Render("●")
-		label = m.msg.StatusReady
-		switch {
-		case m.optionPickerVisible():
-			hint = m.msg.KeyHintOptionPicker
-		case m.atPickerVisible() || m.slashSuggestionsVisible():
-			hint = m.msg.KeyHintAtPicker
-		default:
-			hint = m.msg.KeyHintIdle
-		}
-	}
-	parts := []string{badge + " " + label}
-	if m.width >= 60 {
-		if model := strings.TrimSpace(SanitizeInline(m.cfg.ModelName)); model != "" {
-			parts = append(parts, FitWidth(model, 20))
-		}
-		if eff := m.currentEffort(); eff != "" && eff != "off" {
-			parts = append(parts, "effort:"+eff)
-		}
-	}
-	parts = append(parts, string(m.currentMode()), string(m.lang))
-	if m.width >= 60 && (m.turnUsage.Input > 0 || m.turnUsage.Output > 0) {
-		parts = append(parts, fmt.Sprintf("%d/%d tok", m.turnUsage.Input, m.turnUsage.Output))
-	}
-	if hint != "" {
-		parts = append(parts, hint)
-	}
-	return m.pal.Muted.Render(FitWidth(strings.Join(parts, " · "), m.width))
 }
 
 func (m *Model) statusText() string {

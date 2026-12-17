@@ -1,16 +1,17 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/HeShen-1/minicode/internal/i18n"
 	"github.com/HeShen-1/minicode/internal/permission"
 )
 
 func (m *Model) openOptionPickerSync(kind optionPickerKind, title string, items []OptionItem) tea.Cmd {
+	m.effortPicker.close()
 	m.atPicker.cancelLoad()
 	m.atPicker.close()
 	m.slashPicker.reset()
@@ -19,26 +20,18 @@ func (m *Model) openOptionPickerSync(kind optionPickerKind, title string, items 
 	return nil
 }
 
-func (m *Model) openEffortPicker() tea.Cmd {
-	cur := m.currentEffort()
-	descs := map[string]string{
-		"off":    m.msg.EffortDescOff,
-		"low":    m.msg.EffortDescLow,
-		"medium": m.msg.EffortDescMedium,
-		"high":   m.msg.EffortDescHigh,
-		"xhigh":  m.msg.EffortDescXHigh,
-		"max":    m.msg.EffortDescMax,
+func (m *Model) openProviderPicker() tea.Cmd {
+	if m.cfg.Hooks.ListProviders != nil {
+		return m.startOptionPickerLoad(pickerProvider, m.msg.PickerTitleProvider, m.msg.PickerEmptyProvider, m.cfg.Hooks.ListProviders)
 	}
-	items := make([]OptionItem, 0, len(validEffortLevels))
-	for _, lvl := range validEffortLevels {
-		items = append(items, OptionItem{
-			Value:       lvl,
-			Label:       lvl,
-			Description: descs[lvl],
-			Active:      lvl == cur,
+	if m.cfg.Hooks.OnProvider != nil {
+		fn := m.cfg.Hooks.OnProvider
+		return m.startHookCmd("/provider", "running", func(ctx context.Context) hookResultMsg {
+			newProvider, newModel, out, err := fn(ctx, "")
+			return hookResultMsg{cmd: "/provider", out: out, newProvider: newProvider, newModel: newModel, err: err}
 		})
 	}
-	return m.openOptionPickerSync(pickerEffort, m.msg.PickerTitleEffort, items)
+	return m.printLine(m.pal.Muted, fmt.Sprintf(m.msg.SlashProviderFmt, providerOrDefault(m.cfg.ProviderName), modelOrDefault(m.cfg.ModelName)))
 }
 
 func (m *Model) openModePicker() tea.Cmd {
@@ -50,14 +43,6 @@ func (m *Model) openModePicker() tea.Cmd {
 		{Value: string(permission.ModeYolo), Label: string(permission.ModeYolo), Description: m.msg.ModeDescYolo, Active: cur == permission.ModeYolo},
 	}
 	return m.openOptionPickerSync(pickerMode, m.msg.PickerTitleMode, items)
-}
-
-func (m *Model) openLangPicker() tea.Cmd {
-	items := []OptionItem{
-		{Value: string(i18n.LangEN), Label: "en · English", Description: m.msg.PickerLangENDesc, Active: m.lang == i18n.LangEN},
-		{Value: string(i18n.LangZH), Label: "zh · 简体中文", Description: m.msg.PickerLangZHDesc, Active: m.lang == i18n.LangZH},
-	}
-	return m.openOptionPickerSync(pickerLang, m.msg.PickerTitleLang, items)
 }
 
 func (m *Model) openThinkingPicker() tea.Cmd {
@@ -77,20 +62,16 @@ func (m *Model) openThinkingPicker() tea.Cmd {
 func (m *Model) confirmOptionPicker(kind optionPickerKind, item OptionItem) tea.Cmd {
 	switch kind {
 	case pickerModel:
+		if item.Action == OptionActionSwitchProvider {
+			return m.openProviderPicker()
+		}
 		return m.runModelSwitch(item.Value)
-	case pickerEffort:
-		return m.runEffortSwitch(item.Value)
+	case pickerProvider:
+		return m.runProviderSwitch(item.Value)
 	case pickerMode:
 		return m.runModeSwitch(item.Value)
 	case pickerResume:
 		return m.runResumeTarget(item.Value)
-	case pickerLang:
-		lang, err := i18n.ParseLang(item.Value)
-		if err != nil {
-			return m.printLine(m.pal.Err, fmt.Sprintf("✗ %s · %s", SanitizeInline(err.Error()), m.msg.SlashLangUsage))
-		}
-		m.setLang(lang)
-		return m.printLine(m.pal.OK, "✓ "+m.msg.SlashLangChanged)
 	case pickerThinking:
 		if item.Value == "expand" {
 			return m.expandLastThinking()

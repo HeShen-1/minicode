@@ -28,12 +28,11 @@ var slashCatalog = []slashCommandSpec{
 	{name: "/clear", isAlias: true, desc: func(m i18n.Messages) string { return m.SlashDescNew }},
 	{name: "/resume", takesArg: true, hasPicker: true, desc: func(m i18n.Messages) string { return m.SlashDescResume }},
 	{name: "/model", takesArg: true, hasPicker: true, desc: func(m i18n.Messages) string { return m.SlashDescModel }},
+	{name: "/provider", takesArg: true, hasPicker: true, desc: func(m i18n.Messages) string { return m.SlashDescProvider }},
 	{name: "/effort", takesArg: true, hasPicker: true, desc: func(m i18n.Messages) string { return m.SlashDescEffort }},
 	{name: "/compact", desc: func(m i18n.Messages) string { return m.SlashDescCompact }},
 	{name: "/mode", takesArg: true, hasPicker: true, desc: func(m i18n.Messages) string { return m.SlashDescMode }},
 	{name: "/mcp", desc: func(m i18n.Messages) string { return m.SlashDescMCP }},
-	{name: "/lang", takesArg: true, hasPicker: true, desc: func(m i18n.Messages) string { return m.SlashDescLang }},
-	{name: "/language", takesArg: true, hasPicker: true, isAlias: true, desc: func(m i18n.Messages) string { return m.SlashDescLang }},
 	{name: "/thinking", takesArg: true, hasPicker: true, desc: func(m i18n.Messages) string { return m.SlashDescThinking }},
 	{name: "/inspect", takesArg: true, desc: func(m i18n.Messages) string { return m.SlashDescInspect }},
 	{name: "/attach", takesArg: true, desc: func(m i18n.Messages) string { return m.SlashDescAttach }},
@@ -227,7 +226,7 @@ func (m *Model) slashPickerPageBudget() int {
 }
 
 func (m *Model) slashSuggestionsVisible() bool {
-	if m.focus != focusInput || m.running || m.hookBusy || m.quitting || m.optionPicker.active || m.optionPicker.loading || m.slashPicker.dismissed {
+	if m.focus != focusInput || m.running || m.hookBusy || m.quitting || m.optionPicker.active || m.optionPicker.loading || m.effortPicker.active || m.slashPicker.dismissed {
 		return false
 	}
 	return len(matchingSlashItems(m.input.Value())) > 0 && m.slashPickerPageBudget() > 0

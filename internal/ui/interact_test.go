@@ -353,40 +353,36 @@ func TestSlashCommandsHostHooksAndUnknownCommandGuard(t *testing.T) {
 	}
 
 	helpOut := pumpTestCmd(t, m, m.handleSlash("/help"))
-	for _, cmdName := range []string{"/help", "/new", "/resume", "/model", "/compact", "/mode", "/mcp", "/lang", "/inspect", "/exit"} {
+	for _, cmdName := range []string{"/help", "/new", "/resume", "/model", "/provider", "/compact", "/mode", "/mcp", "/inspect", "/exit"} {
 		if !strings.Contains(helpOut, cmdName) {
 			t.Fatalf("/help missing command %q:\n%s", cmdName, helpOut)
 		}
+	}
+	if strings.Contains(helpOut, "/lang") {
+		t.Fatalf("/help must not list removed /lang command:\n%s", helpOut)
 	}
 	if exitCmd := m.handleSlash("/exit"); exitCmd == nil {
 		t.Fatal("/exit must return sequence with tea.Quit")
 	}
 }
 
-func TestSlashLanguageAlias(t *testing.T) {
+func TestSlashLangAndLanguageRemoved(t *testing.T) {
 	m := newInteractTestModel(nil, HostHooks{}, nil)
 
-	if matches := matchingSlashCommands("/langu"); len(matches) != 1 || matches[0] != "/language" {
-		t.Fatalf("matchingSlashCommands(/langu) = %v, want [/language]", matches)
+	for _, prefix := range []string{"/lang", "/langu", "/language"} {
+		if matches := matchingSlashCommands(prefix); len(matches) != 0 {
+			t.Fatalf("matchingSlashCommands(%q) = %v, want empty (removed)", prefix, matches)
+		}
 	}
-
-	out := pumpTestCmd(t, m, m.handleSlash("/language zh"))
-	if m.lang != i18n.LangZH || !strings.Contains(out, i18n.For(i18n.LangZH).SlashLangChanged) {
-		t.Fatalf("/language zh failed: lang=%q out=%q", m.lang, out)
+	for _, input := range []string{"/lang", "/lang zh", "/language", "/language en"} {
+		out := pumpTestCmd(t, m, m.handleSlash(input))
+		if !strings.Contains(out, "/help") || m.optionPickerVisible() {
+			t.Fatalf("%q should report unknown command without opening picker: out=%q visible=%v", input, out, m.optionPickerVisible())
+		}
+		if m.lang != i18n.LangEN {
+			t.Fatalf("%q unexpectedly mutated lang to %q", input, m.lang)
+		}
 	}
-
-	// Alias must also work while a turn is running.
-	m.running = true
-	out = pumpTestCmd(t, m, m.handleSlash("/language en"))
-	if m.lang != i18n.LangEN || !strings.Contains(out, i18n.For(i18n.LangEN).SlashLangChanged) {
-		t.Fatalf("/language en while running failed: lang=%q out=%q", m.lang, out)
-	}
-
-	_ = m.handleSlash("/language")
-	if !m.optionPickerVisible() || m.optionPicker.kind != pickerLang {
-		t.Fatalf("/language expected lang picker, got visible=%v kind=%v", m.optionPickerVisible(), m.optionPicker.kind)
-	}
-	m.Update(keyPress(tea.KeyEsc, 0, ""))
 }
 
 func (m *Model) UpdateAndRunEnterForTest(t *testing.T) tea.Cmd {

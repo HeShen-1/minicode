@@ -400,8 +400,29 @@ func (m *Model) syncAtPickerIfNeeded() tea.Cmd {
 }
 
 func (m *Model) atPickerVisible() bool {
-	if m.focus != focusInput || m.quitting || m.optionPicker.active || m.optionPicker.loading || m.cfg.ListFiles == nil {
+	if m.focus != focusInput || m.quitting || m.optionPicker.active || m.optionPicker.loading || m.effortPicker.active || m.cfg.ListFiles == nil {
 		return false
 	}
 	return m.atPicker.active && len(m.atPicker.matches) > 0 && m.atPickerPageBudget() > 0
+}
+
+func (m *Model) handleAtPickerKey(k tea.Key) (tea.Cmd, bool) {
+	if !m.atPickerVisible() {
+		return nil, false
+	}
+	switch {
+	case k.Code == tea.KeyEsc && k.Mod == 0 && k.Text == "":
+		m.atPicker.dismiss()
+		return nil, true
+	case (k.Code == tea.KeyUp && k.Mod == 0 && k.Text == "") || (k.Code == 'p' && k.Mod == tea.ModCtrl && k.Text == ""):
+		m.atPicker.move(-1, m.atPickerPageBudget())
+		return nil, true
+	case (k.Code == tea.KeyDown && k.Mod == 0 && k.Text == "") || (k.Code == 'n' && k.Mod == tea.ModCtrl && k.Text == ""):
+		m.atPicker.move(1, m.atPickerPageBudget())
+		return nil, true
+	case (k.Code == tea.KeyTab && k.Mod == 0 && k.Text == "") || isPlainEnter(k):
+		m.atPicker.accept(&m.input)
+		return nil, true
+	}
+	return nil, false
 }

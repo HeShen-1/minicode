@@ -13,7 +13,7 @@ import (
 )
 
 func TestSlashPickerPrimaryListAndStrictColumnAlignment(t *testing.T) {
-	primary := []string{"/help", "/new", "/resume", "/model", "/effort", "/compact", "/mode", "/mcp", "/lang", "/thinking", "/inspect", "/attach", "/paste", "/exit"}
+	primary := []string{"/help", "/new", "/resume", "/model", "/provider", "/effort", "/compact", "/mode", "/mcp", "/thinking", "/inspect", "/attach", "/paste", "/exit"}
 	if got := matchingSlashCommands("/"); strings.Join(got, ",") != strings.Join(primary, ",") {
 		t.Fatalf("matchingSlashCommands(\"/\") = %v, want %v (no duplicate aliases)", got, primary)
 	}
@@ -32,8 +32,8 @@ func TestSlashPickerPrimaryListAndStrictColumnAlignment(t *testing.T) {
 		// 验证所有主命令的说明列均从完全一致的左对齐列开始，且命令与说明之间至少保留 4 个空格。
 		msg := i18n.For(lang)
 		descs := []string{
-			msg.SlashDescHelp, msg.SlashDescNew, msg.SlashDescResume, msg.SlashDescModel, msg.SlashDescEffort, msg.SlashDescCompact,
-			msg.SlashDescMode, msg.SlashDescMCP, msg.SlashDescLang, msg.SlashDescThinking, msg.SlashDescInspect,
+			msg.SlashDescHelp, msg.SlashDescNew, msg.SlashDescResume, msg.SlashDescModel, msg.SlashDescProvider, msg.SlashDescEffort, msg.SlashDescCompact,
+			msg.SlashDescMode, msg.SlashDescMCP, msg.SlashDescThinking, msg.SlashDescInspect,
 			msg.SlashDescAttach, msg.SlashDescPaste, msg.SlashDescExit,
 		}
 		rendered := ansi.Strip(m.slashPicker.render("/", 90, 12, m.pal, msg))
@@ -222,21 +222,21 @@ func TestSlashPickerTabEnterExecutionAndAliases(t *testing.T) {
 	m.Update(keyPress(tea.KeyDown, 0, "")) // /new
 	m.Update(keyPress(tea.KeyDown, 0, "")) // /resume
 	m.Update(keyPress(tea.KeyDown, 0, "")) // /model
+	m.Update(keyPress(tea.KeyDown, 0, "")) // /provider
 	m.Update(keyPress(tea.KeyDown, 0, "")) // /effort
 	m.Update(keyPress(tea.KeyEnter, 0, ""))
-	if m.input.Value() != "" || !m.optionPickerVisible() || m.optionPicker.kind != pickerEffort {
-		t.Fatalf("Enter on /effort from '/' = (input=%q, visible=%v, kind=%v), want ('', true, pickerEffort)", m.input.Value(), m.optionPickerVisible(), m.optionPicker.kind)
+	if m.input.Value() != "" || !m.effortPickerVisible() {
+		t.Fatalf("Enter on /effort from '/' = (input=%q, effortVisible=%v), want ('', true)", m.input.Value(), m.effortPickerVisible())
 	}
 	m.Update(keyPress(tea.KeyEsc, 0, ""))
 
-	// 4) 别名匹配：/cl -> /clear，/langu -> /language，/qu -> /quit。
+	// 4) 别名匹配：/cl -> /clear，/qu -> /quit；已移除的 /lang 与 /language 无匹配。
 	for _, tc := range []struct {
 		prefix string
 		want   string
 		desc   string
 	}{
 		{"/cl", "/clear", m.msg.SlashDescNew},
-		{"/langu", "/language", m.msg.SlashDescLang},
 		{"/qu", "/quit", m.msg.SlashDescExit},
 	} {
 		m.input.SetValue(tc.prefix)

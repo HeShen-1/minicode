@@ -7,7 +7,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/HeShen-1/minicode/internal/i18n"
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/permission"
 )
@@ -15,17 +14,18 @@ import (
 // HostHooks 由真实会话宿主注入，驱动极简斜杠命令的状态变更与核查动作（蓝图 §8）。
 // 所有钩子均通过 tea.Cmd 在独立协程内异步执行，支持 Esc/Ctrl+C 取消而不阻塞界面渲染。
 type HostHooks struct {
-	OnNew        func(ctx context.Context) (string, error)
-	OnResume     func(ctx context.Context, target string) (string, error)
-	OnModel      func(ctx context.Context, name string) (newModel string, msg string, err error)
-	OnEffort     func(ctx context.Context, level string) (newEffort string, msg string, err error)
-	OnCompact    func(ctx context.Context) (string, error)
-	OnMode       func(ctx context.Context, mode string) (newMode string, msg string, err error)
-	OnMCP        func(ctx context.Context) (string, error)
-	OnInspect    func(ctx context.Context, args string) (string, error)
-	ListModels   func(ctx context.Context) ([]OptionItem, error)
-	ListSessions func(ctx context.Context) ([]OptionItem, error)
-	OnLangChange func(lang i18n.Lang)
+	OnNew         func(ctx context.Context) (string, error)
+	OnResume      func(ctx context.Context, target string) (string, error)
+	OnModel       func(ctx context.Context, name string) (newModel string, msg string, err error)
+	OnProvider    func(ctx context.Context, name string) (newProvider string, newModel string, msg string, err error)
+	OnEffort      func(ctx context.Context, level string) (newEffort string, msg string, err error)
+	OnCompact     func(ctx context.Context) (string, error)
+	OnMode        func(ctx context.Context, mode string) (newMode string, msg string, err error)
+	OnMCP         func(ctx context.Context) (string, error)
+	OnInspect     func(ctx context.Context, args string) (string, error)
+	ListModels    func(ctx context.Context) ([]OptionItem, error)
+	ListProviders func(ctx context.Context) ([]OptionItem, error)
+	ListSessions  func(ctx context.Context) ([]OptionItem, error)
 }
 
 var validEffortLevels = []string{"off", "low", "medium", "high", "xhigh", "max"}
@@ -61,6 +61,7 @@ type hookResultMsg struct {
 	hookID          int64
 	cmd             string
 	out             string
+	newProvider     string
 	newModel        string
 	newEffort       string
 	newMode         string
@@ -85,7 +86,7 @@ func (m *Model) canSubmitWhileBusy(trimmed string) bool {
 		return false
 	}
 	switch strings.ToLower(fields[0]) {
-	case "/help", "/lang", "/language", "/thinking", "/exit", "/quit":
+	case "/help", "/thinking", "/exit", "/quit":
 		return true
 	default:
 		return false
@@ -108,17 +109,6 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 	switch cmd {
 	case "/help":
 		return m.printStyled(m.pal.Muted, formatSlashHelp(m.width, m.msg), false)
-
-	case "/lang", "/language":
-		if len(fields) == 1 {
-			return m.openLangPicker()
-		}
-		lang, err := i18n.ParseLang(fields[1])
-		if err != nil {
-			return m.printLine(m.pal.Err, fmt.Sprintf("✗ %s · %s", SanitizeInline(err.Error()), m.msg.SlashLangUsage))
-		}
-		m.setLang(lang)
-		return m.printLine(m.pal.OK, "✓ "+m.msg.SlashLangChanged)
 
 	case "/new", "/clear":
 		if m.cfg.Hooks.OnNew != nil {
@@ -164,7 +154,11 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 	case "/model":
 		if arg == "" {
 			if m.cfg.Hooks.ListModels != nil {
-				return m.startOptionPickerLoad(pickerModel, m.msg.PickerTitleModel, m.msg.PickerEmptyModel, m.cfg.Hooks.ListModels)
+				title := m.msg.PickerTitleModel
+				if p := strings.TrimSpace(SanitizeInline(m.cfg.ProviderName)); p != "" {
+					title = fmt.Sprintf(m.msg.PickerTitleModelWithProviderFmt, p)
+				}
+				return m.startOptionPickerLoad(pickerModel, title, m.msg.PickerEmptyModel, m.cfg.Hooks.ListModels)
 			}
 			if m.cfg.Hooks.OnModel != nil {
 				fn := m.cfg.Hooks.OnModel
@@ -176,6 +170,12 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 			return m.printLine(m.pal.Muted, fmt.Sprintf(m.msg.SlashModelFmt, modelOrDefault(m.cfg.ModelName)))
 		}
 		return m.runModelSwitch(arg)
+
+	case "/provider":
+		if arg == "" {
+			return m.openProviderPicker()
+		}
+		return m.runProviderSwitch(arg)
 
 	case "/effort":
 		if arg == "" {
@@ -258,6 +258,17 @@ func (m *Model) runModelSwitch(name string) tea.Cmd {
 	})
 }
 
+func (m *Model) runProviderSwitch(name string) tea.Cmd {
+	if m.cfg.Hooks.OnProvider == nil {
+		return m.printLine(m.pal.Warn, "▸ "+fmt.Sprintf(m.msg.SlashHookUnavailableFmt, "/provider"))
+	}
+	fn := m.cfg.Hooks.OnProvider
+	return m.startHookCmd("/provider", "running", func(ctx context.Context) hookResultMsg {
+		newProvider, newModel, out, err := fn(ctx, name)
+		return hookResultMsg{cmd: "/provider", out: out, newProvider: newProvider, newModel: newModel, err: err}
+	})
+}
+
 func (m *Model) runEffortSwitch(level string) tea.Cmd {
 	if m.cfg.Hooks.OnEffort != nil {
 		fn := m.cfg.Hooks.OnEffort
@@ -335,6 +346,9 @@ func (m *Model) handleHookResult(msg hookResultMsg) tea.Cmd {
 		if msg.invalidateFiles {
 			m.atPicker.invalidateFiles()
 		}
+		if clean := strings.TrimSpace(SanitizeInline(msg.newProvider)); clean != "" {
+			m.cfg.ProviderName = clean
+		}
 		if clean := strings.TrimSpace(SanitizeInline(msg.newModel)); clean != "" {
 			m.cfg.ModelName = clean
 		}
@@ -366,6 +380,8 @@ func (m *Model) handleHookResult(msg hookResultMsg) tea.Cmd {
 	switch msg.cmd {
 	case "/model":
 		fb = fmt.Sprintf(m.msg.SlashModelChangedFmt, modelOrDefault(m.cfg.ModelName))
+	case "/provider":
+		fb = fmt.Sprintf(m.msg.SlashProviderChangedFmt, providerOrDefault(m.cfg.ProviderName), modelOrDefault(m.cfg.ModelName))
 	case "/effort":
 		fb = fmt.Sprintf(m.msg.SlashEffortChangedFmt, m.currentEffort())
 	case "/mode":
@@ -425,6 +441,14 @@ func (m *Model) printStyled(st anyStyle, text string, singleLine bool) tea.Cmd {
 }
 
 func modelOrDefault(name string) string {
+	clean := strings.TrimSpace(SanitizeInline(name))
+	if clean == "" {
+		return "default"
+	}
+	return clean
+}
+
+func providerOrDefault(name string) string {
 	clean := strings.TrimSpace(SanitizeInline(name))
 	if clean == "" {
 		return "default"

@@ -9,7 +9,6 @@ import (
 
 	"github.com/HeShen-1/minicode/internal/diff"
 	"github.com/HeShen-1/minicode/internal/i18n"
-	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/runner"
 	"github.com/HeShen-1/minicode/internal/sessions"
 )
@@ -21,32 +20,6 @@ const (
 	maxActiveToolsVisible   = 4
 	maxThinkingPreviewLines = 4
 )
-
-// RenderHeader 渲染会话启动时一次性提交的单行极简头：minicode · <model> · <mode> · <cwd>。
-func RenderHeader(modelName, mode, cwd string, width int, pal Palette) string {
-	modelName = SanitizeInline(modelName)
-	if modelName == "" {
-		modelName = "default"
-	}
-	mode = SanitizeInline(mode)
-	if mode == "" {
-		mode = string(permission.ModeDefault)
-	}
-	sep := pal.Muted.Render(" · ")
-	left := pal.Brand.Render("minicode") + sep + pal.Muted.Render(modelName) + sep + pal.Muted.Render(mode)
-	if cwd == "" {
-		return FitWidth(left, width)
-	}
-	if width <= 0 {
-		return left + sep + pal.Muted.Render(SanitizeInline(cwd))
-	}
-	leftW := ansi.StringWidth(left) + ansi.StringWidth(" · ")
-	remain := width - leftW
-	if remain < 8 {
-		return FitWidth(left, width)
-	}
-	return left + sep + pal.Muted.Render(FitPathLeft(cwd, remain))
-}
 
 // RenderUserPrompt 渲染已提交的用户提问，前导保留 1 个空行与启动头或上轮输出呼吸留白。
 func RenderUserPrompt(prompt string, width int, pal Palette) string {

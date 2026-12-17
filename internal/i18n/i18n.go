@@ -29,14 +29,16 @@ func ParseLang(raw string) (Lang, error) {
 
 // Messages 收纳交互界面所需的全部静态文案，按语言返回不可变值副本。
 type Messages struct {
-	InputPlaceholder          string
-	KeyHintIdle               string
-	KeyHintBusy               string
-	KeyHintAtPicker           string
-	KeyHintOptionPicker       string
-	KeyHintApproval           string
-	KeyHintApprovalSession    string
-	KeyHintApprovalNoRemember string
+	InputPlaceholder           string
+	KeyHintIdle                string
+	KeyHintBusy                string
+	KeyHintAtPicker            string
+	KeyHintOptionPicker        string
+	KeyHintEffortSlider        string
+	KeyHintEffortSliderCompact string
+	KeyHintApproval            string
+	KeyHintApprovalSession     string
+	KeyHintApprovalNoRemember  string
 
 	StatusReady       string
 	StatusThinking    string
@@ -80,19 +82,17 @@ type Messages struct {
 	SlashDescNew            string
 	SlashDescResume         string
 	SlashDescModel          string
+	SlashDescProvider       string
 	SlashDescEffort         string
 	SlashDescCompact        string
 	SlashDescMode           string
 	SlashDescMCP            string
-	SlashDescLang           string
 	SlashDescThinking       string
 	SlashDescInspect        string
 	SlashDescAttach         string
 	SlashDescPaste          string
 	SlashDescExit           string
 	SlashHelp               string
-	SlashLangChanged        string
-	SlashLangUsage          string
 	SlashThinkingUsage      string
 	SlashThinkingOn         string
 	SlashThinkingOff        string
@@ -101,6 +101,8 @@ type Messages struct {
 	SlashResumed            string
 	SlashModelFmt           string
 	SlashModelChangedFmt    string
+	SlashProviderFmt        string
+	SlashProviderChangedFmt string
 	SlashEffortUsage        string
 	SlashEffortChangedFmt   string
 	SlashCompacted          string
@@ -139,23 +141,26 @@ type Messages struct {
 	AttachRemoveRangeFmt   string
 	AttachFailedFmt        string
 
-	PickerLoading            string
-	PickerNoMatch            string
-	PickerTitleModel         string
-	PickerEmptyModel         string
-	PickerTitleEffort        string
-	PickerTitleMode          string
-	PickerTitleResume        string
-	PickerEmptyResume        string
-	PickerTitleLang          string
-	PickerTitleThinking      string
-	PickerThinkingExpand     string
-	PickerThinkingExpandDesc string
-	PickerThinkingOnDesc     string
-	PickerThinkingOffDesc    string
-	PickerLangENDesc         string
-	PickerLangZHDesc         string
+	PickerLoading                   string
+	PickerNoMatch                   string
+	PickerTitleModel                string
+	PickerTitleModelWithProviderFmt string
+	PickerEmptyModel                string
+	PickerTitleProvider             string
+	PickerEmptyProvider             string
+	PickerSwitchProviderLabel       string
+	PickerSwitchProviderDesc        string
+	PickerTitleEffort               string
+	PickerTitleMode                 string
+	PickerTitleResume               string
+	PickerEmptyResume               string
+	PickerTitleThinking             string
+	PickerThinkingExpand            string
+	PickerThinkingExpandDesc        string
+	PickerThinkingOnDesc            string
+	PickerThinkingOffDesc           string
 
+	EffortCurrentTag string
 	EffortDescOff    string
 	EffortDescLow    string
 	EffortDescMedium string
@@ -181,14 +186,16 @@ func For(lang Lang) Messages {
 }
 
 var enMessages = Messages{
-	InputPlaceholder:          "Ask anything... (/help for commands, @ for files)",
-	KeyHintIdle:               "Enter send · Shift+Enter newline · Ctrl+C exit",
-	KeyHintBusy:               "Esc cancel · Enter queue · Ctrl+C cancel",
-	KeyHintAtPicker:           "Tab/Enter select · ↑↓ move · Esc close",
-	KeyHintOptionPicker:       "↑↓ move · type filter · Enter select · Esc cancel",
-	KeyHintApproval:           "y once · n/Esc deny · s session · a always · Tab/Arrows + Enter",
-	KeyHintApprovalSession:    "y once · n/Esc deny · s session · Tab/Arrows + Enter",
-	KeyHintApprovalNoRemember: "y once · n/Esc deny · Tab/Arrows + Enter",
+	InputPlaceholder:           "Ask anything... (/help for commands, @ for files)",
+	KeyHintIdle:                "Enter send · Shift+Enter newline · Ctrl+C exit",
+	KeyHintBusy:                "Esc cancel · Enter queue · Ctrl+C cancel",
+	KeyHintAtPicker:            "Tab/Enter select · ↑↓ move · Esc close",
+	KeyHintOptionPicker:        "↑↓ move · type filter · Enter select · Esc cancel",
+	KeyHintEffortSlider:        "←/→ select · Enter confirm · Esc cancel",
+	KeyHintEffortSliderCompact: "←/→ · Enter · Esc",
+	KeyHintApproval:            "y once · n/Esc deny · s session · a always · Tab/Arrows + Enter",
+	KeyHintApprovalSession:     "y once · n/Esc deny · s session · Tab/Arrows + Enter",
+	KeyHintApprovalNoRemember:  "y once · n/Esc deny · Tab/Arrows + Enter",
 
 	StatusReady:       "ready",
 	StatusThinking:    "thinking",
@@ -232,18 +239,16 @@ var enMessages = Messages{
 	SlashDescNew:            "Start a fresh conversation",
 	SlashDescResume:         "Resume a previous session",
 	SlashDescModel:          "Show or switch active model",
+	SlashDescProvider:       "Show or switch active provider",
 	SlashDescEffort:         "Show or switch thinking effort (off|low|medium|high|xhigh|max)",
 	SlashDescCompact:        "Compact conversation context",
 	SlashDescMode:           "Show or switch mode (default|work|plan|yolo)",
 	SlashDescMCP:            "Show MCP server status",
-	SlashDescLang:           "Show or switch UI language",
 	SlashDescThinking:       "Expand last thinking or toggle auto-expand (on|off)",
 	SlashDescInspect:        "Inspect recorded requests and usage",
 	SlashDescAttach:         "Attach, list, or clear staged images",
 	SlashDescPaste:          "Paste an image from the clipboard",
 	SlashDescExit:           "Exit minicode",
-	SlashLangChanged:        "UI language switched to English (en).",
-	SlashLangUsage:          "Usage: /lang [en|zh]",
 	SlashThinkingUsage:      "Usage: /thinking [on|off]",
 	SlashThinkingOn:         "Auto-expand thinking enabled.",
 	SlashThinkingOff:        "Auto-expand thinking disabled (press Ctrl+O to expand).",
@@ -252,6 +257,8 @@ var enMessages = Messages{
 	SlashResumed:            "Session resumed.",
 	SlashModelFmt:           "Current model: %s",
 	SlashModelChangedFmt:    "Model switched to %s.",
+	SlashProviderFmt:        "Current provider: %s (%s)",
+	SlashProviderChangedFmt: "Provider switched to %s (%s).",
 	SlashEffortUsage:        "Usage: /effort [off|low|medium|high|xhigh|max]",
 	SlashEffortChangedFmt:   "Thinking effort switched to %s.",
 	SlashCompacted:          "Context compacted.",
@@ -290,29 +297,32 @@ var enMessages = Messages{
 	AttachRemoveRangeFmt:   "Attachment index #%d out of range (1-%d).",
 	AttachFailedFmt:        "Failed to attach image: %s",
 
-	PickerLoading:            "Loading…",
-	PickerNoMatch:            "No matching options.",
-	PickerTitleModel:         "Select model",
-	PickerEmptyModel:         "No configured models available.",
-	PickerTitleEffort:        "Select thinking effort",
-	PickerTitleMode:          "Select permission mode",
-	PickerTitleResume:        "Resume session",
-	PickerEmptyResume:        "No previous sessions in this workspace.",
-	PickerTitleLang:          "Select UI language",
-	PickerTitleThinking:      "Thinking display",
-	PickerThinkingExpand:     "expand",
-	PickerThinkingExpandDesc: "Print last thinking block to scrollback",
-	PickerThinkingOnDesc:     "Auto-expand thinking blocks",
-	PickerThinkingOffDesc:    "Collapse thinking blocks (Ctrl+O to expand)",
-	PickerLangENDesc:         "English UI",
-	PickerLangZHDesc:         "Simplified Chinese UI",
+	PickerLoading:                   "Loading…",
+	PickerNoMatch:                   "No matching options.",
+	PickerTitleModel:                "Select model",
+	PickerTitleModelWithProviderFmt: "Select model (provider: %s)",
+	PickerEmptyModel:                "No configured models available.",
+	PickerTitleProvider:             "Select provider",
+	PickerEmptyProvider:             "No providers available.",
+	PickerSwitchProviderLabel:       "⇄ Switch provider…",
+	PickerSwitchProviderDesc:        "Open /provider selector",
+	PickerTitleEffort:               "Thinking effort",
+	PickerTitleMode:                 "Select permission mode",
+	PickerTitleResume:               "Resume session",
+	PickerEmptyResume:               "No previous sessions in this workspace.",
+	PickerTitleThinking:             "Thinking display",
+	PickerThinkingExpand:            "expand",
+	PickerThinkingExpandDesc:        "Print last thinking block to scrollback",
+	PickerThinkingOnDesc:            "Auto-expand thinking blocks",
+	PickerThinkingOffDesc:           "Collapse thinking blocks (Ctrl+O to expand)",
 
-	EffortDescOff:    "Disable extended thinking",
-	EffortDescLow:    "Light reasoning",
-	EffortDescMedium: "Balanced reasoning",
-	EffortDescHigh:   "Deep reasoning",
-	EffortDescXHigh:  "Extra-high reasoning",
-	EffortDescMax:    "Maximum reasoning",
+	EffortCurrentTag: "(current)",
+	EffortDescOff:    "Disable extended thinking · fastest response",
+	EffortDescLow:    "Light reasoning · quick Q&A and small edits",
+	EffortDescMedium: "Balanced reasoning · everyday coding",
+	EffortDescHigh:   "Deep reasoning · complex debugging and analysis",
+	EffortDescXHigh:  "Extra-high reasoning · cross-module architecture",
+	EffortDescMax:    "Maximum reasoning · deepest problem solving",
 
 	ModeDescDefault: "Ask before writes and commands",
 	ModeDescWork:    "Allow workspace writes; ask for commands",
@@ -338,18 +348,18 @@ func buildSlashHelp(m Messages) string {
 		{"/new", m.SlashDescNew},
 		{"/resume", m.SlashDescResume},
 		{"/model", m.SlashDescModel},
+		{"/provider", m.SlashDescProvider},
 		{"/effort", m.SlashDescEffort},
 		{"/compact", m.SlashDescCompact},
 		{"/mode", m.SlashDescMode},
 		{"/mcp", m.SlashDescMCP},
-		{"/lang", m.SlashDescLang},
 		{"/thinking", m.SlashDescThinking},
 		{"/inspect", m.SlashDescInspect},
 		{"/attach", m.SlashDescAttach},
 		{"/paste", m.SlashDescPaste},
 		{"/exit", m.SlashDescExit},
 	}
-	// 与交互式斜杠菜单保持同一左对齐列宽（含最宽别名 /language 9 + 4 = 13 列）。
+	// 与交互式斜杠菜单保持同一左对齐列宽（含最宽命令 /provider 与 /thinking: 9 + 4 = 13 列）。
 	const colW = 13
 	lines := make([]string, 0, len(rows)+1)
 	lines = append(lines, m.SlashCommandsHeader)

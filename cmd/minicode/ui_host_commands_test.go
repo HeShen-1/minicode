@@ -5,7 +5,6 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/HeShen-1/minicode/internal/config"
@@ -13,9 +12,10 @@ import (
 	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/runner"
 	"github.com/HeShen-1/minicode/internal/sessions"
+	"github.com/HeShen-1/minicode/internal/ui"
 )
 
-func TestUIHostEffortListModelsListSessionsAndLangSync(t *testing.T) {
+func TestUIHostEffortModelProviderSplitAndSessions(t *testing.T) {
 	home := t.TempDir()
 	base := t.TempDir()
 	t.Setenv("HOME", home)
@@ -24,6 +24,7 @@ func TestUIHostEffortListModelsListSessionsAndLangSync(t *testing.T) {
 	t.Setenv("MINICODE_CONFIG", filepath.Join(home, "config.toml"))
 	t.Setenv("MINI_AGENT_DIR", base)
 	t.Setenv("MOCK_API_KEY", "super-secret-value-never-leak")
+	t.Setenv("READY_OTHER_KEY", "other-secret-never-leak")
 	t.Setenv("MISSING_PROVIDER_KEY", "")
 
 	cfgPath := filepath.Join(home, "config.toml")
@@ -35,22 +36,29 @@ func TestUIHostEffortListModelsListSessionsAndLangSync(t *testing.T) {
 		`base_url = "https://example.invalid/v1"`,
 		`api_key_env = "MOCK_API_KEY"`,
 		`model = "mock-start"`,
-		`[provider.other]`,
+		`models = ["mock-start", "mock-start-fast"]`,
+		`[provider.ready_other]`,
 		`protocol = "anthropic"`,
-		`base_url = "https://other.invalid"`,
+		`base_url = "https://ready.invalid"`,
+		`api_key_env = "READY_OTHER_KEY"`,
+		`model = "mock-ready-other"`,
+		`models = ["mock-ready-other", "mock-ready-pro"]`,
+		`[provider.locked]`,
+		`protocol = "anthropic"`,
+		`base_url = "https://locked.invalid"`,
 		`api_key_env = "MISSING_PROVIDER_KEY"`,
-		`model = "mock-other"`,
+		`model = "mock-locked"`,
 	}, "\n")+"\n")
 
-	engine, host, opts, err := buildUIHost(uiHostCommand(t, io.Discard, nil), nil)
+	engine, _, opts, err := buildUIHost(uiHostCommand(t, io.Discard, []string{"--lang=zh"}), nil)
 	if err != nil {
 		t.Fatalf("buildUIHost: %v", err)
 	}
 	defer engine.Close()
 
-	// 1) 初始 effort 注入与 /effort 宿主回调校验。
-	if opts.Effort != "medium" || engine.Effort() != "medium" {
-		t.Fatalf("initial effort = (opts=%q, engine=%q), want medium", opts.Effort, engine.Effort())
+	// 1) 初始 effort 与 providerName 注入，/effort 宿主回调校验。
+	if opts.ProviderName != "start" || opts.Effort != "medium" || engine.Effort() != "medium" {
+		t.Fatalf("initial opts = (provider=%q effort=%q engine=%q), want (start, medium, medium)", opts.ProviderName, opts.Effort, engine.Effort())
 	}
 	lvl, _, err := opts.Hooks.OnEffort(context.Background(), "HIGH")
 	if err != nil || lvl != "high" || engine.Effort() != "high" {
@@ -63,89 +71,85 @@ func TestUIHostEffortListModelsListSessionsAndLangSync(t *testing.T) {
 		t.Fatalf("invalid OnEffort mutated engine effort to %q", engine.Effort())
 	}
 
-	// 2) listModels 返回结构化候选，标出当前项与缺失环境变量名，绝不泄漏明文密钥值。
+	// 2) ListModels 仅返回当前活跃供应商（start）的模型 + 末尾切换供应商动作项，绝不混入其他供应商或多余 default。
 	models, err := opts.Hooks.ListModels(context.Background())
 	if err != nil {
 		t.Fatalf("ListModels: %v", err)
 	}
-	if len(models) < 2 {
-		t.Fatalf("expected >=2 model items, got %+v", models)
+	if len(models) != 3 {
+		t.Fatalf("expected 2 start models + switch_provider action, got %d: %+v", len(models), models)
 	}
-	if !models[0].Active || models[0].Value != "start" || !strings.Contains(models[0].Label, "mock-start") {
-		t.Fatalf("first model choice should be active start, got %+v", models[0])
+	if !models[0].Active || models[0].Value != "mock-start" || models[1].Value != "mock-start-fast" {
+		t.Fatalf("unexpected start models: %+v", models)
 	}
-	foundOther := false
+	if last := models[len(models)-1]; last.Action != ui.OptionActionSwitchProvider {
+		t.Fatalf("last /model item must be switch_provider action: %+v", last)
+	}
 	for _, it := range models {
 		joined := it.Value + " " + it.Label + " " + it.Description
-		if strings.Contains(joined, "super-secret-value-never-leak") {
-			t.Fatalf("ListModels leaked secret key value in %+v", it)
-		}
-		if it.Value == "other" {
-			foundOther = true
-			if !it.Disabled || !strings.Contains(it.Description, "MISSING_PROVIDER_KEY") {
-				t.Fatalf("other choice missing disabled/[missing ENV] metadata: %+v", it)
+		for _, forbidden := range []string{"super-secret-value-never-leak", "other-secret-never-leak", "mock-ready-other", "mock-locked", "deepseek"} {
+			if strings.Contains(joined, forbidden) {
+				t.Fatalf("ListModels leaked or mixed %q in %+v", forbidden, it)
 			}
 		}
 	}
-	if !foundOther {
-		t.Fatalf("ListModels missing configured provider 'other': %+v", models)
-	}
 
-	// 3) 切到自定义模型后，ListModels 必须把自定义模型作为首位 Active 项（Value 为真实模型名），
-	// 同时保留原 provider 别名项在下方供用户随时切回默认模型（P1-4）。
-	customCfg := engine.Config()
-	customCfg.Selection.Name = "start"
-	customCfg.Selection.Model = "custom-sonnet-4"
-	engine.SetModel(customCfg, nil)
-	modelsAfter, err := opts.Hooks.ListModels(context.Background())
+	// 3) ListProviders 列出所有供应商（活跃优先 → 已配置 → 内置 preset），标明密钥就绪与缺失环境变量，无多余 default。
+	providers, err := opts.Hooks.ListProviders(context.Background())
 	if err != nil {
-		t.Fatalf("ListModels after custom SetModel: %v", err)
+		t.Fatalf("ListProviders: %v", err)
 	}
-	if !modelsAfter[0].Active || modelsAfter[0].Value != "custom-sonnet-4" || !strings.Contains(modelsAfter[0].Label, "custom-sonnet-4") {
-		t.Fatalf("ListModels first item must keep active custom model value: %+v", modelsAfter[0])
+	if len(providers) < 3 || !providers[0].Active || providers[0].Value != "start" || !strings.Contains(providers[0].Description, "密钥就绪") {
+		t.Fatalf("first provider choice should be active start with 密钥就绪: %+v", providers)
 	}
-	foundDefaultAlias := false
-	for _, it := range modelsAfter[1:] {
-		if it.Value == "start" && !it.Active && strings.Contains(it.Label, "mock-start") {
-			foundDefaultAlias = true
-			break
+	foundLocked := false
+	for _, p := range providers {
+		joined := p.Value + " " + p.Label + " " + p.Description
+		if strings.Contains(joined, "super-secret-value-never-leak") || strings.Contains(joined, "other-secret-never-leak") {
+			t.Fatalf("ListProviders leaked secret key value in %+v", p)
+		}
+		if p.Value == "default" {
+			t.Fatalf("ListProviders must omit duplicate built-in default when providers configured: %+v", providers)
+		}
+		if p.Value == "locked" {
+			foundLocked = true
+			if !p.Disabled || !strings.Contains(p.Description, "[缺失 MISSING_PROVIDER_KEY]") {
+				t.Fatalf("locked provider missing disabled/[缺失 ENV] metadata: %+v", p)
+			}
 		}
 	}
-	if !foundDefaultAlias {
-		t.Fatalf("ListModels missing inactive provider alias 'start' to switch back to default: %+v", modelsAfter)
-	}
-	if newM, _, err := opts.Hooks.OnModel(context.Background(), modelsAfter[0].Value); err != nil || newM != "custom-sonnet-4" || engine.ModelName() != "custom-sonnet-4" {
-		t.Fatalf("re-confirming active custom model switched unexpectedly: (%q, %v) engine=%q", newM, err, engine.ModelName())
-	}
-	if newM, _, err := opts.Hooks.OnModel(context.Background(), "start"); err != nil || newM != "mock-start" || engine.ModelName() != "mock-start" {
-		t.Fatalf("selecting provider alias did not restore default model: (%q, %v) engine=%q", newM, err, engine.ModelName())
+	if !foundLocked {
+		t.Fatalf("ListProviders missing configured provider 'locked': %+v", providers)
 	}
 
-	// 4) OnLangChange 并发读写无竞态，且 listModels 中文说明同步更新。
-	var wg sync.WaitGroup
-	for i := 0; i < 16; i++ {
-		wg.Add(1)
-		go func(n int) {
-			defer wg.Done()
-			if n%2 == 0 {
-				opts.Hooks.OnLangChange(i18n.LangZH)
-			} else {
-				opts.Hooks.OnLangChange(i18n.LangEN)
-			}
-			_ = host.currentLang()
-		}(i)
+	// 4) /provider 拦截缺失 API Key 的供应商，保持原供应商与模型不变；给出环境变量与 setup 指引。
+	if _, _, _, err := opts.Hooks.OnProvider(context.Background(), "locked"); err == nil {
+		t.Fatal("OnProvider(locked) must reject missing API key")
+	} else if !strings.Contains(err.Error(), "MISSING_PROVIDER_KEY") || !strings.Contains(err.Error(), "minicode setup") {
+		t.Fatalf("OnProvider(locked) error missing env/setup guidance: %q", err.Error())
 	}
-	wg.Wait()
-	opts.Hooks.OnLangChange(i18n.LangZH)
-	if host.currentLang() != i18n.LangZH {
-		t.Fatalf("host.currentLang() = %q, want zh", host.currentLang())
-	}
-	zhModels, err := opts.Hooks.ListModels(context.Background())
-	if err != nil || !strings.Contains(zhModels[0].Description, "密钥就绪") {
-		t.Fatalf("zh ListModels description = %+v, err=%v", zhModels[0], err)
+	if engine.Config().Selection.Name != "start" || engine.ModelName() != "mock-start" {
+		t.Fatalf("rejected OnProvider mutated engine state: (%q, %q)", engine.Config().Selection.Name, engine.ModelName())
 	}
 
-	// 5) listSessions：写一条历史会话并验证返回 ID、轮数与净化摘要；禁用落盘时返回明确错误。
+	// 5) /provider 切换到有密钥的 ready_other：同步更新供应商、默认模型与 /model 列表；
+	// 随后 /model <custom> 留在 ready_other 上而不跳回 default_provider (start)！
+	newProv, newModel, _, err := opts.Hooks.OnProvider(context.Background(), "ready_other")
+	if err != nil || newProv != "ready_other" || newModel != "mock-ready-other" || engine.ModelName() != "mock-ready-other" {
+		t.Fatalf("OnProvider(ready_other) = (%q, %q, %v), engine=%q", newProv, newModel, err, engine.ModelName())
+	}
+	afterProvModels, err := opts.Hooks.ListModels(context.Background())
+	if err != nil || len(afterProvModels) != 3 || afterProvModels[0].Value != "mock-ready-other" || afterProvModels[1].Value != "mock-ready-pro" {
+		t.Fatalf("ListModels after provider switch = %+v, err=%v", afterProvModels, err)
+	}
+	if gotM, _, err := opts.Hooks.OnModel(context.Background(), "custom-on-ready"); err != nil || gotM != "custom-on-ready" {
+		t.Fatalf("OnModel(custom-on-ready) = (%q, %v)", gotM, err)
+	}
+	if sel := engine.Config().Selection; sel.Name != "ready_other" || sel.Model != "custom-on-ready" {
+		t.Fatalf("/model <custom> jumped away from active provider: got %+v, want ready_other/custom-on-ready", sel)
+	}
+
+	// 6) listSessions：写一条历史会话并验证返回 ID、轮数与净化摘要；禁用落盘时返回明确错误。
 	rec := sessions.New(sessions.Dir())
 	rec.Open(sessions.Meta{Cwd: base, Model: "mock-start"}, "inspect bug")
 	rec.Message(llm.Message{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: "inspect \x1b[31mbug\x1b[0m"}}})
@@ -191,9 +195,6 @@ func TestUIHostConfigReloadDoesNotLeakRawTOMLSecret(t *testing.T) {
 	}
 	defer engine.Close()
 
-	// 1) 未加引号的假明文密钥触发 TOML 语法错；
-	// 2) effort 非法值校验错；
-	// 3) [mcp] allow 非字符串数组元素校验错（P0-1 全路径阻断回显原始配置值）。
 	cases := []struct {
 		name     string
 		body     string
@@ -259,34 +260,31 @@ func TestUIHostConfigReloadDoesNotLeakRawTOMLSecret(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			writeUIHostFile(t, cfgPath, tc.body)
-
-			if _, err := opts.Hooks.ListModels(context.Background()); err == nil {
-				t.Fatal("ListModels must fail")
-			} else {
+			for _, fn := range []struct {
+				name string
+				call func() error
+			}{
+				{"ListModels", func() error { _, err := opts.Hooks.ListModels(context.Background()); return err }},
+				{"ListProviders", func() error { _, err := opts.Hooks.ListProviders(context.Background()); return err }},
+				{"OnModel", func() error { _, _, err := opts.Hooks.OnModel(context.Background(), "mock-start"); return err }},
+				{"OnProvider", func() error { _, _, _, err := opts.Hooks.OnProvider(context.Background(), "start"); return err }},
+			} {
+				err := fn.call()
+				if err == nil {
+					t.Fatalf("%s must fail", fn.name)
+				}
 				msg := err.Error()
 				if strings.Contains(msg, tc.secret) {
-					t.Fatalf("ListModels leaked raw config value %q: %q", tc.secret, msg)
+					t.Fatalf("%s leaked raw config value %q: %q", fn.name, tc.secret, msg)
 				}
 				if !strings.Contains(msg, tc.wantHint) {
-					t.Fatalf("ListModels error missing %q: %q", tc.wantHint, msg)
-				}
-			}
-
-			if _, _, err := opts.Hooks.OnModel(context.Background(), "start"); err == nil {
-				t.Fatal("OnModel must fail")
-			} else {
-				msg := err.Error()
-				if strings.Contains(msg, tc.secret) {
-					t.Fatalf("OnModel leaked raw config value %q: %q", tc.secret, msg)
-				}
-				if !strings.Contains(msg, tc.wantHint) {
-					t.Fatalf("OnModel error missing %q: %q", tc.wantHint, msg)
+					t.Fatalf("%s error missing %q: %q", fn.name, tc.wantHint, msg)
 				}
 			}
 		})
 	}
 
-	// 缺失密钥且 model = "secretModel123" 时：保留缺失环境变量名提示，但绝不回显原始 model 值。
+	// 缺失密钥且 model = "secretModel123" 时：保留缺失环境变量名与 setup 指引，绝不回显原始 model 值。
 	t.Setenv("MISSING_SECRET_MODEL_KEY", "")
 	writeUIHostFile(t, cfgPath, strings.Join([]string{
 		`default_provider = "start"`,
@@ -301,7 +299,9 @@ func TestUIHostConfigReloadDoesNotLeakRawTOMLSecret(t *testing.T) {
 		call func() error
 	}{
 		{"ListModels", func() error { _, err := opts.Hooks.ListModels(context.Background()); return err }},
-		{"OnModel", func() error { _, _, err := opts.Hooks.OnModel(context.Background(), "start"); return err }},
+		{"ListProviders", func() error { _, err := opts.Hooks.ListProviders(context.Background()); return err }},
+		{"OnModel", func() error { _, _, err := opts.Hooks.OnModel(context.Background(), "mock-start"); return err }},
+		{"OnProvider", func() error { _, _, _, err := opts.Hooks.OnProvider(context.Background(), "start"); return err }},
 	} {
 		err := fn.call()
 		if err == nil {
@@ -318,74 +318,55 @@ func TestUIHostConfigReloadDoesNotLeakRawTOMLSecret(t *testing.T) {
 }
 
 func TestUIHostCLICustomModelFlagPreservedInListModels(t *testing.T) {
-	for _, tc := range []struct {
-		name               string
-		hasDefaultProvider bool
-	}{
-		{name: "with_default_provider", hasDefaultProvider: true},
-		{name: "multi_provider_no_default_provider", hasDefaultProvider: false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			home := t.TempDir()
-			base := t.TempDir()
-			t.Setenv("HOME", home)
-			t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-			t.Setenv("MINICODE_TRUST_STORE", filepath.Join(home, "trust.json"))
-			t.Setenv("MINICODE_CONFIG", filepath.Join(home, "config.toml"))
-			t.Setenv("MINI_AGENT_DIR", base)
-			t.Setenv("MOCK_API_KEY", "dummy-valid-token")
-			t.Setenv("ANTHROPIC_API_KEY", "dummy-anthropic-token")
+	home := t.TempDir()
+	base := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("MINICODE_TRUST_STORE", filepath.Join(home, "trust.json"))
+	t.Setenv("MINICODE_CONFIG", filepath.Join(home, "config.toml"))
+	t.Setenv("MINI_AGENT_DIR", base)
+	t.Setenv("MOCK_API_KEY", "dummy-valid-token")
 
-			var lines []string
-			if tc.hasDefaultProvider {
-				lines = append(lines, `default_provider = "start"`)
-			}
-			lines = append(lines,
-				`[provider.start]`,
-				`protocol = "openai-compat"`,
-				`base_url = "https://example.invalid/v1"`,
-				`api_key_env = "MOCK_API_KEY"`,
-				`model = "mock-start"`,
-				`[provider.other]`,
-				`protocol = "openai-compat"`,
-				`base_url = "https://other.invalid/v1"`,
-				`api_key_env = "MOCK_API_KEY"`,
-				`model = "mock-other"`,
-			)
-			writeUIHostFile(t, filepath.Join(home, "config.toml"), strings.Join(lines, "\n")+"\n")
+	writeUIHostFile(t, filepath.Join(home, "config.toml"), strings.Join([]string{
+		`default_provider = "start"`,
+		`[provider.start]`,
+		`protocol = "openai-compat"`,
+		`base_url = "https://example.invalid/v1"`,
+		`api_key_env = "MOCK_API_KEY"`,
+		`model = "mock-start"`,
+		`[provider.other]`,
+		`protocol = "openai-compat"`,
+		`base_url = "https://other.invalid/v1"`,
+		`api_key_env = "MOCK_API_KEY"`,
+		`model = "mock-other"`,
+	}, "\n")+"\n")
 
-			engine, _, opts, err := buildUIHost(uiHostCommand(t, io.Discard, []string{"--model", "fixture-custom"}), nil)
-			if err != nil {
-				t.Fatalf("buildUIHost(--model fixture-custom): %v", err)
-			}
-			defer engine.Close()
+	engine, _, opts, err := buildUIHost(uiHostCommand(t, io.Discard, []string{"--model", "fixture-custom"}), nil)
+	if err != nil {
+		t.Fatalf("buildUIHost(--model fixture-custom): %v", err)
+	}
+	defer engine.Close()
 
-			items, err := opts.Hooks.ListModels(context.Background())
-			if err != nil {
-				t.Fatalf("ListModels: %v", err)
-			}
-			if len(items) < 2 || !items[0].Active || items[0].Value != "fixture-custom" || !strings.Contains(items[0].Label, "fixture-custom") {
-				t.Fatalf("first item must be active custom model fixture-custom, got %+v", items)
-			}
-			foundStart := false
-			for _, it := range items[1:] {
-				if it.Value == "start" && !it.Active && strings.Contains(it.Label, "mock-start") {
-					foundStart = true
-					break
-				}
-			}
-			if !foundStart {
-				t.Fatalf("missing default provider item 'start · mock-start': %+v", items)
-			}
+	items, err := opts.Hooks.ListModels(context.Background())
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	if len(items) != 3 || !items[0].Active || items[0].Value != "fixture-custom" {
+		t.Fatalf("first item must be active custom model fixture-custom, got %+v", items)
+	}
+	if items[1].Value != "mock-start" || items[1].Active {
+		t.Fatalf("second item must be inactive configured default mock-start: %+v", items)
+	}
+	if items[2].Action != ui.OptionActionSwitchProvider {
+		t.Fatalf("last item must be switch_provider action: %+v", items)
+	}
 
-			// 确认首位自定义项保持 fixture-custom；确认 start 切回 mock-start。
-			if got, _, err := opts.Hooks.OnModel(context.Background(), items[0].Value); err != nil || got != "fixture-custom" || engine.ModelName() != "fixture-custom" {
-				t.Fatalf("confirming custom item = (%q, %v) engine=%q, want fixture-custom", got, err, engine.ModelName())
-			}
-			if got, _, err := opts.Hooks.OnModel(context.Background(), "start"); err != nil || got != "mock-start" || engine.ModelName() != "mock-start" {
-				t.Fatalf("switching to start alias = (%q, %v) engine=%q, want mock-start", got, err, engine.ModelName())
-			}
-		})
+	// 确认首位自定义项保持 fixture-custom；确认 mock-start 切回默认模型且不换供应商。
+	if got, _, err := opts.Hooks.OnModel(context.Background(), items[0].Value); err != nil || got != "fixture-custom" || engine.ModelName() != "fixture-custom" {
+		t.Fatalf("confirming custom item = (%q, %v) engine=%q, want fixture-custom", got, err, engine.ModelName())
+	}
+	if got, _, err := opts.Hooks.OnModel(context.Background(), "mock-start"); err != nil || got != "mock-start" || engine.ModelName() != "mock-start" {
+		t.Fatalf("switching to mock-start = (%q, %v) engine=%q, want mock-start", got, err, engine.ModelName())
 	}
 }
 
@@ -397,13 +378,11 @@ func TestFormatExitSummary(t *testing.T) {
 		t.Fatalf("whitespace sessionID must produce empty exit summary, got %q", got)
 	}
 
-	// 普通安全 ID 直接裸输出。
 	enNoUsage := formatExitSummary("20261216-180000_fix", llm.Usage{}, i18n.LangEN)
 	if !strings.Contains(enNoUsage, "Resume this session with:") || !strings.Contains(enNoUsage, "minicode --resume 20261216-180000_fix\n") {
 		t.Fatalf("unexpected EN exit summary: %q", enNoUsage)
 	}
 
-	// 含 shell 元字符 / 单引号的 ID 必须使用 POSIX 单引号安全转义（P1-1）。
 	metaOut := formatExitSummary("fixture-$USER", llm.Usage{Input: 1200, Output: 340}, i18n.LangZH)
 	if !strings.Contains(metaOut, "可用以下命令续聊本次会话") || !strings.Contains(metaOut, "1200/340 tok") || !strings.Contains(metaOut, "minicode --resume 'fixture-$USER'\n") {
 		t.Fatalf("shell metachar ID not safely single-quoted: %q", metaOut)
@@ -417,7 +396,6 @@ func TestFormatExitSummary(t *testing.T) {
 		t.Fatalf("single-quote ID not safely escaped: %q", quoteOut)
 	}
 
-	// 含控制字符（CSI/OSC/换行/制表符）的异常 ID 绝不伪造篡改后的假 --resume 命令（P1-1）。
 	for _, bad := range []string{
 		"20261216-180000\x1b[31mred",
 		"20261216\x1b]0;title\x07_id",

@@ -260,18 +260,17 @@ func TestMultilineInputMethods(t *testing.T) {
 	}
 }
 
-func TestSlashCommandsLangClearWordingAndExit(t *testing.T) {
+func TestSlashCommandsClearWordingAndLangRemoved(t *testing.T) {
 	cleared := false
 	m := newTestModel(nil)
+	m.setLang(i18n.LangZH)
 	m.cfg.OnClear = func() { cleared = true }
 
-	m.handleSlash("/lang zh")
-	if m.lang != i18n.LangZH {
-		t.Fatalf("expected zh, got %q", m.lang)
+	if cmd := m.handleSlash("/lang en"); cmd == nil || !strings.Contains(fmt.Sprint(cmd()), "未知命令") {
+		t.Fatalf("/lang must report unknown command")
 	}
-	m.handleSlash("/lang bogus")
 	if m.lang != i18n.LangZH {
-		t.Fatalf("invalid /lang should keep zh, got %q", m.lang)
+		t.Fatalf("removed /lang mutated lang to %q", m.lang)
 	}
 
 	// 仅挂 OnClear（未挂 OnResetSession）不得虚报“已清除授权”。

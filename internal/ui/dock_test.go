@@ -63,8 +63,8 @@ func TestCursorSyncSingleFlipAndColorProfileIndependent(t *testing.T) {
 				}
 			}
 
-			// 空闲斜杠提交（如 /lang）后仅翻转一次，并忽略终端能力查询回包。
-			_ = extractPrintText(m.handleSlash("/lang zh"))
+			// 空闲斜杠提交（如 /help）后仅翻转一次，并忽略终端能力查询回包。
+			_ = extractPrintText(m.handleSlash("/help"))
 			if m.pendingPrintSync != 1 {
 				t.Fatalf("idle slash expected pendingPrintSync=1, got %d", m.pendingPrintSync)
 			}

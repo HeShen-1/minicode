@@ -319,15 +319,18 @@ func TestP2NewErrorPreservesUsageAndNarrow40ColBottomBar(t *testing.T) {
 		t.Fatalf("successful /new did not clear turnUsage: %+v", m.turnUsage)
 	}
 
-	// 40 列窄屏 + 长模型名：底部状态栏不得把 mode/lang 挤掉。
+	// 40 列窄屏 + 长模型名：底部状态栏不得把权限模式挤掉，且不再显示 zh/en 语言标记。
 	m.cfg.ModelName = "claude-sonnet-4-20250514"
 	m.cfg.Mode = permission.ModePlan
 	m.setLang(i18n.LangZH)
 	m.Update(tea.WindowSizeMsg{Width: 40, Height: 12})
 	lines := strings.Split(ansi.Strip(m.View().Content), "\n")
 	last := lines[len(lines)-1]
-	if !strings.Contains(last, "plan") || !strings.Contains(last, "zh") {
-		t.Fatalf("40-col bottom bar dropped mode/lang: %q", last)
+	if !strings.Contains(last, "plan") {
+		t.Fatalf("40-col bottom bar dropped mode: %q", last)
+	}
+	if strings.Contains(last, " zh") || strings.Contains(last, "· zh") || strings.Contains(last, " en") {
+		t.Fatalf("40-col bottom bar must not show language tag: %q", last)
 	}
 	if cw := ansi.StringWidth(last); cw > 40 {
 		t.Fatalf("40-col bottom bar exceeded width (%d): %q", cw, last)

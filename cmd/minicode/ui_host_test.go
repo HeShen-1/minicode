@@ -203,7 +203,8 @@ func TestUIHostInteractive(t *testing.T) {
 	wait(send("\x1b"), "Enter send")
 	wait(send("/model\r"), "mock-start")
 	wait(send("\x1b"), "Enter send")
-	slash("/model other", "Model: mock-other")
+	slash("/model mock-alt", "Model: mock-alt")
+	slash("/provider other", "Provider: other (mock-other)")
 	slash("/mode work", "Mode: work")
 	slash("/mode invalid", "未知权限档位")
 	if engine.Mode() != permission.ModeWork {
@@ -245,9 +246,8 @@ func TestUIHostInteractive(t *testing.T) {
 	if err := os.Remove(marker); err != nil {
 		t.Fatal("remembered command did not write marker", err)
 	}
-	slash("/lang zh", i18n.For(i18n.LangZH).SlashLangChanged)
-	slash("/new", i18n.For(i18n.LangZH).SlashClearedWithGrants)
-	slash("/lang en", i18n.For(i18n.LangEN).SlashLangChanged)
+	slash("/lang zh", "Unknown command: /lang")
+	slash("/new", i18n.For(i18n.LangEN).SlashClearedWithGrants)
 	if engine.SessionID() != "" {
 		t.Fatalf("/new retained session %q", engine.SessionID())
 	}

@@ -14,17 +14,19 @@ import (
 )
 
 const (
-	maxOptionPickerRows = 6
-	optionListTimeout   = 5 * time.Second
+	maxOptionPickerRows        = 6
+	optionListTimeout          = 5 * time.Second
+	OptionActionSwitchProvider = "switch_provider"
 )
 
-// OptionItem 描述行内交互选择器的单个候选项，供 /model、/effort、/mode、/resume、/lang、/thinking 复用。
+// OptionItem 描述行内交互选择器的单个候选项，供 /model、/provider、/mode、/resume、/thinking 复用。
 type OptionItem struct {
-	Value       string // 选中后传回给命令或回调的值（如 "glm"、"high"、"work"、sessionID）
+	Value       string // 选中后传回给命令或回调的值（如 "glm-5.4"、"anthropic"、"work"、sessionID）
 	Label       string // 主显示列
 	Description string // 右侧次要说明
 	Active      bool   // 是否为当前生效项（显示 ● 标记并默认预选中）
 	Disabled    bool   // 仅作视觉弱化提示（如缺失环境变量），仍允许选中由宿主返回明确指引
+	Action      string // 可选动作标记（如 OptionActionSwitchProvider，用于 /model 末尾跳转 /provider）
 }
 
 type optionPickerKind int
@@ -32,10 +34,9 @@ type optionPickerKind int
 const (
 	pickerNone optionPickerKind = iota
 	pickerModel
-	pickerEffort
+	pickerProvider
 	pickerMode
 	pickerResume
-	pickerLang
 	pickerThinking
 )
 
@@ -327,6 +328,7 @@ func (m *Model) optionPickerVisible() bool {
 }
 
 func (m *Model) closeAllPickers() {
+	m.effortPicker.close()
 	m.optionPicker.close()
 	m.atPicker.cancelLoad()
 	m.atPicker.close()
@@ -335,6 +337,7 @@ func (m *Model) closeAllPickers() {
 }
 
 func (m *Model) startOptionPickerLoad(kind optionPickerKind, title, emptyMsg string, listFn func(context.Context) ([]OptionItem, error)) tea.Cmd {
+	m.effortPicker.close()
 	m.atPicker.cancelLoad()
 	m.atPicker.close()
 	m.slashPicker.reset()
