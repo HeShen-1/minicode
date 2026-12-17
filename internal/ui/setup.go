@@ -10,29 +10,16 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/colorprofile"
 
-	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/i18n"
 )
 
-// SetupOptions 配置 Bubble Tea v2 主屏交互式配置向导。
-type SetupOptions struct {
-	Lang          i18n.Lang
-	AllowSkip     bool
-	Detected      config.DetectedSetup
-	ConfigPath    string
-	EnvCheck      func(name string) bool
-	IsDark        bool
-	QueryTheme    bool
-	InitialWidth  int
-	InitialHeight int
-	ColorProfile  *colorprofile.Profile
-}
-
 // RunSetup 在主屏内联运行 Bubble Tea v2 两步配置向导（绝不启用 AltScreen）。
 // 返回填写结果、是否确认保存以及运行错误；用户取消、跳过或中断时返回 (zero, false, nil)。
-func RunSetup(ctx context.Context, in io.Reader, out io.Writer, opts SetupOptions) (config.SetupInput, bool, error) {
+func RunSetup(ctx context.Context, in io.Reader, out io.Writer, opts SetupOptions) (SetupResult, bool, error) {
+	if opts.Validate == nil {
+		return SetupResult{}, false, errors.New("setup validator is required")
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -57,13 +44,13 @@ func RunSetup(ctx context.Context, in io.Reader, out io.Writer, opts SetupOption
 	finalModel, err := tea.NewProgram(m, teaOpts...).Run()
 	if err != nil {
 		if errors.Is(err, tea.ErrProgramKilled) || errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return config.SetupInput{}, false, nil
+			return SetupResult{}, false, nil
 		}
-		return config.SetupInput{}, false, err
+		return SetupResult{}, false, err
 	}
 	sm, ok := finalModel.(*setupModel)
 	if !ok || !sm.submitted {
-		return config.SetupInput{}, false, nil
+		return SetupResult{}, false, nil
 	}
 	return sm.result, true, nil
 }
@@ -116,7 +103,7 @@ type setupModel struct {
 	apiKeyPasteErr bool
 	submitted      bool
 	canceled       bool
-	result         config.SetupInput
+	result         SetupResult
 }
 
 func newSetupModel(opts SetupOptions) *setupModel {
@@ -144,7 +131,7 @@ func newSetupModel(opts SetupOptions) *setupModel {
 		width:    w,
 		height:   h,
 		envCheck: envCheck,
-		options:  buildSetupOptions(opts.Detected, opts.AllowSkip, envCheck),
+		options:  buildSetupOptions(opts.Detected, opts.Presets, opts.AllowSkip, envCheck),
 	}
 	m.syncPickerScroll()
 	return m
@@ -208,10 +195,10 @@ func (m *setupModel) handlePaste(raw string) {
 	nextStr := string(next)
 
 	// 在 api_key_env 字段粘贴非法环境变量名或明文密钥时直接丢弃，绝不回显到终端。
-	// 规则与 config.ValidateSetupInput 完全一致，放行 SK_TEST_TOKEN 等合法大写变量名。
+	// 规则与注入的 Validate 回调一致，放行 SK_TEST_TOKEN 等合法大写变量名。
 	if m.focus == setupFieldAPIKeyEnv {
 		trimmed := strings.TrimSpace(cleaned)
-		if isInvalidAPIKeyEnv(strings.TrimSpace(nextStr)) ||
+		if m.isInvalidAPIKeyEnv(strings.TrimSpace(nextStr)) ||
 			strings.HasPrefix(trimmed, "sk_live_") || strings.HasPrefix(trimmed, "sk_test_") ||
 			strings.ContainsAny(trimmed, "-: \t\r\n") {
 			m.apiKeyPasteErr = true
@@ -423,8 +410,8 @@ func (m *setupModel) handleFormKey(msg tea.KeyPressMsg, k tea.Key) tea.Cmd {
 	return cmd
 }
 
-func (m *setupModel) currentInput() config.SetupInput {
-	return config.SetupInput{
+func (m *setupModel) currentInput() SetupResult {
+	return SetupResult{
 		ProviderName: strings.TrimSpace(m.inputs[setupFieldProvider].Value()),
 		Protocol:     m.selected.protocol,
 		BaseURL:      strings.TrimSpace(m.inputs[setupFieldBaseURL].Value()),
@@ -435,14 +422,19 @@ func (m *setupModel) currentInput() config.SetupInput {
 }
 
 func (m *setupModel) trySubmit() tea.Cmd {
+	if m.opts.Validate == nil {
+		// 即使直接构造 setupModel 也保持 fail-closed，避免跳过宿主校验直接落盘。
+		m.submitErr = m.tr("Setup validator is not configured.", "未配置向导校验器，无法提交。")
+		return nil
+	}
 	in := m.currentInput()
-	err := config.ValidateSetupInput(in)
+	err := m.opts.Validate(in)
 	if err == nil {
 		m.result = in
 		m.submitted = true
 		return tea.Quit
 	}
-	var invalid *config.SetupInputError
+	var invalid *SetupValidationError
 	if errors.As(err, &invalid) {
 		m.submitErr = m.localizedValidationError(invalid)
 		switch invalid.Field {

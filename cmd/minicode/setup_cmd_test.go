@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/HeShen-1/minicode/internal/config"
+	"github.com/HeShen-1/minicode/internal/ui"
 )
 
 func setupTestConfig(t *testing.T) (base, path string) {
@@ -211,5 +212,41 @@ func TestPrintSetupSavedSummarySanitizesANSIAndOSC(t *testing.T) {
 	printSetupSavedSummary(&out, "/tmp/\x1b]0;evil\x07config.toml", in)
 	if strings.ContainsAny(out.String(), "\x1b\x07") {
 		t.Fatalf("saved summary leaked raw ANSI/OSC escape sequences: %q", out.String())
+	}
+}
+
+func TestValidateUISetupResultAdaptsFieldErrors(t *testing.T) {
+	valid := ui.SetupResult{
+		ProviderName: "openai",
+		Protocol:     "openai-compat",
+		BaseURL:      "https://api.openai.com/v1",
+		APIKeyEnv:    "OPENAI_API_KEY",
+		Model:        "gpt-5",
+		Language:     "en",
+	}
+	if err := validateUISetupResult(valid); err != nil {
+		t.Fatalf("valid input returned error: %v", err)
+	}
+	cases := []struct {
+		name      string
+		mutate    func(*ui.SetupResult)
+		wantField string
+	}{
+		{"reserved alias", func(r *ui.SetupResult) { r.ProviderName = "custom-openai" }, "provider"},
+		{"secret in api_key_env", func(r *ui.SetupResult) { r.APIKeyEnv = "sk-secret-123" }, "api_key_env"},
+		{"fragment in base_url", func(r *ui.SetupResult) { r.BaseURL = "https://api.openai.com/v1#frag" }, "base_url"},
+		{"empty model", func(r *ui.SetupResult) { r.Model = " " }, "model"},
+		{"unsupported lang", func(r *ui.SetupResult) { r.Language = "fr" }, "language"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := valid
+			tc.mutate(&in)
+			err := validateUISetupResult(in)
+			var valErr *ui.SetupValidationError
+			if !errors.As(err, &valErr) || valErr.Field != tc.wantField || valErr.Error() == "" {
+				t.Fatalf("validateUISetupResult = %T (%v), want *ui.SetupValidationError{Field:%q}", err, err, tc.wantField)
+			}
+		})
 	}
 }

@@ -8,7 +8,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/i18n"
 )
 
@@ -324,7 +323,7 @@ func (m *setupModel) viewForm() (string, *tea.Cursor) {
 func (m *setupModel) renderAPIKeyEnvStatus() string {
 	val := strings.TrimSpace(m.inputs[setupFieldAPIKeyEnv].Value())
 	switch {
-	case m.apiKeyPasteErr || isInvalidAPIKeyEnv(val):
+	case m.apiKeyPasteErr || m.isInvalidAPIKeyEnv(val):
 		return m.pal.Err.Render(m.tr("✗ Use env var name (e.g. GLM_API_KEY), not a secret", "✗ 请填环境变量名（如 GLM_API_KEY），勿贴明文密钥"))
 	case val == "":
 		return m.pal.Muted.Render(m.tr("○ Leave empty for keyless local endpoints", "○ 留空表示无需密钥（如本地模型）"))
@@ -362,7 +361,7 @@ func (m *setupModel) tr(en, zh string) string {
 	return en
 }
 
-func (m *setupModel) localizedValidationError(err *config.SetupInputError) string {
+func (m *setupModel) localizedValidationError(err *SetupValidationError) string {
 	switch err.Field {
 	case "provider":
 		return m.tr("Provider alias must use letters, digits, _ or - (not reserved template names).", "别名只能包含英文字母、数字、下划线或连字符，且不能使用保留模板名。")
@@ -379,11 +378,15 @@ func (m *setupModel) localizedValidationError(err *config.SetupInputError) strin
 	}
 }
 
-func isInvalidAPIKeyEnv(val string) bool {
+func (m *setupModel) isInvalidAPIKeyEnv(val string) bool {
 	if val == "" {
 		return false
 	}
-	probe := config.SetupInput{
+	if m.opts.Validate == nil {
+		// 未注入校验器时对非空变量名 fail-closed，防止非法令牌经粘贴绕过校验并回显。
+		return true
+	}
+	probe := SetupResult{
 		ProviderName: "probe",
 		Protocol:     "openai-compat",
 		BaseURL:      "https://api.example.com",
@@ -391,10 +394,10 @@ func isInvalidAPIKeyEnv(val string) bool {
 		APIKeyEnv:    val,
 		Language:     "en",
 	}
-	return config.ValidateSetupInput(probe) != nil
+	return m.opts.Validate(probe) != nil
 }
 
-func buildSetupOptions(detected config.DetectedSetup, allowSkip bool, envCheck func(string) bool) []setupOption {
+func buildSetupOptions(detected SetupDetected, presets []SetupPreset, allowSkip bool, envCheck func(string) bool) []setupOption {
 	seen := make(map[string]bool)
 	var detectedOpts, envPresetOpts, regularOpts, customOpts []setupOption
 
@@ -413,7 +416,7 @@ func buildSetupOptions(detected config.DetectedSetup, allowSkip bool, envCheck f
 		})
 	}
 
-	for _, p := range config.BuiltinPresets() {
+	for _, p := range presets {
 		if p.Custom {
 			customOpts = append(customOpts, setupOption{
 				template: p.Name, protocol: p.Protocol, source: "custom", custom: true,
@@ -425,8 +428,8 @@ func buildSetupOptions(detected config.DetectedSetup, allowSkip bool, envCheck f
 		}
 		seen[p.Name] = true
 		keyEnv := p.APIKeyEnv
-		envSet := keyEnv != "" && envCheck(keyEnv)
-		if !envSet && p.Name == "anthropic" && envCheck("ANTHROPIC_AUTH_TOKEN") {
+		envSet := keyEnv != "" && envCheck != nil && envCheck(keyEnv)
+		if !envSet && p.Name == "anthropic" && envCheck != nil && envCheck("ANTHROPIC_AUTH_TOKEN") {
 			keyEnv = "ANTHROPIC_AUTH_TOKEN"
 			envSet = true
 		}

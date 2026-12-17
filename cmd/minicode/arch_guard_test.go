@@ -275,3 +275,48 @@ func TestArchNoDirectStdoutInInternal(t *testing.T) {
 		})
 	})
 }
+
+// TestArchUINoDirectConfigImport 永久守卫 M4-B1 边界：
+// internal/ui（含非测试与 *_test.go）禁止直接导入 internal/config，
+// 配置探测、预设列表与校验规则均由宿主经 DTO 与回调注入（不限制经 runner/sessions 的传递依赖）。
+func TestArchUINoDirectConfigImport(t *testing.T) {
+	root := filepath.Join("..", "..")
+	uiRoot := filepath.Join(root, "internal", "ui")
+	checked := 0
+
+	err := filepath.WalkDir(uiRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") {
+			return nil
+		}
+		checked++
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatalf("解析 %s 失败: %v", rel, err)
+		}
+		for _, impSpec := range file.Imports {
+			impPath, err := strconv.Unquote(impSpec.Path.Value)
+			if err != nil {
+				t.Fatalf("解析 %s 的 import %s 失败: %v", rel, impSpec.Path.Value, err)
+			}
+			if matchImportPrefix(impPath, archModulePrefix+"internal/config") {
+				t.Errorf("UI/配置解耦违规: %s 禁止直接导入 %q（请改由宿主经 DTO/回调注入）", rel, impPath)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("扫描 internal/ui Go 文件失败: %v", err)
+	}
+	if checked == 0 {
+		t.Fatal("未扫描到任何 internal/ui/*.go 文件，请检查架构门禁路径")
+	}
+}

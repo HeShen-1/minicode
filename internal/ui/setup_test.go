@@ -3,15 +3,67 @@ package ui
 import (
 	"bytes"
 	"context"
+	"regexp"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/i18n"
 )
+
+var (
+	testAliasRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	testEnvRe   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+)
+
+func testSetupPresets() []SetupPreset {
+	return []SetupPreset{
+		{Name: "anthropic", Protocol: "anthropic", BaseURL: "https://api.anthropic.com", APIKeyEnv: "ANTHROPIC_API_KEY", Model: "claude-sonnet-4-20250514"},
+		{Name: "openai", Protocol: "openai-compat", BaseURL: "https://api.openai.com/v1", APIKeyEnv: "OPENAI_API_KEY", Model: "gpt-5"},
+		{Name: "deepseek", Protocol: "openai-compat", BaseURL: "https://api.deepseek.com/v1", APIKeyEnv: "DEEPSEEK_API_KEY", Model: "deepseek-chat"},
+		{Name: "glm", Protocol: "openai-compat", BaseURL: "https://open.bigmodel.cn/api/paas/v4", APIKeyEnv: "GLM_API_KEY", Model: "glm-5"},
+		{Name: "openrouter", Protocol: "openai-compat", BaseURL: "https://openrouter.ai/api/v1", APIKeyEnv: "OPENROUTER_API_KEY", Model: "openai/gpt-5"},
+		{Name: "custom-openai", Protocol: "openai-compat", Custom: true},
+		{Name: "custom-anthropic", Protocol: "anthropic", Custom: true},
+	}
+}
+
+func testValidateSetup(in SetupResult) error {
+	switch {
+	case !testAliasRe.MatchString(in.ProviderName) || in.ProviderName == "custom-openai" || in.ProviderName == "custom-anthropic":
+		return &SetupValidationError{Field: "provider", Message: "invalid provider alias"}
+	case in.Protocol != "anthropic" && in.Protocol != "openai-compat":
+		return &SetupValidationError{Field: "protocol", Message: "invalid protocol"}
+	case (!strings.HasPrefix(in.BaseURL, "http://") && !strings.HasPrefix(in.BaseURL, "https://")) || strings.Contains(in.BaseURL, "#"):
+		return &SetupValidationError{Field: "base_url", Message: "invalid base_url"}
+	case strings.TrimSpace(in.Model) == "":
+		return &SetupValidationError{Field: "model", Message: "empty model"}
+	case in.APIKeyEnv != "" && (!testEnvRe.MatchString(in.APIKeyEnv) ||
+		strings.HasPrefix(in.APIKeyEnv, "sk_live_") || strings.HasPrefix(in.APIKeyEnv, "sk_test_")):
+		return &SetupValidationError{Field: "api_key_env", Message: "invalid api_key_env"}
+	case in.Language != "en" && in.Language != "zh":
+		return &SetupValidationError{Field: "language", Message: "invalid language"}
+	default:
+		return nil
+	}
+}
+
+func newTestSetupModel(opts SetupOptions) *setupModel {
+	if opts.InitialWidth == 0 {
+		opts.InitialWidth = 80
+	}
+	if opts.InitialHeight == 0 {
+		opts.InitialHeight = 24
+	}
+	if opts.EnvCheck == nil {
+		opts.EnvCheck = func(string) bool { return false }
+	}
+	opts.Presets = testSetupPresets()
+	opts.Validate = testValidateSetup
+	return newSetupModel(opts)
+}
 
 func sendSetupKey(m *setupModel, msg tea.Msg) tea.Cmd {
 	next, cmd := m.Update(msg)
@@ -26,11 +78,8 @@ func typeSetupText(m *setupModel, s string) {
 }
 
 func TestSetupPickerOrderingBadgesAndArrowNav(t *testing.T) {
-	detected := config.DetectedSetup{
-		GlobalConfigPath:   "/home/user/.config/minicode/config.toml",
-		GlobalConfigExists: true,
-		DefaultProvider:    "openai",
-		Providers: []config.DetectedProvider{
+	detected := SetupDetected{
+		Providers: []SetupProvider{
 			{
 				Name: "openai", Protocol: "openai-compat", BaseURL: "https://api.openai.com/v1",
 				APIKeyEnv: "OPENAI_API_KEY", Model: "gpt-5", Source: "global", EnvSet: false,
@@ -42,13 +91,12 @@ func TestSetupPickerOrderingBadgesAndArrowNav(t *testing.T) {
 		},
 		EnvVarsSet: []string{"ANTHROPIC_AUTH_TOKEN"},
 	}
-	m := newSetupModel(SetupOptions{
-		Lang:          i18n.LangZH,
-		AllowSkip:     true,
-		Detected:      detected,
-		ConfigPath:    detected.GlobalConfigPath,
-		InitialWidth:  104,
-		InitialHeight: 24,
+	m := newTestSetupModel(SetupOptions{
+		Lang:         i18n.LangZH,
+		AllowSkip:    true,
+		Detected:     detected,
+		ConfigPath:   "/home/user/.config/minicode/config.toml",
+		InitialWidth: 104,
 		EnvCheck: func(name string) bool {
 			return name == "ANTHROPIC_AUTH_TOKEN" || name == "DEEPSEEK_API_KEY"
 		},
@@ -114,19 +162,18 @@ func TestSetupPickerOrderingBadgesAndArrowNav(t *testing.T) {
 }
 
 func TestSetupFormPrefillVisibleAPIKeyEnvAndSubmit(t *testing.T) {
-	detected := config.DetectedSetup{
-		Providers: []config.DetectedProvider{{
+	detected := SetupDetected{
+		Providers: []SetupProvider{{
 			Name: "glm", Protocol: "openai-compat", BaseURL: "https://open.bigmodel.cn/api/paas/v4",
 			APIKeyEnv: "GLM_API_KEY", Model: "glm-5.4", Source: "project",
 		}},
 	}
 	envPresent := map[string]bool{"CUSTOM_GLM_KEY": true}
-	m := newSetupModel(SetupOptions{
-		Lang:          i18n.LangZH,
-		Detected:      detected,
-		InitialWidth:  84,
-		InitialHeight: 24,
-		EnvCheck:      func(name string) bool { return envPresent[name] },
+	m := newTestSetupModel(SetupOptions{
+		Lang:         i18n.LangZH,
+		Detected:     detected,
+		InitialWidth: 84,
+		EnvCheck:     func(name string) bool { return envPresent[name] },
 	})
 
 	// Enter 进入第 2 步表单，核对预填值。
@@ -167,7 +214,7 @@ func TestSetupFormPrefillVisibleAPIKeyEnvAndSubmit(t *testing.T) {
 	if !m.submitted {
 		t.Fatalf("expected form submission, submitErr=%q", m.submitErr)
 	}
-	want := config.SetupInput{
+	want := SetupResult{
 		ProviderName: "glm",
 		Protocol:     "openai-compat",
 		BaseURL:      "https://open.bigmodel.cn/api/paas/v4",
@@ -181,12 +228,7 @@ func TestSetupFormPrefillVisibleAPIKeyEnvAndSubmit(t *testing.T) {
 }
 
 func TestSetupFormSecretPasteRejectedInlineWithoutQuitting(t *testing.T) {
-	m := newSetupModel(SetupOptions{
-		Lang:          i18n.LangEN,
-		InitialWidth:  84,
-		InitialHeight: 24,
-		EnvCheck:      func(string) bool { return false },
-	})
+	m := newTestSetupModel(SetupOptions{Lang: i18n.LangEN, InitialWidth: 84})
 	sendSetupKey(m, tea.KeyPressMsg{Code: tea.KeyEnter}) // pick anthropic -> step 2
 	m.setFocus(setupFieldAPIKeyEnv)
 	m.inputs[setupFieldAPIKeyEnv].SetValue("")
@@ -237,13 +279,7 @@ func TestSetupFormSecretPasteRejectedInlineWithoutQuitting(t *testing.T) {
 }
 
 func TestSetupEscBackAndCancelAndLanguageToggle(t *testing.T) {
-	m := newSetupModel(SetupOptions{
-		Lang:          i18n.LangEN,
-		AllowSkip:     true,
-		InitialWidth:  80,
-		InitialHeight: 24,
-		EnvCheck:      func(string) bool { return false },
-	})
+	m := newTestSetupModel(SetupOptions{Lang: i18n.LangEN, AllowSkip: true})
 	// 选到第 2 项并进入第 2 步。
 	sendSetupKey(m, tea.KeyPressMsg{Code: tea.KeyDown})
 	sendSetupKey(m, tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -283,9 +319,8 @@ func TestSetupEscBackAndCancelAndLanguageToggle(t *testing.T) {
 }
 
 func TestSetupNarrow40ColRendering(t *testing.T) {
-	detected := config.DetectedSetup{
-		GlobalConfigPath: "/very/long/path/to/home/.config/minicode/config.toml",
-		Providers: []config.DetectedProvider{{
+	detected := SetupDetected{
+		Providers: []SetupProvider{{
 			Name: "glm", Protocol: "openai-compat", BaseURL: "https://open.bigmodel.cn/api/paas/v4",
 			APIKeyEnv: "GLM_API_KEY", Model: "glm-5.4", Source: "project",
 		}},
@@ -293,11 +328,11 @@ func TestSetupNarrow40ColRendering(t *testing.T) {
 	}
 	for _, lang := range []i18n.Lang{i18n.LangEN, i18n.LangZH} {
 		t.Run(string(lang), func(t *testing.T) {
-			m := newSetupModel(SetupOptions{
+			m := newTestSetupModel(SetupOptions{
 				Lang:          lang,
 				AllowSkip:     true,
 				Detected:      detected,
-				ConfigPath:    detected.GlobalConfigPath,
+				ConfigPath:    "/very/long/path/to/home/.config/minicode/config.toml",
 				InitialWidth:  40,
 				InitialHeight: 20,
 				EnvCheck:      func(string) bool { return true },
@@ -324,12 +359,41 @@ func TestSetupNarrow40ColRendering(t *testing.T) {
 	}
 }
 
+func TestRunSetupNilValidatorFailsClosed(t *testing.T) {
+	var out bytes.Buffer
+	res, ok, err := RunSetup(context.Background(), bytes.NewReader(nil), &out, SetupOptions{
+		Lang: i18n.LangEN, Presets: testSetupPresets(), InitialWidth: 80, InitialHeight: 24,
+	})
+	if err == nil || ok || res != (SetupResult{}) || out.Len() != 0 {
+		t.Fatalf("RunSetup(Validate=nil) = (%+v, %v, %v) out=%q, want zero, false, non-nil err, empty out", res, ok, err, out.String())
+	}
+
+	// 直接构造 setupModel 且未注入 Validate 时，粘贴非法令牌与提交均须 fail-closed。
+	m := newSetupModel(SetupOptions{
+		Lang: i18n.LangEN, Presets: testSetupPresets(), InitialWidth: 80, InitialHeight: 24,
+		EnvCheck: func(string) bool { return false },
+	})
+	sendSetupKey(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	m.setFocus(setupFieldAPIKeyEnv)
+	m.inputs[setupFieldAPIKeyEnv].SetValue("")
+	sendSetupKey(m, tea.PasteMsg{Content: "abc.def.ghi"})
+	if got := m.inputs[setupFieldAPIKeyEnv].Value(); got != "" || strings.Contains(ansi.Strip(m.View().Content), "abc.def.ghi") {
+		t.Fatalf("nil-validator paste leaked token: value=%q view=%q", got, ansi.Strip(m.View().Content))
+	}
+	sendSetupKey(m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	if m.submitted || m.submitErr == "" {
+		t.Fatalf("nil-validator submit must fail closed: submitted=%v err=%q", m.submitted, m.submitErr)
+	}
+}
+
 func TestRunSetupCancelContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	var out bytes.Buffer
 	_, ok, err := RunSetup(ctx, bytes.NewReader(nil), &out, SetupOptions{
 		Lang:          i18n.LangEN,
+		Presets:       testSetupPresets(),
+		Validate:      testValidateSetup,
 		InitialWidth:  80,
 		InitialHeight: 24,
 		EnvCheck:      func(string) bool { return false },
@@ -341,9 +405,8 @@ func TestRunSetupCancelContext(t *testing.T) {
 
 func TestSetupSanitizesANSIAndOSCPayloads(t *testing.T) {
 	const osc = "\x1b]0;pwned\x07"
-	detected := config.DetectedSetup{
-		GlobalConfigPath: "/tmp/" + osc + "cfg/config.toml",
-		Providers: []config.DetectedProvider{{
+	detected := SetupDetected{
+		Providers: []SetupProvider{{
 			Name:      "env-proxy" + osc,
 			Protocol:  "anthropic",
 			BaseURL:   "https://proxy.example.com/" + osc + "\nline2",
@@ -354,13 +417,12 @@ func TestSetupSanitizesANSIAndOSCPayloads(t *testing.T) {
 		}},
 		EnvVarsSet: []string{"EXTRA_ENV" + osc},
 	}
-	m := newSetupModel(SetupOptions{
-		Lang:          i18n.LangEN,
-		Detected:      detected,
-		ConfigPath:    detected.GlobalConfigPath,
-		InitialWidth:  90,
-		InitialHeight: 24,
-		EnvCheck:      func(string) bool { return true },
+	m := newTestSetupModel(SetupOptions{
+		Lang:         i18n.LangEN,
+		Detected:     detected,
+		ConfigPath:   "/tmp/" + osc + "cfg/config.toml",
+		InitialWidth: 90,
+		EnvCheck:     func(string) bool { return true },
 	})
 
 	step1Raw := m.View().Content
@@ -381,20 +443,19 @@ func TestSetupSanitizesANSIAndOSCPayloads(t *testing.T) {
 }
 
 func TestSetupPickerShortTerminalScrollAndReservedAliases(t *testing.T) {
-	detected := config.DetectedSetup{
-		Providers: []config.DetectedProvider{
+	detected := SetupDetected{
+		Providers: []SetupProvider{
 			{Name: "custom-openai", Protocol: "openai-compat", BaseURL: "http://localhost:1/v1", Model: "m1", Source: "global"},
 			{Name: "glm", Protocol: "openai-compat", BaseURL: "https://open.bigmodel.cn/api/paas/v4", Model: "glm-5.4", Source: "project"},
 		},
 	}
 	for _, height := range []int{8, 10} {
-		m := newSetupModel(SetupOptions{
+		m := newTestSetupModel(SetupOptions{
 			Lang:          i18n.LangEN,
 			AllowSkip:     true,
 			Detected:      detected,
 			InitialWidth:  40,
 			InitialHeight: height,
-			EnvCheck:      func(string) bool { return false },
 		})
 		for step := 0; step < len(m.options); step++ {
 			v := m.View()
@@ -412,12 +473,7 @@ func TestSetupPickerShortTerminalScrollAndReservedAliases(t *testing.T) {
 	}
 
 	// 选择自定义模板并输入保留别名 custom-openai，提交必须被拦截在 provider 字段。
-	m := newSetupModel(SetupOptions{
-		Lang:          i18n.LangEN,
-		InitialWidth:  80,
-		InitialHeight: 24,
-		EnvCheck:      func(string) bool { return false },
-	})
+	m := newTestSetupModel(SetupOptions{Lang: i18n.LangEN})
 	for i, opt := range m.options {
 		if opt.template == "custom-openai" {
 			m.cursor = i

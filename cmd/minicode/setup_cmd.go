@@ -95,21 +95,82 @@ func runInteractiveSetup(parentCtx context.Context, in io.Reader, out io.Writer,
 	ctx, stop := signal.NotifyContext(parentCtx, os.Interrupt)
 	defer stop()
 
-	input, ok, err := ui.RunSetup(ctx, in, out, ui.SetupOptions{
+	res, ok, err := ui.RunSetup(ctx, in, out, ui.SetupOptions{
 		Lang:       i18n.Lang(lang),
 		AllowSkip:  allowSkip,
-		Detected:   detected,
+		Detected:   toUISetupDetected(detected),
+		Presets:    toUISetupPresets(config.BuiltinPresets()),
+		Validate:   validateUISetupResult,
 		ConfigPath: path,
 		QueryTheme: true,
 	})
 	if err != nil || !ok {
 		return false, err
 	}
+	input := toConfigSetupInput(res)
 	if err := config.WriteGlobalConfig(path, input); err != nil {
 		return false, err
 	}
 	printSetupSavedSummary(out, path, input)
 	return true, nil
+}
+
+// toUISetupDetected 将配置探测结果映射为 UI 层独立 DTO，保持 internal/ui 不直接依赖 internal/config。
+func toUISetupDetected(detected config.DetectedSetup) ui.SetupDetected {
+	providers := make([]ui.SetupProvider, len(detected.Providers))
+	for i, p := range detected.Providers {
+		providers[i] = ui.SetupProvider{
+			Name:      p.Name,
+			Protocol:  p.Protocol,
+			BaseURL:   p.BaseURL,
+			APIKeyEnv: p.APIKeyEnv,
+			Model:     p.Model,
+			Source:    p.Source,
+			EnvSet:    p.EnvSet,
+		}
+	}
+	return ui.SetupDetected{
+		Providers:  providers,
+		EnvVarsSet: append([]string(nil), detected.EnvVarsSet...),
+	}
+}
+
+func toUISetupPresets(presets []config.PresetInfo) []ui.SetupPreset {
+	out := make([]ui.SetupPreset, len(presets))
+	for i, p := range presets {
+		out[i] = ui.SetupPreset{
+			Name:      p.Name,
+			Protocol:  p.Protocol,
+			BaseURL:   p.BaseURL,
+			APIKeyEnv: p.APIKeyEnv,
+			Model:     p.Model,
+			Custom:    p.Custom,
+		}
+	}
+	return out
+}
+
+func toConfigSetupInput(res ui.SetupResult) config.SetupInput {
+	return config.SetupInput{
+		ProviderName: res.ProviderName,
+		Protocol:     res.Protocol,
+		BaseURL:      res.BaseURL,
+		APIKeyEnv:    res.APIKeyEnv,
+		Model:        res.Model,
+		Language:     res.Language,
+	}
+}
+
+func validateUISetupResult(res ui.SetupResult) error {
+	err := config.ValidateSetupInput(toConfigSetupInput(res))
+	if err == nil {
+		return nil
+	}
+	var invalid *config.SetupInputError
+	if errors.As(err, &invalid) {
+		return &ui.SetupValidationError{Field: invalid.Field, Message: invalid.Error()}
+	}
+	return err
 }
 
 // runSetupWizard 保留 --non-interactive 逐行 stdin 路径供脚本与非 TTY 自动化使用。
