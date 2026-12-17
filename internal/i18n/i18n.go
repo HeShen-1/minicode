@@ -110,6 +110,7 @@ type Messages struct {
 	SlashModeUsage          string
 	SlashModeChangedFmt     string
 	SlashMCPNone            string
+	SlashMCPUsage           string
 	SlashInspectEmpty       string
 	SlashUndoUsage          string
 	SlashUndone             string
@@ -255,7 +256,7 @@ var enMessages = Messages{
 	SlashDescEffort:         "Show or switch thinking effort (off|low|medium|high|xhigh|max)",
 	SlashDescCompact:        "Compact conversation context",
 	SlashDescMode:           "Show or switch mode (default|work|plan|yolo)",
-	SlashDescMCP:            "Show MCP server status",
+	SlashDescMCP:            "Show or manage MCP servers (reconnect|stop)",
 	SlashDescThinking:       "Expand last thinking or toggle auto-expand (on|off)",
 	SlashDescInspect:        "Inspect recorded requests and usage",
 	SlashDescUndo:           "Roll back file edits from the last turn",
@@ -278,6 +279,7 @@ var enMessages = Messages{
 	SlashModeUsage:          "Usage: /mode [default|work|plan|yolo]",
 	SlashModeChangedFmt:     "Permission mode switched to %s.",
 	SlashMCPNone:            "No MCP servers configured.",
+	SlashMCPUsage:           "Usage: /mcp [reconnect [name] | refresh [name] | stop <name|all>]",
 	SlashInspectEmpty:       "No inspect records available.",
 	SlashUndoUsage:          "Usage: /undo",
 	SlashUndone:             "Rolled back last turn.",

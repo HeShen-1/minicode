@@ -15,6 +15,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/runner"
 	"github.com/HeShen-1/minicode/internal/sessions"
+	"github.com/HeShen-1/minicode/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -82,7 +83,7 @@ func runPrint(cmd *cobra.Command, args []string) error {
 		return usageError("--timeout must be nonnegative")
 	}
 
-	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(cmd.Context(), shutdownSignals()...)
 	defer stop()
 	if timeout > 0 {
 		var cancel context.CancelFunc
@@ -104,9 +105,6 @@ func runPrint(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return printContextError(ctx, err)
 	}
-	if len(cfg.MCP.Servers) != 0 {
-		fmt.Fprintln(cmd.ErrOrStderr(), "MCP servers are unavailable in --print with the current cancellation interface")
-	}
 	model, err := runtimeModel(cfg)
 	if err != nil {
 		return printContextError(ctx, err)
@@ -117,8 +115,8 @@ func runPrint(cmd *cobra.Command, args []string) error {
 		root = sessions.Dir()
 	}
 	rec := sessions.New(root)
-	defer rec.Close()
 	engine := runner.New(cfg, model, rec)
+	defer engine.Close()
 	if resumeID != "" {
 		if _, err := engine.Resume(resumeID); err != nil {
 			return printContextError(ctx, cliError{2, err})
@@ -126,7 +124,7 @@ func runPrint(cmd *cobra.Command, args []string) error {
 	}
 	result := engine.RunTurn(ctx, runner.TurnRequest{Prompt: prompt}, nil, func(event runner.Event) {
 		if event.Kind == runner.EventStatus && event.Status != "running" {
-			fmt.Fprintln(cmd.ErrOrStderr(), event.Status)
+			fmt.Fprintln(cmd.ErrOrStderr(), ui.SanitizeInline(event.Status))
 		}
 	})
 	switch result.Outcome {
@@ -138,14 +136,26 @@ func runPrint(cmd *cobra.Command, args []string) error {
 		_, err := io.WriteString(cmd.OutOrStdout(), answer)
 		return err
 	case runner.TurnPermissionDenied:
-		return cliError{3, result.Err}
+		return cliError{3, sanitizePrintErr(result.Err)}
 	case runner.TurnBudgetExceeded:
-		return cliError{4, result.Err}
+		return cliError{4, sanitizePrintErr(result.Err)}
 	case runner.TurnInterrupted:
-		return cliError{130, result.Err}
+		return cliError{130, sanitizePrintErr(result.Err)}
 	default:
-		return result.Err
+		return sanitizePrintErr(result.Err)
 	}
+}
+
+func sanitizePrintErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	clean := ui.SanitizeInline(err.Error())
+	var ce cliError
+	if errors.As(err, &ce) {
+		return cliError{ce.code, errors.New(clean)}
+	}
+	return errors.New(clean)
 }
 
 func sessionFlags(cmd *cobra.Command) (resumeID string, latest, disabled bool, err error) {
@@ -191,7 +201,7 @@ func loadCLIRuntime(stderr io.Writer, base string, overrides config.RuntimeOverr
 	cfg, err := config.LoadRuntime(base, overrides)
 	untrustedWarned := false
 	for _, warning := range cfg.Warnings {
-		fmt.Fprintln(stderr, warning)
+		fmt.Fprintln(stderr, ui.SanitizeInline(warning))
 		if strings.HasPrefix(warning, "untrusted project:") {
 			untrustedWarned = true
 		}

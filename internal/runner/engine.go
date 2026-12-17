@@ -14,6 +14,7 @@ import (
 	"github.com/HeShen-1/minicode/internal/agent"
 	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/llm"
+	"github.com/HeShen-1/minicode/internal/mcp"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/sessions"
 	"github.com/HeShen-1/minicode/internal/tools"
@@ -36,6 +37,8 @@ type Engine struct {
 	userTurn        int
 	gate            *permission.Gate
 	ceiling         *permission.Gate
+	mcp             *mcp.Manager
+	mcpDiscovered   bool
 	checkpoints     []*turnCheckpoint
 	checkpointBytes int64
 	checkpointCount int
@@ -47,7 +50,12 @@ func New(cfg config.RuntimeConfig, model llm.LanguageModel, recorder *sessions.R
 	if recorder == nil {
 		recorder = sessions.New(sessions.Dir())
 	}
-	return &Engine{cfg: cloneRuntime(cfg), model: model, rec: recorder, reads: tools.NewReadTracker()}
+	cloned := cloneRuntime(cfg)
+	var mcpMgr *mcp.Manager
+	if len(cloned.MCP.Servers) > 0 {
+		mcpMgr = mcp.NewManager(cloned.MCP)
+	}
+	return &Engine{cfg: cloned, model: model, rec: recorder, reads: tools.NewReadTracker(), mcp: mcpMgr}
 }
 
 var _ Runner = (*Engine)(nil)
@@ -111,6 +119,10 @@ func (e *Engine) RunTurn(parent context.Context, req TurnRequest, prompt PromptF
 		return result
 	}
 	if ctx.Err() != nil {
+		t.setOutcome(ctx, agent.RunResult{})
+		return result
+	}
+	if err := e.ensureMCPDiscovered(ctx); err != nil {
 		t.setOutcome(ctx, agent.RunResult{})
 		return result
 	}

@@ -294,8 +294,8 @@ func TestSlashCommandsHostHooksAndUnknownCommandGuard(t *testing.T) {
 			calls = append(calls, "mode:"+mode)
 			return mode, "", nil
 		},
-		OnMCP: func(context.Context) (string, error) {
-			calls = append(calls, "mcp")
+		OnMCP: func(_ context.Context, args string) (string, error) {
+			calls = append(calls, "mcp:"+args)
 			return "1 server connected", nil
 		},
 		OnInspect: func(_ context.Context, args string) (string, error) {
@@ -324,7 +324,7 @@ func TestSlashCommandsHostHooksAndUnknownCommandGuard(t *testing.T) {
 
 	pumpTestCmd(t, m, m.handleSlash("/resume s-42"))
 	pumpTestCmd(t, m, m.handleSlash("/compact"))
-	pumpTestCmd(t, m, m.handleSlash("/mcp"))
+	pumpTestCmd(t, m, m.handleSlash("/mcp reconnect docs"))
 	pumpTestCmd(t, m, m.handleSlash("/inspect 2"))
 	pumpTestCmd(t, m, m.handleSlash("/new"))
 	if m.turnUsage.Input != 0 || m.turnUsage.Output != 0 {
@@ -333,7 +333,7 @@ func TestSlashCommandsHostHooksAndUnknownCommandGuard(t *testing.T) {
 
 	wantCalls := []string{
 		"model:claude-sonnet", "mode:plan", "model:bad",
-		"resume:s-42", "compact", "mcp", "inspect:2", "new",
+		"resume:s-42", "compact", "mcp:reconnect docs", "inspect:2", "new",
 	}
 	if strings.Join(calls, ",") != strings.Join(wantCalls, ",") {
 		t.Fatalf("hook call sequence = %v, want %v", calls, wantCalls)

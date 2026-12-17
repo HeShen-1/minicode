@@ -17,3 +17,7 @@ func configureProbeProcGroup(cmd *exec.Cmd) {
 func killProbeProcGroup(p *os.Process) error {
 	return syscall.Kill(-p.Pid, syscall.SIGKILL)
 }
+
+func shutdownSignals() []os.Signal {
+	return []os.Signal{os.Interrupt, syscall.SIGTERM}
+}

@@ -22,7 +22,7 @@ type HostHooks struct {
 	OnEffort      func(ctx context.Context, level string) (newEffort string, msg string, err error)
 	OnCompact     func(ctx context.Context) (string, error)
 	OnMode        func(ctx context.Context, mode string) (newMode string, msg string, err error)
-	OnMCP         func(ctx context.Context) (string, error)
+	OnMCP         func(ctx context.Context, args string) (string, error)
 	OnInspect     func(ctx context.Context, args string) (string, error)
 	OnUndo        func(ctx context.Context) (string, error)
 	ListModels    func(ctx context.Context) ([]OptionItem, error)
@@ -207,7 +207,7 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 		}
 		fn, fb := m.cfg.Hooks.OnMCP, m.msg.SlashMCPNone
 		return m.startHookCmd(cmd, "running", func(ctx context.Context) hookResultMsg {
-			out, err := fn(ctx)
+			out, err := fn(ctx, arg)
 			return hookResultMsg{cmd: cmd, out: out, fallback: fb, err: err}
 		})
 
@@ -387,7 +387,7 @@ func (m *Model) handleHookResult(msg hookResultMsg) tea.Cmd {
 	if msg.err != nil {
 		restoreCmd := m.restoreQueuedPrompt()
 		var errCmd tea.Cmd
-		if msg.cmd == "/undo" {
+		if msg.cmd == "/undo" || msg.cmd == "/mcp" {
 			errCmd = m.printStyled(m.pal.Err, "✗ "+strings.TrimSpace(SanitizeBlock(msg.err.Error())), false)
 		} else {
 			errCmd = m.printLine(m.pal.Err, "✗ "+SanitizeInline(msg.err.Error()))

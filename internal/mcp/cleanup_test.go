@@ -147,3 +147,20 @@ func TestStderrTailConcurrent(t *testing.T) {
 		t.Fatal("并发下仍应有界")
 	}
 }
+
+// 密钥跨多次 Write 分片写入 stderr 时仍必须完整脱敏，不得因块边界漏出明文。
+func TestStderrTailRedactsSecretAcrossChunkedWrites(t *testing.T) {
+	const secret = "chunked-secret-value-778899"
+	tail := newStderrTail(4, secret, "short-secret")
+	_, _ = tail.Write([]byte("prefix=chunked-sec"))
+	_, _ = tail.Write([]byte("ret-value-778899\n"))
+	_, _ = tail.Write([]byte("tail-no-nl=chunked-"))
+	_, _ = tail.Write([]byte("secret-value-778899"))
+	got := tail.String()
+	if strings.Contains(got, secret) {
+		t.Fatalf("chunked stderr leaked secret: %q", got)
+	}
+	if strings.Count(got, "[redacted]") != 2 {
+		t.Fatalf("expected both chunked occurrences redacted, got %q", got)
+	}
+}

@@ -283,10 +283,6 @@ func uiModeSummary(cfg config.RuntimeConfig) string {
 	return summary
 }
 
-func (h uiHost) mcp(ctx context.Context) (string, error) {
-	return strings.Join(h.engine.MCPStatus(), "\n"), ctx.Err()
-}
-
 func (h uiHost) inspect(ctx context.Context, args string) (string, error) {
 	turn, err := inspectTurn(args)
 	if err != nil {

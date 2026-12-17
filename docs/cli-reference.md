@@ -89,7 +89,7 @@ models = ["your-default-model", "your-fast-model"]
 | `/effort [level]` | 无参数时打开横轴滑块；带参数时直接设置思考强度：`off`、`low`、`medium`、`high`、`xhigh`、`max` |
 | `/compact` | 手动将当前对话历史压缩为摘要（按完整工具调用组边界裁剪） |
 | `/mode [mode]` | 无参数时打开权限档位选择器；带参数时切换 `default`、`work`、`plan`、`yolo` |
-| `/mcp` | 查看当前已配置的 MCP 服务与工具状态 |
+| `/mcp [reconnect [name]\|stop <name\|all>]` | 查看 MCP 服务状态、工具摘要与诊断，或执行重连刷新与停止 |
 | `/thinking [on\|off]` | 无参数时打开思考展示选择器；`on` 自动展开后续思考正文，`off` 默认折叠为单行留证 |
 | `/inspect [args]` | 在当前会话内查看最近回合的模型请求、压缩、工具授权与用量核查摘要 |
 | `/undo` | 回滚上一轮 `write_file` / `edit_file` 对工作区文件的修改（先校验冲突再原子恢复，自动记录审计） |
@@ -229,8 +229,9 @@ env_vars = { API_KEY = "DOCS_API_KEY" } # 启动时解析宿主变量，缺失�
 timeout_ms = 30000                      # 默认 30000，下限 1000
 ```
 
-- 在 `default` 档，未列入 `[mcp].allow` 的 MCP 工具调用默认需要确认；切换到 `plan` 档时，MCP 同步受限。
-- 会话内可用 `/mcp` 查看服务与工具状态；当前 `--print` 非交互模式暂不启用 MCP 服务并在 stderr 提示。
+- 在 `default` 档，未列入 `[mcp].allow` 的 MCP 工具调用默认需要确认（`CanRemember=false`）；切换到 `plan` 档时，MCP 同步受限；未受信任项目的 `.minicode.toml` 中的 `[mcp]` 配置不会生效、绝不拉起子进程。
+- 交互会话与 `--print` 非交互模式共用统一引擎的 stdio MCP 接入：非交互模式下未列入 `[mcp].allow` 的 MCP 工具按默认规则拒绝并落入审计，列入 `[mcp].allow` 的服务正常执行并在退出时自动清理全部子进程组。
+- 会话内可用 `/mcp` 查看各服务状态（`ready`/`idle`/`stopped`/`error`）、放行标记（`auto`/`ask`）、已发现工具预览与脱敏诊断；用 `/mcp reconnect [name]`（别名 `refresh`）重连并刷新工具清单，用 `/mcp stop <name|all>` 停止运行中的服务。
 
 ## 会话与审计
 

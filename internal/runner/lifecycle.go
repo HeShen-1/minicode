@@ -27,10 +27,13 @@ func (e *Engine) Reset() {
 	e.resetSessionState("", llm.Usage{})
 }
 
-// Close 等待已取消的回合退出并写完审计记录，再释放会话文件。
+// Close 等待已取消的回合退出并写完审计记录，回收所有 MCP 子进程组并释放会话文件。
 func (e *Engine) Close() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.mcp != nil {
+		e.mcp.Close()
+	}
 	e.rec.Close()
 }
 
@@ -197,16 +200,6 @@ func (e *Engine) Usage() llm.Usage {
 	e.stateMu.RLock()
 	defer e.stateMu.RUnlock()
 	return e.usage
-}
-
-func (e *Engine) MCPStatus() []string {
-	e.stateMu.RLock()
-	defer e.stateMu.RUnlock()
-	var status []string
-	for _, name := range slices.Sorted(maps.Keys(e.cfg.MCP.Servers)) {
-		status = append(status, name+": unavailable")
-	}
-	return status
 }
 
 func (e *Engine) ListSessions() ([]sessions.Info, error) {

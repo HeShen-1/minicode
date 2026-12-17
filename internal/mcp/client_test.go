@@ -206,8 +206,8 @@ func TestDiscoverParallelServers(t *testing.T) {
 		if len(s.Tools) != 1 || s.Tools[0].Name != "echo" {
 			t.Fatalf("%s 清单串扰: %+v", s.Name, s.Tools)
 		}
-		if s.State != "stopped" { // Discover 抓完清单即停进程(惰性调用)
-			t.Fatalf("%s 发现后应停进程: state=%s", s.Name, s.State)
+		if s.State != "idle" || !s.Discovered { // Discover 抓完清单即停进程(惰性调用)
+			t.Fatalf("%s 发现后应停进程进入 idle: state=%s discovered=%v", s.Name, s.State, s.Discovered)
 		}
 	}
 }

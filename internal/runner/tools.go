@@ -83,10 +83,37 @@ func (t *turn) registry(command *tools.CommandRunner) *tools.Registry {
 	if e.cfg.WebFetch.Enabled {
 		registry = append(registry, tools.NewWebFetch(e.gate, e.cfg.WebFetch))
 	}
+	registry = t.appendUniqueMCPTools(registry, t.mcpTools())
 	for i := range registry {
 		registry[i] = t.observeTool(registry[i])
 	}
 	return tools.NewRegistry(registry...)
+}
+
+// appendUniqueMCPTools 保证内置工具名先入表，拒绝任何覆盖内置工具或重复命名的 MCP 工具。
+func (t *turn) appendUniqueMCPTools(base []tools.Tool, extra []tools.Tool) []tools.Tool {
+	if len(extra) == 0 {
+		return base
+	}
+	seen := make(map[string]struct{}, len(base)+len(extra))
+	for _, tool := range base {
+		seen[tool.Name] = struct{}{}
+	}
+	for _, tool := range extra {
+		if tool.Name == "" {
+			continue
+		}
+		if _, dup := seen[tool.Name]; dup {
+			t.publish(Event{
+				Kind:   EventStatus,
+				Status: fmt.Sprintf("skipped conflicting MCP tool %q", cleanToolText(tool.Name, 128, false)),
+			})
+			continue
+		}
+		seen[tool.Name] = struct{}{}
+		base = append(base, tool)
+	}
+	return base
 }
 
 func (t *turn) permissionAudit(a permission.PermissionAudit) {
