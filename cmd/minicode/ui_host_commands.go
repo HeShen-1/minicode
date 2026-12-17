@@ -18,11 +18,13 @@ import (
 )
 
 var (
-	safeResumeIDPattern        = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-	safeMissingAPIKeyPattern   = regexp.MustCompile(`^missing API key for provider "([^"]+)" \(model ".*"\): set ([A-Za-z_][A-Za-z0-9_]*) in your environment or configure \[provider\.([^\]]+)\] in ~/.config/minicode/config\.toml$`)
-	safeMissingProtocolPattern = regexp.MustCompile(`^\[provider\.[^\]]+\] missing protocol field \(supported: "anthropic", "openai-compat"\)$`)
-	safeEndpointPattern        = regexp.MustCompile(`^\[provider\.[^\]]+\] endpoint must be an HTTP\(S\) URL without credentials, query or fragment$`)
-	safeBaseURLEnvPattern      = regexp.MustCompile(`^\[provider\.[^\]]+\] base_url_env="[A-Za-z_][A-Za-z0-9_]*" is empty; set [A-Za-z_][A-Za-z0-9_]* in your environment or configure \[provider\.[^\]]+\] in ~/.config/minicode/config\.toml$`)
+	safeResumeIDPattern             = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	safeMissingAPIKeyPattern        = regexp.MustCompile(`^missing API key for provider "([^"]+)" \(model ".*"\): set ([A-Za-z_][A-Za-z0-9_]*) in your environment or configure \[provider\.([^\]]+)\] in ~/.config/minicode/config\.toml$`)
+	safeMissingAnthropicKeyPattern  = regexp.MustCompile(`^missing API key for provider "([^"]+)" \(model ".*"\): set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in your environment, or configure a provider in ~/.config/minicode/config\.toml$`)
+	safeMissingAnthropicCredPattern = regexp.MustCompile(`^missing Anthropic credentials for provider "([^"]+)"`)
+	safeMissingProtocolPattern      = regexp.MustCompile(`^\[provider\.[^\]]+\] missing protocol field \(supported: "anthropic", "openai-compat"\)$`)
+	safeEndpointPattern             = regexp.MustCompile(`^\[provider\.[^\]]+\] endpoint must be an HTTP\(S\) URL without credentials, query or fragment$`)
+	safeBaseURLEnvPattern           = regexp.MustCompile(`^\[provider\.[^\]]+\] base_url_env="[A-Za-z_][A-Za-z0-9_]*" is empty; set [A-Za-z_][A-Za-z0-9_]* in your environment or configure \[provider\.[^\]]+\] in ~/.config/minicode/config\.toml$`)
 )
 
 func (h uiHost) currentLang() i18n.Lang {
@@ -120,13 +122,21 @@ func (h uiHost) provider(ctx context.Context, name string) (string, string, stri
 	}
 	model, err := runtimeModel(cfg)
 	if err != nil {
-		return "", "", "", fmt.Errorf("%s%s", ui.SanitizeBlock(diagnostics.String()), ui.SanitizeInline(err.Error()))
+		return "", "", "", formatHostReloadErr(diagnostics.String(), err)
 	}
 	if err := ctx.Err(); err != nil {
 		return "", "", "", err
 	}
 	h.engine.SetModel(cfg, model)
 	return cfg.Selection.Name, cfg.Selection.Model, fmt.Sprintf("%sProvider: %s (%s)", diagnostics.String(), cfg.Selection.Name, cfg.Selection.Model), nil
+}
+
+func formatHostReloadErr(diag string, err error) error {
+	safe := sanitizeConfigLoadErr(err)
+	if cleanDiag := ui.SanitizeBlock(diag); cleanDiag != "" {
+		return fmt.Errorf("%s%s", cleanDiag, safe.Error())
+	}
+	return safe
 }
 
 // sanitizeConfigLoadErr 对 /model 与 /provider 重载路径的所有配置解析与校验错误执行默认拒绝脱敏（P0-1）：
@@ -185,6 +195,15 @@ func formatSafeConfigReloadError(msg string) (string, bool) {
 		if m := safeMissingAPIKeyPattern.FindStringSubmatch(msg); len(m) == 4 {
 			// 剥离 (model "...") 原始配置值，仅保留 provider 别名、环境变量名与 setup 指引。
 			return fmt.Sprintf("missing API key for provider %q: set %s in your environment, run minicode setup, or configure [provider.%s] in ~/.config/minicode/config.toml", m[1], m[2], m[3]), true
+		}
+		if m := safeMissingAnthropicKeyPattern.FindStringSubmatch(msg); len(m) == 2 {
+			// 自定义 anthropic 供应商未配 api_key_env 时同样剥离 (model "...")，保留默认凭据环境变量指引（P0-2）。
+			return fmt.Sprintf("missing API key for provider %q: set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in your environment, run minicode setup, or configure [provider.%s] in ~/.config/minicode/config.toml", m[1], m[1]), true
+		}
+		return "", false
+	case strings.HasPrefix(msg, "missing Anthropic credentials for provider "):
+		if m := safeMissingAnthropicCredPattern.FindStringSubmatch(msg); len(m) == 2 {
+			return fmt.Sprintf("missing API key for provider %q: set ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN in your environment, run minicode setup, or configure [provider.%s] in ~/.config/minicode/config.toml", m[1], m[1]), true
 		}
 		return "", false
 	case strings.HasPrefix(msg, "unknown provider alias "):
@@ -302,11 +321,17 @@ func buildProviderOptionItems(choices []config.ProviderChoice, curModel string, 
 			} else {
 				descParts = append(descParts, "key ready")
 			}
-		case c.APIKeyEnv != "":
-			if isZH {
-				descParts = append(descParts, fmt.Sprintf("[缺失 %s]", c.APIKeyEnv))
-			} else {
-				descParts = append(descParts, fmt.Sprintf("[missing %s]", c.APIKeyEnv))
+		default:
+			envHint := c.APIKeyEnv
+			if envHint == "" && c.Protocol == "anthropic" {
+				envHint = "ANTHROPIC_API_KEY"
+			}
+			if envHint != "" {
+				if isZH {
+					descParts = append(descParts, fmt.Sprintf("[缺失 %s]", envHint))
+				} else {
+					descParts = append(descParts, fmt.Sprintf("[missing %s]", envHint))
+				}
 			}
 		}
 

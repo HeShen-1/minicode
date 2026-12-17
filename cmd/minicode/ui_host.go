@@ -237,7 +237,7 @@ func (h uiHost) model(ctx context.Context, name string) (string, string, error) 
 	}
 	model, err := runtimeModel(cfg)
 	if err != nil {
-		return "", "", fmt.Errorf("%s%s", ui.SanitizeBlock(diagnostics.String()), ui.SanitizeInline(err.Error()))
+		return "", "", formatHostReloadErr(diagnostics.String(), err)
 	}
 	if err := ctx.Err(); err != nil {
 		return "", "", err

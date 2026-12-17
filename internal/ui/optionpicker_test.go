@@ -130,9 +130,9 @@ func TestOptionPickerAllInteractiveSlashCommands(t *testing.T) {
 	if !strings.Contains(ansi.Strip(m.View().Content), "◆ high") {
 		t.Fatalf("wide bottom bar missing ◆ high:\n%s", ansi.Strip(m.View().Content))
 	}
-	m.Update(tea.WindowSizeMsg{Width: 50, Height: 24})
-	if strings.Contains(ansi.Strip(m.View().Content), "◆ high") {
-		t.Fatalf("narrow (<60) bottom bar should omit ◆ high:\n%s", ansi.Strip(m.View().Content))
+	m.Update(tea.WindowSizeMsg{Width: 40, Height: 24})
+	if !strings.Contains(ansi.Strip(m.View().Content), "◆high") {
+		t.Fatalf("narrow 40-col bottom bar should keep compact ◆high:\n%s", ansi.Strip(m.View().Content))
 	}
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
 

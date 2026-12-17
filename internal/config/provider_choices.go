@@ -15,7 +15,7 @@ type ProviderChoice struct {
 	Protocol   string   // anthropic | openai-compat
 	BaseURL    string   // 已解析的端点（不暴露明文密钥）
 	APIKeyEnv  string   // 所需环境变量名（绝不放密钥值）
-	KeyReady   bool     // APIKeyEnv == "" || os.Getenv(APIKeyEnv) != ""
+	KeyReady   bool     // 指定 APIKeyEnv 非空，或未指定时（anthropic 需 ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN；openai-compat 匿名后端就绪）
 	Configured bool     // 是否来自用户全局或受信任项目配置（而非仅内置 preset）
 	Active     bool     // 是否为当前 Selection.Name
 }
@@ -43,6 +43,11 @@ func buildProviderChoices(presets map[string]runtimeProvider, configured map[str
 		} else if model == "" {
 			model = normalizeModelID(Model())
 		}
+		keyReady := spec.APIKeyEnv == "" || os.Getenv(spec.APIKeyEnv) != ""
+		if spec.Protocol == "anthropic" && spec.APIKeyEnv == "" {
+			// 自定义或内置 anthropic 供应商未显式配置 api_key_env 时，运行时依赖默认环境凭据。
+			keyReady = os.Getenv("ANTHROPIC_API_KEY") != "" || os.Getenv("ANTHROPIC_AUTH_TOKEN") != ""
+		}
 		choices = append(choices, ProviderChoice{
 			Alias:      alias,
 			Model:      model,
@@ -50,7 +55,7 @@ func buildProviderChoices(presets map[string]runtimeProvider, configured map[str
 			Protocol:   spec.Protocol,
 			BaseURL:    baseURL,
 			APIKeyEnv:  spec.APIKeyEnv,
-			KeyReady:   spec.APIKeyEnv == "" || os.Getenv(spec.APIKeyEnv) != "",
+			KeyReady:   keyReady,
 			Configured: configured[alias],
 			Active:     isActive,
 		})

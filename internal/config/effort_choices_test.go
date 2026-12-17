@@ -319,3 +319,58 @@ model = "m6"
 		t.Errorf("active provider BaseURL = %q, want https://api.example.com/v1", got)
 	}
 }
+
+// TestProviderChoicesAnthropicDefaultCredsKeyReady 回归 P0-2：
+// 自定义 protocol="anthropic" 且未设 api_key_env 时，KeyReady 必须检查 ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN，
+// 两者均为空时绝不误标为 KeyReady=true。
+func TestProviderChoicesAnthropicDefaultCredsKeyReady(t *testing.T) {
+	cases := []struct {
+		name      string
+		apiKey    string
+		authToken string
+		wantReady bool
+	}{
+		{name: "both_missing", wantReady: false},
+		{name: "api_key_set", apiKey: "sk-ant-test", wantReady: true},
+		{name: "auth_token_set", authToken: "tok-ant-test", wantReady: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			base, global, _ := runtimeFixture(t)
+			t.Setenv("READY_OAI_KEY", "sk-oai-ready")
+			t.Setenv("ANTHROPIC_API_KEY", tc.apiKey)
+			t.Setenv("ANTHROPIC_AUTH_TOKEN", tc.authToken)
+
+			writeConfigFixture(t, global, `
+default_provider = "oai"
+
+[provider.oai]
+protocol = "openai-compat"
+base_url = "https://api.example.com/v1"
+api_key_env = "READY_OAI_KEY"
+model = "oai-1"
+
+[provider.my_anth]
+protocol = "anthropic"
+base_url = "https://anthropic-proxy.example.com"
+model = "claude-custom"
+`)
+			cfg, err := LoadRuntime(base, RuntimeOverrides{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var found bool
+			for _, c := range cfg.ProviderChoices {
+				if c.Alias == "my_anth" {
+					found = true
+					if c.KeyReady != tc.wantReady {
+						t.Fatalf("my_anth KeyReady = %v, want %v (choice=%+v)", c.KeyReady, tc.wantReady, c)
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("my_anth missing from ProviderChoices: %+v", cfg.ProviderChoices)
+			}
+		})
+	}
+}

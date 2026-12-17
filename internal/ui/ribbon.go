@@ -133,23 +133,28 @@ func RenderStartupBanner(data StartupBannerData, width, maxLines int, pal Palett
 	eff := normalizeEffortOrDefault(data.Effort)
 
 	// 构造有序语义段：品牌 → 路径 → Git → 运行时 → 模型 → 思考强度 → 模式。
-	// 当仅允许 1 行且宽度紧张时，路径与模型动态收缩，优先保品牌、核心上下文与模式。
+	// 对路径施加上限 max(14, width/3)，并标记尾部核心段（模型/effort/模式），防止极长路径或运行时把它们挤掉（P1-2）。
 	type rawSeg struct {
-		text   string
-		style  lipgloss.Style
-		isPath bool
-		maxCap int
+		text      string
+		style     lipgloss.Style
+		isPath    bool
+		maxCap    int
+		essential bool
 	}
-	segs := []rawSeg{{text: "minicode", style: pal.PillBrand}}
+	dirCap := 38
+	if width > 0 {
+		dirCap = min(44, max(14, width/3))
+	}
+	segs := []rawSeg{{text: "minicode", style: pal.PillBrand, essential: true}}
 	if dir := strings.TrimSpace(SanitizeInline(data.Workspace.DisplayDir)); dir != "" {
-		segs = append(segs, rawSeg{text: dir, style: pal.PillDir, isPath: true, maxCap: 38})
+		segs = append(segs, rawSeg{text: dir, style: pal.PillDir, isPath: true, maxCap: dirCap})
 	}
 	if gitText, dirty := formatGitBadge(data.Workspace, false); gitText != "" {
 		st := pal.PillGitClean
 		if dirty {
 			st = pal.PillGitDirty
 		}
-		segs = append(segs, rawSeg{text: gitText, style: st})
+		segs = append(segs, rawSeg{text: gitText, style: st, maxCap: 28})
 	}
 	for i, tc := range data.Workspace.Toolchains {
 		if i >= 3 {
@@ -162,11 +167,11 @@ func RenderStartupBanner(data StartupBannerData, width, maxLines int, pal Palett
 		}
 		segs = append(segs, rawSeg{text: name + " " + ver, style: pal.PillRuntime, maxCap: 20})
 	}
-	segs = append(segs, rawSeg{text: formatModelBadge(data.ProviderName, data.ModelName), style: pal.PillModel, maxCap: 34})
+	segs = append(segs, rawSeg{text: formatModelBadge(data.ProviderName, data.ModelName), style: pal.PillModel, maxCap: 34, essential: true})
 	if eff != "" && eff != "off" {
-		segs = append(segs, rawSeg{text: "◆ " + eff, style: pal.PillEffort})
+		segs = append(segs, rawSeg{text: "◆ " + eff, style: pal.PillEffort, essential: true})
 	}
-	segs = append(segs, rawSeg{text: mode, style: pal.ModePill(mode)})
+	segs = append(segs, rawSeg{text: mode, style: pal.ModePill(mode), essential: true})
 
 	sep := " "
 	if pal.Plain {
@@ -184,45 +189,73 @@ func RenderStartupBanner(data StartupBannerData, width, maxLines int, pal Palett
 		return strings.Join(out, sep)
 	}
 
-	var lines []string
-	cur := ""
-	curW := 0
-	for _, s := range segs {
+	renderedPills := make([]string, len(segs))
+	pillWidths := make([]int, len(segs))
+	for i, s := range segs {
 		capW := width
 		if s.maxCap > 0 && s.maxCap < capW {
 			capW = s.maxCap
 		}
-		pill := renderPillFitted(s.text, capW, s.isPath, s.style, pal)
+		p := renderPillFitted(s.text, capW, s.isPath, s.style, pal)
+		if p != "" && ansi.StringWidth(p) > width {
+			p = renderPillFitted(s.text, width, s.isPath, s.style, pal)
+		}
+		renderedPills[i] = p
+		pillWidths[i] = ansi.StringWidth(p)
+	}
+
+	// 计算每个位置之后剩余核心段（模型/effort/模式）所需宽度，用于在最后一行优先保留它们不被可选段挤掉。
+	trailingEssentialW := make([]int, len(segs)+1)
+	for i := len(segs) - 1; i >= 0; i-- {
+		trailingEssentialW[i] = trailingEssentialW[i+1]
+		if segs[i].essential && pillWidths[i] > 0 {
+			trailingEssentialW[i] += sepW + pillWidths[i]
+		}
+	}
+
+	var lines []string
+	cur := ""
+	curW := 0
+	for i, s := range segs {
+		pill := renderedPills[i]
+		pw := pillWidths[i]
 		if pill == "" {
 			continue
 		}
-		pw := ansi.StringWidth(pill)
 
 		if cur == "" {
-			if pw > width {
-				pill = renderPillFitted(s.text, width, s.isPath, s.style, pal)
-				pw = ansi.StringWidth(pill)
-			}
 			cur = pill
 			curW = pw
 			continue
+		}
+		onLastLine := len(lines)+1 >= maxLines
+		// 在最后允许行上放置可选段（路径/Git/运行时）前，若空间足以容纳后续核心段，则确保不挤掉核心段。
+		if onLastLine && !s.essential && trailingEssentialW[i+1] > 0 {
+			if curW+sepW+pw+trailingEssentialW[i+1] > width {
+				if s.isPath {
+					avail := width - curW - sepW - trailingEssentialW[i+1]
+					if avail >= 10 {
+						if shrunk := renderPillFitted(s.text, avail, true, s.style, pal); shrunk != "" && curW+sepW+ansi.StringWidth(shrunk)+trailingEssentialW[i+1] <= width {
+							cur += sep + shrunk
+							curW += sepW + ansi.StringWidth(shrunk)
+						}
+					}
+				}
+				continue
+			}
 		}
 		if curW+sepW+pw <= width {
 			cur += sep + pill
 			curW += sepW + pw
 			continue
 		}
-		if len(lines)+1 < maxLines {
+		if !onLastLine {
 			lines = append(lines, cur)
-			if pw > width {
-				pill = renderPillFitted(s.text, width, s.isPath, s.style, pal)
-				pw = ansi.StringWidth(pill)
-			}
 			cur = pill
 			curW = pw
 			continue
 		}
-		// 已在最后允许行：如果是路径段且剩余空间足够展示尾部缩写则尝试放入，否则跳过次要段不越界。
+		// 已在最后允许行：如果是路径段且剩余空间足够展示尾部缩写则尝试放入，否则跳过不越界。
 		remain := width - curW - sepW
 		if s.isPath && remain >= 10 {
 			if shrunk := renderPillFitted(s.text, remain, true, s.style, pal); shrunk != "" && curW+sepW+ansi.StringWidth(shrunk) <= width {
@@ -357,11 +390,16 @@ func (m *Model) renderBottomBar() string {
 				modelSeg = cand
 			}
 		}
-		if eff := m.currentEffort(); eff != "" && eff != "off" {
-			cand := renderPill("◆ "+eff, m.pal.PillEffort, m.pal)
-			if tryReserve(cand) {
-				effortSeg = cand
-			}
+	}
+	// 非 off 的思考强度即使在 40 列窄屏也保留紧凑标记（◆high），优先于次要按键提示（P1-2）。
+	if eff := m.currentEffort(); eff != "" && eff != "off" {
+		effLabel := "◆ " + eff
+		if width < 60 {
+			effLabel = "◆" + eff
+		}
+		cand := renderPill(effLabel, m.pal.PillEffort, m.pal)
+		if tryReserve(cand) {
+			effortSeg = cand
 		}
 	}
 

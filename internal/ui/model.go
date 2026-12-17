@@ -2,14 +2,12 @@ package ui
 
 import (
 	"context"
-	"os"
 	"strings"
 	"time"
 
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/colorprofile"
 
 	"github.com/HeShen-1/minicode/internal/i18n"
 	"github.com/HeShen-1/minicode/internal/llm"
@@ -129,11 +127,7 @@ func NewModel(cfg Config, progDone <-chan struct{}) *Model {
 		h = 24
 	}
 	pal := NewPalette(cfg.IsDark)
-	if cfg.ColorProfile != nil && (*cfg.ColorProfile == colorprofile.Ascii || *cfg.ColorProfile == colorprofile.NoTTY) {
-		pal.Plain = true
-	} else if os.Getenv("NO_COLOR") != "" {
-		pal.Plain = true
-	}
+	pal.Plain = isPlainTerminal(cfg.ColorProfile)
 	msg := i18n.For(lang)
 
 	ta := newInputArea(w, h, pal, msg)
@@ -216,7 +210,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.ColorProfileMsg:
-		m.pal.Plain = msg.Profile == colorprofile.Ascii || msg.Profile == colorprofile.NoTTY || os.Getenv("NO_COLOR") != ""
+		prof := msg.Profile
+		m.pal.Plain = isPlainTerminal(&prof)
 		return m, nil
 
 	case spinner.TickMsg:

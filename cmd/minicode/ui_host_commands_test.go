@@ -317,6 +317,74 @@ func TestUIHostConfigReloadDoesNotLeakRawTOMLSecret(t *testing.T) {
 	}
 }
 
+// TestUIHostCustomAnthropicMissingCredsRedacted 回归 P0-2：
+// 自定义 protocol="anthropic" 且未配置 api_key_env、环境无 ANTHROPIC_API_KEY/ANTHROPIC_AUTH_TOKEN 时：
+// 1) ListProviders 标明缺失密钥（[缺失 ANTHROPIC_API_KEY]）且 Disabled=true，绝不误标密钥就绪；
+// 2) OnProvider 拒绝切换，返回环境变量与 setup 指引，且绝不回显原始 model 值 secretAnthropicModel。
+func TestUIHostCustomAnthropicMissingCredsRedacted(t *testing.T) {
+	home := t.TempDir()
+	base := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("MINICODE_TRUST_STORE", filepath.Join(home, "trust.json"))
+	t.Setenv("MINICODE_CONFIG", filepath.Join(home, "config.toml"))
+	t.Setenv("MINI_AGENT_DIR", base)
+	t.Setenv("MOCK_API_KEY", "dummy-valid-token")
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "")
+
+	writeUIHostFile(t, filepath.Join(home, "config.toml"), strings.Join([]string{
+		`default_provider = "start"`,
+		`[provider.start]`,
+		`protocol = "openai-compat"`,
+		`base_url = "https://example.invalid/v1"`,
+		`api_key_env = "MOCK_API_KEY"`,
+		`model = "mock-start"`,
+		`[provider.my_anth]`,
+		`protocol = "anthropic"`,
+		`base_url = "https://anth-proxy.invalid"`,
+		`model = "secretAnthropicModel"`,
+	}, "\n")+"\n")
+
+	engine, _, opts, err := buildUIHost(uiHostCommand(t, io.Discard, []string{"--lang=zh"}), nil)
+	if err != nil {
+		t.Fatalf("buildUIHost: %v", err)
+	}
+	defer engine.Close()
+
+	providers, err := opts.Hooks.ListProviders(context.Background())
+	if err != nil {
+		t.Fatalf("ListProviders: %v", err)
+	}
+	found := false
+	for _, p := range providers {
+		if p.Value == "my_anth" {
+			found = true
+			if !p.Disabled || strings.Contains(p.Description, "密钥就绪") || !strings.Contains(p.Description, "[缺失 ANTHROPIC_API_KEY]") {
+				t.Fatalf("my_anth provider item should show missing ANTHROPIC_API_KEY and Disabled=true: %+v", p)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("my_anth missing from ListProviders: %+v", providers)
+	}
+
+	if _, _, _, err := opts.Hooks.OnProvider(context.Background(), "my_anth"); err == nil {
+		t.Fatal("OnProvider(my_anth) must reject missing Anthropic credentials")
+	} else {
+		msg := err.Error()
+		if strings.Contains(msg, "secretAnthropicModel") {
+			t.Fatalf("OnProvider(my_anth) leaked raw model value: %q", msg)
+		}
+		if !strings.Contains(msg, "ANTHROPIC_API_KEY") || !strings.Contains(msg, "ANTHROPIC_AUTH_TOKEN") || !strings.Contains(msg, "minicode setup") {
+			t.Fatalf("OnProvider(my_anth) missing credential/setup hint: %q", msg)
+		}
+	}
+	if engine.Config().Selection.Name != "start" || engine.ModelName() != "mock-start" {
+		t.Fatalf("rejected OnProvider mutated engine state: (%q, %q)", engine.Config().Selection.Name, engine.ModelName())
+	}
+}
+
 func TestUIHostCLICustomModelFlagPreservedInListModels(t *testing.T) {
 	home := t.TempDir()
 	base := t.TempDir()

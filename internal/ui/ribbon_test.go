@@ -155,7 +155,7 @@ func TestBottomRibbonWideNarrowNoLangTagAndSanitization(t *testing.T) {
 		}
 	}
 
-	// 2) 40 列窄屏：严格单行 <= 40，保留状态与权限模式，优雅省略次要段，不含 zh/en。
+	// 2) 40 列窄屏：严格单行 <= 40，保留状态、紧凑 effort（◆high）与权限模式，省略 token 等次要段，不含 zh/en（P1-2）。
 	m.Update(tea.WindowSizeMsg{Width: 40, Height: 8})
 	bar40 := m.renderBottomBar()
 	if strings.Contains(bar40, "\n") {
@@ -165,10 +165,85 @@ func TestBottomRibbonWideNarrowNoLangTagAndSanitization(t *testing.T) {
 		t.Fatalf("40-col bottom bar width %d > 40: %q", cw, ansi.Strip(bar40))
 	}
 	plain40 := ansi.Strip(bar40)
-	if !strings.Contains(plain40, "● 就绪") || !strings.Contains(plain40, "work") {
-		t.Fatalf("40-col bottom bar dropped status or mode: %q", plain40)
+	if !strings.Contains(plain40, "● 就绪") || !strings.Contains(plain40, "work") || !strings.Contains(plain40, "high") {
+		t.Fatalf("40-col bottom bar must keep status, mode, and compact effort: %q", plain40)
 	}
-	if strings.Contains(plain40, "◆ high") || strings.Contains(plain40, "1200/450 tok") {
-		t.Fatalf("40-col bottom bar should omit secondary segments: %q", plain40)
+	if strings.Contains(plain40, "1200/450 tok") {
+		t.Fatalf("40-col bottom bar should omit secondary token segment: %q", plain40)
+	}
+}
+
+// TestStartupBannerLongPathPreservesModelAndMode 回归 P1-2：
+// 160 字符超长目录路径在 80/100 列下（1 行与 2 行上限）均被裁剪，绝不挤掉模型名、effort 与权限模式。
+func TestStartupBannerLongPathPreservesModelAndMode(t *testing.T) {
+	longDir := "~/" + strings.Repeat("segment/", 19) + "minicode"
+	data := StartupBannerData{
+		ProviderName: "anthropic",
+		ModelName:    "glm-5.4",
+		Effort:       "high",
+		Mode:         "work",
+		Workspace: WorkspaceMeta{
+			DisplayDir: longDir,
+			GitBranch:  "main",
+			Toolchains: []ToolchainBadge{{Name: "go", Version: "1.27.0"}, {Name: "node", Version: "v22.14.0"}},
+		},
+	}
+	for _, tc := range []struct {
+		w, maxLines int
+	}{
+		{80, 2},
+		{100, 2},
+		{80, 1},
+		{100, 1},
+	} {
+		got := RenderStartupBanner(data, tc.w, tc.maxLines, NewPalette(false))
+		lines := strings.Split(got, "\n")
+		if len(lines) > tc.maxLines {
+			t.Fatalf("w=%d maxLines=%d exceeded lines (%d):\n%s", tc.w, tc.maxLines, len(lines), ansi.Strip(got))
+		}
+		for i, l := range lines {
+			if cw := ansi.StringWidth(l); cw > tc.w {
+				t.Errorf("w=%d maxLines=%d line %d width %d > %d: %q", tc.w, tc.maxLines, i, cw, tc.w, ansi.Strip(l))
+			}
+		}
+		plain := ansi.Strip(got)
+		for _, want := range []string{"minicode", "glm-5.4", "◆ high", "work"} {
+			if !strings.Contains(plain, want) {
+				t.Fatalf("w=%d maxLines=%d long path crowded out %q:\n%s", tc.w, tc.maxLines, want, plain)
+			}
+		}
+	}
+}
+
+// TestTermDumbConsistentPlainDegradation 回归 P1-2：
+// TERM=dumb（无 NO_COLOR）时，顶部启动色带与底部状态栏均采用同一套纯文本 · 分隔降级且零 ANSI 转义。
+func TestTermDumbConsistentPlainDegradation(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "dumb")
+
+	m := NewModel(Options{
+		Runner:       stubRunner{},
+		ProviderName: "anthropic",
+		ModelName:    "glm-5.4",
+		Effort:       "high",
+		Mode:         permission.ModeWork,
+		Workspace: WorkspaceMeta{
+			DisplayDir: "~/work/minicode",
+			GitBranch:  "main",
+			Toolchains: []ToolchainBadge{{Name: "go", Version: "1.27.0"}},
+		},
+		InitialWidth:  120,
+		InitialHeight: 24,
+	}, nil)
+	if !m.pal.Plain {
+		t.Fatal("TERM=dumb should enable Palette.Plain")
+	}
+	banner := m.renderInitBanner()
+	bar := m.renderBottomBar()
+	if strings.Contains(banner, "\x1b") || strings.Contains(bar, "\x1b") {
+		t.Fatalf("TERM=dumb leaked ANSI escapes: banner=%q bar=%q", banner, bar)
+	}
+	if !strings.Contains(banner, " · ") || !strings.Contains(bar, " · ") {
+		t.Fatalf("TERM=dumb banner and bottom bar should both use ' · ' separator: banner=%q bar=%q", banner, bar)
 	}
 }

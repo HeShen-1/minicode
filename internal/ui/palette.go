@@ -2,9 +2,11 @@
 package ui
 
 import (
+	"os"
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 )
 
 // Palette 定义单一克制语义配色，自动适配浅色与深色终端背景（蓝图 §5.1）。
@@ -154,4 +156,13 @@ func (p Palette) ModePill(mode string) lipgloss.Style {
 	default:
 		return p.PillModeDefault
 	}
+}
+
+// isPlainTerminal 统一判定纯文本降级条件（Ascii/NoTTY、NO_COLOR 或 TERM=dumb），
+// 确保顶部启动色带与底部状态栏在哑终端下使用一致的纯文本 · 分隔风格（P1-2）。
+func isPlainTerminal(profile *colorprofile.Profile) bool {
+	if profile != nil && (*profile == colorprofile.Ascii || *profile == colorprofile.NoTTY) {
+		return true
+	}
+	return os.Getenv("NO_COLOR") != "" || strings.EqualFold(strings.TrimSpace(os.Getenv("TERM")), "dumb")
 }

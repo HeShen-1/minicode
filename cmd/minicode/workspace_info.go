@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,11 +17,15 @@ import (
 
 const (
 	workspaceProbeTimeout = 250 * time.Millisecond
+	probeWaitDelay        = 50 * time.Millisecond
+	maxProbeOutputBytes   = 64 * 1024
+	maxGoModReadBytes     = 16 * 1024
 	maxToolchainBadges    = 3
 )
 
 // probeWorkspaceMeta 以严格有界预算（250ms）并发探测工作区展示路径、Git 状态与按需运行时版本。
-// 任何子进程失败、缺失或超时均静默降级跳过，绝不阻塞 TUI 启动；所有外部文本输出经 ui.SanitizeInline 净化。
+// 任何子进程失败、缺失、超时或指向不可信工作区内二进制均安全跳过，绝不阻塞 TUI 启动；
+// 所有外部文本输出经 ui.SanitizeInline 净化。
 func probeWorkspaceMeta(ctx context.Context, dir string) ui.WorkspaceMeta {
 	if ctx == nil {
 		ctx = context.Background()
@@ -91,6 +96,40 @@ func probeWorkspaceMeta(ctx context.Context, dir string) ui.WorkspaceMeta {
 	return meta
 }
 
+// lookupSafeBinary 解析外部探测工具路径并拒绝位于不可信工作区子树内的任何可执行文件（含符号链接），
+// 防止 PATH 包含当前目录或工作区路径时在启动阶段触发工作区内恶意二进制执行（P0-1）。
+func lookupSafeBinary(name, workDir string) (string, bool) {
+	found, err := exec.LookPath(name)
+	if err != nil || !filepath.IsAbs(found) {
+		return "", false
+	}
+	realBin, err := filepath.EvalSymlinks(found)
+	if err != nil || !filepath.IsAbs(realBin) {
+		return "", false
+	}
+	if strings.TrimSpace(workDir) != "" {
+		if absWork, err := filepath.Abs(workDir); err == nil {
+			if isPathWithinDir(found, absWork) || isPathWithinDir(realBin, absWork) {
+				return "", false
+			}
+			if realWork, err := filepath.EvalSymlinks(absWork); err == nil {
+				if isPathWithinDir(found, realWork) || isPathWithinDir(realBin, realWork) {
+					return "", false
+				}
+			}
+		}
+	}
+	return realBin, true
+}
+
+func isPathWithinDir(target, dir string) bool {
+	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(target))
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
 func abbreviateHomeDir(dir string) string {
 	clean := strings.TrimSpace(ui.SanitizeInline(dir))
 	if clean == "" {
@@ -126,14 +165,25 @@ type gitStatusInfo struct {
 }
 
 func probeGitStatus(ctx context.Context, dir string) gitStatusInfo {
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "status", "--porcelain=v2", "--branch")
-	// 禁用可选索引锁与交互提示，防止在只读或大仓库中阻塞启动探测。
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
-	out, err := cmd.Output()
-	if err != nil {
+	gitBin, ok := lookupSafeBinary("git", dir)
+	if !ok {
 		return gitStatusInfo{}
 	}
-	return parseGitPorcelainV2(string(out))
+	// 显式关闭 core.fsmonitor / core.untrackedCache / core.hooksPath 与可选锁，
+	// 防止在不可信仓库启动探测时执行仓库 .git/config 中的外部命令（P0-1）。
+	out := runProbeBinary(ctx, dir, gitBin,
+		[]string{"GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"},
+		"-c", "core.fsmonitor=false",
+		"-c", "core.untrackedCache=false",
+		"-c", "core.hooksPath=/dev/null",
+		"--no-optional-locks",
+		"-C", dir,
+		"status", "--porcelain=v2", "--branch",
+	)
+	if out == "" {
+		return gitStatusInfo{}
+	}
+	return parseGitPorcelainV2(out)
 }
 
 func parseGitPorcelainV2(raw string) gitStatusInfo {
@@ -183,13 +233,65 @@ func parseGitPorcelainV2(raw string) gitStatusInfo {
 }
 
 func runProbeCommand(ctx context.Context, dir, name string, args ...string) string {
-	cmd := exec.CommandContext(ctx, name, args...)
+	bin, ok := lookupSafeBinary(name, dir)
+	if !ok {
+		return ""
+	}
+	return runProbeBinary(ctx, dir, bin, nil, args...)
+}
+
+// runProbeBinary 以独立进程组启动探测子进程，超时时向整个进程组发 SIGKILL，
+// 配合 WaitDelay 与有界 LimitReader，防止慢孙进程继承 stdout 管道拖垮启动预算（P1-1）。
+func runProbeBinary(ctx context.Context, dir, binPath string, extraEnv []string, args ...string) string {
+	if ctx.Err() != nil {
+		return ""
+	}
+	cmd := exec.CommandContext(ctx, binPath, args...)
 	cmd.Dir = dir
-	out, err := cmd.Output()
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
+	configureProbeProcGroup(cmd)
+	cmd.WaitDelay = probeWaitDelay
+	cmd.Cancel = func() error {
+		if cmd.Process != nil {
+			return killProbeProcGroup(cmd.Process)
+		}
+		return nil
+	}
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	if err := cmd.Start(); err != nil {
+		return ""
+	}
+
+	var data []byte
+	readDone := make(chan struct{})
+	go func() {
+		defer close(readDone)
+		data, _ = io.ReadAll(io.LimitReader(stdout, maxProbeOutputBytes))
+	}()
+
+	select {
+	case <-readDone:
+	case <-ctx.Done():
+		timer := time.NewTimer(probeWaitDelay)
+		select {
+		case <-readDone:
+			timer.Stop()
+		case <-timer.C:
+			_ = stdout.Close()
+			<-readDone
+		}
+	}
+
+	waitErr := cmd.Wait()
+	if ctx.Err() != nil || waitErr != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
 }
 
 func probeGoVersion(ctx context.Context, dir string) string {
@@ -210,13 +312,18 @@ func parseGoVersionOutput(out string) string {
 	return ""
 }
 
+// readGoModVersion 以 O_NONBLOCK 打开并校验常规文件后再有界读取，避免 FIFO/特殊文件阻塞启动（P1-1）。
 func readGoModVersion(path string) string {
-	f, err := os.Open(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|probeOpenNonBlock, 0)
 	if err != nil {
 		return ""
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	sc := bufio.NewScanner(io.LimitReader(f, maxGoModReadBytes))
 	for i := 0; i < 64 && sc.Scan(); i++ {
 		fields := strings.Fields(sc.Text())
 		if len(fields) >= 2 && fields[0] == "go" {
