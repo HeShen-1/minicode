@@ -26,9 +26,9 @@ cd minicode
 go install ./cmd/minicode
 ```
 
-运行 `minicode setup` 选择模型供应商。向导把默认供应商、模型和密钥环境变量名写入 `~/.config/minicode/config.toml`，密钥值由当前 shell 提供。交互终端首次启动时，若全局配置和已识别的密钥环境变量都缺失，也会提供可跳过的向导。[模型配置](docs/cli-reference.md#配置模型)
+运行 `minicode setup` 启动交互式配置向导，选择模型供应商并设置默认语言（`en` / `zh`）。向导会把默认供应商、模型、密钥环境变量名与语言偏好写入 `~/.config/minicode/config.toml`，密钥值由当前 shell 环境提供（TOML 不落明文密钥）。交互终端首次启动时，若全局配置和已识别的密钥环境变量都缺失，也会自动弹出可跳过的向导。[模型配置](docs/cli-reference.md#配置模型)
 
-进入项目后，可用 `minicode trust` 允许该项目的 `.minicode.toml` 提供完整覆盖。用 `minicode` 启动，或用 `minicode --lang zh` 指定中文界面。交互中用 `/help` 查看命令，`/exit` 退出。
+进入项目后，可用 `minicode trust` 允许该项目的 `.minicode.toml` 提供完整覆盖。用 `minicode` 启动，或通过 `--lang zh`（及 `config.toml` 中的 `language = "zh"`）指定中文界面。交互中用 `/` 打开命令菜单或 `/help` 查看命令，`/exit` 或空行 `Ctrl+D` / 空闲 `Ctrl+C` 干净退出。
 
 ```sh
 minicode setup
@@ -48,11 +48,13 @@ minicode inspect --latest
 
 ## 核心能力
 
-- **主屏流式 TUI**。Bubble Tea v2 在终端主屏流式显示回答和思考预览，完成的输出进入原生回滚区。`/` 菜单对齐显示命令和说明，`@file:L1-L2` 引用文件行范围，编辑工具展示红绿行内 diff。
-- **显式图片附件**。`Ctrl+V` 或 `/paste` 读取剪贴板图片，`/attach <path>` 读取工作区内图片。加载受超时、字节与解码像素护栏约束，发送前可用 `/attach rm <n>` 移除或用 `/attach clear` 清空。全局 `[attachments]` 可配置开关、大小和缩放等选项。
-- **四态权限**。审批提供 `Deny`、`Once`、`Session`、`Always`，可记忆范围由操作类型和规则决定。未经信任的项目只能在允许的范围内收紧权限。
-- **可核查会话**。`inspect` 查看模型请求、压缩、工具授权与用量证据。`~/.minicode/sessions/` 用规范工作区路径的哈希隔离项目，并将大图片保存为会话记录引用的私有旁路文件。
-- **网络读取**。`web_fetch` 默认关闭，可在全局配置中开启并使用独立网络权限。按 OWASP SSRF 防护原则校验目标地址、DNS 结果、实际连接和重定向，并限制超时与响应大小。网页正文作为不可信数据处理。
+- **主屏贴底 TUI 与 Starship 语义色带**。基于 Bubble Tea v2 在终端主屏贴底渲染输入区，已完成的回答与工具输出自然进入终端原生回滚区，支持原生滚轮与选字复制。启动头采用 Starship 风格语义色带，有界自动探测工作区 Git 分支/脏状态/领先落后计数以及 Go / Node / Python / Rust 运行时版本。
+- **输入框上方交互式选择器与滑块**。输入 `@` 模糊引用工作区文件（支持 `@file:L1-L2` 行范围），输入 `/` 展开对齐的命令菜单；`/model`、`/provider`、`/mode`、`/resume`、`/thinking` 均在输入区上方弹出交互式选择器，`/effort` 提供横轴左右滑动滑块（`←`/`→` 在 `off` 到 `max` 间调节思考强度）。
+- **清晰的 `/model` 与 `/provider` 职责分离**。`/model` 优先展示并切换当前已配置供应商下的模型列表（末尾提供跳转切换供应商入口）；切换到其他供应商需先用 `/provider` 且确认对应密钥环境变量就绪，避免误切到无密钥供应商。
+- **实时流式思考与干净退出**。回答与思考内容实时流式呈现，思考完成后默认折叠为单行留证，随时按 `Ctrl+O` 展开最近一次思考正文（或用 `/thinking on` 自动展开）。退出采用 Claude Code 风格干净退场：擦除底部输入区，若本场产生过对话，仅在终端留下紧凑的 `minicode --resume <id>` 续聊提示。
+- **显式图片附件**。`Ctrl+V` / `Alt+V` 或 `/paste` 异步读取剪贴板图片，`/attach <path>` 读取工作区内图片。加载受超时、字节与解码像素护栏约束，发送前可用 `/attach rm <n>` 移除、`Backspace`（空输入）退删最后一张或 `/attach clear` 清空。全局 `[attachments]` 可配置开关、尺寸和缩放等选项。
+- **四态权限与项目信任边界**。审批提供 `Deny`、`Once`、`Session`、`Always`，可记忆范围由操作类型和规则决定（复合命令、重定向与高危命令不可记忆）。未经信任的项目默认只能在允许范围内收紧权限，不能私自改写端点、放宽权限或自启 MCP。
+- **可核查会话与默认关闭的网络读取**。`inspect` 查看模型请求、上下文压缩、工具授权与用量证据；`~/.minicode/sessions/` 按规范工作区路径哈希隔离项目。`web_fetch` 默认关闭，可在全局配置中开启并使用独立网络权限，按 OWASP SSRF 防护原则校验地址、DNS、实际连接与重定向，网页正文作为不可信数据处理。
 
 ## 给它一个任务
 
@@ -87,7 +89,7 @@ minicode inspect --latest
 2. `internal/runner/` 装配模型、权限、工具和会话，运行一次用户回合并发布结构化事件。[回合引擎](internal/runner/engine.go)
 3. `internal/agent` 的 `Agent.Run` 推进模型和工具循环，由 `internal/tools/` 的注册表分派调用并返回结果。[主循环](internal/agent/agent.go) · [工具注册表](internal/tools/tools.go)
 4. `internal/sessions/` 保存可回放的会话与审计事件，供续聊和 `inspect` 读取。[记录器](internal/sessions/recorder.go)
-5. `internal/ui/` 消费 Runner 的事件，在主屏渲染流式内容、工具结果和审批交互。[主屏入口](internal/ui/run.go)
+5. `internal/ui/` 消费 Runner 的事件，在主屏渲染流式内容、Starship 色带、工具结果和审批交互。[主屏入口](internal/ui/run.go)
 
 ## 定制与 fork
 
@@ -111,6 +113,6 @@ make check
 go test -race ./cmd/minicode/...
 ```
 
-改动提示词、agent 循环或其他评测可见行为后，手动运行 `make eval`。这套 25 项回归包含真实模型调用，可能产生费用。 [评测规则与结果](docs/cli-reference.md#运行评测)
+改动提示词、agent 循环或其他评测可见行为后，手动运行 `make eval`。这套 25 项回归包含真实模型调用，可能产生费用。[评测规则与结果](docs/cli-reference.md#运行评测)
 
 [产品定位](PRODUCT.md) · [仓库协作约定](AGENTS.md) · [MIT 许可证](LICENSE)

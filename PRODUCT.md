@@ -36,13 +36,13 @@ minicode 是用 Go 单模块实现的终端编程助手。交互态基于成熟 
 - 单用户在任意目标仓库目录启动 `minicode`（`MINI_AGENT_DIR` 可覆盖工作目录）。
 - 全局配置位于 `~/.config/minicode/`；全局会话日志位于 `~/.minicode/sessions/`（按规范工作区路径 + 哈希隔离，权限 `0700`/`0600`，逐事件同步落盘，大附件避免撑爆单行 JSONL）。
 - 凭据通过环境变量名或受保护凭据机制提供，配置文件（TOML）不保存明文密钥，且子进程仅获传必需变量。
-- UI 支持 `en` / `zh` 双语切换（默认 `en`），通过配置、首次引导或 `/lang` 切换；代码标识符、工具名、事件字段名保持稳定英文，模型回答语言独立由用户对话决定。
+- UI 支持 `en` / `zh` 双语切换（默认 `en`），通过 `~/.config/minicode/config.toml`、`minicode setup` 或 CLI `--lang` 选择 `en`/`zh`；代码标识符、工具名、事件字段名保持稳定英文，模型回答语言独立由用户对话决定。
 
 ## Capabilities and Constraints
 
-- **视觉与交互**：现代极简、高信息密度（对标 Claude Code / Codex CLI），单行极简启动头、克制单一语义配色（浅深终端背景均可读、状态不唯颜色区分），重心放在 Markdown 正文、紧凑工具摘要与红绿 Inline Diff。保留高频交互：极简斜杠命令（`/help` `/new` `/resume` `/model` `/compact` `/mode` `/mcp` `/lang` `/inspect` `/exit` + 项目自定义命令）、`@file` 模糊引用、多行输入（`Shift+Enter` / `Ctrl+J` / `\` 续行）与剪贴板贴图、`Esc` 可靠中断与运行期纠偏。
+- **视觉与交互**：现代极简、高信息密度（对标 Claude Code / Codex CLI），主屏贴底输入区与 Starship 风格语义色带（自动探测 Git 状态与 Go/Node/Python/Rust 运行时版本），克制单一语义配色（浅深终端背景均可读、状态不唯颜色区分），重心放在 Markdown 正文、紧凑工具摘要与红绿 Inline Diff。保留高频交互：极简斜杠命令（`/help` `/new` `/resume` `/model` `/provider` `/effort` `/compact` `/mode` `/mcp` `/thinking` `/inspect` `/attach` `/paste` `/exit` + 项目自定义命令）、输入区上方交互式选择器与横轴 `/effort` 滑块、`@file` 模糊引用、多行输入（`Shift+Enter` / `Ctrl+J` / `\` 续行）与显式图片附件（`Ctrl+V` / `Alt+V` / `/paste` / `/attach`）、`Ctrl+O` 展开思考正文、`Esc` 可靠中断与运行期排队。
 - **核心工具与能力**：读写、精确编辑（带读前置、清晰报错与外部改动检测）、搜索（`glob` / `grep`）、命令执行、子代理（`task`）与 stdio MCP；统一基于模型真实上下文窗口的动态 Token 压缩（按完整 tool_call/tool_result 配对裁剪）；自动按需注入 git 状态与项目指令（`AGENTS.md` / `CLAUDE.md`）。`web_fetch` 作为独立网络权限后置交付、默认关闭，并带 SSRF 与间接提示注入防护。
-- **权限四档与四态决策**：保留 `default` / `work` / `plan` / `yolo`（`Shift+Tab` 切换）与高危黑名单。`default` 档自动放行工作区只读文件与经过严格核验的安全只读命令；需确认操作提供显式四态：**拒绝 / 允许本次 / 本会话同类放行（`/new` 即失效）/ 持久白名单（按项目存于用户目录、可列出与撤销）**；复合命令、重定向与高危命令一律不可记忆。
+- **权限四档与四态决策**：保留 `default` / `work` / `plan` / `yolo`（通过 `--mode` 或 `/mode` 切换）与高危黑名单。`default` 档自动放行工作区只读文件与经过严格核验的安全只读命令；需确认操作提供显式四态：**拒绝 / 允许本次 / 本会话同类放行（`/new` 即失效）/ 持久白名单（按项目存于用户目录、可列出与撤销）**；复合命令、重定向与高危命令一律不可记忆。
 - **多模型协议**：支持 `anthropic` 与 `openai-compat` 两种协议，先以本地请求捕获与严格 Schema 校验保证协议正确性，再逐一验证 Claude、OpenAI、DeepSeek、GLM、OpenRouter 等主流预设。
 
 ## Product Principles

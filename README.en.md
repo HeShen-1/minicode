@@ -12,13 +12,13 @@
   <a href="README.md" lang="zh-Hans">简体中文</a> · <strong>English</strong>
 </p>
 
-minicode is a terminal coding agent written in Go. Use it to read code, fix bugs, and run tests in your own repository. Follow a single task through the tool loop to learn how the agent works, then fork it to build your own coding assistant.
+minicode is a terminal coding agent written in Go. Use it to read code, fix bugs, and run tests in your own repository. Follow a single task through the tool loop to understand how the agent works, then fork it to build your own coding assistant.
 
-[Quick start](#quick-start) · [How the tool loop works](#how-the-tool-loop-works) · [Customize and fork](#customize-and-fork) · [CLI reference (Chinese)](docs/cli-reference.md)
+[Quick start](#quick-start) · [Core capabilities](#core-capabilities) · [Source code guide](#source-code-guide) · [Customize and fork](#customize-and-fork) · [CLI reference (Chinese)](docs/cli-reference.md)
 
 ## Quick start
 
-You need Go 1.27.0 or later. Linux terminals support keyboard-driven editing and the fixed-layout TUI. Clone the repository and install the command. Make sure Go’s binary directory (usually `~/go/bin`) is on your `PATH`.
+You need Go 1.27.0 or later. Clone the repository and install the command. Make sure Go's binary directory (usually `~/go/bin`) is on your `PATH`.
 
 ```sh
 git clone https://github.com/HeShen-1/minicode.git
@@ -26,12 +26,35 @@ cd minicode
 go install ./cmd/minicode
 ```
 
-Set up model access for the project you want to work on, then start minicode from that directory. Type a request, use `/help` to list commands, or `/exit` to quit. [Local setup (Chinese)](docs/cli-reference.md#配置模型)
+Run `minicode setup` to launch the interactive configuration wizard. It writes your default provider, model, API key environment variable name, and UI language (`en` / `zh`) to `~/.config/minicode/config.toml`—API key values always come from your shell environment, never plaintext TOML. On first launch in an interactive terminal, if both the global config and recognized key environment variables are missing, minicode offers a skippable setup wizard automatically. [Model configuration (Chinese)](docs/cli-reference.md#配置模型)
+
+Inside a project directory, run `minicode trust` to allow its `.minicode.toml` to provide full overrides. Start an interactive session with `minicode`, or pass `--lang zh` (or set `language = "zh"` in `config.toml`) for the Chinese UI. Type `/` for the command menu, `/help` for the command list, and `/exit` (or `Ctrl+D` on empty input / `Ctrl+C` when idle) for a clean exit.
 
 ```sh
+minicode setup
 cd /path/to/your/project
+minicode trust
 minicode
+minicode --lang zh
 ```
+
+For scripts and automation, use `-p` for a single prompt or `--print -` to read a multi-line prompt from stdin. The final answer goes to stdout and diagnostics go to stderr. Afterward, inspect the recorded audit trail for the latest session in the current project.
+
+```sh
+minicode -p "Summarize the test entry points in this repository"
+cat task.txt | minicode --print -
+minicode inspect --latest
+```
+
+## Core capabilities
+
+- **Primary-screen streaming TUI with Starship ribbon**. Built on Bubble Tea v2, minicode docks the composer to the bottom of the primary screen while committed answers, tool summaries, and inline diffs flow into native terminal scrollback for native scrolling and text selection. The startup header renders a Starship-style semantic ribbon that auto-detects Git branch/dirty/ahead-behind status and Go / Node / Python / Rust runtime versions within a bounded probe budget.
+- **Interactive pickers above the composer and horizontal `/effort` slider**. Type `@` to fuzzy-pick workspace files (supporting `@file:L1-L2` line ranges) or `/` for the aligned slash-command menu. `/model`, `/provider`, `/mode`, `/resume`, and `/thinking` open interactive selectors above the input box, while `/effort` opens a horizontal slider (`←`/`→` from `off` to `max`).
+- **Clear `/model` vs. `/provider` separation**. `/model` prioritizes models configured under the active provider (with a quick jump to switch providers at the bottom). Switching to another provider goes through `/provider` and verifies that its API key environment variable is ready.
+- **Live thinking stream and clean exit**. Thinking blocks stream live and collapse to a compact audit line when done; press `Ctrl+O` anytime to expand the last thinking body (or `/thinking on` to auto-expand). Exiting clears the bottom composer area cleanly and, if conversation turns occurred, leaves only a compact `minicode --resume <id>` hint.
+- **Explicit image attachments**. Press `Ctrl+V` / `Alt+V` or run `/paste` to load clipboard images asynchronously, or `/attach <path>` for workspace images. Loading enforces timeout, byte, and decoded-pixel guardrails; remove staged images with `/attach rm <n>`, `Backspace` on empty input, or `/attach clear`. Configure limits under `[attachments]`.
+- **Four-state permissions and project trust boundary**. Prompts offer `Deny`, `Once`, `Session`, and `Always` depending on action type and safety rules (compound commands, redirects, and dangerous commands are never remembered). Untrusted projects can only tighten permissions and cannot silently change endpoints, widen permissions, or start MCP servers.
+- **Auditable sessions and default-off `web_fetch`**. `minicode inspect` reports recorded model requests, context compaction, tool approvals, and token usage from the same structured JSONL event stream stored in `~/.minicode/sessions/` (isolated by canonical workspace path hash). `web_fetch` is off by default, requires explicit opt-in and independent network permission, enforces OWASP SSRF protections across URL/DNS/connection/redirects, and isolates fetched content as untrusted data.
 
 ## Give it a task
 
@@ -47,7 +70,7 @@ Show me the diff. Then rerun the original command and the relevant tests, and re
 
 ## How the tool loop works
 
-Suppose the model first requests `run_command` for the example above. minicode checks the request against its permission rules. It records the command output or the reason for denial in the conversation history, paired with the tool call ID. The model receives that history on its next call and can use the result to choose a file to read, request an edit, or answer the user.
+Suppose the model first requests `run_command` for the example above. minicode checks the request against its permission rules, then records the command output or the reason for denial in the conversation history, paired with the tool call ID. The model receives that history on its next call and uses it to choose a file to read, request an edit, or finish its answer.
 
 ```text
 Start the history with the user's request
@@ -59,28 +82,36 @@ Repeat until the model finishes its answer
     Append all results in one message, each paired with its call ID
 ```
 
-A user interrupt or a model error can also end the run. The main agent has no default turn limit; set `[agent] max_turns = <n>` in `.minicode.toml` to add a cap. On the final turn the tools are disabled and the model writes a wrap-up summary. Subagents have a separate limit. To check whether the fix worked, look at the output of the original command and the relevant tests. Start reading at `Agent.run`, then follow `Registry.Run` to see how it finds a tool by name. [Agent loop](internal/agent/agent.go#L67) · [Tool registry](internal/tools/tools.go#L51)
+A user interrupt or a model error also ends the turn. The main agent has no default turn limit; set `[agent] max_turns = <n>` to add a cap. Duplicate tool-call loop detection and mid-turn compaction are controlled by `[agent] loop_detection` and `[agent] turn_compaction`.
+
+## Source code guide
+
+1. `cmd/minicode/` parses flags and configuration, wiring both interactive TTY sessions and `--print` to the same execution engine. [CLI entry](cmd/minicode/main.go) · [Interactive host](cmd/minicode/ui_host.go)
+2. `internal/runner/` assembles the model, permissions, tools, and session recorder, running turns and emitting structured events. [Turn engine](internal/runner/engine.go)
+3. `internal/agent` drives the model/tool loop via `Agent.Run`, dispatching tool calls through `internal/tools/`. [Agent loop](internal/agent/agent.go) · [Tool registry](internal/tools/tools.go)
+4. `internal/sessions/` persists replayable sessions and audit events for `--resume` and `inspect`. [Recorder](internal/sessions/recorder.go)
+5. `internal/ui/` consumes Runner events to render streaming output, the Starship ribbon, tool results, and approval prompts on the primary screen. [Primary-screen UI](internal/ui/run.go)
 
 ## Customize and fork
 
 | What you want to change | Where to start |
 | --- | --- |
-| Add project instructions or a `/command` | Put instructions or a Markdown command template in the working directory. [Project instructions and custom commands](docs/cli-reference.md#项目指令与自定义命令) |
-| Connect an existing tool | Configure a stdio MCP server for the project. [MCP tools](docs/cli-reference.md#mcp-工具) |
-| Add a native Go tool to your fork | Use an existing tool as a guide to declaring parameters and running the operation, then add yours to the built-in tool list. [Read-file tool](internal/tools/read.go) · [Built-in tool list](cmd/minicode/main.go#L378) |
-| Change when the agent continues or stops | Follow the branch that checks the model response, then trace which messages reach the next turn. [Stopping condition](internal/agent/agent.go#L167) |
-| Change which actions need approval | The permission package handles file and shell command decisions. [Permission decisions](internal/permission/permission.go) · [Command rules](internal/permission/execute.go) |
+| Add project instructions or a `/command` | Put instructions or a Markdown command template in the working directory. [Project instructions and custom commands (Chinese)](docs/cli-reference.md#项目指令与自定义命令) |
+| Connect an existing external tool | Configure a stdio MCP server in global or trusted project config. [MCP tools (Chinese)](docs/cli-reference.md#mcp-工具) |
+| Add a native Go tool to your fork | Follow an existing tool's parameter schema and execution, then register it in the Runner toolset. [Read-file tool](internal/tools/read.go) · [Tool wiring](internal/runner/tools.go) |
+| Return images from a tool | Implement `RunRich` returning text blocks plus `BlockImage` on the same `tool_result`. [Attachment pipeline](internal/attach/attach.go) |
+| Change when the agent continues or stops | Inspect the post-response branching in the main loop and trace what enters the next turn. [Agent loop](internal/agent/agent.go) |
+| Change which actions need approval | File and shell command decisions live in the permission package. [Permission decisions](internal/permission/permission.go) · [Command rules](internal/permission/execute.go) |
 
-For key bindings, themes, session recovery, and configuration examples, see the [CLI reference (Chinese)](docs/cli-reference.md).
+For keyboard shortcuts, session recovery, and configuration examples, see the [CLI reference (Chinese)](docs/cli-reference.md).
 
 ## Development and checks
 
-Run these checks from the minicode source repository. GitHub CI runs the same checks on pushes to `main` and on pull requests. [CI workflow](.github/workflows/ci.yml)
+Run `make check` locally to cover formatting, build, vet, full tests, and race detection across `internal/`. When touching the interactive host or UI, also run race tests on `cmd/minicode` and verify in a real terminal or PTY. [CI workflow](.github/workflows/ci.yml)
 
 ```sh
-make build
-make vet
-make test
+make check
+go test -race ./cmd/minicode/...
 ```
 
 After changing prompts, the agent loop, or other behavior covered by the evaluations, run `make eval` manually. The 25-task suite includes real model calls and can incur charges. [Evaluation criteria and results (Chinese)](docs/cli-reference.md#运行评测)
