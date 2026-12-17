@@ -173,8 +173,9 @@ func TestBottomRibbonWideNarrowNoLangTagAndSanitization(t *testing.T) {
 	}
 }
 
-// TestStartupBannerLongPathPreservesModelAndMode 回归 P1-2：
-// 160 字符超长目录路径在 80/100 列下（1 行与 2 行上限）均被裁剪，绝不挤掉模型名、effort 与权限模式。
+// TestStartupBannerLongPathPreservesModelAndMode 回归 P1-2 & Round 2：
+// 160 字符超长目录路径 + 长 Git 分支 + 工具链在 40/60/80/100 列下均被安全裁剪/让位，
+// 绝不挤掉模型名、effort 与权限模式，且每行宽度 <= width、总行数 <= maxLines。
 func TestStartupBannerLongPathPreservesModelAndMode(t *testing.T) {
 	longDir := "~/" + strings.Repeat("segment/", 19) + "minicode"
 	data := StartupBannerData{
@@ -184,17 +185,21 @@ func TestStartupBannerLongPathPreservesModelAndMode(t *testing.T) {
 		Mode:         "work",
 		Workspace: WorkspaceMeta{
 			DisplayDir: longDir,
-			GitBranch:  "main",
+			GitBranch:  "HeShen-1/m3-starship-effort-provider",
+			GitDirty:   true,
+			GitAhead:   2,
 			Toolchains: []ToolchainBadge{{Name: "go", Version: "1.27.0"}, {Name: "node", Version: "v22.14.0"}},
 		},
 	}
 	for _, tc := range []struct {
 		w, maxLines int
 	}{
-		{80, 2},
 		{100, 2},
-		{80, 1},
+		{80, 2},
+		{60, 2},
+		{40, 2},
 		{100, 1},
+		{80, 1},
 	} {
 		got := RenderStartupBanner(data, tc.w, tc.maxLines, NewPalette(false))
 		lines := strings.Split(got, "\n")
@@ -209,7 +214,7 @@ func TestStartupBannerLongPathPreservesModelAndMode(t *testing.T) {
 		plain := ansi.Strip(got)
 		for _, want := range []string{"minicode", "glm-5.4", "◆ high", "work"} {
 			if !strings.Contains(plain, want) {
-				t.Fatalf("w=%d maxLines=%d long path crowded out %q:\n%s", tc.w, tc.maxLines, want, plain)
+				t.Fatalf("w=%d maxLines=%d long path/optional pills crowded out %q:\n%s", tc.w, tc.maxLines, want, plain)
 			}
 		}
 	}

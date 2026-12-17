@@ -133,7 +133,7 @@ func RenderStartupBanner(data StartupBannerData, width, maxLines int, pal Palett
 	eff := normalizeEffortOrDefault(data.Effort)
 
 	// 构造有序语义段：品牌 → 路径 → Git → 运行时 → 模型 → 思考强度 → 模式。
-	// 对路径施加上限 max(14, width/3)，并标记尾部核心段（模型/effort/模式），防止极长路径或运行时把它们挤掉（P1-2）。
+	// 对路径施加上限 max(14, width/3)，并标记尾部核心段（模型/effort/模式），防止极长路径或可选段把它们挤掉（P1-2）。
 	type rawSeg struct {
 		text      string
 		style     lipgloss.Style
@@ -144,6 +144,15 @@ func RenderStartupBanner(data StartupBannerData, width, maxLines int, pal Palett
 	dirCap := 38
 	if width > 0 {
 		dirCap = min(44, max(14, width/3))
+	}
+	modelText := formatModelBadge(data.ProviderName, data.ModelName)
+	modelCap := 34
+	if width > 0 && width < 52 {
+		// 极窄屏下在完整 provider·model 超预算时优先保模型名与 effort/mode 同行完整显示。
+		if rawM := strings.TrimSpace(SanitizeInline(data.ModelName)); rawM != "" && ansi.StringWidth(modelText)+18 > width {
+			modelText = rawM
+		}
+		modelCap = max(12, width-16)
 	}
 	segs := []rawSeg{{text: "minicode", style: pal.PillBrand, essential: true}}
 	if dir := strings.TrimSpace(SanitizeInline(data.Workspace.DisplayDir)); dir != "" {
@@ -167,7 +176,7 @@ func RenderStartupBanner(data StartupBannerData, width, maxLines int, pal Palett
 		}
 		segs = append(segs, rawSeg{text: name + " " + ver, style: pal.PillRuntime, maxCap: 20})
 	}
-	segs = append(segs, rawSeg{text: formatModelBadge(data.ProviderName, data.ModelName), style: pal.PillModel, maxCap: 34, essential: true})
+	segs = append(segs, rawSeg{text: modelText, style: pal.PillModel, maxCap: modelCap, essential: true})
 	if eff != "" && eff != "off" {
 		segs = append(segs, rawSeg{text: "◆ " + eff, style: pal.PillEffort, essential: true})
 	}
@@ -204,13 +213,25 @@ func RenderStartupBanner(data StartupBannerData, width, maxLines int, pal Palett
 		pillWidths[i] = ansi.StringWidth(p)
 	}
 
-	// 计算每个位置之后剩余核心段（模型/effort/模式）所需宽度，用于在最后一行优先保留它们不被可选段挤掉。
+	// 计算每个位置之后剩余核心段（模型/effort/模式）所需宽度（含每段前导分隔符），
+	// 用于在最后一行（即使该行为空或正要折入最后一行）预留核心胶囊空间，绝不被可选段挤掉。
 	trailingEssentialW := make([]int, len(segs)+1)
 	for i := len(segs) - 1; i >= 0; i-- {
 		trailingEssentialW[i] = trailingEssentialW[i+1]
 		if segs[i].essential && pillWidths[i] > 0 {
 			trailingEssentialW[i] += sepW + pillWidths[i]
 		}
+	}
+
+	shrinkPath := func(s rawSeg, avail int) (string, int) {
+		if !s.isPath || avail < 10 {
+			return "", 0
+		}
+		p := renderPillFitted(s.text, avail, true, s.style, pal)
+		if pw := ansi.StringWidth(p); p != "" && pw <= avail {
+			return p, pw
+		}
+		return "", 0
 	}
 
 	var lines []string
@@ -222,27 +243,27 @@ func RenderStartupBanner(data StartupBannerData, width, maxLines int, pal Palett
 		if pill == "" {
 			continue
 		}
+		onLastLine := len(lines)+1 >= maxLines
+		reserveAfter := trailingEssentialW[i+1]
 
 		if cur == "" {
-			cur = pill
-			curW = pw
-			continue
-		}
-		onLastLine := len(lines)+1 >= maxLines
-		// 在最后允许行上放置可选段（路径/Git/运行时）前，若空间足以容纳后续核心段，则确保不挤掉核心段。
-		if onLastLine && !s.essential && trailingEssentialW[i+1] > 0 {
-			if curW+sepW+pw+trailingEssentialW[i+1] > width {
-				if s.isPath {
-					avail := width - curW - sepW - trailingEssentialW[i+1]
-					if avail >= 10 {
-						if shrunk := renderPillFitted(s.text, avail, true, s.style, pal); shrunk != "" && curW+sepW+ansi.StringWidth(shrunk)+trailingEssentialW[i+1] <= width {
-							cur += sep + shrunk
-							curW += sepW + ansi.StringWidth(shrunk)
-						}
-					}
+			// 即使当前最后一行尚为空，放置可选段前也必须扣减后续核心胶囊预留总宽。
+			if onLastLine && !s.essential && reserveAfter > 0 && pw+reserveAfter > width {
+				if shrunk, sw := shrinkPath(s, width-reserveAfter); shrunk != "" {
+					cur, curW = shrunk, sw
 				}
 				continue
 			}
+			cur, curW = pill, pw
+			continue
+		}
+
+		if onLastLine && !s.essential && reserveAfter > 0 && curW+sepW+pw+reserveAfter > width {
+			if shrunk, sw := shrinkPath(s, width-curW-sepW-reserveAfter); shrunk != "" {
+				cur += sep + shrunk
+				curW += sepW + sw
+			}
+			continue
 		}
 		if curW+sepW+pw <= width {
 			cur += sep + pill
@@ -250,18 +271,21 @@ func RenderStartupBanner(data StartupBannerData, width, maxLines int, pal Palett
 			continue
 		}
 		if !onLastLine {
+			// 可选段准备折入最后一行时，同样先检查是否会挤掉后续核心段；放不下则跳过不提前换行。
+			if len(lines)+2 >= maxLines && !s.essential && reserveAfter > 0 && pw+reserveAfter > width {
+				if shrunk, sw := shrinkPath(s, width-reserveAfter); shrunk != "" {
+					lines = append(lines, cur)
+					cur, curW = shrunk, sw
+				}
+				continue
+			}
 			lines = append(lines, cur)
-			cur = pill
-			curW = pw
+			cur, curW = pill, pw
 			continue
 		}
-		// 已在最后允许行：如果是路径段且剩余空间足够展示尾部缩写则尝试放入，否则跳过不越界。
-		remain := width - curW - sepW
-		if s.isPath && remain >= 10 {
-			if shrunk := renderPillFitted(s.text, remain, true, s.style, pal); shrunk != "" && curW+sepW+ansi.StringWidth(shrunk) <= width {
-				cur += sep + shrunk
-				curW += sepW + ansi.StringWidth(shrunk)
-			}
+		if shrunk, sw := shrinkPath(s, width-curW-sepW); shrunk != "" {
+			cur += sep + shrunk
+			curW += sepW + sw
 		}
 	}
 	if cur != "" {
