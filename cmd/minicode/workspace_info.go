@@ -295,9 +295,12 @@ func runProbeBinary(ctx context.Context, dir, binPath string, extraEnv []string,
 }
 
 func probeGoVersion(ctx context.Context, dir string) string {
-	if out := runProbeCommand(ctx, dir, "go", "version"); out != "" {
-		if ver := parseGoVersionOutput(out); ver != "" {
-			return ver
+	if bin, ok := lookupSafeBinary("go", dir); ok {
+		// 禁用 Go telemetry 写入，避免只读探测污染 $HOME/.config/go/telemetry 或触发临时目录清理竞态。
+		if out := runProbeBinary(ctx, dir, bin, []string{"GOTELEMETRY=off"}, "version"); out != "" {
+			if ver := parseGoVersionOutput(out); ver != "" {
+				return ver
+			}
 		}
 	}
 	return readGoModVersion(filepath.Join(dir, "go.mod"))
