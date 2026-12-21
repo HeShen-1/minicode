@@ -24,6 +24,7 @@ You need Go 1.27.0 or later. Clone the repository and install the command. Make 
 git clone https://github.com/HeShen-1/minicode.git
 cd minicode
 go install ./cmd/minicode
+minicode --version # or minicode version --short / --json
 ```
 
 Run `minicode setup` to launch the interactive configuration wizard. It writes your default provider, model, API key environment variable name, and UI language (`en` / `zh`) to `~/.config/minicode/config.toml`—API key values always come from your shell environment, never plaintext TOML. On first launch in an interactive terminal, if both the global config and recognized key environment variables are missing, minicode offers a skippable setup wizard automatically. [Model configuration (Chinese)](docs/cli-reference.md#配置模型)

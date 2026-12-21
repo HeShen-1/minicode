@@ -18,9 +18,6 @@ import (
 	"github.com/HeShen-1/minicode/internal/permission"
 )
 
-// Version 是产品版本号（供 MCP clientInfo 等展示位使用；构建期版本注入由后续发布任务接管）。
-const Version = "0.3.0"
-
 const (
 	MaxToolLines          = 50    // 单个工具输出截断:最多这么多行
 	MaxToolChars          = 4000  // ...以及最多这么多字符

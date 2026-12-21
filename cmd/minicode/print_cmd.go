@@ -46,7 +46,8 @@ func addPrintFlags(cmd *cobra.Command) {
 	f.Int("max-turns", 0, "Limit model turns per prompt (0: unlimited)")
 	f.Duration("timeout", 0, "Time limit for --print (e.g. 30s, 0: unlimited)")
 	cmd.Args = func(cmd *cobra.Command, args []string) error {
-		if len(args) == 0 || cmd.Flags().Changed("print") {
+		ver, _ := cmd.Flags().GetBool("version")
+		if len(args) == 0 || cmd.Flags().Changed("print") || ver {
 			return nil
 		}
 		return cliError{2, cobra.NoArgs(cmd, args)}

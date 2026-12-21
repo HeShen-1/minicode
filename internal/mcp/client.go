@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/HeShen-1/minicode/internal/buildinfo"
 	"github.com/HeShen-1/minicode/internal/config"
 )
 
@@ -487,7 +488,7 @@ func (s *Server) ensureLocked(ctx context.Context) error {
 	if err := s.callLocked(ctx, "initialize", map[string]any{
 		"protocolVersion": "2024-11-05",
 		"capabilities":    map[string]any{},
-		"clientInfo":      map[string]any{"name": "minicode", "version": config.Version},
+		"clientInfo":      map[string]any{"name": "minicode", "version": buildinfo.ShortVersion()},
 	}, &init); err != nil {
 		if ctx.Err() != nil {
 			s.stop()

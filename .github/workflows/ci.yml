@@ -39,3 +39,6 @@ jobs:
 
       - name: Race check (internal)
         run: make race-internal
+
+      - name: Race check (cmd)
+        run: make race-cmd

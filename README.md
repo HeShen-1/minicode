@@ -24,6 +24,7 @@ minicode 是一个用 Go 实现的终端编程助手。你可以在自己的仓�
 git clone https://github.com/HeShen-1/minicode.git
 cd minicode
 go install ./cmd/minicode
+minicode --version # 或 minicode version --short / --json
 ```
 
 运行 `minicode setup` 启动交互式配置向导，选择模型供应商并设置默认语言（`en` / `zh`）。向导会把默认供应商、模型、密钥环境变量名与语言偏好写入 `~/.config/minicode/config.toml`，密钥值由当前 shell 环境提供（TOML 不落明文密钥）。交互终端首次启动时，若全局配置和已识别的密钥环境变量都缺失，也会自动弹出可跳过的向导。[模型配置](docs/cli-reference.md#配置模型)

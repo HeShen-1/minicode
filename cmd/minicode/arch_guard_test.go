@@ -74,6 +74,7 @@ const archModulePrefix = "github.com/HeShen-1/minicode/"
 var coreSemanticPackages = map[string]bool{
 	"internal/agent":      true,
 	"internal/attach":     true,
+	"internal/buildinfo":  true,
 	"internal/config":     true,
 	"internal/diff":       true,
 	"internal/history":    true,

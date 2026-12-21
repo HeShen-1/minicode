@@ -1,0 +1,68 @@
+version: 2
+
+project_name: minicode
+
+before:
+  hooks:
+    - go vet ./...
+
+builds:
+  - id: minicode
+    main: ./cmd/minicode
+    binary: minicode
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w -X github.com/HeShen-1/minicode/internal/buildinfo.Version={{.Version}} -X github.com/HeShen-1/minicode/internal/buildinfo.Commit={{.ShortCommit}} -X github.com/HeShen-1/minicode/internal/buildinfo.Date={{.Date}}
+
+archives:
+  - id: default
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - LICENSE
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^docs\\("
+      - "^test:"
+      - "^test\\("
+      - "^chore:"
+      - "^chore\\("
+  groups:
+    - title: Features
+      regexp: "^feat"
+      order: 0
+    - title: Fixes
+      regexp: "^fix"
+      order: 1
+    - title: Refactors
+      regexp: "^refactor"
+      order: 2
+    - title: Others
+      order: 999
+
+release:
+  prerelease: auto

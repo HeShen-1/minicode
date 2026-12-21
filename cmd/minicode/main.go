@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
+	"github.com/HeShen-1/minicode/internal/buildinfo"
 	"github.com/HeShen-1/minicode/internal/config"
 	"github.com/HeShen-1/minicode/internal/eval"
 	"github.com/HeShen-1/minicode/internal/sessions"
@@ -25,6 +26,14 @@ func newRoot() *cobra.Command {
 		Use:   "minicode",
 		Short: "Minimal, transparent CLI coding agent",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if ver, _ := cmd.Flags().GetBool("version"); ver {
+				cmd.SilenceUsage = true
+				if len(args) > 0 || cmd.Flags().NFlag() > 1 {
+					return usageError("--version cannot be combined with other flags or arguments")
+				}
+				_, err := fmt.Fprintln(cmd.OutOrStdout(), buildinfo.Current().String())
+				return err
+			}
 			if cmd.Flags().Changed("print") {
 				return runPrint(cmd, args)
 			}
@@ -35,6 +44,8 @@ func newRoot() *cobra.Command {
 			return usageError("interactive mode requires a TTY; use -p/--print <prompt> for non-interactive execution")
 		},
 	}
+	// 显式在子命令分发前注册 -v/--version，避免 Cobra 延迟注册导致 --version -p <subcmd> 路由分叉。
+	root.Flags().BoolP("version", "v", false, "Print build version and platform information")
 	root.Flags().String("mode", "default", "Permission mode: default|work|plan|yolo")
 	root.Flags().StringP("resume", "r", "", "Resume a previous session (see minicode sessions)")
 	root.Flags().BoolP("continue", "c", false, "Continue the latest session in this project")
@@ -70,6 +81,7 @@ func newRoot() *cobra.Command {
 	root.AddCommand(newSetupCommand())
 	root.AddCommand(newTrustCommand())
 	root.AddCommand(newUntrustCommand())
+	root.AddCommand(newVersionCommand())
 	return root
 }
 

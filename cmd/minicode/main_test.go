@@ -162,7 +162,7 @@ func TestSubcommandsRegisteredAndHelp(t *testing.T) {
 		t.Fatalf("root --help: %v", err)
 	}
 	helpText := rootHelp.String()
-	for _, sub := range []string{"inspect", "trust", "untrust", "sessions", "stats", "eval"} {
+	for _, sub := range []string{"inspect", "trust", "untrust", "sessions", "stats", "eval", "version"} {
 		if !strings.Contains(helpText, sub) {
 			t.Errorf("root --help missing subcommand %q:\n%s", sub, helpText)
 		}

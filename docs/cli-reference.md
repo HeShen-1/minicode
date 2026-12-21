@@ -18,6 +18,7 @@
 | 列出当前项目历史会话 | `minicode sessions` |
 | 查看最近 N 天用量汇总 | `minicode stats --days 7`（默认 30 天） |
 | 运行 25 项模型评测套件 | `minicode eval`（或源码目录 `make eval`） |
+| 查看构建版本、提交与平台信息 | `minicode version`（支持 `--short`、`--json`）或 `minicode --version` / `-v` |
 
 ### 常用启动参数
 
@@ -32,6 +33,7 @@
 | `--max-turns <n>` | 限制每次提问的模型轮数上限（`0` 表示不限） |
 | `--timeout <duration>` | `--print` 模式总超时（如 `30s`，`0` 表示不限；仅限 `--print`） |
 | `--lang <en\|zh>` | 交互界面语言，默认读取 `config.toml` 的 `language` 或回落 `en` |
+| `-v, --version` | 输出构建版本、提交、时间、Go 版本与平台信息后退出（无需 TTY 或配置） |
 
 `--print` 退出码约定：`0` 成功、`1` 运行/模型错误、`2` 参数或用法错误、`3` 权限拒绝、`4` 超过轮数或时间预算、`130` 用户中断。无 TTY 启动交互模式会以退出码 `2` 提示改用 `-p/--print`。
 
