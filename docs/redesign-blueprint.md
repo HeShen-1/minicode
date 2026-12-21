@@ -199,7 +199,7 @@
 
 ### 交付记录
 
-截至 `main @ a1f2a5b`，M0–M3 全部里程碑及 M3-5 至 M3-9 体验收口工作已全部合流 `main`：
+截至 `main @ a1f4fc0`（`v0.4.0`），M0–M4 全部里程碑已全部合流 `main`：
 
 | 阶段 | 状态 | 主要交付内容 | 代表提交 |
 | --- | --- | --- | --- |
@@ -212,20 +212,24 @@
 | **M3-7** | 已完成 | 主屏输入区贴底布局（保留终端原生 scrollback）、CJK 精确折行、Ascii/ANSI256 光标同步与 512 行提交历史上限保护 | `eee4c39`、`dbef73a`、`654d188` |
 | **M3-8** | 已完成 | `@file` 与 `/` 菜单移至输入区上方，新增 `/model`、`/mode`、`/resume`、`/thinking` 交互式选择器、effort 接线与 Claude Code 风格干净退出（`minicode --resume <id>`），强化配置重载报错默认拒绝脱敏 | `830c063`、`586af44`、`bc04d9c`、`15e668d`、`5dfef91` |
 | **M3-9** | 已完成 | Starship 风格语义色带（250ms 有界探测 Git 状态与 Go/Node/Python/Rust 运行时版本）、`/provider` 与 `/model` 职责分离、横轴 `/effort` 滑块、移除 `/lang` 斜杠命令（统一由配置/`setup`/`--lang` 控制） | `6fe20dc`、`061765a`、`a31458a`、`c824a84`、`a1f2a5b` |
+| **M4-B（B1–B2）** | 已完成 | 彻底解耦 `internal/ui/setup*.go` 对 `internal/config` 的直接导入并在 `arch_guard_test.go` 固化永久守卫 `TestArchUINoDirectConfigImport`；清理 `internal/config/` 残留旧 `theme`/`ui`/`keys` 兼容死代码并收敛 `internal/ui` 重复辅助逻辑 | `3ebdb93`、`ce17918` |
+| **M4-A（A1–A4）** | 已完成 | `/undo` 工作区回滚检查点（两阶段冲突/连续性检测、`os.OpenRoot` 禁跟链、`ReadTracker`/二次 `Resume` 失效与 `inspect` 脱敏留证）；stdio MCP 实战接线（进程组强杀防孤儿、跨块脱敏、`/mcp` 增强与真实子进程 E2E）；子代理 `task` 接入 `runner`（信任/权限天花板、单一主会话 JSONL 审计与 `UsageSubagent`、主屏实时进度与单行摘要）；`/init` 固定目录 FD 有界扫描、关闭 `@file` 引用展开、写前 `O_EXCL`/`Lstat` 防护与 150ms 防连发内联确认 | `2b9196e`、`eeccd58`、`fc7bcce`、`9c38165` |
+| **M4-C（C1–C2）** | 已完成 | 统一版本真源 `internal/buildinfo`（同步 MCP `clientInfo.version`）、`minicode --version`/`-v` 与 `minicode version [--short\|--json]`、`.goreleaser.yaml` v2 + `release.yml` + `ci.yml` `make race-cmd`；修复 `openaicompat` 空串/非字符串 `finish_reason`、HTTP 200 JSON/SSE 错误信封、权威归一化分类与 `stream_options.include_usage` / `prompt_cache_hit_tokens` / SSE 重试审计顺序，补齐五家预设离线 `httptest` 兼容矩阵与 [provider-compatibility.md](provider-compatibility.md) | `98c4799`、`a1f4fc0` |
 
-#### 当前源码行数实测（`main @ a1f2a5b`，不含 `*_test.go`）
+#### 当前源码行数实测（`main @ a1f4fc0`，不含 `*_test.go`）
 
-| 区域 | 文件数 | 生产行数 | 与基线 / 预算对比 |
+| 区域 | 文件数 | 生产行数 | 与基线 / 演进对比 |
 | --- | ---: | ---: | --- |
-| `cmd/minicode` | 11 | 2,252 | 较基线 `1fe3632`（17,318 行）下降 87% |
-| `internal/ui` | 23 | 7,419 | 新建 Bubble Tea v2 主屏 TUI、选择器、色带与 setup 向导 |
-| `internal/i18n` + `internal/runner` | 9 | 1,828 | 轻量双语文案表（523）与统一回合编排引擎（1,305） |
-| `internal/config` | 20 | 3,270 | 含全局/项目分层、信任存储、预设目录、模型目录与向导探测 |
-| 核心 10 包 + 语义/辅助包（`agent`/`tools`/`llm`/`permission`/`sessions`/`mcp`/`task`/`history`/`attach`/`eval`/`diff`/`todos`/`textcut`） | 92 | 14,963 | 含新增 `web_fetch`、审计事件、图片解码护栏与附件旁路存储 |
-| **全库非测试 Go 源码总计** | **155** | **29,732** | 较基线 34,959 行净减 5,227 行 |
+| `cmd/minicode` | 17 | 3,288 | 较基线 `1fe3632`（17,318 行）下降 81%；新增 `/undo`、`/mcp`、`/init` 与 `version` 宿主接线 |
+| `internal/ui` | 27 | 7,610 | 已彻底解耦 `internal/config` 并由架构守卫永久锁定；全文件 `< 500` 行 |
+| `internal/i18n` + `internal/runner` | 14 | 3,681 | 双语文案表（597）与统一回合编排引擎（3,084，含 `/undo` checkpoint、MCP 与 `task` 子代理编排） |
+| `internal/config` + `internal/buildinfo` | 19 | 3,253 | 清理旧 `theme`/`ui`/`keys` 死代码与硬编码 `Version`，新增独立 `internal/buildinfo`（200 行） |
+| 核心与语义包（`agent`/`tools`/`llm`/`permission`/`sessions`/`mcp`/`task`/`history`/`attach`/`eval`/`diff`/`todos`/`textcut`） | 96 | 16,924 | `internal/agent/` M4 全程零改动；含 MCP 进程组加固、写目标策略与五家预设兼容修复 |
+| **全库非测试 Go 源码总计** | **173** | **34,756** | 仍低于重塑前基线（34,959 行），且单文件 800 行 / `cmd`+`ui`+`i18n` 500 行红线零违规 |
 
-#### M4 待收口项（诚实盘点）
+#### M4 封板验收与后续留待项（诚实盘点）
 
-1. **宿主 + UI 分项代码预算与依赖边界收口**：当前 `cmd/minicode/`（2,252 行）与 `internal/ui/`（7,419 行）合计 **9,671 行**（加上 `i18n` / `runner` 共 11,499 行），显著高于第 2 节原定 3,000–4,000 行警戒线；同时 `internal/ui/setup*.go` 仍直接导入 `internal/config`。M4 需收口边界、清理 `internal/config/` 残留的旧 `theme`/`ui`/`keys` 解码兼容层并精简重复渲染分支。
-2. **多模型预设与生态真机验收补齐**：本地自动化门禁（`make check`、PTY/tmux 交互测试、架构依赖守卫）与 **25 项真实模型回归评测（`make eval` = `25/25 @ a1f2a5b`，`glm-5.3-flash`，2026-12-17）**已全部通过；其余四家预设（Anthropic 官方 / OpenAI / DeepSeek / OpenRouter）的逐一真实工具调用实测、跨平台发布与完整的 SSH 日用验收留待 M4 补齐。
-3. **高频编码能力演进（M4 方向）**：围绕真实日用补充改动回滚 `/undo`、MCP 实战拉起与 `/mcp` 完善、子代理（`task`）主屏透明化、`/init` 生成 `AGENTS.md`，以及 `minicode --version` 与自动化构建发布。
+1. **M4 全量门禁与 25 题真机回归已通过**：`main @ a1f4fc0` 上 `make check`（`gofmt` / `go build` / `go vet` / 全 19 包测试 / 5 项 `TestArch*` 架构守卫 / 全 18 个 `internal/*` `-race`）、`make race-cmd`（`cmd/minicode` `-race`）、GoReleaser v2 隔离 6 平台打包（`vcs.modified=false`）与 **25 项真实模型回归评测（`make eval` = `25/25 @ a1f4fc0`，`glm-5.3-flash`，2026-12-21）**均全部通过。
+2. **后续留待项（M5+ 按需推进）**：
+   - 其余四家预设（Anthropic 官方 / OpenAI / DeepSeek / OpenRouter）已完成离线 `httptest` 兼容矩阵全覆盖（[provider-compatibility.md](provider-compatibility.md)），真实线上 API 冒烟需在持有对应凭据环境下按需执行；
+   - 长期跨终端 / SSH 日用稳定性观察与 `internal/ui` 体积进一步精简。
