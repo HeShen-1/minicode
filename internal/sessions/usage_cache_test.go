@@ -53,7 +53,8 @@ func TestCollectUsageCacheFieldsBackwardCompatible(t *testing.T) {
 	if freshRec.Input != 1000 || freshRec.CacheRead != 800 || freshRec.CacheCreation != 100 {
 		t.Fatalf("新字段应按列求和: %+v", freshRec)
 	}
-	st := Aggregate(recs, time.Now(), 30)
+	now := time.Date(2026, 11, 21, 10, 0, 0, 0, fixedTZ)
+	st := Aggregate(recs, now, 30)
 	if st.CacheRead != 800 || st.CacheCreation != 100 {
 		t.Fatalf("聚合应带缓存列: %+v", st)
 	}
