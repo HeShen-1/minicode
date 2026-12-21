@@ -25,6 +25,7 @@ type HostHooks struct {
 	OnMCP         func(ctx context.Context, args string) (string, error)
 	OnInspect     func(ctx context.Context, args string) (string, error)
 	OnUndo        func(ctx context.Context) (string, error)
+	OnInit        func(ctx context.Context, mode string) (InitPlan, error)
 	ListModels    func(ctx context.Context) ([]OptionItem, error)
 	ListProviders func(ctx context.Context) ([]OptionItem, error)
 	ListSessions  func(ctx context.Context) ([]OptionItem, error)
@@ -71,6 +72,7 @@ type hookResultMsg struct {
 	invalidateFiles bool
 	fallback        string
 	muted           bool
+	initPlan        *InitPlan
 	err             error
 }
 
@@ -237,6 +239,9 @@ func (m *Model) handleSlash(line string) tea.Cmd {
 			return hookResultMsg{cmd: cmd, out: out, invalidateFiles: true, fallback: fb, err: err}
 		})
 
+	case "/init":
+		return m.handleInitSlash(arg)
+
 	case "/attach":
 		return m.handleAttachSlash(arg)
 
@@ -395,6 +400,9 @@ func (m *Model) handleHookResult(msg hookResultMsg) tea.Cmd {
 		return tea.Batch(errCmd, restoreCmd)
 	}
 
+	if msg.cmd == "/init" {
+		return m.handleInitHookResult(msg)
+	}
 	if msg.cmd == "/inspect" {
 		if clean := strings.TrimSpace(SanitizeBlock(msg.out)); clean != "" {
 			return m.printStyled(m.pal.Muted, clean, false)

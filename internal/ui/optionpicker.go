@@ -38,6 +38,7 @@ const (
 	pickerMode
 	pickerResume
 	pickerThinking
+	pickerInit
 )
 
 type optionPickerLoadedMsg struct {
@@ -51,18 +52,25 @@ type optionPickerLoadedMsg struct {
 
 // optionPickerState 管理输入框上方的统一单焦点交互选择器，支持异步加载、模糊过滤与视口滚动。
 type optionPickerState struct {
-	active     bool
-	loading    bool
-	loadGen    int64
-	loadCancel context.CancelFunc
-	kind       optionPickerKind
-	title      string
-	items      []OptionItem
-	filtered   []OptionItem
-	filter     string
-	selected   int
-	offset     int
-	pageSize   int
+	active          bool
+	loading         bool
+	loadGen         int64
+	loadCancel      context.CancelFunc
+	kind            optionPickerKind
+	title           string
+	items           []OptionItem
+	filtered        []OptionItem
+	filter          string
+	selected        int
+	offset          int
+	pageSize        int
+	renderedVisible bool
+	renderedValue   string
+}
+
+func (p *optionPickerState) clearRendered() {
+	p.renderedVisible = false
+	p.renderedValue = ""
 }
 
 func (p *optionPickerState) close() {
@@ -80,6 +88,7 @@ func (p *optionPickerState) close() {
 	p.filter = ""
 	p.selected = 0
 	p.offset = 0
+	p.clearRendered()
 }
 
 func (p *optionPickerState) open(kind optionPickerKind, title string, items []OptionItem, pageSize int) {
@@ -112,12 +121,14 @@ func (p *optionPickerState) move(delta int, pageSize int) {
 	if n := len(p.filtered); n > 0 {
 		p.selected = wrapIndex(p.selected, delta, n)
 		p.clampSelection()
+		p.clearRendered()
 	}
 }
 
 func (p *optionPickerState) refilter(preferActive bool) {
 	p.filtered = filterOptionItems(p.items, p.filter)
 	p.selected, p.offset = 0, 0
+	p.clearRendered()
 	if preferActive && strings.TrimSpace(p.filter) == "" {
 		for i, item := range p.filtered {
 			if item.Active {
@@ -152,6 +163,7 @@ func (p *optionPickerState) selectedItem() (OptionItem, bool) {
 }
 
 func (p *optionPickerState) render(width, maxRows int, pal Palette, msg i18n.Messages) string {
+	p.clearRendered()
 	if !p.active || maxRows <= 0 {
 		return ""
 	}
@@ -187,6 +199,10 @@ func (p *optionPickerState) render(width, maxRows int, pal Palette, msg i18n.Mes
 	}
 	for i := 0; i < visible; i++ {
 		idx := p.offset + i
+		if idx == p.selected {
+			p.renderedVisible = true
+			p.renderedValue = p.filtered[idx].Value
+		}
 		rows = append(rows, renderOptionRow(p.filtered[idx], idx == p.selected, w, colW, pal))
 	}
 	return strings.Join(rows, "\n")
@@ -310,6 +326,7 @@ func (m *Model) optionPickerVisible() bool {
 func (m *Model) closeAllPickers() {
 	m.effortPicker.close()
 	m.optionPicker.close()
+	m.initPickerGuard.clearShown()
 	m.atPicker.cancelLoad()
 	m.atPicker.close()
 	m.slashPicker.reset()
@@ -364,6 +381,12 @@ func (m *Model) handleOptionPickerLoaded(msg optionPickerLoadedMsg) tea.Cmd {
 	return nil
 }
 
+func (m *Model) rearmInitPickerGuard() {
+	if m.optionPicker.kind == pickerInit {
+		m.initPickerGuard.markShown(m.nowTime())
+	}
+}
+
 func (m *Model) handleOptionPickerKey(k tea.Key) (tea.Cmd, bool) {
 	if !m.optionPicker.active && !m.optionPicker.loading {
 		return nil, false
@@ -371,31 +394,48 @@ func (m *Model) handleOptionPickerKey(k tea.Key) (tea.Cmd, bool) {
 	switch {
 	case isPlainEsc(k):
 		m.optionPicker.close()
+		m.initPickerGuard.clearShown()
 		return nil, true
 
 	case isPickerPrevKey(k):
 		m.optionPicker.move(-1, m.optionPickerVisibleBudget())
+		m.rearmInitPickerGuard()
 		return nil, true
 
 	case isPickerNextKey(k):
 		m.optionPicker.move(1, m.optionPickerVisibleBudget())
+		m.rearmInitPickerGuard()
 		return nil, true
 
 	case isPlainEnter(k):
+		if !m.optionPickerVisible() {
+			return nil, true
+		}
 		item, ok := m.optionPicker.selectedItem()
 		if !ok {
 			return nil, true
 		}
+		if m.optionPicker.kind == pickerInit {
+			if k.IsRepeat || !m.optionPicker.renderedVisible || m.optionPicker.renderedValue != item.Value {
+				return nil, true
+			}
+			if !m.initPickerGuard.allow("enter", false, m.nowTime()) {
+				return nil, true
+			}
+		}
 		kind := m.optionPicker.kind
 		m.optionPicker.close()
+		m.initPickerGuard.clearShown()
 		return m.confirmOptionPicker(kind, item), true
 
 	case isPlainBackspace(k):
 		m.optionPicker.backspaceFilter(m.optionPickerVisibleBudget())
+		m.rearmInitPickerGuard()
 		return nil, true
 
 	case k.Code == 'u' && k.Mod == tea.ModCtrl && k.Text == "":
 		m.optionPicker.setFilter("", m.optionPickerVisibleBudget())
+		m.rearmInitPickerGuard()
 		return nil, true
 	}
 
@@ -403,6 +443,7 @@ func (m *Model) handleOptionPickerKey(k tea.Key) (tea.Cmd, bool) {
 		clean := SanitizeInline(k.Text)
 		if clean != "" {
 			m.optionPicker.setFilter(m.optionPicker.filter+clean, m.optionPickerVisibleBudget())
+			m.rearmInitPickerGuard()
 		}
 	}
 	return nil, true

@@ -6,7 +6,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/HeShen-1/minicode/internal/llm"
 	"github.com/HeShen-1/minicode/internal/permission"
 	"github.com/HeShen-1/minicode/internal/runner"
 )
@@ -49,7 +48,7 @@ func (m *Model) startTurn(prompt string) tea.Cmd {
 	if strings.TrimSpace(prompt) == "" && len(attachments) > 0 {
 		prompt = m.msg.AttachDefaultPrompt
 	}
-	return m.startTurnWithAttachments(prompt, attachments)
+	return m.startTurnRequest(prompt, runner.TurnRequest{SessionID: m.cfg.SessionID, Prompt: prompt, Attachments: attachments})
 }
 
 // startQueuedTurn 仅派发运行期排队的纯文本后续提问，绝不窃取用户为下一轮手动暂存的图片。
@@ -57,11 +56,10 @@ func (m *Model) startQueuedTurn(prompt string) tea.Cmd {
 	if m.running || m.hookBusy {
 		return nil
 	}
-	return m.startTurnWithAttachments(prompt, nil)
+	return m.startTurnRequest(prompt, runner.TurnRequest{SessionID: m.cfg.SessionID, Prompt: prompt})
 }
 
-func (m *Model) startTurnWithAttachments(prompt string, attachments []llm.ImageData) tea.Cmd {
-
+func (m *Model) startTurnRequest(display string, req runner.TurnRequest) tea.Cmd {
 	m.turnID++
 	m.running = true
 	m.turnEnded = false
@@ -74,18 +72,20 @@ func (m *Model) startTurnWithAttachments(prompt string, attachments []llm.ImageD
 	clear(m.activeTools)
 	m.activeToolOrder = m.activeToolOrder[:0]
 
-	req := runner.TurnRequest{
-		SessionID:   m.cfg.SessionID,
-		Prompt:      prompt,
-		Attachments: attachments,
+	if req.SessionID == "" {
+		req.SessionID = m.cfg.SessionID
 	}
 	ch, cancel := startTurnStream(m.parentCtx, m.progDone, m.cfg.Runner, m.turnID, req)
 	m.turnCh = ch
 	m.turnCancel = cancel
 
-	promptBlock := RenderUserPrompt(prompt, m.width, m.pal)
-	if len(attachments) > 0 {
-		if summary := formatCommittedAttachments(attachments, m.width, m.pal, m.msg); summary != "" {
+	shown := display
+	if strings.TrimSpace(shown) == "" {
+		shown = req.Prompt
+	}
+	promptBlock := RenderUserPrompt(shown, m.width, m.pal)
+	if len(req.Attachments) > 0 {
+		if summary := formatCommittedAttachments(req.Attachments, m.width, m.pal, m.msg); summary != "" {
 			if promptBlock != "" {
 				promptBlock += "\n" + summary
 			} else {

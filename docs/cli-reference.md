@@ -74,7 +74,7 @@ models = ["your-default-model", "your-fast-model"]
 
 - **贴底输入区与原生回滚**：底部固定输入与状态区，已定稿的回答、工具摘要与红绿行内 Diff 写入终端原生 scrollback，支持原生滚轮回看与选字复制。
 - **Starship 风格语义色带**：启动时以严格有界预算（250ms）自动探测工作区路径、Git 状态（分支、脏标记、领先/落后上游）与 Go / Node / Python / Rust 运行时版本。
-- **输入框上方选择器**：输入 `@` 模糊检索工作区文件（支持 `@path:L1-L2` 行范围），输入 `/` 展示对齐命令菜单；`/model`、`/provider`、`/mode`、`/resume`、`/thinking` 在输入区上方弹出交互式选择器；`/effort` 打开横轴滑块。
+- **输入框上方选择器**：输入 `@` 模糊检索工作区文件（支持 `@path:L1-L2` 行范围），输入 `/` 展示对齐命令菜单；`/model`、`/provider`、`/mode`、`/resume`、`/thinking` 与 `/init`（既有 `AGENTS.md` 确认）在输入区上方弹出交互式选择器；`/effort` 打开横轴滑块。
 - **干净退出**：通过 `/exit`、`/quit`、空行 `Ctrl+D` 或空闲 `Ctrl+C` 退出时，自动擦除底部输入区；若本场产生过对话，仅在终端留下紧凑的 `minicode --resume <id>` 提示。
 
 ### 斜杠命令全表
@@ -93,6 +93,7 @@ models = ["your-default-model", "your-fast-model"]
 | `/thinking [on\|off]` | 无参数时打开思考展示选择器；`on` 自动展开后续思考正文，`off` 默认折叠为单行留证 |
 | `/inspect [args]` | 在当前会话内查看最近回合的模型请求、压缩、工具授权与用量核查摘要 |
 | `/undo` | 回滚上一轮 `write_file` / `edit_file` 对工作区文件的修改（先校验冲突再原子恢复，自动记录审计） |
+| `/init [update\|overwrite]` | 有界只读扫描当前工作区并生成或更新 `AGENTS.md`；已存在且未传参时弹出增量更新 / 重新生成 / 取消确认，写入遵循当前权限档位与 `protect_paths` 规则（`plan` 档拒绝写入） |
 | `/attach <path\|list\|rm n\|clear>` | 附加工作区内图片文件、查看已暂存附件、按编号移除或全部清空 |
 | `/paste` | 异步读取系统剪贴板中的图片并暂存为待发送附件 |
 | `/exit`、`/quit` | 干净退出交互会话 |

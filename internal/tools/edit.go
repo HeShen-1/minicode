@@ -65,6 +65,10 @@ func NewEditFile(base string, gate *permission.Gate, reads *ReadTracker) Tool {
 			if old == new {
 				return "错误: old_string 与 new_string 相同,这次编辑不会有任何变化;明确要改什么再调用", true
 			}
+			policy := writeTargetPolicy(ctx)
+			if err := enforcePolicyPre(base, path, policy, true); err != nil {
+				return fmt.Sprintf("错误: %v", err), true
+			}
 			target, rel, err := resolveTarget(base, path)
 			if err != nil {
 				return fmt.Sprintf("错误: %v", err), true
@@ -81,6 +85,9 @@ func NewEditFile(base string, gate *permission.Gate, reads *ReadTracker) Tool {
 			}
 			defer root.Close()
 
+			if _, _, err := enforcePolicyOnRoot(root, base, path, rel, policy, true); err != nil {
+				return fmt.Sprintf("错误: %v", err), true
+			}
 			data, before, err := snapshot(root, rel)
 			if err != nil || !reads.matches(target, before) {
 				return errReread.Error(), true

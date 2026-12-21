@@ -13,7 +13,7 @@ import (
 )
 
 func TestSlashPickerPrimaryListAndStrictColumnAlignment(t *testing.T) {
-	primary := []string{"/help", "/new", "/resume", "/model", "/provider", "/effort", "/compact", "/mode", "/mcp", "/thinking", "/inspect", "/undo", "/attach", "/paste", "/exit"}
+	primary := []string{"/help", "/new", "/resume", "/model", "/provider", "/effort", "/compact", "/mode", "/mcp", "/thinking", "/inspect", "/undo", "/init", "/attach", "/paste", "/exit"}
 	if got := matchingSlashCommands("/"); strings.Join(got, ",") != strings.Join(primary, ",") {
 		t.Fatalf("matchingSlashCommands(\"/\") = %v, want %v (no duplicate aliases)", got, primary)
 	}
@@ -33,7 +33,7 @@ func TestSlashPickerPrimaryListAndStrictColumnAlignment(t *testing.T) {
 		msg := i18n.For(lang)
 		descs := []string{
 			msg.SlashDescHelp, msg.SlashDescNew, msg.SlashDescResume, msg.SlashDescModel, msg.SlashDescProvider, msg.SlashDescEffort, msg.SlashDescCompact,
-			msg.SlashDescMode, msg.SlashDescMCP, msg.SlashDescThinking, msg.SlashDescInspect, msg.SlashDescUndo,
+			msg.SlashDescMode, msg.SlashDescMCP, msg.SlashDescThinking, msg.SlashDescInspect, msg.SlashDescUndo, msg.SlashDescInit,
 			msg.SlashDescAttach, msg.SlashDescPaste, msg.SlashDescExit,
 		}
 		rendered := ansi.Strip(m.slashPicker.render("/", 90, 12, m.pal, msg))
@@ -89,8 +89,8 @@ func TestSlashPickerPrimaryListAndStrictColumnAlignment(t *testing.T) {
 		// /help 输出采用同样的整齐双列对齐格式。
 		helpOut := pumpTestCmd(t, m, m.handleSlash("/help"))
 		helpLines := strings.Split(strings.TrimSpace(helpOut), "\n")
-		if len(helpLines) != 16 {
-			t.Fatalf("lang=%s /help lines = %d, want 16:\n%s", lang, len(helpLines), helpOut)
+		if len(helpLines) != 17 {
+			t.Fatalf("lang=%s /help lines = %d, want 17:\n%s", lang, len(helpLines), helpOut)
 		}
 		for i, desc := range descs {
 			byteCol := strings.Index(helpLines[i+1], desc)
@@ -329,8 +329,8 @@ func TestSlashHelpNarrow40ColHangingIndentAlignment(t *testing.T) {
 		trimmed = strings.TrimPrefix(trimmed, "{")
 		trimmed = strings.TrimSuffix(trimmed, "}")
 		lines := strings.Split(trimmed, "\n")
-		if len(lines) <= 16 {
-			t.Fatalf("lang=%s expected wrapped /help at width=40 (>16 lines), got %d:\n%s", lang, len(lines), trimmed)
+		if len(lines) <= 17 {
+			t.Fatalf("lang=%s expected wrapped /help at width=40 (>17 lines), got %d:\n%s", lang, len(lines), trimmed)
 		}
 
 		wrappedContinuations := 0

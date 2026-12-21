@@ -73,6 +73,11 @@ func (m *Model) confirmOptionPicker(kind optionPickerKind, item OptionItem) tea.
 			return m.expandLastThinking()
 		}
 		return m.handleThinkingSlash(item.Value)
+	case pickerInit:
+		if item.Value == "cancel" {
+			return m.printLine(m.pal.Muted, "▸ "+m.msg.SlashInitCancelled)
+		}
+		return m.runInitCommand(item.Value)
 	default:
 		return nil
 	}

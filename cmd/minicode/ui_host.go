@@ -129,7 +129,7 @@ func buildUIHost(cmd *cobra.Command, setup func(i18n.Lang) error) (*runner.Engin
 		ListFiles: host.listFiles, PasteImage: host.pasteImage, AttachFile: host.attachFile, QueryTheme: true,
 		Hooks: ui.HostHooks{
 			OnNew: host.reset, OnResume: host.resume, OnModel: host.model, OnProvider: host.provider, OnEffort: host.effort,
-			OnCompact: host.compact, OnMode: host.mode, OnMCP: host.mcp, OnInspect: host.inspect, OnUndo: host.undo,
+			OnCompact: host.compact, OnMode: host.mode, OnMCP: host.mcp, OnInspect: host.inspect, OnUndo: host.undo, OnInit: host.initProject,
 			ListModels: host.listModels, ListProviders: host.listProviders, ListSessions: host.listSessions,
 		},
 	}, nil

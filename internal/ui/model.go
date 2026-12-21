@@ -100,10 +100,11 @@ type Model struct {
 	activeTools          map[string]*activeTool
 	activeToolOrder      []string
 
-	now            func() time.Time
-	approval       *approvalState
-	approvalGuard  approvalRepeatGuard
-	pendingPrompts []*approvalState
+	now             func() time.Time
+	approval        *approvalState
+	approvalGuard   approvalRepeatGuard
+	initPickerGuard approvalRepeatGuard
+	pendingPrompts  []*approvalState
 }
 
 // NewModel 构造主屏流式 TUI 模型（便于在单元测试与真实终端中复用同一状态机）。
@@ -266,6 +267,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if !m.optionPicker.loading {
 				if clean := SanitizeInline(msg.Content); clean != "" {
 					m.optionPicker.setFilter(m.optionPicker.filter+clean, m.optionPickerVisibleBudget())
+					m.rearmInitPickerGuard()
 				}
 			}
 			return m, nil
@@ -313,6 +315,9 @@ func (m *Model) resize(w, h int) {
 	if m.optionPicker.active {
 		m.optionPicker.pageSize = m.optionPickerVisibleBudget()
 		m.optionPicker.clampSelection()
+		if !m.optionPickerVisible() {
+			m.optionPicker.clearRendered()
+		}
 	}
 	if m.atPicker.active {
 		m.atPicker.pageSize = m.atPickerPageBudget()

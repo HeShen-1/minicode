@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 var errReread = errors.New("文件已被外部修改，请重新 read_file 后再编辑")
@@ -42,6 +43,144 @@ func notifyWriteObserver(ctx context.Context, snap WriteSnapshot) {
 	if fn, ok := ctx.Value(writeObserverKey{}).(WriteObserver); ok && fn != nil {
 		fn(snap)
 	}
+}
+
+// WriteTargetPolicy 在工具真实落盘边界强制目标路径前置条件（禁符号链接、仅新建 O_EXCL）。
+type WriteTargetPolicy struct {
+	RelPath       string
+	ForbidExist   bool
+	ForbidSymlink bool
+}
+
+type writePolicyKey struct{}
+
+// WithWriteTargetPolicy 在 ctx 上挂载特定相对路径的写入前置约束。
+func WithWriteTargetPolicy(ctx context.Context, p *WriteTargetPolicy) context.Context {
+	if p == nil || strings.TrimSpace(p.RelPath) == "" {
+		return ctx
+	}
+	cp := *p
+	cp.RelPath = filepath.ToSlash(filepath.Clean(strings.TrimSpace(cp.RelPath)))
+	return context.WithValue(ctx, writePolicyKey{}, &cp)
+}
+
+func writeTargetPolicy(ctx context.Context) *WriteTargetPolicy {
+	if p, ok := ctx.Value(writePolicyKey{}).(*WriteTargetPolicy); ok && p != nil {
+		return p
+	}
+	return nil
+}
+
+func cleanRawRelForPolicy(base, rawPath string) (string, bool) {
+	cleaned := filepath.Clean(rawPath)
+	if filepath.IsAbs(cleaned) {
+		rel, err := filepath.Rel(base, cleaned)
+		if err != nil {
+			return "", false
+		}
+		return filepath.ToSlash(filepath.Clean(rel)), true
+	}
+	return filepath.ToSlash(cleaned), true
+}
+
+func matchesRawWritePolicy(base, rawPath string, p *WriteTargetPolicy) bool {
+	if p == nil || p.RelPath == "" {
+		return false
+	}
+	rawRel, ok := cleanRawRelForPolicy(base, rawPath)
+	return ok && rawRel == p.RelPath
+}
+
+// enforcePolicyPre 在 resolveTarget 解引用符号链接之前校验原始路径，
+// 阻止指向工作区内其他文件的符号链接（如 AGENTS.md -> important.go / secret.txt）被悄悄解引用读取或覆盖。
+func enforcePolicyPre(base, rawPath string, p *WriteTargetPolicy, checkForbidExist bool) error {
+	if !matchesRawWritePolicy(base, rawPath, p) {
+		return nil
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	_, err = checkPolicyLstat(root, p, checkForbidExist)
+	return err
+}
+
+// enforcePolicyOnRoot 在 resolveTarget 解析后同时校验双向路径一致性：
+// 只要 raw 或 resolved 任一侧命中受保护目标，ForbidSymlink 下即要求两侧严格一致且 Lstat 为普通文件。
+func enforcePolicyOnRoot(root *os.Root, base, rawPath, resolvedRel string, p *WriteTargetPolicy, checkForbidExist bool) (bool, os.FileInfo, error) {
+	if p == nil || p.RelPath == "" {
+		return false, nil, nil
+	}
+	cleanRaw, hasRaw := cleanRawRelForPolicy(base, rawPath)
+	cleanResolved := filepath.ToSlash(filepath.Clean(resolvedRel))
+	rawMatch := hasRaw && cleanRaw == p.RelPath
+	resMatch := cleanResolved == p.RelPath
+	if !rawMatch && !resMatch {
+		return false, nil, nil
+	}
+	if p.ForbidSymlink && (!hasRaw || cleanRaw != cleanResolved) {
+		return true, nil, fmt.Errorf("目标路径 %s 与解析结果 %s 不一致（涉及符号链接），拒绝访问受保护目标 %s", rawPath, cleanResolved, p.RelPath)
+	}
+	info, err := checkPolicyLstat(root, p, checkForbidExist)
+	return true, info, err
+}
+
+func checkPolicyLstat(root *os.Root, p *WriteTargetPolicy, checkForbidExist bool) (os.FileInfo, error) {
+	info, err := root.Lstat(p.RelPath)
+	switch {
+	case err == nil:
+		if p.ForbidSymlink && !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("目标路径 %s 不是普通文件（符号链接或目录），拒绝访问", p.RelPath)
+		}
+		if checkForbidExist && p.ForbidExist {
+			return nil, fmt.Errorf("目标文件 %s 已存在（仅允许新建），拒绝覆盖", p.RelPath)
+		}
+		return info, nil
+	case os.IsNotExist(err):
+		return nil, nil
+	default:
+		return nil, fmt.Errorf("检查目标路径 %s 失败: %w", p.RelPath, err)
+	}
+}
+
+// createExclusiveFile 使用内核原子 O_CREATE|O_EXCL 创建新文件，消除检查与写入之间的 TOCTOU 覆写窗口。
+func createExclusiveFile(ctx context.Context, root *os.Root, rel, content string) (os.FileInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := root.MkdirAll(filepath.Dir(rel), 0755); err != nil {
+		return nil, err
+	}
+	dir, err := root.OpenRoot(filepath.Dir(rel))
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	name := filepath.Base(rel)
+	f, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		if os.IsExist(err) {
+			return nil, fmt.Errorf("目标文件 %s 已存在（仅允许新建），拒绝覆盖", filepath.ToSlash(filepath.Clean(rel)))
+		}
+		return nil, err
+	}
+	if _, err := f.WriteString(content); err != nil {
+		_ = f.Close()
+		_ = dir.Remove(name)
+		return nil, err
+	}
+	written, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		_ = dir.Remove(name)
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
+		_ = dir.Remove(name)
+		return nil, err
+	}
+	return written, nil
 }
 
 func unchanged(a, b os.FileInfo) bool {

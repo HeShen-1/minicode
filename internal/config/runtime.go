@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/url"
 	"os"
@@ -476,7 +477,27 @@ func (c RuntimeConfig) SystemPromptContext(ctx context.Context, interactive bool
 		return "", nil, err
 	}
 	defer root.Close()
-	text, source, truncated, err := loadInstructions(c.Agent, root.ReadFile)
+	// 仅读取工作区根目录下的普通文件，绝不跟随指向敏感文件的符号链接或阻塞在 FIFO 上。
+	readRegular := func(name string) ([]byte, error) {
+		info, err := root.Lstat(name)
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			return nil, os.ErrNotExist
+		}
+		f, err := root.Open(name)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		openedInfo, err := f.Stat()
+		if err != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) {
+			return nil, os.ErrNotExist
+		}
+		return io.ReadAll(f)
+	}
+	text, source, truncated, err := loadInstructions(c.Agent, readRegular)
 	if err != nil {
 		return prompt, nil, err
 	}

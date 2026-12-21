@@ -91,6 +91,7 @@ type turn struct {
 	usedUICallIDs      map[string]struct{}
 	uiCallSeq          int
 	checkpoint         *turnCheckpoint
+	writePolicy        *tools.WriteTargetPolicy
 }
 
 func (e *Engine) RunTurn(parent context.Context, req TurnRequest, prompt PromptFunc, emit EventFunc) (result TurnResult) {
@@ -99,6 +100,13 @@ func (e *Engine) RunTurn(parent context.Context, req TurnRequest, prompt PromptF
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	t := &turn{engine: e, ctx: ctx, result: &result, emit: emit, prompt: prompt, permissions: make(map[string]permission.PermissionAudit), toolDetails: make(map[toolInvocation]toolDetails), toolLifecycle: make(map[toolInvocation]*toolProgressGate), toolUICallIDs: make(map[toolInvocation]string), usedUICallIDs: make(map[string]struct{})}
+	if req.WritePolicy != nil {
+		t.writePolicy = &tools.WriteTargetPolicy{
+			RelPath:       req.WritePolicy.RelPath,
+			ForbidExist:   req.WritePolicy.ForbidExist,
+			ForbidSymlink: req.WritePolicy.ForbidSymlink,
+		}
+	}
 	result.SessionID = req.SessionID
 	defer func() {
 		kind := EventTurnFinished
@@ -119,6 +127,25 @@ func (e *Engine) RunTurn(parent context.Context, req TurnRequest, prompt PromptF
 	if strings.TrimSpace(req.Prompt) == "" && len(req.Attachments) == 0 {
 		result.Outcome, result.Err = TurnFailed, errors.New("empty user input")
 		return result
+	}
+	// /init 等携带禁符号链接策略的回合，必须在 SystemPromptContext 加载指令前先核对目标路径，
+	// 防止工作区内符号链接 AGENTS.md -> secret.txt 被悄悄读入首轮系统提示词。
+	if t.writePolicy != nil && t.writePolicy.ForbidSymlink {
+		root, openErr := os.OpenRoot(e.cfg.Base)
+		if openErr != nil {
+			result.Outcome, result.Err = TurnFailed, fmt.Errorf("open workspace: %w", openErr)
+			return result
+		}
+		info, statErr := root.Lstat(t.writePolicy.RelPath)
+		_ = root.Close()
+		if statErr == nil && !info.Mode().IsRegular() {
+			result.Outcome, result.Err = TurnFailed, fmt.Errorf("%s is not a regular file (symlink or directory); refusing to proceed", t.writePolicy.RelPath)
+			return result
+		}
+		if statErr != nil && !os.IsNotExist(statErr) {
+			result.Outcome, result.Err = TurnFailed, fmt.Errorf("inspect %s: %w", t.writePolicy.RelPath, statErr)
+			return result
+		}
 	}
 	system, sources, err := e.cfg.SystemPromptContext(ctx, prompt != nil)
 	if err != nil {
@@ -164,7 +191,11 @@ func (e *Engine) RunTurn(parent context.Context, req TurnRequest, prompt PromptF
 	t.position = sessions.AuditPosition{SessionID: result.SessionID, UserTurn: e.userTurn}
 	e.setupGates(t)
 	t.publish(Event{Kind: EventStatus, Status: "running"})
-	message := llm.Message{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: expandReferences(e.cfg.Base, req.Prompt)}}}
+	promptText := req.Prompt
+	if !req.SkipReferences {
+		promptText = expandReferences(e.cfg.Base, req.Prompt)
+	}
+	message := llm.Message{Role: "user", Blocks: []llm.Block{{Type: llm.BlockText, Text: promptText}}}
 	for _, image := range req.Attachments {
 		message.Blocks = append(message.Blocks, llm.Block{Type: llm.BlockImage, Image: &image})
 	}

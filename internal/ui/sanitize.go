@@ -51,8 +51,8 @@ func isUnsafeControl(r rune) bool {
 	if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
 		return true
 	}
-	// BiDi override / isolate controls (Trojan Source / 视觉欺骗防御)。
-	if (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) {
+	// BiDi override / isolate controls 与 Unicode 行/段分隔符（Trojan Source / 视觉与行注入防御）。
+	if r == 0x2028 || r == 0x2029 || (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) {
 		return true
 	}
 	return unicode.Is(unicode.Cc, r)

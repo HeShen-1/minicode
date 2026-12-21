@@ -40,6 +40,10 @@ func NewWriteFile(base string, gate *permission.Gate) Tool {
 			if path == "" {
 				return "错误: 缺少 path 参数", true
 			}
+			policy := writeTargetPolicy(ctx)
+			if err := enforcePolicyPre(base, path, policy, true); err != nil {
+				return fmt.Sprintf("错误: %v", err), true
+			}
 			target, rel, err := resolveTarget(base, path)
 			if err != nil {
 				return fmt.Sprintf("错误: %v", err), true
@@ -53,6 +57,10 @@ func NewWriteFile(base string, gate *permission.Gate) Tool {
 			}
 			defer root.Close()
 
+			policyApplies, _, err := enforcePolicyOnRoot(root, base, path, rel, policy, true)
+			if err != nil {
+				return fmt.Sprintf("错误: %v", err), true
+			}
 			oldData, before, err := snapshot(root, rel)
 			if err != nil && !os.IsNotExist(err) {
 				return fmt.Sprintf("错误: %v", err), true
@@ -74,7 +82,12 @@ func NewWriteFile(base string, gate *permission.Gate) Tool {
 				}
 				return fmt.Sprintf("错误: 权限拒绝: %s(如需写入,请让用户调整权限档位或 .minicode.toml [permissions] 规则)", reason), true
 			}
-			after, err := replaceFile(ctx, root, rel, content, before)
+			var after os.FileInfo
+			if policyApplies && policy.ForbidExist {
+				after, err = createExclusiveFile(ctx, root, rel, content)
+			} else {
+				after, err = replaceFile(ctx, root, rel, content, before)
+			}
 			if err != nil {
 				return fmt.Sprintf("错误: 写入失败: %v", err), true
 			}

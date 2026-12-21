@@ -77,61 +77,65 @@ type Messages struct {
 	ThoughtExpandHint  string
 	ThoughtExpandEmpty string
 
-	SlashCommandsHeader     string
-	SlashDescHelp           string
-	SlashDescNew            string
-	SlashDescResume         string
-	SlashDescModel          string
-	SlashDescProvider       string
-	SlashDescEffort         string
-	SlashDescCompact        string
-	SlashDescMode           string
-	SlashDescMCP            string
-	SlashDescThinking       string
-	SlashDescInspect        string
-	SlashDescUndo           string
-	SlashDescAttach         string
-	SlashDescPaste          string
-	SlashDescExit           string
-	SlashHelp               string
-	SlashThinkingUsage      string
-	SlashThinkingOn         string
-	SlashThinkingOff        string
-	SlashCleared            string
-	SlashClearedWithGrants  string
-	SlashResumed            string
-	SlashModelFmt           string
-	SlashModelChangedFmt    string
-	SlashProviderFmt        string
-	SlashProviderChangedFmt string
-	SlashEffortUsage        string
-	SlashEffortChangedFmt   string
-	SlashCompacted          string
-	SlashModeUsage          string
-	SlashModeChangedFmt     string
-	SlashMCPNone            string
-	SlashMCPUsage           string
-	SlashInspectEmpty       string
-	SlashUndoUsage          string
-	SlashUndone             string
-	SlashUndoEmpty          string
-	SlashUndoRestoredFmt    string
-	SlashUndoLabelRestored  string
-	SlashUndoLabelRemoved   string
-	SlashUndoRemainingFmt   string
-	SlashUndoCommandsWarn   string
-	SlashUndoConflictFmt    string
-	SlashUndoPartialFmt     string
-	SlashUndoPlanBlocked    string
-	SlashHookUnavailableFmt string
-	SlashGoodbye            string
-	SlashUnknownFmt         string
-	SlashBusyBlocked        string
-	TurnInterrupted         string
-	TurnFailedFmt           string
-	TurnDenied              string
-	TurnBudgetExceeded      string
-	CompactedFmt            string
+	SlashCommandsHeader       string
+	SlashDescHelp             string
+	SlashDescNew              string
+	SlashDescResume           string
+	SlashDescModel            string
+	SlashDescProvider         string
+	SlashDescEffort           string
+	SlashDescCompact          string
+	SlashDescMode             string
+	SlashDescMCP              string
+	SlashDescThinking         string
+	SlashDescInspect          string
+	SlashDescUndo             string
+	SlashDescInit             string
+	SlashDescAttach           string
+	SlashDescPaste            string
+	SlashDescExit             string
+	SlashHelp                 string
+	SlashThinkingUsage        string
+	SlashThinkingOn           string
+	SlashThinkingOff          string
+	SlashCleared              string
+	SlashClearedWithGrants    string
+	SlashResumed              string
+	SlashModelFmt             string
+	SlashModelChangedFmt      string
+	SlashProviderFmt          string
+	SlashProviderChangedFmt   string
+	SlashEffortUsage          string
+	SlashEffortChangedFmt     string
+	SlashCompacted            string
+	SlashModeUsage            string
+	SlashModeChangedFmt       string
+	SlashMCPNone              string
+	SlashMCPUsage             string
+	SlashInspectEmpty         string
+	SlashUndoUsage            string
+	SlashUndone               string
+	SlashUndoEmpty            string
+	SlashUndoRestoredFmt      string
+	SlashUndoLabelRestored    string
+	SlashUndoLabelRemoved     string
+	SlashUndoRemainingFmt     string
+	SlashUndoCommandsWarn     string
+	SlashUndoConflictFmt      string
+	SlashUndoPartialFmt       string
+	SlashUndoPlanBlocked      string
+	SlashInitUsage            string
+	SlashInitCancelled        string
+	SlashInitViewportTooSmall string
+	SlashHookUnavailableFmt   string
+	SlashGoodbye              string
+	SlashUnknownFmt           string
+	SlashBusyBlocked          string
+	TurnInterrupted           string
+	TurnFailedFmt             string
+	TurnDenied                string
+	TurnBudgetExceeded        string
+	CompactedFmt              string
 
 	AttachLabel            string
 	AttachClearHint        string
@@ -172,6 +176,13 @@ type Messages struct {
 	PickerThinkingExpandDesc        string
 	PickerThinkingOnDesc            string
 	PickerThinkingOffDesc           string
+	PickerTitleInit                 string
+	InitOptUpdate                   string
+	InitOptUpdateDesc               string
+	InitOptOverwrite                string
+	InitOptOverwriteDesc            string
+	InitOptCancel                   string
+	InitOptCancelDesc               string
 
 	EffortCurrentTag string
 	EffortDescOff    string
@@ -247,60 +258,64 @@ var enMessages = Messages{
 	ThoughtExpandHint:  "Ctrl+O expand",
 	ThoughtExpandEmpty: "No thinking content to expand yet.",
 
-	SlashCommandsHeader:     "Commands:",
-	SlashDescHelp:           "Show available commands",
-	SlashDescNew:            "Start a fresh conversation",
-	SlashDescResume:         "Resume a previous session",
-	SlashDescModel:          "Show or switch active model",
-	SlashDescProvider:       "Show or switch active provider",
-	SlashDescEffort:         "Show or switch thinking effort (off|low|medium|high|xhigh|max)",
-	SlashDescCompact:        "Compact conversation context",
-	SlashDescMode:           "Show or switch mode (default|work|plan|yolo)",
-	SlashDescMCP:            "Show or manage MCP servers (reconnect|stop)",
-	SlashDescThinking:       "Expand last thinking or toggle auto-expand (on|off)",
-	SlashDescInspect:        "Inspect recorded requests and usage",
-	SlashDescUndo:           "Roll back file edits from the last turn",
-	SlashDescAttach:         "Attach, list, or clear staged images",
-	SlashDescPaste:          "Paste an image from the clipboard",
-	SlashDescExit:           "Exit minicode",
-	SlashThinkingUsage:      "Usage: /thinking [on|off]",
-	SlashThinkingOn:         "Auto-expand thinking enabled.",
-	SlashThinkingOff:        "Auto-expand thinking disabled (press Ctrl+O to expand).",
-	SlashCleared:            "Conversation cleared.",
-	SlashClearedWithGrants:  "Conversation cleared; session grants reset.",
-	SlashResumed:            "Session resumed.",
-	SlashModelFmt:           "Current model: %s",
-	SlashModelChangedFmt:    "Model switched to %s.",
-	SlashProviderFmt:        "Current provider: %s (%s)",
-	SlashProviderChangedFmt: "Provider switched to %s (%s).",
-	SlashEffortUsage:        "Usage: /effort [off|low|medium|high|xhigh|max]",
-	SlashEffortChangedFmt:   "Thinking effort switched to %s.",
-	SlashCompacted:          "Context compacted.",
-	SlashModeUsage:          "Usage: /mode [default|work|plan|yolo]",
-	SlashModeChangedFmt:     "Permission mode switched to %s.",
-	SlashMCPNone:            "No MCP servers configured.",
-	SlashMCPUsage:           "Usage: /mcp [reconnect [name] | refresh [name] | stop <name|all>]",
-	SlashInspectEmpty:       "No inspect records available.",
-	SlashUndoUsage:          "Usage: /undo",
-	SlashUndone:             "Rolled back last turn.",
-	SlashUndoEmpty:          "Nothing to undo in this session.",
-	SlashUndoRestoredFmt:    "Undid turn %d",
-	SlashUndoLabelRestored:  "restored",
-	SlashUndoLabelRemoved:   "removed",
-	SlashUndoRemainingFmt:   "%d undoable turn(s) remaining",
-	SlashUndoCommandsWarn:   "Note: shell command side effects from run_command were not rolled back.",
-	SlashUndoConflictFmt:    "Undo aborted (no files modified) — conflicts in turn %d:",
-	SlashUndoPartialFmt:     "Undo partially failed in turn %d (some files were already modified):",
-	SlashUndoPlanBlocked:    "Undo is disabled in plan (read-only) mode. Switch mode with /mode work or /mode default first.",
-	SlashHookUnavailableFmt: "%s requires an active session host.",
-	SlashGoodbye:            "Goodbye.",
-	SlashUnknownFmt:         "Unknown command: %s (try /help)",
-	SlashBusyBlocked:        "Wait for the active turn to finish or press Esc to cancel.",
-	TurnInterrupted:         "Turn interrupted.",
-	TurnFailedFmt:           "Turn failed: %s",
-	TurnDenied:              "Stopped: permission denied.",
-	TurnBudgetExceeded:      "Stopped: budget exceeded.",
-	CompactedFmt:            "Compacted context: %d -> %d tokens",
+	SlashCommandsHeader:       "Commands:",
+	SlashDescHelp:             "Show available commands",
+	SlashDescNew:              "Start a fresh conversation",
+	SlashDescResume:           "Resume a previous session",
+	SlashDescModel:            "Show or switch active model",
+	SlashDescProvider:         "Show or switch active provider",
+	SlashDescEffort:           "Show or switch thinking effort (off|low|medium|high|xhigh|max)",
+	SlashDescCompact:          "Compact conversation context",
+	SlashDescMode:             "Show or switch mode (default|work|plan|yolo)",
+	SlashDescMCP:              "Show or manage MCP servers (reconnect|stop)",
+	SlashDescThinking:         "Expand last thinking or toggle auto-expand (on|off)",
+	SlashDescInspect:          "Inspect recorded requests and usage",
+	SlashDescUndo:             "Roll back file edits from the last turn",
+	SlashDescInit:             "Scan workspace and generate or update AGENTS.md",
+	SlashDescAttach:           "Attach, list, or clear staged images",
+	SlashDescPaste:            "Paste an image from the clipboard",
+	SlashDescExit:             "Exit minicode",
+	SlashThinkingUsage:        "Usage: /thinking [on|off]",
+	SlashThinkingOn:           "Auto-expand thinking enabled.",
+	SlashThinkingOff:          "Auto-expand thinking disabled (press Ctrl+O to expand).",
+	SlashCleared:              "Conversation cleared.",
+	SlashClearedWithGrants:    "Conversation cleared; session grants reset.",
+	SlashResumed:              "Session resumed.",
+	SlashModelFmt:             "Current model: %s",
+	SlashModelChangedFmt:      "Model switched to %s.",
+	SlashProviderFmt:          "Current provider: %s (%s)",
+	SlashProviderChangedFmt:   "Provider switched to %s (%s).",
+	SlashEffortUsage:          "Usage: /effort [off|low|medium|high|xhigh|max]",
+	SlashEffortChangedFmt:     "Thinking effort switched to %s.",
+	SlashCompacted:            "Context compacted.",
+	SlashModeUsage:            "Usage: /mode [default|work|plan|yolo]",
+	SlashModeChangedFmt:       "Permission mode switched to %s.",
+	SlashMCPNone:              "No MCP servers configured.",
+	SlashMCPUsage:             "Usage: /mcp [reconnect [name] | refresh [name] | stop <name|all>]",
+	SlashInspectEmpty:         "No inspect records available.",
+	SlashUndoUsage:            "Usage: /undo",
+	SlashUndone:               "Rolled back last turn.",
+	SlashUndoEmpty:            "Nothing to undo in this session.",
+	SlashUndoRestoredFmt:      "Undid turn %d",
+	SlashUndoLabelRestored:    "restored",
+	SlashUndoLabelRemoved:     "removed",
+	SlashUndoRemainingFmt:     "%d undoable turn(s) remaining",
+	SlashUndoCommandsWarn:     "Note: shell command side effects from run_command were not rolled back.",
+	SlashUndoConflictFmt:      "Undo aborted (no files modified) — conflicts in turn %d:",
+	SlashUndoPartialFmt:       "Undo partially failed in turn %d (some files were already modified):",
+	SlashUndoPlanBlocked:      "Undo is disabled in plan (read-only) mode. Switch mode with /mode work or /mode default first.",
+	SlashInitUsage:            "Usage: /init [update|overwrite]",
+	SlashInitCancelled:        "Cancelled /init; AGENTS.md was not modified.",
+	SlashInitViewportTooSmall: "AGENTS.md already exists, and the terminal is too small to show the confirmation picker; enlarge the terminal or run /init update or /init overwrite.",
+	SlashHookUnavailableFmt:   "%s requires an active session host.",
+	SlashGoodbye:              "Goodbye.",
+	SlashUnknownFmt:           "Unknown command: %s (try /help)",
+	SlashBusyBlocked:          "Wait for the active turn to finish or press Esc to cancel.",
+	TurnInterrupted:           "Turn interrupted.",
+	TurnFailedFmt:             "Turn failed: %s",
+	TurnDenied:                "Stopped: permission denied.",
+	TurnBudgetExceeded:        "Stopped: budget exceeded.",
+	CompactedFmt:              "Compacted context: %d -> %d tokens",
 
 	AttachLabel:            "attachments",
 	AttachClearHint:        "/attach clear",
@@ -341,6 +356,13 @@ var enMessages = Messages{
 	PickerThinkingExpandDesc:        "Print last thinking block to scrollback",
 	PickerThinkingOnDesc:            "Auto-expand thinking blocks",
 	PickerThinkingOffDesc:           "Collapse thinking blocks (Ctrl+O to expand)",
+	PickerTitleInit:                 "AGENTS.md already exists",
+	InitOptUpdate:                   "Update existing",
+	InitOptUpdateDesc:               "Read existing AGENTS.md, keep valid rules, update stale/missing facts",
+	InitOptOverwrite:                "Overwrite from scratch",
+	InitOptOverwriteDesc:            "Regenerate AGENTS.md from scratch (follows active permission mode)",
+	InitOptCancel:                   "Cancel",
+	InitOptCancelDesc:               "Exit /init without modifying AGENTS.md",
 
 	EffortCurrentTag: "(current)",
 	EffortDescOff:    "Disable extended thinking · fastest response",
@@ -382,6 +404,7 @@ func buildSlashHelp(m Messages) string {
 		{"/thinking", m.SlashDescThinking},
 		{"/inspect", m.SlashDescInspect},
 		{"/undo", m.SlashDescUndo},
+		{"/init", m.SlashDescInit},
 		{"/attach", m.SlashDescAttach},
 		{"/paste", m.SlashDescPaste},
 		{"/exit", m.SlashDescExit},

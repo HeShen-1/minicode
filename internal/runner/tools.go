@@ -224,6 +224,7 @@ func invocation(name string, args map[string]any) toolInvocation {
 func (t *turn) observeTool(tool tools.Tool) tools.Tool {
 	run := tool.Run
 	tool.Run = func(ctx context.Context, args map[string]any) (string, bool) {
+		ctx = tools.WithWriteTargetPolicy(ctx, t.writePolicy)
 		var details toolDetails
 		var root *os.Root
 		var path, before string
@@ -280,6 +281,7 @@ func (t *turn) observeTool(tool tools.Tool) tools.Tool {
 	}
 	if rich := tool.RunRich; rich != nil {
 		tool.RunRich = func(ctx context.Context, args map[string]any) ([]llm.Block, bool) {
+			ctx = tools.WithWriteTargetPolicy(ctx, t.writePolicy)
 			blocks, failed := rich(ctx, args)
 			if failed && len(blocks) > 0 {
 				t.storeToolDetails(tool.Name, args, toolDetails{text: cleanToolText(blocks[0].Text, 768, true)})

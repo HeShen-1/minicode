@@ -127,6 +127,12 @@ func openRead(ctx context.Context, base string, gate *permission.Gate, input map
 	if path == "" {
 		return nil, "", nil, errors.New("错误: 缺少 path 参数")
 	}
+	policy := writeTargetPolicy(ctx)
+	if policy != nil && policy.ForbidSymlink {
+		if err := enforcePolicyPre(base, path, policy, false); err != nil {
+			return nil, "", nil, fmt.Errorf("错误: %v", err)
+		}
+	}
 	root, err := os.OpenRoot(base)
 	if err != nil {
 		return nil, "", nil, err
@@ -135,6 +141,14 @@ func openRead(ctx context.Context, base string, gate *permission.Gate, input map
 	target, rel, err := resolveTarget(base, path)
 	if err != nil {
 		return nil, "", nil, fmt.Errorf("错误: %v", err)
+	}
+	var lstatInfo os.FileInfo
+	policyApplies := false
+	if policy != nil && policy.ForbidSymlink {
+		policyApplies, lstatInfo, err = enforcePolicyOnRoot(root, base, path, rel, policy, false)
+		if err != nil {
+			return nil, "", nil, fmt.Errorf("错误: %v", err)
+		}
 	}
 
 	if d, reason, _ := gate.CheckV2(ctx, permission.Request{Tool: "read_file", Action: permission.ActionRead, AbsPath: target, RelPath: rel}); d != permission.Allow {
@@ -148,6 +162,10 @@ func openRead(ctx context.Context, base string, gate *permission.Gate, input map
 	if err != nil || !info.Mode().IsRegular() {
 		f.Close()
 		return nil, "", nil, fmt.Errorf("错误: 不是普通文件: %s", path)
+	}
+	if policyApplies && (lstatInfo == nil || !os.SameFile(lstatInfo, info)) {
+		f.Close()
+		return nil, "", nil, fmt.Errorf("错误: 目标路径 %s 已被替换（可能涉及符号链接），拒绝读取", path)
 	}
 	return f, target, info, nil
 }

@@ -328,7 +328,9 @@ func (t *turn) childToolset(parentCtx context.Context, childGate *permission.Gat
 		// 串行化并发子代理的工作区写入，避免同路径竞态丢改写或破坏 /undo 快照连续性。
 		t.writeMu.Lock()
 		defer t.writeMu.Unlock()
-		return writeRun(tools.WithWriteObserver(ctx, t.recordChildWriteSnapshot), args)
+		ctx = tools.WithWriteObserver(ctx, t.recordChildWriteSnapshot)
+		ctx = tools.WithWriteTargetPolicy(ctx, t.writePolicy)
+		return writeRun(ctx, args)
 	}
 
 	editTool := tools.NewEditFile(base, childGate, childReads)
@@ -336,11 +338,24 @@ func (t *turn) childToolset(parentCtx context.Context, childGate *permission.Gat
 	editTool.Run = func(ctx context.Context, args map[string]any) (string, bool) {
 		t.writeMu.Lock()
 		defer t.writeMu.Unlock()
-		return editRun(tools.WithWriteObserver(ctx, t.recordChildWriteSnapshot), args)
+		ctx = tools.WithWriteObserver(ctx, t.recordChildWriteSnapshot)
+		ctx = tools.WithWriteTargetPolicy(ctx, t.writePolicy)
+		return editRun(ctx, args)
+	}
+
+	readTool := tools.NewReadFileTracked(base, childGate, childReads)
+	readRun := readTool.Run
+	readTool.Run = func(ctx context.Context, args map[string]any) (string, bool) {
+		return readRun(tools.WithWriteTargetPolicy(ctx, t.writePolicy), args)
+	}
+	if readRich := readTool.RunRich; readRich != nil {
+		readTool.RunRich = func(ctx context.Context, args map[string]any) ([]llm.Block, bool) {
+			return readRich(tools.WithWriteTargetPolicy(ctx, t.writePolicy), args)
+		}
 	}
 
 	list := []tools.Tool{
-		tools.NewReadFileTracked(base, childGate, childReads),
+		readTool,
 		writeTool,
 		editTool,
 		tools.NewGlob(base, childGate),

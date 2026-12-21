@@ -19,11 +19,20 @@ type Runner interface {
 // PromptFunc 同步取得授权选择，复用权限包契约以保持 Gate 与两个宿主一致。
 type PromptFunc = permission.PromptDecisionFunc
 
+// WriteTargetPolicy 约束单回合内特定相对路径的写入前置条件（如 /init 的仅新建与禁符号链接）。
+type WriteTargetPolicy struct {
+	RelPath       string // 工作区规范相对路径（如 "AGENTS.md"）
+	ForbidExist   bool   // 仅允许新建（通过 O_EXCL 原子创建，已存在时拒绝覆盖）
+	ForbidSymlink bool   // 拒绝将符号链接或非普通文件作为写入目标
+}
+
 // TurnRequest 传入已选会话与用户输入；历史和运行策略由 Runner 的装配端提供。
 type TurnRequest struct {
-	SessionID   string
-	Prompt      string
-	Attachments []llm.ImageData
+	SessionID      string
+	Prompt         string
+	Attachments    []llm.ImageData
+	SkipReferences bool               // 为 true 时跳过 @file 展开（供 /init 等系统生成提示词使用）
+	WritePolicy    *WriteTargetPolicy // 可选写入前置约束，透传至主/子代理的 write_file 与 edit_file
 }
 
 // TurnOutcome 让宿主按终态处理会话，并让 -p 稳定映射退出码。
