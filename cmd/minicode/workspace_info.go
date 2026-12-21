@@ -296,8 +296,8 @@ func runProbeBinary(ctx context.Context, dir, binPath string, extraEnv []string,
 
 func probeGoVersion(ctx context.Context, dir string) string {
 	if bin, ok := lookupSafeBinary("go", dir); ok {
-		// 禁用 Go telemetry 写入，避免只读探测污染 $HOME/.config/go/telemetry 或触发临时目录清理竞态。
-		if out := runProbeBinary(ctx, dir, bin, []string{"GOTELEMETRY=off"}, "version"); out != "" {
+		// 将 XDG_CONFIG_HOME 指向 os.DevNull，彻底阻止 go version 派生后台 telemetry 子进程写 $HOME/.config/go/telemetry。
+		if out := runProbeBinary(ctx, dir, bin, []string{"XDG_CONFIG_HOME=" + os.DevNull, "GOTELEMETRY=off"}, "version"); out != "" {
 			if ver := parseGoVersionOutput(out); ver != "" {
 				return ver
 			}
