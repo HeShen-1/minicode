@@ -2,11 +2,15 @@ package runner
 
 import (
 	"context"
+	"io"
 	"iter"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -376,5 +380,77 @@ func TestRunnerWebFetchOptInAndPreview(t *testing.T) {
 	}
 	if got := toolTarget("web_fetch", map[string]any{"url": "https://user:SECRET@docs.test/guide?key=SECRET#SECRET"}); got != started {
 		t.Fatal(got)
+	}
+}
+
+// P1-4 / P1-5 / P2-1 回归：HTTP 200 SSE 中途 429 在首段输出前触发重试时，
+// 失败尝试必须先关闭流并完成 attempt 1 的 RequestAudit（CaptureSummary）与 UsageAudit（failed + 同帧用量），
+// 再触发 RetryNotify 推进到 attempt 2，且 EffectiveOptions 正确记录 stream_options。
+func TestRunnerSSERetryAuditsFailedAttemptBeforeRetryNotify(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if hits.Add(1) == 1 {
+			io.WriteString(w, `data: {"usage":{"prompt_tokens":17,"completion_tokens":0},"error":{"code":429,"message":"rate limited"}}`+"\n\n")
+			io.WriteString(w, "data: [DONE]\n\n")
+			return
+		}
+		io.WriteString(w, `data: {"choices":[{"index":0,"delta":{"content":"recovered"},"finish_reason":"stop"}]}`+"\n\n")
+		io.WriteString(w, `data: {"choices":[],"usage":{"prompt_tokens":23,"completion_tokens":4}}`+"\n\n")
+		io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	t.Cleanup(srv.Close)
+
+	t.Setenv("TEST_SSE_RETRY_KEY", "sk-test")
+	provider, err := llm.NewProvider("openai-compat", "openai/gpt-5", srv.URL, "TEST_SSE_RETRY_KEY", llm.WithRetries(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := sessions.New(t.TempDir())
+	defer rec.Close()
+	engine := New(config.RuntimeConfig{
+		Base:      t.TempDir(),
+		Mode:      permission.ModeDefault,
+		Selection: config.Selection{Name: "openrouter", Protocol: "openai-compat", Model: "openai/gpt-5", BaseURL: srv.URL},
+	}, provider, rec)
+
+	res := engine.RunTurn(t.Context(), TurnRequest{Prompt: "ping"}, nil, nil)
+	if res.Outcome != TurnOK || res.Answer != "recovered" || hits.Load() != 2 {
+		t.Fatalf("RunTurn failed: res=%+v hits=%d", res, hits.Load())
+	}
+
+	f, err := os.Open(rec.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	audit, err := sessions.ReadAudit(f, res.SessionID, 1)
+	if err != nil {
+		t.Fatalf("ReadAudit: %v", err)
+	}
+	if len(audit.Requests) != 2 {
+		t.Fatalf("want 2 request audits, got %+v", audit.Requests)
+	}
+	if audit.Requests[0].Attempt != 1 || audit.Requests[0].CallKind != sessions.UsageMain || audit.Requests[0].CaptureMode != sessions.CaptureSummary {
+		t.Fatalf("attempt 1 request audit corrupted: %+v", audit.Requests[0])
+	}
+	if audit.Requests[1].Attempt != 2 || audit.Requests[1].CallKind != sessions.UsageRetry || audit.Requests[1].CaptureMode != sessions.CaptureSummary {
+		t.Fatalf("attempt 2 request audit corrupted: %+v", audit.Requests[1])
+	}
+	so, _ := audit.Requests[0].EffectiveOptions["stream_options"].(map[string]any)
+	if so["include_usage"] != true {
+		t.Fatalf("request audit missing stream_options.include_usage=true: %+v", audit.Requests[0].EffectiveOptions)
+	}
+	if len(audit.Usage) != 2 {
+		t.Fatalf("want 2 usage audits, got %+v", audit.Usage)
+	}
+	if audit.Usage[0].Attempt != 1 || audit.Usage[0].CallKind != sessions.UsageMain || audit.Usage[0].Outcome != sessions.UsageFailed ||
+		audit.Usage[0].Input == nil || *audit.Usage[0].Input != 17 {
+		t.Fatalf("attempt 1 usage audit wrong: %+v", audit.Usage[0])
+	}
+	if audit.Usage[1].Attempt != 2 || audit.Usage[1].CallKind != sessions.UsageRetry || audit.Usage[1].Outcome != sessions.UsageOK ||
+		audit.Usage[1].Input == nil || *audit.Usage[1].Input != 23 || audit.Usage[1].Output == nil || *audit.Usage[1].Output != 4 {
+		t.Fatalf("attempt 2 usage audit wrong: %+v", audit.Usage[1])
 	}
 }

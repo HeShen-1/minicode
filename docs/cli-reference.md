@@ -41,7 +41,7 @@
 
 全局配置文件位于 `~/.config/minicode/config.toml`（可用 `MINICODE_CONFIG` 覆盖路径）。推荐通过 `minicode setup` 生成或更新配置。
 
-- **内置预设**：`anthropic`、`openai`、`deepseek`、`glm`、`openrouter`，以及自定义模板 `custom-openai`、`custom-anthropic`。
+- **内置预设**：`anthropic`、`openai`、`deepseek`、`glm`、`openrouter`，以及自定义模板 `custom-openai`、`custom-anthropic`。各预设的协议差异、流式推理、缓存口径与重试矩阵见 [多模型供应商兼容矩阵](provider-compatibility.md)。
 - **凭据安全**：TOML 只保存环境变量名（`api_key_env`、`base_url_env`），不保存明文密钥。Anthropic 协议默认读取 `ANTHROPIC_API_KEY` 或 `ANTHROPIC_AUTH_TOKEN`。
 - **严格校验**：未知字段或非法取值会点名报错，绝不静默忽略。旧版 REPL 配置项 `theme`、`[themes]`、`[ui]`、`[keys]` 已彻底移除，出现在全局或项目配置中均会按未知字段拒绝。
 

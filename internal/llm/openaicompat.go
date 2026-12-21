@@ -1,15 +1,14 @@
 package llm
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"iter"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/HeShen-1/minicode/internal/textcut"
@@ -119,13 +118,18 @@ type chatToolSpec struct {
 	Parameters  map[string]any `json:"parameters"`
 }
 
+type chatStreamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
+}
+
 type chatRequest struct {
-	Model           string        `json:"model"`
-	Messages        []chatMessage `json:"messages"`
-	Tools           []chatTool    `json:"tools,omitempty"`            // 无工具不发字段,少给中转一个出错机会
-	MaxTokens       int           `json:"max_tokens,omitempty"`       // 显式配置才发,兼容不认该字段的端点
-	ReasoningEffort string        `json:"reasoning_effort,omitempty"` // 显式非空才发,兼容不认该字段的旧中转
-	Stream          bool          `json:"stream,omitempty"`           // GenerateStream 才发(#23);非流式不带字段
+	Model           string             `json:"model"`
+	Messages        []chatMessage      `json:"messages"`
+	Tools           []chatTool         `json:"tools,omitempty"`            // 无工具不发字段,少给中转一个出错机会
+	MaxTokens       int                `json:"max_tokens,omitempty"`       // 显式配置才发,兼容不认该字段的端点
+	ReasoningEffort string             `json:"reasoning_effort,omitempty"` // 显式非空才发,兼容不认该字段的旧中转
+	Stream          bool               `json:"stream,omitempty"`           // GenerateStream 才发(#23);非流式不带字段
+	StreamOptions   *chatStreamOptions `json:"stream_options,omitempty"`   // 流式请求显式要求末尾附带 usage chunk
 }
 
 func (m *OpenAICompatModel) Generate(ctx context.Context, system string, tis []ToolInfo, msgs []Message, opts map[string]any) (Result, error) {
@@ -151,16 +155,22 @@ func (m *OpenAICompatModel) Generate(ctx context.Context, system string, tis []T
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return Result{}, fmt.Errorf("openai-compat: 响应不是合法 JSON: %w", err)
 	}
+	if hasJSONValue(out.Error) {
+		return Result{Usage: out.Usage.counts()}, decodeChatEnvelopeError(raw, out.Error, resp.Header)
+	}
 	return out.toResult()
 }
 
 // ===== 响应形状(解析从宽:中转的字段形状不稳,#4)=====
 
 type chatResponse struct {
+	Error   json.RawMessage `json:"error"` // OpenRouter / GLM 等中转可能在 HTTP 200 JSON 中携带错误信封
 	Choices []struct {
 		Message struct {
-			Content   json.RawMessage `json:"content"` // string 或 parts 数组(中转怪癖),两种都吃
-			ToolCalls []struct {
+			Content          json.RawMessage `json:"content"`           // string 或 parts 数组(中转怪癖),两种都吃
+			ReasoningContent json.RawMessage `json:"reasoning_content"` // DeepSeek / GLM 非流式推理字段
+			Reasoning        json.RawMessage `json:"reasoning"`         // OpenRouter 等回落推理字段
+			ToolCalls        []struct {
 				ID       string `json:"id"`
 				Type     string `json:"type"`
 				Function struct {
@@ -184,6 +194,12 @@ func (r chatResponse) toResult() (Result, error) {
 	first := r.Choices[0].Message
 	res.StopReason = r.Choices[0].FinishReason
 	res.Text = extractChatText(first.Content)
+	// 非流式推理提取与流式同优先级：reasoning_content 优先，缺省回落 reasoning。
+	if reasoning := extractChatText(first.ReasoningContent); reasoning != "" {
+		res.Thinking = append(res.Thinking, ThinkingBlock{Text: reasoning})
+	} else if reasoning := extractChatText(first.Reasoning); reasoning != "" {
+		res.Thinking = append(res.Thinking, ThinkingBlock{Text: reasoning})
+	}
 	for _, tc := range first.ToolCalls {
 		input := map[string]any{}
 		if strings.TrimSpace(tc.Function.Arguments) != "" {
@@ -197,10 +213,13 @@ func (r chatResponse) toResult() (Result, error) {
 }
 
 // prompt_tokens 已含缓存命中，保留 nil 以区别后端未报告和明确返回零。
+// DeepSeek 在顶层返回 prompt_cache_hit_tokens 而非 prompt_tokens_details.cached_tokens，
+// 作为 Details.Cached 缺失时的回退。
 type chatUsage struct {
-	PromptTokens     *int `json:"prompt_tokens"`
-	CompletionTokens *int `json:"completion_tokens"`
-	Details          struct {
+	PromptTokens         *int `json:"prompt_tokens"`
+	CompletionTokens     *int `json:"completion_tokens"`
+	PromptCacheHitTokens *int `json:"prompt_cache_hit_tokens"`
+	Details              struct {
 		Cached *int `json:"cached_tokens"`
 		Write  *int `json:"cache_write_tokens"`
 	} `json:"prompt_tokens_details"`
@@ -215,6 +234,8 @@ func (u chatUsage) counts() (out Usage) {
 	}
 	if u.Details.Cached != nil {
 		out.CacheRead, out.CacheReadKnown = *u.Details.Cached, true
+	} else if u.PromptCacheHitTokens != nil {
+		out.CacheRead, out.CacheReadKnown = *u.PromptCacheHitTokens, true
 	}
 	if u.Details.Write != nil {
 		out.CacheCreation, out.CacheCreationKnown = *u.Details.Write, true
@@ -239,8 +260,11 @@ func extractChatText(raw json.RawMessage) string {
 	}
 	if err := json.Unmarshal(raw, &parts); err == nil {
 		var sb strings.Builder
-		for i, p := range parts {
-			if i > 0 {
+		for _, p := range parts {
+			if p.Text == "" {
+				continue
+			}
+			if sb.Len() > 0 {
 				sb.WriteString("\n")
 			}
 			sb.WriteString(p.Text)
@@ -305,6 +329,9 @@ func (m *OpenAICompatModel) newChatHTTPPost(ctx context.Context, system string, 
 		return nil, err
 	}
 	req := chatRequest{Model: m.model, Messages: toChatMessages(system, msgs), Stream: stream}
+	if stream {
+		req.StreamOptions = &chatStreamOptions{IncludeUsage: true}
+	}
 	if v, ok := opts["max_tokens"].(int); ok && v > 0 {
 		req.MaxTokens = v
 	}
@@ -338,23 +365,215 @@ func (m *OpenAICompatModel) newChatHTTPPost(ctx context.Context, system string, 
 	return httpReq, nil
 }
 
+// hasJSONValue 判断原始 JSON 字段是否非空且非 null。
+func hasJSONValue(raw json.RawMessage) bool {
+	trimmed := strings.TrimSpace(string(raw))
+	return trimmed != "" && trimmed != "null"
+}
+
+// parseErrorCode 兼容提取整数或字符串形态的 error.code（如 OpenRouter 的 429 与 GLM 的 "1308"/"1261"）。
+func parseErrorCode(raw json.RawMessage) (str string, num int, hasNum bool) {
+	if !hasJSONValue(raw) {
+		return "", 0, false
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		s = strings.TrimSpace(s)
+		if n, err := strconv.Atoi(s); err == nil {
+			return s, n, true
+		}
+		return s, 0, false
+	}
+	var n int
+	if err := json.Unmarshal(raw, &n); err == nil {
+		return strconv.Itoa(n), n, true
+	}
+	var f float64
+	if err := json.Unmarshal(raw, &f); err == nil && float64(int(f)) == f {
+		n = int(f)
+		return strconv.Itoa(n), n, true
+	}
+	return strings.TrimSpace(string(raw)), 0, false
+}
+
+type parsedChatError struct {
+	displayMsg  string // 面向用户的展示文案（允许回退截断原文）
+	semanticMsg string // 仅来自 error.message 或纯字符串 "error":"..."，绝不含 error.metadata 原文
+	errType     string
+	codeStr     string
+	codeNum     int
+	hasCodeNum  bool
+}
+
+// parseChatErrorField 宽容解码 error 字段，同时严格区分展示文案（displayMsg）
+// 与语义文案（semanticMsg）：对象缺少 message 时 displayMsg 回退截断原文以便定位，
+// 但 semanticMsg 保持为空，绝不让 error.metadata 原文渗入限流/额度/超窗分类。
+func parseChatErrorField(errField json.RawMessage) parsedChatError {
+	var obj struct {
+		Message string          `json:"message"`
+		Type    string          `json:"type"`
+		Code    json.RawMessage `json:"code"`
+	}
+	if err := json.Unmarshal(errField, &obj); err == nil {
+		codeStr, codeNum, hasCodeNum := parseErrorCode(obj.Code)
+		errType := strings.TrimSpace(obj.Type)
+		semMsg := strings.TrimSpace(obj.Message)
+		dispMsg := semMsg
+		if errType != "" && dispMsg != "" {
+			dispMsg = errType + ": " + dispMsg
+		} else if dispMsg == "" && errType != "" {
+			dispMsg = errType
+		} else if dispMsg == "" && codeStr != "" {
+			dispMsg = "code " + codeStr
+		}
+		if dispMsg == "" {
+			trimmed := strings.TrimSpace(string(errField))
+			if len(trimmed) > 500 {
+				trimmed = textcut.Cut(trimmed, 500)
+			}
+			dispMsg = trimmed
+		}
+		return parsedChatError{
+			displayMsg:  dispMsg,
+			semanticMsg: semMsg,
+			errType:     errType,
+			codeStr:     codeStr,
+			codeNum:     codeNum,
+			hasCodeNum:  hasCodeNum,
+		}
+	}
+	var s string
+	if err := json.Unmarshal(errField, &s); err == nil {
+		if trimmed := strings.TrimSpace(s); trimmed != "" {
+			return parsedChatError{displayMsg: trimmed, semanticMsg: trimmed}
+		}
+	}
+	trimmed := strings.TrimSpace(string(errField))
+	if len(trimmed) > 500 {
+		trimmed = textcut.Cut(trimmed, 500)
+	}
+	return parsedChatError{displayMsg: trimmed}
+}
+
+// classifyEnvelopeStatus 将 HTTP 200 信封内的错误码/类型/语义文案映射到等价 HTTP 状态码，
+// 让 retry.go 的 plan() 与 overflow.go 的 IsContextOverflow() 准确分类；
+// 仅依据结构化 (codeNum, errType, codeStr, semanticMsg)，绝不扫描外层或 metadata 原文。
+func classifyEnvelopeStatus(p parsedChatError) int {
+	if p.hasCodeNum {
+		switch {
+		case p.codeNum >= 400 && p.codeNum <= 599:
+			return p.codeNum
+		case p.codeNum == 1261:
+			return http.StatusBadRequest
+		case p.codeNum == 1308:
+			return http.StatusTooManyRequests
+		case p.codeNum == 1305:
+			return 529
+		}
+	}
+	switch strings.ToLower(p.errType) {
+	case "overloaded_error":
+		return 529
+	case "rate_limit_error", "insufficient_quota":
+		return http.StatusTooManyRequests
+	case "server_error", "api_error":
+		return http.StatusBadGateway
+	case "invalid_request_error", "context_length_exceeded":
+		return http.StatusBadRequest
+	case "authentication_error":
+		return http.StatusUnauthorized
+	case "permission_error":
+		return http.StatusForbidden
+	}
+	switch strings.ToLower(p.codeStr) {
+	case "rate_limit_exceeded", "insufficient_quota":
+		return http.StatusTooManyRequests
+	case "context_length_exceeded":
+		return http.StatusBadRequest
+	case "server_error":
+		return http.StatusBadGateway
+	}
+	if quotaSignal.MatchString(p.semanticMsg) || quotaSignal.MatchString(p.errType) || quotaSignal.MatchString(p.codeStr) {
+		return http.StatusTooManyRequests
+	}
+	if matchesOverflowSignal(p.semanticMsg) || matchesOverflowSignal(p.errType) || matchesOverflowSignal(p.codeStr) {
+		return http.StatusBadRequest
+	}
+	return 0
+}
+
+// decodeNormalizedErrorSignals 对完整错误体执行 JSON 解码（还原 \uXXXX 转义并去除首尾空白）
+// 与归一化分类，避免 >8 KiB 截断或空白/Unicode 转义丢失 1308/1261/rate_limit_exceeded；
+// 当存在结构化 {"error": ...} 信封时，仅基于解码后的 (semanticMsg, errType, codeStr, codeNum)
+// 判定，绝不让外层 metadata 或仅含 metadata 的 error 对象污染限流/额度/超窗结果。
+func decodeNormalizedErrorSignals(body []byte) (quota, overflow, rateLimited bool) {
+	fullBody := string(body)
+	var envelope struct {
+		Error json.RawMessage `json:"error"`
+	}
+	hasErrorField := json.Unmarshal(body, &envelope) == nil && hasJSONValue(envelope.Error)
+	if !hasErrorField {
+		rateLimited = rateLimitTokenSignal.MatchString(fullBody)
+		quota = quotaSignal.MatchString(fullBody)
+		if strictOverflowSignal.MatchString(fullBody) {
+			overflow = true
+		} else if !rateLimited {
+			overflow = matchesOverflowSignal(fullBody)
+		}
+		return quota, overflow, rateLimited
+	}
+
+	p := parseChatErrorField(envelope.Error)
+	lowerType := strings.ToLower(p.errType)
+	lowerCode := strings.ToLower(p.codeStr)
+
+	rateLimited = lowerType == "rate_limit_error" ||
+		lowerCode == "rate_limit_exceeded" ||
+		rateLimitTokenSignal.MatchString(p.errType) ||
+		rateLimitTokenSignal.MatchString(p.codeStr) ||
+		rateLimitTokenSignal.MatchString(p.semanticMsg)
+
+	quota = (p.hasCodeNum && p.codeNum == 1308) ||
+		lowerType == "insufficient_quota" ||
+		lowerCode == "insufficient_quota" ||
+		quotaSignal.MatchString(p.semanticMsg) ||
+		quotaSignal.MatchString(p.codeStr) ||
+		quotaSignal.MatchString(p.errType)
+
+	if (p.hasCodeNum && p.codeNum == 1261) ||
+		lowerCode == "context_length_exceeded" ||
+		lowerType == "context_length_exceeded" ||
+		strictOverflowSignal.MatchString(p.semanticMsg) ||
+		strictOverflowSignal.MatchString(p.errType) ||
+		strictOverflowSignal.MatchString(p.codeStr) {
+		overflow = true
+	} else if !rateLimited {
+		overflow = matchesOverflowSignal(p.semanticMsg) || matchesOverflowSignal(p.errType) || matchesOverflowSignal(p.codeStr)
+	}
+	return quota, overflow, rateLimited
+}
+
+// decodeChatEnvelopeError 解码 HTTP 200 JSON / SSE 中的 {"error": ...} 信封。
+// 保留原始 body 与响应头供 retry.go 与 overflow.go 判定额度、超窗及 Retry-After/x-should-retry。
+func decodeChatEnvelopeError(rawBody []byte, errField json.RawMessage, header http.Header) error {
+	p := parseChatErrorField(errField)
+	if status := classifyEnvelopeStatus(p); status != 0 {
+		return NewStatusError(status, rawBody, fmt.Sprintf("openai-compat: HTTP %d: %s", status, p.displayMsg), header)
+	}
+	return fmt.Errorf("openai-compat: %s", p.displayMsg)
+}
+
 // decodeChatError 提取错误信息:标准信封 {"error":{"message":...}} 优先,
 // 拿不到就回退原始 body 截断——中转的 404/HTML 页面也进错误,不是 panic(#4)。
 // 返回 StatusError:文案不变,另带状态码、响应体与服务端等待提示供重试判定(#63)。
 func decodeChatError(resp *http.Response, body []byte) error {
 	status := resp.StatusCode
 	var envelope struct {
-		Error struct {
-			Message string `json:"message"`
-			Type    string `json:"type"`
-		} `json:"error"`
+		Error json.RawMessage `json:"error"`
 	}
 	msg := ""
-	if err := json.Unmarshal(body, &envelope); err == nil && envelope.Error.Message != "" {
-		msg = envelope.Error.Message
-		if envelope.Error.Type != "" {
-			msg = envelope.Error.Type + ": " + msg
-		}
+	if err := json.Unmarshal(body, &envelope); err == nil && hasJSONValue(envelope.Error) {
+		msg = parseChatErrorField(envelope.Error).displayMsg
 	} else {
 		trimmed := strings.TrimSpace(string(body))
 		if len(trimmed) > 500 {
@@ -363,195 +582,4 @@ func decodeChatError(resp *http.Response, body []byte) error {
 		msg = trimmed
 	}
 	return NewStatusError(status, body, fmt.Sprintf("openai-compat: HTTP %d: %s", status, msg), resp.Header)
-}
-
-// GenerateStream 同参数流式:POST /chat/completions 的 SSE,解析 data: 行与 [DONE]。
-// 请求级失败(建连/取消/非 200)走返回值 error;流中途失败走 EventError 事件,
-// 之后不再有 Done。
-func (m *OpenAICompatModel) GenerateStream(ctx context.Context, system string, tis []ToolInfo, msgs []Message, opts map[string]any) (iter.Seq[StreamEvent], error) {
-	httpReq, err := m.newChatHTTPPost(ctx, system, tis, msgs, opts, true)
-	if err != nil {
-		return nil, err
-	}
-	httpReq.Header.Set("Accept", "text/event-stream")
-	observeRequest(httpReq)
-	resp, err := http.DefaultClient.Do(httpReq)
-	if err != nil {
-		return nil, fmt.Errorf("openai-compat: 请求失败: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		raw, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		return nil, decodeChatError(resp, raw)
-	}
-	return streamChatEvents(resp.Body), nil
-}
-
-// streamChatEvents 解析 OpenAI 兼容 SSE:空行/注释行跳过,只有 data: 行携带
-// 数据;[DONE] 结束。chunk 不是合法 JSON → EventError(病态响应不静默吞,#4);
-// 读流失败(含 ctx 取消,%w 保留 errors.Is 判定)→ EventError。
-func streamChatEvents(body io.ReadCloser) iter.Seq[StreamEvent] {
-	return func(yield func(StreamEvent) bool) {
-		defer body.Close()
-		scn := bufio.NewScanner(body)
-		scn.Buffer(make([]byte, 64*1024), 8*1024*1024)
-		acc := newChatStreamAcc()
-		for scn.Scan() {
-			line := strings.TrimSpace(scn.Text())
-			if line == "" || strings.HasPrefix(line, ":") || !strings.HasPrefix(line, "data:") {
-				continue
-			}
-			data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-			if data == "[DONE]" {
-				break
-			}
-			var chunk chatStreamChunk
-			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-				yield(StreamEvent{Kind: EventError, Err: fmt.Errorf("openai-compat: 流 chunk 不是合法 JSON: %w", err)})
-				return
-			}
-			for _, ev := range acc.consume(chunk) {
-				if !yield(ev) {
-					return
-				}
-			}
-		}
-		if err := scn.Err(); err != nil {
-			yield(StreamEvent{Kind: EventError, Err: fmt.Errorf("openai-compat: 读流失败: %w", err)})
-			return
-		}
-		for _, ev := range acc.finish() {
-			yield(ev)
-		}
-	}
-}
-
-// chatStreamChunk 是流式 chunk 的形状:delta 增量 + finish_reason + 可选 usage
-// (usage 可能随 finish chunk 同来,也可能在末尾独立 chunk,字段都可缺席)。
-type chatStreamChunk struct {
-	Choices []struct {
-		Index int `json:"index"`
-		Delta struct {
-			Content          json.RawMessage      `json:"content"`
-			ReasoningContent json.RawMessage      `json:"reasoning_content"`
-			Reasoning        json.RawMessage      `json:"reasoning"`
-			ToolCalls        []chatStreamToolCall `json:"tool_calls"`
-		} `json:"delta"`
-		FinishReason any `json:"finish_reason"` // null 或 string
-	} `json:"choices"`
-	Usage *chatUsage `json:"usage"`
-}
-
-type chatStreamToolCall struct {
-	Index    int    `json:"index"`
-	ID       string `json:"id"`
-	Function struct {
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
-	} `json:"function"`
-}
-
-// chatStreamAcc 把流 chunk 翻译成事件:文本/usage 即到即发(消费方以最后一次
-// Usage 为准),tool_calls 按 delta.tool_calls 的 index 拼装,finish_reason
-// 或 [DONE] 时定稿。err 非 nil 时 finish 不再发 Done(Error 后无 Done 契约)。
-type chatStreamAcc struct {
-	tools     map[int]*chatStreamTool
-	order     []int
-	usage     Usage
-	usageSeen bool
-	stop      string
-	err       error
-}
-
-type chatStreamTool struct {
-	id, name string
-	args     strings.Builder
-}
-
-func newChatStreamAcc() *chatStreamAcc {
-	return &chatStreamAcc{tools: map[int]*chatStreamTool{}}
-}
-
-// consume 翻译一个 chunk:usage → Usage 事件;delta.content → TextDelta;
-// delta.tool_calls → 按 index 拼装;finish_reason → 定稿已拼装的 tool_calls。
-func (a *chatStreamAcc) consume(c chatStreamChunk) []StreamEvent {
-	var out []StreamEvent
-	if c.Usage != nil {
-		a.usage = c.Usage.counts()
-		a.usageSeen = true
-		out = append(out, StreamEvent{Kind: EventUsage, Usage: a.usage})
-	}
-	if len(c.Choices) > 0 {
-		ch := c.Choices[0]
-		// DeepSeek / GLM / OpenRouter 等 OpenAI 兼容推理端点通过 reasoning_content 或 reasoning 流式返回思考增量；
-		// 宽容解析 string / parts 数组，忽略未知对象形状，绝不因非字符串推理字段丢弃整条 SSE chunk。
-		if reasoning := extractChatText(ch.Delta.ReasoningContent); reasoning != "" {
-			out = append(out, StreamEvent{Kind: EventThinkingDelta, Text: reasoning})
-		} else if reasoning := extractChatText(ch.Delta.Reasoning); reasoning != "" {
-			out = append(out, StreamEvent{Kind: EventThinkingDelta, Text: reasoning})
-		}
-		if txt := extractChatText(ch.Delta.Content); txt != "" {
-			out = append(out, StreamEvent{Kind: EventTextDelta, Text: txt})
-		}
-		for _, tc := range ch.Delta.ToolCalls {
-			t := a.tool(tc.Index)
-			if t.id == "" {
-				t.id = tc.ID
-			}
-			if tc.Function.Name != "" {
-				t.name = tc.Function.Name
-			}
-			t.args.WriteString(tc.Function.Arguments)
-		}
-		if ch.FinishReason != nil {
-			a.stop = fmt.Sprint(ch.FinishReason)
-			out = append(out, a.flushTools()...)
-		}
-	}
-	return out
-}
-
-// tool 取(或建)指定 index 的拼装器,并记录首次出现顺序(emit 顺序 = 到达顺序)。
-// tool 取(或建)指定 index 的拼装器,emit 顺序 = 到达顺序(order 记录首次出现)。
-func (a *chatStreamAcc) tool(idx int) *chatStreamTool {
-	if t, ok := a.tools[idx]; ok {
-		return t
-	}
-	t := &chatStreamTool{}
-	a.tools[idx] = t
-	a.order = append(a.order, idx)
-	return t
-}
-
-// flushTools 定稿已拼装的 tool_calls:参数 JSON 解析(坏参数 → EventError,
-// 与非流式 Generate 的严格语义一致);定稿后清空拼装器。err 置位 → finish 不发 Done。
-func (a *chatStreamAcc) flushTools() []StreamEvent {
-	var out []StreamEvent
-	for _, idx := range a.order {
-		t := a.tools[idx]
-		input := map[string]any{}
-		if raw := strings.TrimSpace(t.args.String()); raw != "" {
-			if err := json.Unmarshal([]byte(raw), &input); err != nil {
-				a.err = fmt.Errorf("openai-compat: tool_call %s 参数不是合法 JSON: %w", t.id, err)
-				out = append(out, StreamEvent{Kind: EventError, Err: a.err})
-				a.tools = map[int]*chatStreamTool{}
-				a.order = nil
-				return out
-			}
-		}
-		out = append(out, StreamEvent{Kind: EventToolCall, Call: ToolCall{ID: t.id, Name: t.name, Input: input}})
-	}
-	a.tools = map[int]*chatStreamTool{}
-	a.order = nil
-	return out
-}
-
-// finish 在 [DONE]/EOF 后调用:补发未定稿的 tool_calls + Done;
-// err 置位时不再发 Done(Error 后无 Done 契约)。
-func (a *chatStreamAcc) finish() []StreamEvent {
-	out := a.flushTools()
-	if a.err != nil {
-		return out
-	}
-	return append(out, StreamEvent{Kind: EventDone, StopReason: a.stop})
 }

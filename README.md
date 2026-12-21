@@ -103,7 +103,7 @@ minicode inspect --latest
 | 改变 agent 何时继续或结束 | 从模型响应后的分支入手，可直接追到下一轮读取的历史。[主循环](internal/agent/agent.go) |
 | 改变哪些操作需要确认 | 文件与命令的判定集中在权限包。[权限决策](internal/permission/permission.go) · [命令规则](internal/permission/execute.go) |
 
-终端按键、会话恢复和配置示例见 [CLI 使用参考](docs/cli-reference.md)。
+终端按键、会话恢复和配置示例见 [CLI 使用参考](docs/cli-reference.md)，内置五家模型预设的协议差异与兼容矩阵见 [多模型供应商兼容矩阵](docs/provider-compatibility.md)。
 
 ## 开发与验证
 

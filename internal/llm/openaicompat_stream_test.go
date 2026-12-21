@@ -56,9 +56,13 @@ func TestOpenAIStreamText(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("事件序列不符:\n got %+v\nwant %+v", got, want)
 	}
-	// 流式请求必须显式带 stream:true(后端靠它切 SSE;漏发等于永远拿不到流)
+	// 流式请求必须显式带 stream:true 与 stream_options.include_usage:true
 	if cap.Body["stream"] != true {
 		t.Fatalf("GenerateStream 必须发 stream:true, got %v", cap.Body["stream"])
+	}
+	so, _ := cap.Body["stream_options"].(map[string]any)
+	if so["include_usage"] != true {
+		t.Fatalf("GenerateStream 必须发 stream_options.include_usage=true, got %v", cap.Body["stream_options"])
 	}
 }
 

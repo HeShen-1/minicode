@@ -65,6 +65,9 @@ func TestOpenAICompatTextRoundtrip(t *testing.T) {
 	if cap.Body["model"] != "deepseek-chat" {
 		t.Fatalf("want model=deepseek-chat, got %v", cap.Body["model"])
 	}
+	if _, hasSO := cap.Body["stream_options"]; hasSO {
+		t.Fatalf("非流式请求不得发送 stream_options, got %v", cap.Body["stream_options"])
+	}
 	msgList, _ := cap.Body["messages"].([]any)
 	if len(msgList) != 2 {
 		t.Fatalf("want 2 messages (system+user), got %d", len(msgList))

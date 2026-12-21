@@ -70,6 +70,7 @@ func observeRequest(req *http.Request) {
 		Tools           json.RawMessage
 		MaxTokens       *int `json:"max_tokens"`
 		Stream          bool
+		StreamOptions   *chatStreamOptions `json:"stream_options"`
 		Thinking        map[string]any
 		ReasoningEffort string `json:"reasoning_effort"`
 	}
@@ -80,6 +81,9 @@ func observeRequest(req *http.Request) {
 		CaptureMode: "sent", Payload: payload, Model: wire.Model,
 		RedactedEndpoint: req.URL.Scheme + "://" + req.URL.Host,
 		EffectiveOptions: map[string]any{"stream": wire.Stream},
+	}
+	if wire.StreamOptions != nil {
+		c.EffectiveOptions["stream_options"] = map[string]any{"include_usage": wire.StreamOptions.IncludeUsage}
 	}
 	if wire.MaxTokens != nil {
 		c.EffectiveOptions["max_tokens"] = *wire.MaxTokens

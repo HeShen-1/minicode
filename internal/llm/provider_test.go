@@ -189,3 +189,38 @@ func TestNewProviderAnthropicNoBaseURLIsLegacyConstruction(t *testing.T) {
 		t.Fatalf("want *llm.AnthropicModel, got %T", m)
 	}
 }
+
+// P2-3：核对 config.BuiltinPresets() 的 5 家非自定义内置预设与兼容矩阵文档、协议工厂一致，
+// 且全部预设经 NewProvider(..., WithRetries(1)) 可直接构造。
+func TestBuiltinPresetsConstructAndMatchMatrix(t *testing.T) {
+	want := map[string]struct {
+		protocol, baseURL, apiKeyEnv, model string
+	}{
+		"anthropic":  {"anthropic", "https://api.anthropic.com", "ANTHROPIC_API_KEY", "claude-sonnet-4-6"},
+		"openai":     {"openai-compat", "https://api.openai.com/v1", "OPENAI_API_KEY", "gpt-5"},
+		"deepseek":   {"openai-compat", "https://api.deepseek.com", "DEEPSEEK_API_KEY", "deepseek-chat"},
+		"glm":        {"openai-compat", "https://open.bigmodel.cn/api/paas/v4", "GLM_API_KEY", "glm-4.7"},
+		"openrouter": {"openai-compat", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", "openai/gpt-5"},
+	}
+	seen := 0
+	for _, p := range config.BuiltinPresets() {
+		if p.Custom {
+			continue
+		}
+		exp, ok := want[p.Name]
+		if !ok {
+			t.Fatalf("unexpected builtin preset %q", p.Name)
+		}
+		seen++
+		if p.Protocol != exp.protocol || p.BaseURL != exp.baseURL || p.APIKeyEnv != exp.apiKeyEnv || p.Model != exp.model {
+			t.Fatalf("preset %s = %+v, want %+v", p.Name, p, exp)
+		}
+		t.Setenv(p.APIKeyEnv, "sk-preset-"+p.Name)
+		if _, err := llm.NewProvider(p.Protocol, p.Model, p.BaseURL, p.APIKeyEnv, llm.WithRetries(1)); err != nil {
+			t.Fatalf("NewProvider(%s): %v", p.Name, err)
+		}
+	}
+	if seen != len(want) {
+		t.Fatalf("verified %d builtin presets, want %d", seen, len(want))
+	}
+}

@@ -71,22 +71,41 @@ type RetryPolicy struct {
 // 完整文案(openai-compat 的历史文案逐字节不变);anthropic 的失败由 SDK 自带
 // 同款信息,分类时两种形状都认。
 type StatusError struct {
-	Status      int
-	Message     string
-	Body        string        // 响应体原文:额度类 429 的判定依据
-	RetryAfter  time.Duration // 服务端要求的最短等待;0 = 没说
-	ShouldRetry *bool         // x-should-retry 头;nil = 按状态码判
+	Status          int
+	Message         string
+	Body            string        // 响应体原文(截断至前 8 KiB):额度/超窗的判定依据
+	RetryAfter      time.Duration // 服务端要求的最短等待;0 = 没说
+	ShouldRetry     *bool         // x-should-retry 头;nil = 按状态码判
+	Classified      bool          // 已在截断前对完整响应体完成权威分类；true 时不再回退重扫截断后的 Body/Message
+	QuotaExhausted  bool          // 截断前从完整响应体（含 JSON 解码归一化）识别出的额度耗尽信号
+	ContextOverflow bool          // 截断前从完整响应体（含 JSON 解码归一化）识别出的上下文超窗信号
+	RateLimited     bool          // 截断前从完整响应体识别出的显式限流/TPM 语义（防止误判为超窗）
 }
 
 func (e *StatusError) Error() string { return e.Message }
 
-// NewStatusError 由非 200 响应组装 StatusError:文案与等待提示都从响应里来。
-// 响应体只留前 8 KB(判定额度类错误够用,不让网关的大 HTML 页面撑大错误对象)。
+// NewStatusError 由非 200 或 HTTP 200 错误信封组装 StatusError:文案与等待提示都从响应里来。
+// 在截断 Body 至 8 KiB 前先对完整响应体做 JSON 解码与信号归一化，既不让大页面撑大错误对象，
+// 也不会因 >8 KiB 截断、空白填充或 \uXXXX 转义丢失 1308/1261/rate_limit_exceeded。
 func NewStatusError(status int, body []byte, message string, header http.Header) *StatusError {
+	var classified, quota, overflow, rateLimited bool
+	if len(body) > 0 {
+		quota, overflow, rateLimited = decodeNormalizedErrorSignals(body)
+		classified = true
+	}
 	if len(body) > 8192 {
 		body = body[:8192]
 	}
-	e := &StatusError{Status: status, Body: string(body), Message: message, RetryAfter: retryAfterOf(header, time.Now())}
+	e := &StatusError{
+		Status:          status,
+		Body:            string(body),
+		Message:         message,
+		RetryAfter:      retryAfterOf(header, time.Now()),
+		Classified:      classified,
+		QuotaExhausted:  quota,
+		ContextOverflow: overflow,
+		RateLimited:     rateLimited,
+	}
 	switch strings.ToLower(header.Get("x-should-retry")) {
 	case "true":
 		yes := true
@@ -148,7 +167,14 @@ func plan(ctx context.Context, err error) (action, time.Duration) {
 			case status == http.StatusOK && errors.As(err, &ae) && ae.Type() == "overloaded_error":
 			case status == http.StatusRequestTimeout || status == http.StatusConflict:
 			case status == http.StatusTooManyRequests:
-				if quotaSignal.MatchString(body) {
+				var se *StatusError
+				if errors.As(err, &se) && se.Classified {
+					if se.QuotaExhausted {
+						return actStop, 0
+					}
+					break
+				}
+				if quota, _, _ := decodeNormalizedErrorSignals([]byte(body)); quota {
 					return actStop, 0
 				}
 			case status >= http.StatusInternalServerError:
@@ -359,10 +385,12 @@ func (r *retried) GenerateStream(ctx context.Context, system string, tools []Too
 	}, nil
 }
 
-// pump 返回 true 表示应重开流。首段输出之前只暂存最新累计用量，重试时
-// 由内层 accounted 单独记账，不把失败尝试的用量混入下一条流。
+// pump 返回 true 表示应重开流。首段输出之前只暂存最新累计用量；遇到流中途错误时
+// 先跳出 range 让内层 accounted 完成本次失败尝试的 defer 记账与审计并关闭响应体，
+// 再触发 RetryNotify 与退避等待，防止重试通知提前改写失败尝试的审计定位与捕获态。
 func (s *retryState) pump(seq iter.Seq[StreamEvent], yield func(StreamEvent) bool) bool {
 	var pending StreamEvent
+	var retryErr error
 	emitted := false
 	for ev := range seq {
 		if !emitted {
@@ -371,13 +399,12 @@ func (s *retryState) pump(seq iter.Seq[StreamEvent], yield func(StreamEvent) boo
 				pending = ev
 				continue
 			case EventError:
-				retry, final := s.wait(ev.Err)
-				if retry {
-					return true
-				}
-				ev.Err = final
+				retryErr = ev.Err
 			case EventTextDelta, EventThinkingDelta, EventThinking, EventToolCall:
 				emitted = true
+			}
+			if retryErr != nil {
+				break
 			}
 			if pending.Kind == EventUsage && !yield(pending) {
 				return false
@@ -388,5 +415,16 @@ func (s *retryState) pump(seq iter.Seq[StreamEvent], yield func(StreamEvent) boo
 			return false
 		}
 	}
+	if retryErr == nil {
+		return false
+	}
+	retry, final := s.wait(retryErr)
+	if retry {
+		return true
+	}
+	if pending.Kind == EventUsage && !yield(pending) {
+		return false
+	}
+	yield(StreamEvent{Kind: EventError, Err: final})
 	return false
 }

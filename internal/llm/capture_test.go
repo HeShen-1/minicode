@@ -126,6 +126,14 @@ data: [DONE]
 				if c.EffectiveOptions["stream"] != (i == 0) || c.EffectiveOptions["max_tokens"] != 1234 {
 					t.Fatalf("effective options mismatch, request %d", i)
 				}
+				gotSO, hasSO := c.EffectiveOptions["stream_options"].(map[string]any)
+				if !anthropic && i == 0 {
+					if !hasSO || gotSO["include_usage"] != true {
+						t.Fatalf("openai-compat stream capture missing stream_options.include_usage=true: %v", c.EffectiveOptions)
+					}
+				} else if hasSO {
+					t.Fatalf("unexpected stream_options on req %d (anthropic=%v): %v", i, anthropic, c.EffectiveOptions)
+				}
 				if bytes.Contains(meta, []byte("YWJj")) || bytes.Contains(meta, []byte("test-secret")) ||
 					bytes.Contains(meta, []byte("ignore-me")) || bytes.Contains(raw, []byte("test-secret")) {
 					t.Fatal("private data in capture metadata or credentials in payload")

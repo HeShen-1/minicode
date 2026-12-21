@@ -104,7 +104,7 @@ A user interrupt or a model error also ends the turn. The main agent has no defa
 | Change when the agent continues or stops | Inspect the post-response branching in the main loop and trace what enters the next turn. [Agent loop](internal/agent/agent.go) |
 | Change which actions need approval | File and shell command decisions live in the permission package. [Permission decisions](internal/permission/permission.go) · [Command rules](internal/permission/execute.go) |
 
-For keyboard shortcuts, session recovery, and configuration examples, see the [CLI reference (Chinese)](docs/cli-reference.md).
+For keyboard shortcuts, session recovery, and configuration examples, see the [CLI reference (Chinese)](docs/cli-reference.md). For protocol details, streaming quirks, cache accounting, and error/retry behavior across the 5 built-in presets, see the [Provider Compatibility Matrix](docs/provider-compatibility.md).
 
 ## Development and checks
 
