@@ -102,7 +102,14 @@ func writeInspection(w io.Writer, report sessions.AuditReport) error {
 		fmt.Fprintf(&b, "Warning: %s\n", warning)
 	}
 	for _, r := range report.Requests {
-		fmt.Fprintf(&b, "\nRequest %s  model=%q endpoint=%q capture=%s\n", auditPosition(r.AuditPosition), r.Model, r.RedactedEndpoint, r.CaptureMode)
+		fmt.Fprintf(&b, "\nRequest %s  model=%q endpoint=%q capture=%s", auditPosition(r.AuditPosition), r.Model, r.RedactedEndpoint, r.CaptureMode)
+		if r.CallKind != "" {
+			fmt.Fprintf(&b, " kind=%s", ui.SanitizeInline(string(r.CallKind)))
+		}
+		if r.SubagentCallID != "" {
+			fmt.Fprintf(&b, " subagent=%q", ui.SanitizeInline(r.SubagentCallID))
+		}
+		b.WriteByte('\n')
 		if r.PrivateCaptureRef != "" {
 			fmt.Fprintf(&b, "  Private capture %q\n", r.PrivateCaptureRef)
 		}
@@ -157,7 +164,7 @@ func writeInspection(w io.Writer, report sessions.AuditReport) error {
 	for _, u := range report.UsageByKind {
 		if u.Calls > 1 {
 			fmt.Fprintf(&b, "  %s total (%d calls) · input=%s output=%s cache read=%s cache write=%s\n",
-				u.CallKind, u.Calls, countLabel(u.Input), countLabel(u.Output), countLabel(u.CacheRead), countLabel(u.CacheWrite))
+				ui.SanitizeInline(string(u.CallKind)), u.Calls, countLabel(u.Input), countLabel(u.Output), countLabel(u.CacheRead), countLabel(u.CacheWrite))
 		}
 	}
 	for _, u := range report.Usage {
@@ -165,8 +172,12 @@ func writeInspection(w io.Writer, report sessions.AuditReport) error {
 		if u.Cost.Amount != nil {
 			cost = fmt.Sprintf("%g %s (%s, %v)", *u.Cost.Amount, u.Cost.Currency, u.Cost.Source, u.Cost.RateTime)
 		}
-		fmt.Fprintf(&b, "  %s %s %s · input=%s output=%s cache read=%s cache write=%s cost=%s\n",
-			auditPosition(u.AuditPosition), u.CallKind, u.Outcome, countLabel(u.Input), countLabel(u.Output), countLabel(u.CacheRead), countLabel(u.CacheWrite), cost)
+		subagent := ""
+		if u.SubagentCallID != "" {
+			subagent = fmt.Sprintf(" subagent=%q", ui.SanitizeInline(u.SubagentCallID))
+		}
+		fmt.Fprintf(&b, "  %s %s%s %s · input=%s output=%s cache read=%s cache write=%s cost=%s\n",
+			auditPosition(u.AuditPosition), ui.SanitizeInline(string(u.CallKind)), subagent, u.Outcome, countLabel(u.Input), countLabel(u.Output), countLabel(u.CacheRead), countLabel(u.CacheWrite), cost)
 	}
 	_, err := io.WriteString(w, b.String())
 	return err

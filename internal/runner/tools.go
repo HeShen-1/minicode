@@ -83,6 +83,8 @@ func (t *turn) registry(command *tools.CommandRunner) *tools.Registry {
 	if e.cfg.WebFetch.Enabled {
 		registry = append(registry, tools.NewWebFetch(e.gate, e.cfg.WebFetch))
 	}
+	// 内置 task 子代理工具必须在 MCP 工具之前注册，防止外部 MCP 工具遮蔽 task。
+	registry = append(registry, t.taskTool())
 	registry = t.appendUniqueMCPTools(registry, t.mcpTools())
 	for i := range registry {
 		registry[i] = t.observeTool(registry[i])
@@ -125,10 +127,13 @@ func (t *turn) permissionAudit(a permission.PermissionAudit) {
 func (t *turn) ToolEvent(ev agent.ToolEvent) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	event := &ToolEvent{CallID: ev.CallID, Name: ev.ToolName}
+	key := invocation(ev.ToolName, ev.Input)
+	uiCallID := t.uiCallIDForLocked(key, ev.CallID)
+	event := &ToolEvent{CallID: uiCallID, Name: ev.ToolName}
 	if ev.FinishedAt.IsZero() {
 		event.Text = toolTarget(ev.ToolName, ev.Input)
 		t.send(Event{Kind: EventToolStart, Tool: event})
+		t.markToolStartedLocked(key)
 		return
 	}
 
@@ -168,13 +173,14 @@ func (t *turn) ToolEvent(ev agent.ToolEvent) {
 		t.markCheckpointCommandLocked()
 	}
 	event.Status = status
-	key := invocation(ev.ToolName, ev.Input)
 	details := t.toolDetails[key]
 	delete(t.toolDetails, key)
 	event.Text, event.Diff = details.text, details.diff
 	if event.Text == "" && status != sessions.ToolOK {
 		event.Text = cleanToolText(a.Reason, 768, true)
 	}
+	t.markToolFinishedLocked(key)
+	delete(t.toolUICallIDs, key)
 	t.send(Event{Kind: EventToolFinish, Tool: event})
 }
 
@@ -187,10 +193,17 @@ func redactedArgs(args map[string]any) map[string]any {
 }
 
 func (t *turn) recordSkippedTool(call llm.ToolCall, status sessions.ToolTerminalStatus) {
-	row := sessions.ToolAuditEvent{AuditPosition: t.position, CallID: call.ID, ToolName: call.Name,
+	t.mu.Lock()
+	pos := t.position
+	key := invocation(call.Name, call.Input)
+	uiCallID := t.uiCallIDForLocked(key, call.ID)
+	delete(t.toolUICallIDs, key)
+	delete(t.toolLifecycle, key)
+	t.mu.Unlock()
+	row := sessions.ToolAuditEvent{AuditPosition: pos, CallID: call.ID, ToolName: call.Name,
 		RedactedArgs: redactedArgs(call.Input), FinishedAt: time.Now(), PermissionMode: string(t.engine.cfg.Mode), TerminalStatus: status}
 	t.engine.rec.ToolAudit(row)
-	t.publish(Event{Kind: EventToolFinish, Tool: &ToolEvent{CallID: row.CallID, Name: row.ToolName, Status: status}})
+	t.publish(Event{Kind: EventToolFinish, Tool: &ToolEvent{CallID: uiCallID, Name: row.ToolName, Status: status}})
 }
 
 type toolInvocation struct {
@@ -214,7 +227,14 @@ func (t *turn) observeTool(tool tools.Tool) tools.Tool {
 		var details toolDetails
 		var root *os.Root
 		var path, before string
+		var taskSlot *taskSummarySlot
+		if tool.Name == "task" {
+			taskSlot = &taskSummarySlot{inv: invocation(tool.Name, args)}
+			ctx = withTaskSummarySlot(ctx, taskSlot)
+		}
 		if tool.Action == permission.ActionWrite {
+			t.writeMu.Lock()
+			defer t.writeMu.Unlock()
 			ctx = tools.WithWriteObserver(ctx, t.recordWriteSnapshot)
 			target, _ := args["path"].(string)
 			if abs, err := tools.ResolveIn(t.engine.cfg.Base, target); err == nil {
@@ -231,11 +251,19 @@ func (t *turn) observeTool(tool tools.Tool) tools.Tool {
 			}
 		}
 		out, failed := run(ctx, args)
-		if tool.Name == "web_fetch" && !failed {
-			details.text = toolTarget(tool.Name, args)
-		}
-		if failed || tool.Name == "run_command" {
-			details.text = cleanToolText(out, 768, true)
+		if tool.Name == "task" {
+			if summary, ok := taskSlot.take(); ok {
+				details.text = formatTaskSummary(summary, out, failed)
+			} else if failed {
+				details.text = taskSnippet(out, 160)
+			}
+		} else {
+			if tool.Name == "web_fetch" && !failed {
+				details.text = toolTarget(tool.Name, args)
+			}
+			if failed || tool.Name == "run_command" {
+				details.text = cleanToolText(out, 768, true)
+			}
 		}
 		if !failed && path != "" {
 			if after, err := readWorkspaceText(root, path); err == nil && before != after {
@@ -300,6 +328,9 @@ func toolTarget(name string, args map[string]any) string {
 		return cleanToolText(tools.WebFetchTarget(raw), 256, false)
 	case "run_command":
 		key = "command"
+	case "task":
+		raw, _ := args["prompt"].(string)
+		return taskSnippet(raw, 80)
 	}
 	text, _ := args[key].(string)
 	return cleanToolText(text, 256, false)

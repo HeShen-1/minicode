@@ -126,6 +126,19 @@ func ReplayWithDiagnostics(r io.Reader) (ReplayState, error) {
 					paths: paths,
 				})
 			}
+		case "read_invalidated":
+			if ev.InvalidatedPath != "" {
+				at := len(msgs)
+				// 若当前尾部消息是刚发出的 assistant tool_call（如并批 read_file + task），
+				// 将失效边界置于该批次的 tool_result 之后，避免同批 read_file 复活旧读授权。
+				if at > 0 && hasToolCallBlock(msgs[at-1]) {
+					at++
+				}
+				state.undoInvalidations = append(state.undoInvalidations, undoReadInvalidation{
+					atMsg: at,
+					paths: []string{ev.InvalidatedPath},
+				})
+			}
 		case "rewind": // #51:回退只声明有效前缀,历史行照旧保留在文件里
 			keep = ev.RewindKeep
 			if !hasAudit {
@@ -161,6 +174,18 @@ func ReplayWithDiagnostics(r io.Reader) (ReplayState, error) {
 	state.Usage = legacyUsage
 	addReplayUsage(&state.Usage, auditedUsage)
 	return state, nil
+}
+
+func hasToolCallBlock(m llm.Message) bool {
+	if m.Role != "assistant" {
+		return false
+	}
+	for _, b := range m.Blocks {
+		if b.Type == llm.BlockToolCall {
+			return true
+		}
+	}
+	return false
 }
 
 func rewindUsage(ev event) llm.Usage {

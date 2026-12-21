@@ -121,7 +121,7 @@ api_retries = 0
 	}
 	r := report.Requests[0]
 	if r.Model != "cli-model" || r.RedactedEndpoint != mock.URL || r.CaptureMode != sessions.CaptureSent ||
-		!reflect.DeepEqual(r.MessageOrder, []string{"system", "user"}) || len(r.ToolSchemaNames) != 8 ||
+		!reflect.DeepEqual(r.MessageOrder, []string{"system", "user"}) || len(r.ToolSchemaNames) != 9 ||
 		len(r.InstructionSources) != 1 || filepath.Base(r.InstructionSources[0]) != "AGENTS.md" {
 		t.Fatalf("wrong initial request audit: %+v", r)
 	}

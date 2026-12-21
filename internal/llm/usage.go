@@ -16,6 +16,17 @@ type UsageRecord struct {
 
 type usageObserverKey struct{}
 type retryAttemptKey struct{}
+type callKindKey struct{}
+
+// CallKindFromContext 返回外层 Accounted 包装附着的调用类别（如 main/compact/retry/continuation），
+// 供 subagentModel 识别子代理内的压缩、超窗重试与截断续写，而不破坏单次记账语义。
+func CallKindFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	kind, _ := ctx.Value(callKindKey{}).(string)
+	return kind
+}
 
 // WithUsageObserver 订阅 Accounted 模型的逐次用量。允许宿主审计和本轮累计同时订阅。
 func WithUsageObserver(ctx context.Context, fn func(UsageRecord)) context.Context {
@@ -64,12 +75,14 @@ func (a accounted) report(ctx context.Context, u Usage, err error) {
 }
 
 func (a accounted) Generate(ctx context.Context, system string, tools []ToolInfo, msgs []Message, opts map[string]any) (Result, error) {
+	ctx = context.WithValue(ctx, callKindKey{}, a.kind)
 	r, err := a.LanguageModel.Generate(ctx, system, tools, msgs, opts)
 	a.report(ctx, r.Usage, err)
 	return r, err
 }
 
 func (a accounted) GenerateStream(ctx context.Context, system string, tools []ToolInfo, msgs []Message, opts map[string]any) (iter.Seq[StreamEvent], error) {
+	ctx = context.WithValue(ctx, callKindKey{}, a.kind)
 	seq, err := a.LanguageModel.GenerateStream(ctx, system, tools, msgs, opts)
 	if err != nil {
 		a.report(ctx, Usage{}, err)

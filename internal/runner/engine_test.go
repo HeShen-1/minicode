@@ -347,7 +347,7 @@ func TestRunnerWebFetchOptInAndPreview(t *testing.T) {
 	tr := &turn{engine: New(cfg, runnerModel{}, rec)}
 	command := tools.NewCommandRunner()
 	defer command.Background().KillAll()
-	if names := tr.registry(command).Names(); len(names) != 8 || strings.Contains(strings.Join(names, " "), "web_fetch") {
+	if names := tr.registry(command).Names(); len(names) != 9 || strings.Contains(strings.Join(names, " "), "web_fetch") {
 		t.Fatal(names)
 	}
 	if err := os.WriteFile(global, []byte("[web_fetch]\nenabled=true\ndeny_hosts=['docs.test']\n"), 0600); err != nil {

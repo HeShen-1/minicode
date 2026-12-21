@@ -39,6 +39,7 @@ type Engine struct {
 	ceiling         *permission.Gate
 	mcp             *mcp.Manager
 	mcpDiscovered   bool
+	subagentModels  map[subagentProviderKey]llm.LanguageModel
 	checkpoints     []*turnCheckpoint
 	checkpointBytes int64
 	checkpointCount int
@@ -71,7 +72,9 @@ type turn struct {
 	instructionSources []string
 	mu                 sync.Mutex
 	promptMu           sync.Mutex
+	writeMu            sync.Mutex
 	position           sessions.AuditPosition
+	attemptSeq         int // 本模型轮内所有物理请求（主/重试/压缩/子代理）单调递增序号，不污染父 position.Attempt
 	block              strings.Builder
 	thinkingStart      time.Time
 	thinking           strings.Builder
@@ -83,6 +86,10 @@ type turn struct {
 	captureErr         error
 	permissions        map[string]permission.PermissionAudit
 	toolDetails        map[toolInvocation]toolDetails
+	toolLifecycle      map[toolInvocation]*toolProgressGate
+	toolUICallIDs      map[toolInvocation]string
+	usedUICallIDs      map[string]struct{}
+	uiCallSeq          int
 	checkpoint         *turnCheckpoint
 }
 
@@ -91,7 +98,7 @@ func (e *Engine) RunTurn(parent context.Context, req TurnRequest, prompt PromptF
 	defer cancel()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	t := &turn{engine: e, ctx: ctx, result: &result, emit: emit, prompt: prompt, permissions: make(map[string]permission.PermissionAudit), toolDetails: make(map[toolInvocation]toolDetails)}
+	t := &turn{engine: e, ctx: ctx, result: &result, emit: emit, prompt: prompt, permissions: make(map[string]permission.PermissionAudit), toolDetails: make(map[toolInvocation]toolDetails), toolLifecycle: make(map[toolInvocation]*toolProgressGate), toolUICallIDs: make(map[toolInvocation]string), usedUICallIDs: make(map[string]struct{})}
 	result.SessionID = req.SessionID
 	defer func() {
 		kind := EventTurnFinished
@@ -206,15 +213,33 @@ func (e *Engine) RunTurn(parent context.Context, req TurnRequest, prompt PromptF
 	return result
 }
 
+func (t *turn) setDenied(reason string) {
+	if reason == "" {
+		return
+	}
+	t.mu.Lock()
+	if t.denied == "" {
+		t.denied = reason
+	}
+	t.mu.Unlock()
+}
+
+func (t *turn) deniedReason() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.denied
+}
+
 func (t *turn) setOutcome(ctx context.Context, run agent.RunResult) {
 	result := t.result
+	denied := t.deniedReason()
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		result.Outcome, result.Err = TurnBudgetExceeded, ctx.Err()
 	case ctx.Err() != nil || run.Interrupted:
 		result.Outcome, result.Err = TurnInterrupted, context.Canceled
-	case t.denied != "":
-		result.Outcome, result.Err = TurnPermissionDenied, errors.New(t.denied)
+	case denied != "":
+		result.Outcome, result.Err = TurnPermissionDenied, errors.New(denied)
 	case errors.Is(t.modelErr, errTurnBudget) || run.TurnLimit || run.LoopDetected || run.Truncated:
 		result.Outcome, result.Err = TurnBudgetExceeded, errors.New("model turn or output budget exhausted")
 	case run.Failed:
@@ -314,9 +339,17 @@ func (t *turn) flushText() {
 }
 
 func (t *turn) TurnStart(modelTurn int) {
-	if t.position.ModelTurn != modelTurn {
+	t.mu.Lock()
+	changed := t.position.ModelTurn != modelTurn
+	if changed {
+		t.position.ModelTurn, t.position.Attempt, t.attemptSeq = modelTurn, 0, 0
+		// 轮次推进时清空已结束的 uintptr 轮内索引，避免 GC 复用地址串台（保留 usedUICallIDs 与 uiCallSeq 保证全回合唯一）。
+		clear(t.toolLifecycle)
+		clear(t.toolUICallIDs)
+	}
+	t.mu.Unlock()
+	if changed {
 		t.resetThinking()
-		t.position.ModelTurn, t.position.Attempt = modelTurn, 0
 	}
 	t.mainCalled = false
 	t.engine.rec.TurnStart(modelTurn)

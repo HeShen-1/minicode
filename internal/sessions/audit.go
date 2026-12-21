@@ -17,7 +17,10 @@ import (
 	"unicode"
 )
 
-var auditEscapeSeq = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))`)
+var (
+	auditEscapeSeq     = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))`)
+	safeSubagentCallID = regexp.MustCompile(`^[A-Za-z0-9._:-]+$`)
+)
 
 const auditVersion = 1
 
@@ -187,6 +190,8 @@ func ExportRedacted(w io.Writer, report AuditReport) error {
 	report.Requests = append([]RequestAuditEvent(nil), report.Requests...)
 	for i := range report.Requests {
 		row := &report.Requests[i]
+		row.CallKind = redactCallKind(row.CallKind)
+		row.SubagentCallID = redactOpaqueCallID(row.SubagentCallID)
 		if row.PrivateCaptureRef != "" {
 			row.CaptureMode = CaptureRedacted
 		}
@@ -196,11 +201,39 @@ func ExportRedacted(w io.Writer, report AuditReport) error {
 		row.InstructionSources = redactSources(row.InstructionSources)
 		row.EffectiveOptions = nil
 	}
+	report.Usage = append([]UsageAuditEvent(nil), report.Usage...)
+	for i := range report.Usage {
+		report.Usage[i].CallKind = redactCallKind(report.Usage[i].CallKind)
+		report.Usage[i].SubagentCallID = redactOpaqueCallID(report.Usage[i].SubagentCallID)
+	}
+	report.UsageByKind = append([]UsageTotal(nil), report.UsageByKind...)
+	for i := range report.UsageByKind {
+		report.UsageByKind[i].CallKind = redactCallKind(report.UsageByKind[i].CallKind)
+	}
 	report.Tools = append([]ToolAuditEvent(nil), report.Tools...)
 	for i := range report.Tools {
+		report.Tools[i].CallID = redactOpaqueCallID(report.Tools[i].CallID)
 		report.Tools[i].RedactedArgs = nil
 		report.Tools[i].MatchedRule = ""
 		report.Tools[i].PersistErr = ""
+	}
+	if len(report.Compactions) > 0 {
+		compactions := make([]CompactionAuditEvent, len(report.Compactions))
+		for i, c := range report.Compactions {
+			if len(c.PreservedToolCallGroups) > 0 {
+				groups := make([][]string, len(c.PreservedToolCallGroups))
+				for j, grp := range c.PreservedToolCallGroups {
+					clean := make([]string, len(grp))
+					for k, id := range grp {
+						clean[k] = redactOpaqueCallID(id)
+					}
+					groups[j] = clean
+				}
+				c.PreservedToolCallGroups = groups
+			}
+			compactions[i] = c
+		}
+		report.Compactions = compactions
 	}
 	if len(report.Undos) > 0 {
 		undos := make([]UndoAuditEvent, len(report.Undos))
@@ -235,6 +268,27 @@ func redactUndoAudit(u UndoAuditEvent) UndoAuditEvent {
 	u.Removed = redactAuditPaths(u.Removed)
 	u.Conflicts = redactAuditConflicts(u.Conflicts)
 	return u
+}
+
+func redactCallKind(kind UsageCallKind) UsageCallKind {
+	switch kind {
+	case "", UsageMain, UsageCompact, UsageSubagent, UsageRetry, UsageContinuation:
+		return kind
+	default:
+		return "[redacted]"
+	}
+}
+
+// redactOpaqueCallID 仅放行安全的不透明调用标识（无空白、控制字符或路径分隔符），
+// 防止伪造或污染的调用 ID（含 tools[].call_id 与 subagent_call_id）通过 --export 泄露或注入终端控制序列。
+func redactOpaqueCallID(id string) string {
+	if id == "" {
+		return ""
+	}
+	if len(id) > 128 || strings.Contains(id, "..") || !safeSubagentCallID.MatchString(id) {
+		return "[redacted]"
+	}
+	return id
 }
 
 func redactAuditOutcome(raw string) string {

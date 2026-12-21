@@ -116,7 +116,8 @@ func (e *Engine) Compact(ctx context.Context) (*sessions.CompactionAuditEvent, e
 	}
 	var audit *sessions.CompactionAuditEvent
 	t := &turn{engine: e, result: &TurnResult{}, instructionSources: sources, compacting: true,
-		position: sessions.AuditPosition{SessionID: e.SessionID(), UserTurn: e.userTurn, Attempt: e.manualAttempts},
+		position:   sessions.AuditPosition{SessionID: e.SessionID(), UserTurn: e.userTurn, Attempt: e.manualAttempts},
+		attemptSeq: e.manualAttempts,
 		emit: func(ev Event) {
 			if ev.Kind == EventCompaction {
 				audit = ev.Compaction
@@ -126,7 +127,7 @@ func (e *Engine) Compact(ctx context.Context) (*sessions.CompactionAuditEvent, e
 	budget := c.budget
 	budget.System = system
 	history.CompactNow(c.observe(history.WithContextBudget(ctx, budget)), turnModel{t}, &e.messages, io.Discard, e.rec)
-	e.manualAttempts = t.position.Attempt
+	e.manualAttempts = t.attemptSeq
 	return audit, ctx.Err()
 }
 

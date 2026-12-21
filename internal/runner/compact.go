@@ -29,7 +29,7 @@ func (c *compactor) observe(ctx context.Context) context.Context {
 			return
 		}
 		row := sessions.CompactionAuditEvent{
-			AuditPosition: c.t.position, TriggerReason: record.TriggerReason, ThresholdTokens: record.ThresholdTokens,
+			AuditPosition: c.t.currentPosition(), TriggerReason: record.TriggerReason, ThresholdTokens: record.ThresholdTokens,
 			TokensBefore: record.TokensBefore, TokensAfter: record.TokensAfter, TokenCountSource: sessions.TokenCountSource(record.TokenCountSource),
 			PreservedToolCallGroups: record.PreservedToolCallGroups, SummaryStatus: record.SummaryStatus, Fallback: record.Fallback,
 		}
@@ -67,11 +67,15 @@ func (c *compactor) CompactBeforeRequest(ctx context.Context, model llm.Language
 	}
 	t := c.t
 	if !force {
+		t.mu.Lock()
 		if limit := t.engine.cfg.Agent.MaxTurns; limit > 0 && t.position.ModelTurn >= limit {
+			t.mu.Unlock()
 			return false
 		}
 		t.position.ModelTurn++
 		t.position.Attempt = 0
+		t.attemptSeq = 0
+		t.mu.Unlock()
 	}
 	t.compacting = true
 	ok := c.history.CompactBeforeRequest(c.observe(history.WithContextBudget(ctx, c.budget)), model, messages, out, system, schemas, previous, force)

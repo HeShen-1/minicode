@@ -360,3 +360,209 @@ func TestUndoAuditSanitizesControlCharsAndInvalidatesReplayReadPaths(t *testing.
 		t.Fatalf("ReadPaths should keep re-read b.txt and untouched c.txt, got %v", reads)
 	}
 }
+
+func TestSubagentAuditRoundTripAndExportRedaction(t *testing.T) {
+	root, cwd := t.TempDir(), t.TempDir()
+	rec := New(root)
+	rec.OpenAudited(Meta{Cwd: cwd, StartedAt: ts, Model: "main-model"})
+	id := auditID(rec.Path())
+
+	in1, out1 := 100, 20
+	in2, out2 := 60, 15
+	rec.RequestAudit(RequestAuditEvent{
+		AuditPosition:      AuditPosition{SessionID: id, UserTurn: 1, ModelTurn: 1, Attempt: 1},
+		CallKind:           UsageMain,
+		Model:              "main-model",
+		RedactedEndpoint:   "https://api.example.test/v1",
+		InstructionSources: []string{"AGENTS.md"},
+		CaptureMode:        CaptureSummary,
+	})
+	rec.RequestAudit(RequestAuditEvent{
+		AuditPosition:      AuditPosition{SessionID: id, UserTurn: 1, ModelTurn: 1, Attempt: 2},
+		CallKind:           UsageSubagent,
+		SubagentCallID:     "call_task-1:a.b",
+		Model:              "sub-model",
+		RedactedEndpoint:   "https://sub.example.test/v1",
+		InstructionSources: []string{"subagent"},
+		CaptureMode:        CaptureSummary,
+	})
+	rec.UsageAudit(UsageAuditEvent{
+		AuditPosition:  AuditPosition{SessionID: id, UserTurn: 1, ModelTurn: 1, Attempt: 2},
+		CallKind:       UsageSubagent,
+		SubagentCallID: "call_task-1:a.b",
+		Model:          "sub-model",
+		Input:          &in1,
+		Output:         &out1,
+		Cost:           UsageCost{Status: CostUnknown},
+		Outcome:        UsageOK,
+	})
+	rec.UsageAudit(UsageAuditEvent{
+		AuditPosition:  AuditPosition{SessionID: id, UserTurn: 1, ModelTurn: 1, Attempt: 3},
+		CallKind:       UsageSubagent,
+		SubagentCallID: "call_task-1:a.b",
+		Model:          "sub-model",
+		Input:          &in2,
+		Output:         &out2,
+		Cost:           UsageCost{Status: CostUnknown},
+		Outcome:        UsageOK,
+	})
+	rec.Close()
+
+	f, err := os.Open(rec.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	report, err := ReadAudit(f, id, 1)
+	if err != nil {
+		t.Fatalf("ReadAudit: %v", err)
+	}
+	if len(report.Requests) != 2 || report.Requests[1].CallKind != UsageSubagent || report.Requests[1].SubagentCallID != "call_task-1:a.b" {
+		t.Fatalf("unexpected subagent requests: %+v", report.Requests)
+	}
+	if len(report.Usage) != 2 || report.Usage[0].SubagentCallID != "call_task-1:a.b" {
+		t.Fatalf("unexpected subagent usage: %+v", report.Usage)
+	}
+	if len(report.UsageByKind) != 1 || report.UsageByKind[0].CallKind != UsageSubagent || report.UsageByKind[0].Calls != 2 || *report.UsageByKind[0].Input != 160 {
+		t.Fatalf("unexpected UsageByKind: %+v", report.UsageByKind)
+	}
+
+	// 校验 ExportRedacted 对合法值放行、对恶意 CallKind / SubagentCallID 一律收敛为 "[redacted]" 且不改写入参。
+	dirty := report
+	dirty.Requests = append(append([]RequestAuditEvent(nil), report.Requests...),
+		RequestAuditEvent{CallKind: "evil\x1b[31m\nkind", SubagentCallID: "../secret/id"},
+		RequestAuditEvent{CallKind: UsageSubagent, SubagentCallID: "bad id with space"},
+		RequestAuditEvent{CallKind: UsageSubagent, SubagentCallID: "bad\x1b[31mid"},
+	)
+	dirty.Usage = append(append([]UsageAuditEvent(nil), report.Usage...),
+		UsageAuditEvent{CallKind: "bogus", SubagentCallID: `win\path`},
+		UsageAuditEvent{CallKind: UsageSubagent, SubagentCallID: strings.Repeat("a", 129)},
+	)
+	dirty.Tools = []ToolAuditEvent{
+		{AuditPosition: AuditPosition{SessionID: id, UserTurn: 1, ModelTurn: 1, Attempt: 1}, CallID: "call_ok_1", ToolName: "task", TerminalStatus: ToolOK},
+		{AuditPosition: AuditPosition{SessionID: id, UserTurn: 1, ModelTurn: 1, Attempt: 1}, CallID: "../evil\x1b[31m\nid", ToolName: "task", TerminalStatus: ToolOK},
+		{AuditPosition: AuditPosition{SessionID: id, UserTurn: 1, ModelTurn: 1, Attempt: 1}, CallID: "bad call id", ToolName: "task", TerminalStatus: ToolOK},
+	}
+	dirty.Compactions = []CompactionAuditEvent{
+		{
+			AuditPosition:           AuditPosition{SessionID: id, UserTurn: 1, ModelTurn: 2, Attempt: 1},
+			TriggerReason:           "overflow",
+			PreservedToolCallGroups: [][]string{{"call_ok_2", "../secret/group"}, {"bad\x1b[31m group"}},
+			SummaryStatus:           "ok",
+		},
+	}
+	var exported strings.Builder
+	if err := ExportRedacted(&exported, dirty); err != nil {
+		t.Fatalf("ExportRedacted: %v", err)
+	}
+	out := exported.String()
+	for _, forbidden := range []string{"evil", "../secret", "bad id with space", "bad call id", "bad\x1b[31m group", "\x1b", `win\\path`, "bogus", strings.Repeat("a", 129)} {
+		if strings.Contains(out, forbidden) {
+			t.Fatalf("ExportRedacted leaked malicious field %q:\n%s", forbidden, out)
+		}
+	}
+	for _, want := range []string{`"call_kind": "subagent"`, `"subagent_call_id": "call_task-1:a.b"`, `"call_id": "call_ok_1"`, `"call_ok_2"`, `"call_id": "[redacted]"`, `"call_kind": "[redacted]"`, `"subagent_call_id": "[redacted]"`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("ExportRedacted missing %q:\n%s", want, out)
+		}
+	}
+	// 入参不得被就地篡改。
+	if dirty.Requests[2].SubagentCallID != "../secret/id" || dirty.Usage[2].CallKind != "bogus" ||
+		dirty.Tools[1].CallID != "../evil\x1b[31m\nid" || dirty.Compactions[0].PreservedToolCallGroups[0][1] != "../secret/group" {
+		t.Fatalf("ExportRedacted mutated caller report")
+	}
+}
+
+func TestReadInvalidatedAndSubagentPermissionAttribution(t *testing.T) {
+	root, cwd := t.TempDir(), "/tmp/proj-sub-inv"
+	rec := New(root)
+	rec.OpenAudited(Meta{Cwd: cwd, StartedAt: ts, Model: "m"})
+	// 场景 1：先 read_file a.txt，再触发子代理权限判定与 read_invalidated a.txt。
+	rec.Message(llm.Message{Role: "assistant", Blocks: []llm.Block{
+		{Type: llm.BlockToolCall, ID: "r-a", Name: "read_file", Input: map[string]any{"path": "a.txt"}},
+		{Type: llm.BlockToolCall, ID: "r-b", Name: "read_file", Input: map[string]any{"path": "b.txt"}},
+	}})
+	rec.Message(llm.Message{Role: "user", Blocks: []llm.Block{
+		{Type: llm.BlockToolResult, ID: "r-a", Text: "ok"},
+		{Type: llm.BlockToolResult, ID: "r-b", Text: "ok"},
+	}})
+	// 同批 read_file c.txt + task 写 c.txt，read_invalidated 落盘在 tool_result 之前。
+	rec.Message(llm.Message{Role: "assistant", Blocks: []llm.Block{
+		{Type: llm.BlockToolCall, ID: "r-c", Name: "read_file", Input: map[string]any{"path": "c.txt"}},
+		{Type: llm.BlockToolCall, ID: "t-1", Name: "task", Input: map[string]any{"prompt": "edit a and c"}},
+	}})
+	rec.PermissionDecision(PermissionDecision{
+		SubagentCallID: "t-1",
+		Tool:           "write_file",
+		Action:         "write",
+		Mode:           "yolo",
+		Decision:       "allow",
+		Answer:         "-",
+	})
+	rec.ReadInvalidated("a.txt")
+	rec.ReadInvalidated("c.txt")
+	rec.Message(llm.Message{Role: "user", Blocks: []llm.Block{
+		{Type: llm.BlockToolResult, ID: "r-c", Text: "ok"},
+		{Type: llm.BlockToolResult, ID: "t-1", Text: "done"},
+	}})
+	// 后续重读 a.txt 应重新恢复授权；c.txt 未重读保持失效；b.txt 未受影响。
+	rec.Message(llm.Message{Role: "assistant", Blocks: []llm.Block{
+		{Type: llm.BlockToolCall, ID: "r-a2", Name: "read_file", Input: map[string]any{"path": "a.txt"}},
+	}})
+	rec.Message(llm.Message{Role: "user", Blocks: []llm.Block{
+		{Type: llm.BlockToolResult, ID: "r-a2", Text: "ok"},
+	}})
+	rec.Close()
+
+	raw, err := os.ReadFile(rec.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"subagent_call_id":"t-1"`) {
+		t.Fatalf("permission_decision missing subagent_call_id attribution:\n%s", raw)
+	}
+
+	f, err := os.Open(rec.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	state, err := ReplayWithDiagnostics(f)
+	if err != nil {
+		t.Fatalf("ReplayWithDiagnostics: %v", err)
+	}
+	reads := state.ReadPaths()
+	if !reads["a.txt"] || !reads["b.txt"] || reads["c.txt"] {
+		t.Fatalf("unexpected ReadPaths after read_invalidated: %v", reads)
+	}
+	resolved := state.ResolveReadPaths(func(p string) (string, error) {
+		return "/abs/" + p, nil
+	})
+	if !resolved["/abs/a.txt"] || !resolved["/abs/b.txt"] || resolved["/abs/c.txt"] {
+		t.Fatalf("unexpected ResolveReadPaths after read_invalidated: %v", resolved)
+	}
+
+	// 验证 restore（如悬空 tool_call 裁剪）后仍保留此前 read_invalidated 边界，不复活旧读授权。
+	rec2 := New(root)
+	rec2.OpenAudited(Meta{Cwd: cwd, StartedAt: ts, Model: "m"})
+	m1 := llm.Message{Role: "assistant", Blocks: []llm.Block{{Type: llm.BlockToolCall, ID: "r1", Name: "read_file", Input: map[string]any{"path": "d.txt"}}}}
+	m2 := llm.Message{Role: "user", Blocks: []llm.Block{{Type: llm.BlockToolResult, ID: "r1", Text: "ok"}}}
+	rec2.Message(m1)
+	rec2.Message(m2)
+	rec2.Message(llm.Message{Role: "assistant", Blocks: []llm.Block{{Type: llm.BlockToolCall, ID: "t-hang", Name: "task", Input: map[string]any{"prompt": "edit d"}}}})
+	rec2.ReadInvalidated("d.txt")
+	rec2.Restore([]llm.Message{m1, m2}, 1, 0, 0, 0, 0)
+	rec2.Close()
+	f2, err := os.Open(rec2.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f2.Close()
+	st2, err := ReplayWithDiagnostics(f2)
+	if err != nil {
+		t.Fatalf("ReplayWithDiagnostics(restore): %v", err)
+	}
+	if st2.ReadPaths()["d.txt"] {
+		t.Fatalf("restore resurrected read_invalidated path d.txt: %v", st2.ReadPaths())
+	}
+}

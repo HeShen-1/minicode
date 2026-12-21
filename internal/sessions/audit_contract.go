@@ -26,6 +26,8 @@ const (
 // 配置与指令只记录来源，端点和生效选项必须先脱敏。鉴权头不得进入审计或捕获。
 type RequestAuditEvent struct {
 	AuditPosition
+	CallKind           UsageCallKind  `json:"call_kind,omitempty"`
+	SubagentCallID     string         `json:"subagent_call_id,omitempty"`
 	Model              string         `json:"model"`
 	RedactedEndpoint   string         `json:"redacted_endpoint"`
 	ConfigSources      []string       `json:"config_sources"`
@@ -142,14 +144,15 @@ type UsageCost struct {
 // 从而区分未知值与明确返回的 0。
 type UsageAuditEvent struct {
 	AuditPosition
-	CallKind   UsageCallKind `json:"call_kind"`
-	Model      string        `json:"model"`
-	Input      *int          `json:"input"`
-	Output     *int          `json:"output"`
-	CacheRead  *int          `json:"cache_read"`
-	CacheWrite *int          `json:"cache_write"`
-	Cost       UsageCost     `json:"cost"`
-	Outcome    UsageOutcome  `json:"outcome"`
+	CallKind       UsageCallKind `json:"call_kind"`
+	SubagentCallID string        `json:"subagent_call_id,omitempty"`
+	Model          string        `json:"model"`
+	Input          *int          `json:"input"`
+	Output         *int          `json:"output"`
+	CacheRead      *int          `json:"cache_read"`
+	CacheWrite     *int          `json:"cache_write"`
+	Cost           UsageCost     `json:"cost"`
+	Outcome        UsageOutcome  `json:"outcome"`
 }
 
 // UndoAuditEvent 记录一次 /undo 工作区回滚的结果与受影响路径（仅含工作区相对路径，不含文件内容）。

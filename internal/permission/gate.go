@@ -133,6 +133,15 @@ func WithCallID(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, callIDKey{}, id)
 }
 
+// CallID 读取附着在工具执行上下文上的调用 ID，未附着时返回空串。
+func CallID(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	id, _ := ctx.Value(callIDKey{}).(string)
+	return id
+}
+
 // FollowParent 仅在创建子门时绑定；子代理不能自行切到更宽松档位。
 func (g *Gate) FollowParent(parent *Gate) {
 	if parent == nil {
@@ -256,7 +265,7 @@ func (g *Gate) CheckV2(ctx context.Context, req Request) (Decision, string, AskR
 		return g.promptRequest(ctx, req, reason, mode)
 	}
 	a := auditOf(req, mode, d, false, "-", reason)
-	a.CallID, _ = ctx.Value(callIDKey{}).(string)
+	a.CallID = CallID(ctx)
 	a.Response = response
 	g.report(a)
 	return d, reason, response
@@ -268,7 +277,7 @@ func (g *Gate) promptRequest(ctx context.Context, req Request, reason string, mo
 	fn := g.prompt
 	p := PromptRequest{GateID: g.id, SessionID: g.sessionID, Request: req, Reason: reason}
 	g.mu.Unlock()
-	p.CallID, _ = ctx.Value(callIDKey{}).(string)
+	p.CallID = CallID(ctx)
 	p.CanRemember = canRemember(req)
 	if ctx.Err() != nil {
 		return Deny, ctx.Err().Error(), AskResponse{Decision: OutcomeDeny}
